@@ -43,6 +43,37 @@ Neither key extraction nor batch soundness follows. Parallel equivalence
 requires compatible entered runs, not identical timeouts. The native work
 bound does not include local curve arithmetic.
 
+## Streamed worker reports
+
+Use `tools/bonsai_session.py` for live commands and `nu8_reports.report_file`
+for saved stdout. Both workers emit `nu8-report-v1` by default. A command
+produces an `outcome` (invocation, owner, status, progress and `committed`),
+contiguous `chunk` frames (byte offset and hexadecimal payload), then
+`complete` with the total logical byte count and measured frame peaks.
+Chunks may split a field or a UTF-8 sequence. The envelope's owner applies
+to the entire invocation. `complete` is required even if a partial body parses.
+Standalone `--deployment` remains a one-response query.
+
+A checked candidate or progress on a private rebuild is not publication.
+A lost stream **after** a committed outcome means publication with incomplete
+observation, not a rejected block. Before an outcome, publication is unknown.
+Do not resubmit blindly. In a live acceptance session `observe` reads the
+installed state without issuing a new check. The reader spools the original
+body and exposes large arrays by file-backed views. Preserve the spool
+while using those views. Optional attempt diagnostics can be abbreviated;
+inspect their retention counts separately from the authorization ledger.
+
+For an acceptance replacement send `switchBegin`, then ordered
+`switchDetach` handles and `switchBlock` inputs, ending with `switchEnd`
+or `switchCancel`. Use the same session and generation throughout the
+command. No staged input installs a private prefix. `--frame-bytes N`
+selects an input **record** limit; use a larger limit if necessary. Selection
+plans default to the exact number of replacement edges. An explicit
+`capacity` remains an operational ceiling, separate from the attempt budget.
+
+For historical startup and retained V4 replay only, see
+[Sprout proof ownership](historical-validation.md#historical-sprout-proof-ownership).
+
 ## Local legacy Script
 
 For `nu8_acceptance` and `nu8_selection` the default Script backend is
@@ -153,6 +184,18 @@ value between coordinates; they are not extra issuance. The absolute bound
 also needs seed backing and a nonnegative initial deficit. No statement
 infers those conditions, private witnesses or a secure original Orchard
 circuit from successful validation.
+
+The reported `frozenSprout` is a public coordinate, not observed private
+notes. Import `Zcash.Experimental.NU8.Monetary.FrozenSprout` and use
+`selectedFrozen` on the same book, selected opening families and charged
+transcript. Provide `SproutInventory.History` ending at the historical cut
+and the per-edge freeze evidence. `SelectedReadback.frozenAccounting` then
+carries those holdings through embedding and the actual selected spine.
+The opened view subtracts the public balance before adding the holdings.
+Its deficit is the reported deficit plus the **signed** cut discrepancy
+(public minus opened). This neither requires a zero discrepancy nor changes
+the published money fields. The `NU8FrozenSprout` public client specializes
+this result; `NU8Capacity` is the separate proof-only runtime client.
 
 `defaultAcceptance` and `actionAcceptance` read the returned worker
 transition. They require the selected exchange meanings, extraction and

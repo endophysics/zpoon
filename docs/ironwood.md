@@ -109,9 +109,11 @@ IO sequence, not a fresh start or a promise that a retry must succeed.
   Action and binding sites retain their own messages. The fee result names the
   original envelope and depends on the corresponding group, signature meaning
   and binding conditions. It is not a new unconditional ancestry claim.
-  The historical local proof gate below is not selected by V7 publication.
-  V7 retains the native Action proof obligation, including in the conditional
-  SpendAuth batch mode.
+  The default V7 route keeps native Action proof and Binding verification,
+  including under conditional SpendAuth batching. With
+  `--local-action-authorization`, the selected worker checks both locally
+  on V7 and reselects the deployed revision on historical replay. A batch
+  positive never substitutes for the proof or Binding.
 
 ## Pinned deployment material
 
@@ -280,8 +282,8 @@ For a historical post-NU6.3 job, add `--ironwood-local` to check the selected
 deployment without consulting the job's native `boundary`. The client uses
 `Local.check_iff` on the same input it verified and reports `localAccept`
 instead of the comparison route's `formalAccept`. This standalone check
-does not install a block or replace the NU8 V7 worker's native Ironwood
-proof operation. The legacy `IronwoodLocalAcceptanceClient` target, where
+does not install a block or select a NU8 worker mode. The legacy
+`IronwoodLocalAcceptanceClient` target, where
 available, elaborates the public historical same-occurrence and retained
 acceptance theorems.
 

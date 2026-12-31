@@ -60,10 +60,12 @@ import Zcash.Proofs  -- kernel-checked claims
 
 Use focused imports for parsers and hashes. The [Ironwood formal bridge](docs/ironwood.md)
 has explicit legacy-format imports outside the ordinary umbrella. In historical
-workers `--local-ironwood` replaces covered proof checks, not the independent
-Action signatures. `--local-action-authorization` checks both the proof and
-all signatures locally for those bundles. Either option composes with
-`--local-sapling`; earlier proof revisions still require native authorization.
+workers `--local-action-authorization` checks proofs and signatures locally,
+selecting the original, NU6.2 or NU6.3 Orchard revision by deployment. It also
+covers deployed Ironwood. The narrower `--local-ironwood` and
+`--compare-ironwood` modes cover only post-NU6.3 proofs and leave Action
+signatures native. These modes compose with `--local-sapling`. Verifying an
+original Orchard proof does not establish knowledge of its witness.
 [Offline Sapling certification](docs/historical-validation.md#historical-sapling-setup-association)
 checks the selected public parameters separately from transaction validation;
 it does not establish ceremony honesty or recover private assignments.

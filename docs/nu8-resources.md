@@ -4,6 +4,62 @@ Import `Zcash.Experimental.NU8.Resources` for the pure model and
 `Zcash.Runtime.NU8ExecutionWork` for the production collector refinement.
 Neither changes block validity, provider deadlines, fork choice or deployment readiness.
 
+## Capacity on the streamed workers
+
+`Zcash.Experimental.NU8.Resources.RouteCapacity` separates original and
+encoded input, persistent state and retained source bytes, scratch space,
+request and reply extents, authorization records, observation, cancellation,
+replay and logical work. Sequential peaks take a maximum; cumulative axes
+add. No block-length bound pays for an arbitrary parent table, spent scripts,
+branch set or observer. `Covers` is componentwise, not an exchange rate.
+
+Use `Zcash.Runtime.NU8CapacityTransport` for source and provider delivery,
+`Zcash.Runtime.NU8RouteCapacity` for replay and selected publication, and
+`Zcash.Runtime.NU8CapacityMoney` for conditional monetary readback. The
+[NU8Capacity client](../examples/downstream/NU8Capacity.lean) applies
+`Selection.reached_source` to the recorded modern validator, not a supplied
+successful run. `NU8AttemptCapacityBatch.batch_authorized_complete` keeps the
+funded SpendAuth policy and concrete coefficient-owner obligations. A valid
+source, the matching deployment, representable original positions, available
+providers implementing the indicated requests, affordable storage and the
+required owner budget are distinct hypotheses. Selection is among eligible
+retained contenders under the existing tie policy. An interruption may retire
+an owner without installing a prefix. Spool and output availability are not
+consensus predicates. A logical bound is not an allocator or latency guarantee.
+
+| Control | Effect on the live route |
+|---|---|
+| `--frame-bytes`, default 32 MiB | Caller-selected per-command record limit. Stage switches; budget a single encoded record including hex and framing. An undersized frame is operational. |
+| 4,096 payload bytes, 16,384 physical reader bytes | Each output fragment is hex encoded with an offset and invocation. The reader limit applies to one envelope, not the logical snapshot. |
+| 16 MiB per invocation and 8 MiB diagnostic accumulation | Optional detail only. Inspect omission metadata. Attempt identity, refusal, charges and mandatory authorization evidence are separate. |
+| SpendAuth cap 1,024; width 1–16 | Conditional security policy, not transport capacity. A chunk is not an extra coefficient draw. No refund on failure, cancellation or rewind. |
+| Native ABI and provider formats | Session/site coordinates must be representable. Each mixed vector count is below 65,536. `SupportedSource.native_of_coordinates` derives V7 counts from checked allocations. For older jobs `Transport.OldCoordinates.of_windows` uses the actual counted component and an enclosing wire window within the original block (at most 2,000,000 bytes). This is a source-coordinate obligation, not a premise about a JSON packet fitting. |
+| Provider deadlines and diagnostics | Time and process availability remain host obligations. Budget the reply echo plus the selected proof or signature result and all retained records. A short reply or a dead provider cannot authorize the next operation. |
+| Legacy 64 MiB response / 256 MiB session | Archived single-frame reader only. The streamed reader requires spool space for retained logical bytes, not a session-sized string. |
+
+`tools/nu8_stream_growth.py` reads measured frame peaks and checks the
+installed projection. In a retained-prefix run a 1,980,005-byte output was
+correctly **skipped** at H603, not stored as a spendable coin. The refused
+aggregate input and the healthy staged submission shared one worker. The
+largest reached output frame was 8,278 bytes, with a 4,096-byte payload.
+The separate supplied-state client reached 2,011,920 bytes of spent-script
+preimages in 202 successful signing and Script jobs. A supplied-state report
+with twelve 1 MiB scripts delivered 75,568,540 logical bytes with a peak
+8,279-byte frame. Neither supplied case establishes accepted ancestry.
+
+The provider caller also sent and checked 520 ordered records (33,818,610
+request bytes and 33,824,850 reply bytes). Its reached request and reply
+record peaks were 65,036 and 65,048 bytes. This is a transport fixture,
+not another accepted block. The ordinary and speculative collectors have
+different live sets: budget retained parallel replies cumulatively, including
+work already dispatched when an earlier occurrence fails.
+The serial native batch holds request descriptors, then retains all
+associated replies through its completion barrier. `packets_inventory`
+counts those records and bounds their canonical bytes including line
+terminators. The barrier precedes any coefficient attempt.
+
+See the [stream and publication contract](nu8-consumers.md#streamed-worker-reports).
+
 ## Opt-in SpendAuth budget
 
 `nu8_acceptance` and `nu8_selection` use the [same limits](nu8-consumers.md#opt-in-ironwood-spendauth-batching).
@@ -15,7 +71,14 @@ width 1, quota 1 can fund the first negative singleton, but a second negative
 must refuse operationally, even after an individual rejection. No prefix is
 published. Count fresh sessions separately in a lifetime bound.
 
-## Capacity decision for the maintained routes
+## Earlier single-frame measurements and component proofs
+
+The tables and reproduction steps below describe the earlier measured
+program and its fixed-budget models. They are retained for interpreting
+archived evidence, **not** as limits or timings for the streamed workers.
+In particular the former generated-C process probes are tied to the
+original worker binaries. Use the live high-water records above for the
+new transport.
 
 **The local work bound is not a universal capacity guarantee.** The collector
 proof starts at a reached demand and follows the actual IO calls. It does not

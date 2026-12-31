@@ -96,7 +96,7 @@ replacement, as well as the separate transparent sibling at H478.
 | `pedersen_branch … local --local-sapling [--local-recovery-keys]` | Local Sapling and Pedersen on every fresh replacement; compare residual appends and replay supported recovery operations. | Atomic retained publication, including greatest-work selection. Private checks alone do not install a branch. |
 | NU8 workers (experimental), default or `--local-redjubjub` | Native Sapling authorization throughout. The latter also compares modern signatures. No local V7 Action proofs. | Individual decisions, unless an explicit SpendAuth mode is selected. |
 | NU8 `--local-sapling`, serial or `--parallel N` | No native Sapling authorization in the historical prefix, retained rechecks or mixed V5/V6/V7 work. V7 messages remain per-site. Keep Action proofs, applicable signatures, PQ, tree, recovery and economic checks. | The ordered collector controls publication. Parallel preparation is not permission to skip an earlier refusal. |
-| NU8 `--local-action-authorization [--local-sapling]` | Covered historical rechecks and mixed modern V5/V6/V7. No native Action authorization verdict. Keep earlier historical revisions, other selected providers and checks. | Local proof and Binding. Individual, audit or conditional SpendAuth under the [live owner](nu8-consumers.md#local-action-authorization). |
+| NU8 `--local-action-authorization [--local-sapling]` | Covered historical rechecks and mixed modern V5/V6/V7. No native Action authorization verdict. Select the original deployed revision on replay. Keep the other configured providers and checks. | Local proof and Binding. Individual, audit or conditional SpendAuth under the [live owner](nu8-consumers.md#local-action-authorization). |
 | NU8 `--spend-batch audit CAP WIDTH QUOTA --local-sapling` | Eligible V7 Ironwood SpendAuth groups and their individual members; keep proof and Binding. Local Sapling does not consume this quota. | Deterministic on completion; exhaustion is operational, not invalidity. |
 | NU8 `--spend-batch conditional CAP WIDTH QUOTA --local-sapling` | Skip individuals only on eligible positives. Fund negative fallback in order. Other sites and residual gates unchanged. | Conditional on exclusion of charged bad events. No charge refund on a later failure, rollback or reuse. |
 
@@ -453,6 +453,39 @@ bytes before accepting a result. Disagreement or missing support is a provider
 failure, never a fallback. Only an associated negative is a signature rejection.
 Proof, public-input, anchor-trace, frontier and other jobs retain their separate
 requirements. See [the proof boundaries](public-api.md#historical-joinsplit-signatures).
+
+### Historical Sprout proof ownership
+
+Choose **one** of `--local-sprout-groth16` and `--compare-sprout-groth16`,
+or omit both for native proofs. This is separate from transaction signatures,
+anchor construction and all other authorization flags. The option fixes one
+key and policy before validation; replay checks each original occurrence again.
+It neither permits JoinSplits after the configured freeze nor enables them in V7.
+
+| Operation | Producer and remaining external work |
+|---|---|
+| V2/V3 PHGR proof (3) | Native only. A compatible response is not a knowledge argument. |
+| V4 Sprout proof (5) | Native by default. Local removes just these jobs, rejects surplus receipts and verifies the original bytes. Compare keeps the ordered native statements **and** requires the local check. |
+| JoinSplit Ed25519 (2) | One per nonempty transaction, not one per proof. Native unless the separate signature mode selects local or comparison checking. |
+| Global Sprout append (4) and transaction-local trace (8) | Native unless that historical worker separately selects `--local-sprout`. Local trace roots reset between transactions. |
+| Other operations | The configured hash, Script, Sapling, Action, header, recovery and state producers still own their operations. Selecting Sprout never supplies their replies. |
+
+`Zcash.Primitives.Groth16.Sprout` selects the exact 1,828-byte key from
+`zebra-consensus/src/primitives/groth16/sprout-groth16.vk` at Zebra
+`534549fe6b4c851b4785515fd03380cbea9e1a23`, SHA-256
+`4f8894d5456596e912d8a55c138c155f338131ea4ec747847b5dd6dba5efabdc`.
+The local verifier consumes a complete 192-byte proof, the occurrence's
+272 public bytes and nine ordered field inputs (ten IC points). It checks
+neither a ceremony nor knowledge of hidden openings. The external hash
+interpretation still matters wherever a hash is not selected locally.
+
+On `nu8_acceptance` and `nu8_selection`, put this option in the
+authorization group **after** any `--local-action-authorization` and
+`--local-sapling`. It applies to the actual historical startup tape and
+retained historical replacements. Remove only covered kind-5 replies from
+the local tape. Signature, append and trace replies on these two workers
+remain external. Diagnostic occurrences belong to the issued historical
+attempt; they are not a second commitment or a V7 proof path.
 
 ### Local Sprout construction
 

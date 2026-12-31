@@ -2528,8 +2528,9 @@ reader of stdout has no deadline.
   `Ticket.required` counts replacements, not undo. `replacement_cost` and
   `within_capacity_iff` equate this count and its test with the length of
   `replacement` after `cut` for a freshly issued ticket.
-- `capacity` takes a natural `edges` (initially 1024). This local limit is
-  outside policy, the registry and ticket ownership. If the current plan
+- Without an operator limit, each plan reserves its own `required` edge
+  count. `capacity` sets an explicit `edges` ceiling, including zero.
+  This limit is outside policy, the registry and ticket ownership. If the current plan
   exceeds it, `publish` reports `blocked` with the same detail, no checks,
   unchanged state and a reusable ticket. Raise `edges` to at least `required`
   and publish that ticket with a sufficient `budget`; there is no fallback

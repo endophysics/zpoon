@@ -439,6 +439,24 @@ proof provider, indexed extraction and circuit correspondence. See the
 checks only: configured NU8 retires these formats. No V7 JoinSplit
 authorization or post-activation Sprout installation is added.
 
+## Local Sprout Groth16
+
+Import `Zcash.Chain.Historical.SproutLifecycle`. `SproutProofAt.originalGroth16`
+links the checked equation to the original proof span, scheduled transaction
+and exact row. `SproutProofAt.assignFromLocalGroth16` uses that local
+proof and the transaction's local signature. It still needs extraction and
+correspondence for the selected statement; it does not mint a native
+verdict. The [SproutLifecycle client](../examples/downstream/SproutLifecycle.lean)
+uses the resulting assignment for the selected old slot. See the
+[worker modes](historical-validation.md#historical-sprout-proof-ownership).
+
+`Zcash.Experimental.NU8.Monetary.FrozenSprout` is the public bridge to
+the [NU8FrozenSprout client](../examples/downstream/NU8FrozenSprout.lean).
+`selectedFrozen` uses a history with one fixed cut opening family. It
+carries that actual inventory and signed discrepancy into the returned
+selection, without extracting a new opening or claiming that the reported
+Sprout balance is itself an opened holding.
+
 ## Conditional Sprout lifecycle
 
 `Zcash.Chain.Historical.SproutLifecycle` follows one connected retained path.
@@ -834,7 +852,8 @@ The selected upstream verifier still uses the pre-module format. The
 build, separate from `import Zcash`. A parser or hash client need not load
 the verifier. `Zcash.Experimental.NU8.Acceptance.Ironwood.consume` also
 requires the accepted resolved frame and the separately indexed signature
-sites. That V7 route still needs native proofs. The standalone historical
+sites. The default V7 worker needs native proofs; `--local-action-authorization`
+selects local proofs and Binding instead. The standalone historical
 `LocalAcceptance` route can replace covered proofs but still requires signatures.
 
 The historical IO publication client has a separate, explicit legacy import:
