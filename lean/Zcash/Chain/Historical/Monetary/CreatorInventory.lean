@@ -37,11 +37,10 @@ variable {h : Branch.Interpreters} {p : Primitives} {base parent : Branch.Path}
 /-- Only records added by this opening history have a selected modern
 opening. A pre-cut lookup cannot select anything from a sibling branch. -/
 def CreatorInventory.openingAt : {path : Branch.Path} → {live : Inventory} →
-    CreatorInventory h p base notes witnesses authority path live → Nat →
-    Option ((edge : Branch.Edge) × BlockOpenings edge Pallas.group p h.blake)
-  | _, _, .initial .., _ => none
-  | _, _, .next (parent := path) prior family _ _ _, i =>
-    if i = path.records.length then some ⟨_, family⟩ else prior.openingAt i
+    CreatorInventory h p base notes witnesses authority path live → OpeningLookup p h.blake
+  | _, _, .initial .. => fun _ => none
+  | _, _, .next (parent := path) prior family _ _ _ =>
+    prior.openingAt.push path.records.length family
 
 theorem CreatorInventory.initialOpening (history : CreatorInventory h p base notes witnesses authority parent current)
     {n : Note} (member : n ∈ notes) : n ∈ current.creations ∧ CreationAt (Branch.occurrences base) n ∧
@@ -85,7 +84,7 @@ theorem CreatorInventory.read (history : CreatorInventory h p base notes witness
         rw [occurrences_next, List.take_append_of_le_length (by simpa [Branch.occurrences] using Nat.le_of_lt earlier)]
         exact old.counts pool
       · have ne : i ≠ parent.records.length := by simpa using Nat.ne_of_lt earlier
-        simpa [CreatorInventory.openingAt, ne] using once
+        simpa [CreatorInventory.openingAt, OpeningLookup.push, ne] using once
     · have eq : i = parent.records.length := by
         have bound := (List.getElem?_eq_some_iff.mp hit).1
         simp only [List.length_append, List.length_reverse, List.length_singleton] at bound
@@ -100,7 +99,7 @@ theorem CreatorInventory.read (history : CreatorInventory h p base notes witness
         have len : (Branch.occurrences parent).length = parent.records.length := by simp [Branch.occurrences]
         rw [occurrences_next, ← len, List.take_append_of_le_length (Nat.le_refl _), List.take_length]
         exact counts pool
-      · simp [CreatorInventory.openingAt, last]
+      · simp [CreatorInventory.openingAt, OpeningLookup.push, last]
 
 theorem CreatorInventory.basePrefix (history : CreatorInventory h p base notes witnesses authority parent current) :
     Branch.occurrences base <+: Branch.occurrences parent := by

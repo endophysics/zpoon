@@ -138,16 +138,36 @@ structure ReplayDomain (edge : Edge) : Prop where
   era : ActionEra edge.result.prepared
   sprout : edge.result.prepared.era = .nu6_3 → SproutFrozen edge.result.commitments.projection.block
 
-def ExtractedSuffix.creators {p primitives base notes witnesses subsequent tip edges live}
+def ExtractedPrefix.creators {p primitives base notes witnesses subsequent tip edges live lookup}
     (cut : CertifiedCut p primitives base notes witnesses)
-    (selected : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
-      base (Inventory.initial notes) tip edges live) :
+    (selected : ExtractedPrefix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) tip edges live lookup) :
     CreatorInventory p primitives base notes witnesses (cutAuthority notes witnesses subsequent) tip live :=
   match selected with
   | .here => .initial cut.openings (fun _ member => ite_eq_left (List.mem_map_of_mem member))
   | .next prior family _ original counts _ step _ =>
     .next (prior.creators cut) family.authorized.openings original step.installation counts
-termination_by structural selected
+
+def ExtractedSuffix.creators {p primitives base notes witnesses subsequent tip edges live}
+    (cut : CertifiedCut p primitives base notes witnesses)
+    (selected : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) tip edges live) :
+    CreatorInventory p primitives base notes witnesses (cutAuthority notes witnesses subsequent) tip live :=
+  selected.certified.creators cut
+
+/-- The replay resolver's installed inventory and the retained suffix read
+the same selected opening, at every original block index. -/
+theorem ExtractedSuffix.creators_openingAt {p primitives base notes witnesses subsequent tip edges live}
+    (cut : CertifiedCut p primitives base notes witnesses)
+    (selected : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) tip edges live) :
+    (selected.creators cut).openingAt = selected.openingAt := by
+  rcases selected with ⟨lookup, selected⟩
+  unfold creators
+  induction selected with
+  | here => rfl
+  | next _ _ _ _ _ _ _ _ ih =>
+    simp only [ExtractedPrefix.creators, CreatorInventory.openingAt, ih]
 
 /-- Open one actual edge after the already fixed inventory. Positions and
 creator membership are derived here; the caller provides only the original
@@ -208,10 +228,10 @@ theorem ExtractedSuffix.extend {p primitives base notes witnesses subsequent com
       rcases secured.era with era | era
       · exact secured.sprout era
       · exact SproutFrozen.ofNu7 (era ▸ installed.admission)
-    let before := retained.creators cut
     obtain ⟨origins, opened⟩ := family.openedObligation (parent_eq := rfl)
-      before trees installed secured.era seen.projection
+      (retained.creators cut) trees installed secured.era seen.projection
       (origin mem retained rfl ⟨[], .here⟩ fixed earlierAuthorized selected selectedProof)
+    rw [retained.creators_openingAt cut] at opened
     have rows := family.readback installed.transactions
     have valid := proofHistory.valid cut.openings.valid
     have tracked := proofHistory.tracked cut.openings.tracked
@@ -237,12 +257,12 @@ theorem ExtractedSuffix.extend {p primitives base notes witnesses subsequent com
     have length := congrArg List.length retained.trace_edges
     simp only [List.length_map, List.length_append] at length
     have bound : prior.length ≤ retained.trace.length := by omega
+    have nextTrace : next.trace = retained.trace ++ [⟨edge, selected, origins⟩] := rfl
     have keeps : next.trace.take prior.length = incumbent.trace := by
-      simpa only [ExtractedSuffix.trace, next, List.take_append_of_le_length bound] using fixed
+      rwa [nextTrace, List.take_append_of_le_length bound]
     have freshAuthorized : ∀ block ∈ next.trace.drop prior.length, authorized block.selected := by
       intro block member
-      rw [show next.trace = retained.trace ++ [⟨edge, selected, origins⟩] from rfl,
-        List.drop_append_of_le_length bound] at member
+      rw [nextTrace, List.drop_append_of_le_length bound] at member
       rcases List.mem_append.mp member with old | new
       · exact earlierAuthorized block old
       · cases List.mem_singleton.mp new
@@ -257,16 +277,53 @@ def ReplayScope (book : Book) (key : Ticket) (result : Result) (edge : Edge) : P
     rewind book.current.generation book.current.active (handles book tip) = .ok common ∧
     Suffix common fresh result.book.current.active ∧ edge ∈ fresh
 
-/-- Exclusions are scoped to a certified parent of this edge on the actual
-returned path, the fixed opening trace up to the journal cut, and a
-source-authorized selection at every subsequent occurrence. The same
-creator inventory and family are consumed by the opening proof. -/
+/-- A fixed choice of extraction for each original replay edge. The worker
+adapter must prove that the set of authorized families is nonempty before
+this choice can be used. No inventory or conservation fact is an input. -/
+structure ExtractionChoice (p : Interpreters) (primitives : Primitives)
+    (authorized : ∀ {e}, SelectedFamily p primitives e → Prop) where
+  pick : ∀ e : Edge, (∃ f : SelectedFamily p primitives e, authorized f) →
+    {f : SelectedFamily p primitives e // authorized f}
+
+namespace ExtractionChoice
+
+variable {p : Interpreters} {primitives : Primitives}
+  {authorized : ∀ {e}, SelectedFamily p primitives e → Prop}
+
+/-- Use when no particular choice of the source-authorized rows is preferred. -/
+noncomputable def arbitrary (route : ∀ {e}, SelectedFamily p primitives e → Prop) :
+    ExtractionChoice p primitives route :=
+  ⟨fun _ existsFamily => ⟨existsFamily.choose, existsFamily.choose_spec⟩⟩
+
+def Chosen (selection : ExtractionChoice p primitives authorized) {e}
+    (family : SelectedFamily p primitives e) : Prop :=
+  ∃ available, (selection.pick e available).val = family
+
+theorem Chosen.authorizedAt {selection : ExtractionChoice p primitives authorized} {e}
+    {family : SelectedFamily p primitives e} (chosen : selection.Chosen family) : authorized family := by
+  obtain ⟨available, rfl⟩ := chosen
+  exact (selection.pick e available).property
+
+/-- Proofs of availability cannot select different raw representatives.
+Equal projected amounts or equal commitments alone would not suffice. -/
+theorem Chosen.unique {selection : ExtractionChoice p primitives authorized} {e}
+    {a b : SelectedFamily p primitives e} (left : selection.Chosen a) (right : selection.Chosen b) : a = b := by
+  obtain ⟨_, rfl⟩ := left
+  obtain ⟨_, rfl⟩ := right
+  rfl
+
+end ExtractionChoice
+
+/-- The incumbent is fixed up to the cut. For each later original edge,
+both creator lookup and the current spend use the designated extraction,
+not all alternative assignments capable of verifying the same proofs. -/
 structure ReplayEdgeSecurity {p primitives base notes witnesses subsequent} {book : Book} {priorEdges priorInventory}
     (cut : CertifiedCut p primitives base notes witnesses)
     (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
       base (Inventory.initial notes) book.current.active priorEdges priorInventory)
     (key : Ticket) (result : Result)
-    (authorized : ∀ {e}, SelectedFamily p primitives e → Prop) (edge : Edge) : Prop extends ReplayDomain edge where
+    {authorized : ∀ {e}, SelectedFamily p primitives e → Prop}
+    (selection : ExtractionChoice p primitives authorized) (edge : Edge) : Prop extends ReplayDomain edge where
   origin : ∀ {parent edges current}
     (retained : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
       base (Inventory.initial notes) parent edges current),
@@ -274,8 +331,8 @@ structure ReplayEdgeSecurity {p primitives base notes witnesses subsequent} {boo
     (∃ after, Suffix ⟨edge.after, edge :: parent.records⟩ after result.book.current.active) →
     let k := priorEdges.length - (book.current.active.records.length - key.ancestor)
     retained.trace.take k = incumbent.trace.take k →
-    (∀ block ∈ retained.trace.drop k, authorized block.selected) →
-    ∀ (family : SelectedFamily p primitives edge), authorized family →
+    (∀ block ∈ retained.trace.drop k, selection.Chosen block.selected) →
+    ∀ (family : SelectedFamily p primitives edge), selection.Chosen family →
     OpeningSecurity p primitives base notes witnesses (cutAuthority notes witnesses subsequent)
       parent current (retained.creators cut) family.authorized.openings
 
@@ -324,10 +381,11 @@ theorem publication_of_suffix {p primitives base notes witnesses subsequent} {bo
     (suffix : Suffix common fresh result.book.current.active)
     (sources : fresh.map Edge.source = (replacement book tip).map Candidate.source)
     (seen : ∀ e ∈ fresh, CutObservation p e)
-    (security : ∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result authorized e)
+    (selection : ExtractionChoice p primitives authorized)
+    (security : ∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result selection e)
     (select : ∀ e ∈ fresh, StateInvariant e.before → ActionEra e.result.prepared →
       ∃ family, authorized (e := e) family) :
-    Published key result incumbent priorAuthorized authorized := by
+    Published key result incumbent priorAuthorized selection.Chosen := by
   have within : (handles book tip).length ≤ priorEdges.length := by
     rw [owns] at withinCut
     simpa [handles, ticket, Nat.min_eq_left (Nat.sub_le _ _)] using withinCut
@@ -338,8 +396,10 @@ theorem publication_of_suffix {p primitives base notes witnesses subsequent} {bo
     simp [handles, ticket]
   have len : priorEdges.length - (book.current.active.records.length - key.ancestor) = prior.length := by
     rw [← handlesCount, ← count, order, List.length_append, Nat.add_sub_cancel]
-  obtain ⟨live, next, retains, opens⟩ := kept.extend cut pedersen suffix seen
-    (fun e mem => (security e (scope e mem)).toReplayDomain) select (by
+  obtain ⟨live, next, retains, opens⟩ := kept.extend (authorized := selection.Chosen) cut pedersen suffix seen
+    (fun e mem => (security e (scope e mem)).toReplayDomain) (fun e mem parent era =>
+      let available := select e mem parent era
+      ⟨(selection.pick e available).val, available, rfl⟩) (by
       intro e mem parent edges current retained same onPath unchanged authorizedPrefix family auth
       apply (security e (scope e mem)).origin retained same onPath
       · rw [len, unchanged, fixed]
@@ -351,7 +411,7 @@ theorem publication_of_suffix {p primitives base notes witnesses subsequent} {bo
     rcases List.mem_append.mp member with earlier | freshBlock
     · rw [retains, fixed] at earlier
       exact old block (List.mem_of_mem_take earlier)
-    · exact extendAuthorization block.selected (opens block freshBlock)
+    · exact extendAuthorization block.selected (opens block freshBlock).authorizedAt
   exact ⟨tip, common, prior, atCut, removed, fresh, live, kept, next, owns, best, agreement, rewindOk, gone, order, count,
     suffix, sources, fixed, retains, opens, authorizedNext, next.history.agreement cut.openings.valid,
     next.history.conservation cut.openings.valid⟩
