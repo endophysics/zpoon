@@ -1,0 +1,249 @@
+module
+
+import all Init.System.IO
+import all Init.System.ST
+public import Zcash.Runtime.NU8CapacityIO
+public import Zcash.Experimental.NU8.Resources.RouteCapacity
+public import Zcash.Experimental.NU8.Selection.ReplayIO
+import all Zcash.Experimental.NU8.Selection.Path
+
+@[expose] public section
+
+namespace Zcash.Runtime.NU8Capacity
+open Zcash.Experimental.NU8 Acceptance Resources.RouteCapacity
+
+/-- Source descriptions specify an allowed transition and its required
+capacity, not an already-issued certificate or successful validator call.
+A dependent tail composes only with the checked child of the preceding
+original occurrence. `envelope` is a source bound for that tail which can be
+chosen before the worker enters it. -/
+inductive Prescribed {C X D : Type} {Checked : C → X → Type}
+    (install : {c : C} → {x : X} → Checked c x → C)
+    (need : D → Vector) (permits : C → X → D → Prop)
+    (follows : ∀ c x, D → Checked c x → Prop) (final : C → Prop) :
+    C → List X → Vector → Prop where
+  | nil {c : C} : final c → Prescribed (@install) need permits follows final c [] zero
+  | cons {c : C} {x : X} {xs : List X} {envelope : Vector} (d : D) (original : permits c x d)
+      (nextNeed : Checked c x → Vector) (bound : ∀ ok, Covers envelope (nextNeed ok))
+      (tail : ∀ ok, follows c x d ok → Prescribed (@install) need permits follows final (install ok) xs (nextNeed ok)) :
+      Prescribed (@install) need permits follows final c (x :: xs) (serial (need d) envelope)
+
+/-- Only per-occurrence provider/resource delivery is a premise. The
+controller has no callback after a failed edge, and every effectful step of
+the success proof uses the world produced by its predecessor. -/
+theorem Prescribed.complete {C X D E : Type} {Checked : C → X → Type}
+    {install : {c : C} → {x : X} → Checked c x → C}
+    {need : D → Vector} {permits : C → X → D → Prop}
+    {follows : ∀ c x, D → Checked c x → Prop} {final : C → Prop}
+    {generation : C → Nat} {check : (c : C) → (x : X) → IO (Except E (Checked c x))}
+    {c xs demand host s n} {live : World → Prop}
+    (source : Prescribed install need permits follows final c xs demand)
+    (cover : Covers host demand)
+    (deliver : ∀ c x d s, permits c x d → live s → Covers host (need d) → At (check c x) s (fun r t =>
+      live t ∧ ∃ ok, r = .ok ok ∧ follows c x d ok))
+    (liveAt : live s) :
+    At (Zcash.Chain.Retained.rebuildM generation check install c n xs) s
+      (fun r t => live t ∧ ∃ out, r = .ok out ∧ final out) := by
+  induction source generalizing s n with
+  | nil finish => exact At.pure ⟨liveAt,_,rfl,finish⟩
+  | cons d original _ bound _ ih =>
+    rw [Zcash.Chain.Retained.rebuildM]
+    exact (deliver _ _ d s original liveAt (cover.trans (left _ _))).bind (by
+      intro r t hr
+      obtain ⟨nextLive,ok,rfl,observed⟩ := hr
+      exact ih ok observed (cover.trans ((right _ _).trans (bound ok))) nextLive)
+
+/-- A stopped replay includes the first failing call and excludes the suffix
+that was never dispatched. This covers any distinct refusal (including an
+operational interruption) without making its prefix successful overall. -/
+inductive Stopped {C X E : Type} {Checked : C → X → Type} (generation : C → Nat)
+    (check : (c : C) → (x : X) → IO (Except E (Checked c x)))
+    (install : {c : C} → {x : X} → Checked c x → C) :
+    C → List X → Nat → World → World → Zcash.Chain.Retained.Stop E → Prop where
+  | here {c x xs n s t e} (failure : check c x s = .ok (.error e) t) :
+      Stopped generation check (@install) c (x :: xs) n s t ⟨e,n,generation c⟩
+  | next {c x xs n s u t stop} (ready : Checked c x)
+      (accepted : check c x s = .ok (.ok ready) u)
+      (rest : Stopped generation check (@install) (install ready) xs (n + 1) u t stop) :
+      Stopped generation check (@install) c (x :: xs) n s t stop
+
+theorem Stopped.rebuild {C X E : Type} {Checked : C → X → Type}
+    {generation : C → Nat} {check : (c : C) → (x : X) → IO (Except E (Checked c x))}
+    {install : {c : C} → {x : X} → Checked c x → C} {c xs n s t stop}
+    (stopped : Stopped generation check install c xs n s t stop) :
+    Zcash.Chain.Retained.rebuildM generation check install c n xs s = .ok (.error stop) t := by
+  induction stopped with
+  | here failure =>
+    simp only [Zcash.Chain.Retained.rebuildM]
+    apply bind_run failure
+    rfl
+  | next _ accepted _ ih =>
+    simp only [Zcash.Chain.Retained.rebuildM]
+    apply bind_run accepted
+    exact ih
+
+theorem Stopped.progress {C X E : Type} {Checked : C → X → Type}
+    {generation : C → Nat} {check : (c : C) → (x : X) → IO (Except E (Checked c x))}
+    {install : {c : C} → {x : X} → Checked c x → C} {c xs n s t stop}
+    (stopped : Stopped generation check install c xs n s t stop) :
+    n ≤ stop.progress ∧ stop.progress < n + xs.length := by
+  induction stopped with
+  | here => simp
+  | next _ _ _ ih => simp only [List.length_cons]; omega
+
+namespace Retained
+open Zcash.Experimental.NU8.Acceptance
+
+/-- Publish a prescribed switch using actual retained input order. The
+activation predecessor, spent scripts and private caches are never rebuilt
+from a spare candidate or caller-provided output state. -/
+theorem switch_complete {check : Acceptance.Retained.Checker IO} {c keys inputs base} {D : Type}
+    {need : D → Vector} {permits : RetainedCore.Controller → Acceptance.Retained.Input → D → Prop}
+    {follows : ∀ c x, D → Ready (scope c.active.state.view c.generation x) → Prop}
+    {s demand host} {final : RetainedCore.Path → Prop} {live : World → Prop}
+    (cut : Acceptance.Retained.rewind c keys = .ok base)
+    (originals : Prescribed (@RetainedCore.install) need permits follows (fun out => final out.active)
+      ⟨base,c.generation,c.session⟩ inputs demand)
+    (cover : Covers host demand)
+    (deliver : ∀ c x d s, permits c x d → live s → Covers host (need d) → At (RetainedCore.checkAt check c x) s (fun r t =>
+      live t ∧ ∃ ok, r = .ok ok ∧ follows c x d ok))
+    (liveAt : live s) :
+    At (Acceptance.Retained.switchM check c keys inputs) s (fun r t =>
+      live t ∧ r.failure = none ∧ r.progress = inputs.length ∧ final r.published.active) := by
+  have run := originals.complete (generation := RetainedCore.Controller.generation) (n := 0) cover deliver liveAt
+  change RetainedCore.rewind c.session c.generation c.active keys = .ok base at cut
+  simp only [Acceptance.Retained.switchM,RetainedCore.switchM,Zcash.Chain.Retained.switchM,
+    cut,RetainedCore.rebuildM]
+  apply run.bind
+  intro result t h
+  obtain ⟨nextLive,next,rfl,matched⟩ := h
+  apply At.pure
+  simp only [RetainedCore.settle,Zcash.Chain.Retained.settle]
+  split <;> exact ⟨nextLive,trivial,trivial,matched⟩
+
+/-- Even when the first refused item is the final edge, no private install
+escapes. Its issued generation is retired, so retry uses a fresh owner.
+The post-world is exactly the stopped prefix's, not its starting world. -/
+theorem switch_stopped {check : Acceptance.Retained.Checker IO} {c keys inputs base s t stop}
+    (cut : Acceptance.Retained.rewind c keys = .ok base)
+    (stopped : Stopped RetainedCore.Controller.generation (RetainedCore.checkAt check) (@RetainedCore.install)
+      ⟨base,c.generation,c.session⟩ inputs 0 s t stop) :
+    Acceptance.Retained.switchM check c keys inputs s =
+      .ok ⟨{c with generation := stop.issued + 1},some stop.reason,stop.progress⟩ t := by
+  change RetainedCore.rewind c.session c.generation c.active keys = .ok base at cut
+  simp only [Acceptance.Retained.switchM,RetainedCore.switchM,Zcash.Chain.Retained.switchM,cut,RetainedCore.rebuildM]
+  apply bind_run stopped.rebuild
+  rfl
+
+end Retained
+
+namespace Selection
+open Zcash.Experimental.NU8.Selection
+
+/-- Exactly the owner fields `pop` reads, on the actual active stack. No
+assumption about successful rewind or about unseen candidate branches. -/
+def LiveFrames (session generation : Nat) (p : Path) : Prop :=
+  ∀ f ∈ p.frames, f.session = session ∧ f.generation < generation
+
+theorem rewind_take (p : Path) (session generation n : Nat) (live : LiveFrames session generation p) :
+    ∃ base, rewind session generation p ((p.frames.take n).map (·.request.rank)) = .ok base := by
+  induction n generalizing p with
+  | zero => exact ⟨p,rfl⟩
+  | succ n ih =>
+    obtain ⟨image,frames⟩ := p
+    cases frames with
+    | nil => exact ⟨_,rfl⟩
+    | cons f rest =>
+      have owner := live f List.mem_cons_self
+      obtain ⟨base,ran⟩ := ih ⟨f.before,rest⟩ (fun g hg => live g (List.mem_cons_of_mem _ hg))
+      refine ⟨base,?_⟩
+      simpa only [rewind, List.take_succ_cons, List.map_cons, Zcash.Chain.Retained.rewind, pop,
+        owner.1, owner.2, and_self, and_true, ↓reduceIte] using ran
+
+theorem selected_rewind (book : Book) (tip : Tip)
+    (live : LiveFrames book.current.session book.current.generation book.current.active) :
+    ∃ base, rewind book.current.session book.current.generation book.current.active
+      (handles book.current.active tip.path) = .ok base :=
+  rewind_take _ _ _ _ live
+
+/-- A historical occurrence runs its original historical checker. An
+activation or modern occurrence runs the maintained NU8 checker with its
+own original scope and no historical receipt injection. -/
+theorem historical_step {v : Validators IO} {c x s} {p : _ → World → Prop}
+    (lane : route c.active.image = .ok .historical)
+    (prior : At (v.historical c.session (historicalParent c) x.block) s
+      (fun r t => ∃ ok, r = .ok ok ∧ p (Zcash.Chain.Historical.Branch.install ok).active t)) :
+    At (checkM v c x) s (fun r t => ∃ ok, r = .ok ok ∧ p ok.image.past t) := by
+  simp only [checkM,lane]
+  apply prior.bind
+  intro result t h
+  obtain ⟨ok,rfl,paid⟩ := h
+  exact At.pure ⟨_,rfl,paid⟩
+
+theorem modern_step {v : Validators IO} {c x s} {p : State → World → Prop}
+    (lane : route c.active.image = .ok .activation ∨ route c.active.image = .ok .modern)
+    (empty : x.block.receipts.isEmpty = true)
+    (prior : At (v.modern c.session (modernScope c x)) s (fun r t => ∃ ok, r = .ok ok ∧ p ok.after t)) :
+    At (checkM v c x) s (fun r t => ∃ ok, r = .ok ok ∧ p ok.image.phase.view t) := by
+  rcases lane with lane | lane <;> simp only [checkM,lane,empty,↓reduceIte] <;> apply prior.bind
+  all_goals
+    intro result t h
+    obtain ⟨ok,rfl,paid⟩ := h
+    exact At.pure ⟨_,rfl,paid⟩
+
+/-- The selected winner's consensus image and original requests are the
+source endpoint, not an equality supplied for the returned publication.
+The theorem derives a real `publishM` return from the same checker and
+`rebuildM` schedule used for a failed or successful replacement. -/
+theorem publish_complete {v : Validators IO} {book tip key base} {D : Type}
+    {need : D → Vector} {permits : Controller → Request → D → Prop}
+    {follows : ∀ c x, D → Checked c x → Prop}
+    {s demand host} {live : World → Prop} (nomination : nominate book = .ok tip) (ownerEq : key = ticket book tip)
+    (cut : rewind book.current.session book.current.generation book.current.active
+      (handles book.current.active tip.path) = .ok base)
+    (originals : Prescribed (@install) need permits follows (fun out => Matches out.active tip.path)
+      ⟨base,book.current.generation,book.current.session⟩ (replacement book.current.active tip.path) demand)
+    (cover : Covers host demand)
+    (deliver : ∀ c x d s, permits c x d → live s → Covers host (need d) → At (checkM v c x) s (fun r t =>
+      live t ∧ ∃ ok, r = .ok ok ∧ follows c x d ok))
+    (liveAt : live s) :
+    At (publishM v book key) s (fun r t => live t ∧ r.status = .published ∧ Matches r.book.current.active tip.path ∧
+      r.progress = (replacement book.current.active tip.path).length ∧
+      r.book.tips = book.tips ∧ r.book.journal = book.journal) := by
+  have run := originals.complete (generation := Controller.generation) (n := 0) cover deliver liveAt
+  simp only [publishM,nomination,ownerEq,↓reduceIte,switchM,Zcash.Chain.Retained.switchM,cut]
+  apply At.bind (p := fun out t => live t ∧ out.failure = none ∧ Matches out.published.active tip.path ∧
+    out.progress = (replacement book.current.active tip.path).length)
+  · apply run.bind
+    intro result t h
+    obtain ⟨nextLive,next,rfl,matched⟩ := h
+    apply At.pure
+    simp only [settle,Zcash.Chain.Retained.settle]
+    split <;> exact ⟨nextLive,trivial,matched,trivial⟩
+  · intro out t ⟨nextLive,success,matched,progress⟩
+    exact At.pure (by simp [finish,success,matched,progress,nextLive])
+
+/-- A capacity or provider interruption remains a blocked selection and does
+not masquerade as an invalid block. No partial replacement is published,
+and ownership advances through the failed occurrence. -/
+theorem publish_stopped {v : Validators IO} {book tip key base s t stop}
+    (nomination : nominate book = .ok tip) (ownerEq : key = ticket book tip)
+    (cut : rewind book.current.session book.current.generation book.current.active
+      (handles book.current.active tip.path) = .ok base)
+    (stopped : Stopped Controller.generation (checkM v) (@install)
+      ⟨base,book.current.generation,book.current.session⟩ (replacement book.current.active tip.path) 0 s t stop) :
+    publishM v book key s =
+      .ok ⟨{book with current := {book.current with generation := stop.issued + 1}},
+        classify stop.reason,stop.progress⟩ t := by
+  simp only [publishM,nomination,ownerEq,↓reduceIte,switchM,Zcash.Chain.Retained.switchM,cut,rebuildM]
+  apply bind_run
+  · apply bind_run stopped.rebuild
+    rfl
+  · rfl
+
+theorem operational_blocked (reason : String) : classify (.modern (.operational reason)) = .blocked := rfl
+
+theorem provider_blocked (reason : String) : classify (.modern (.provider reason)) = .blocked := rfl
+
+end Selection
+end Zcash.Runtime.NU8Capacity

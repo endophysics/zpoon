@@ -15,6 +15,7 @@ inductive Axis where
   | inputBytes | inputWireBytes | inputFrameBytes | retainedSourceBytes | stateCells
   | scratchBytes | retainedPlanBytes | requestBytes | peakRequestBytes | replyBytes | peakReplyBytes
   | recordBytes | recordEntries | attemptSpoolBytes | attemptSpoolEntries
+  | batchTickets | batchGroupMembers
   | observationBytes | observationFrameBytes | observationFrames
   | cancelEntries | replayEdges | work (axis : Attempt.UnitOfWork)
 
@@ -34,7 +35,8 @@ maxima. All other coordinates are cumulative or conservatively kept live
 until command completion. Overlapping buffers at one stage must already be
 added by that stage's producer; distinct axes are not a physical heap bound. -/
 def Axis.peak : Axis → Bool
-  | .inputFrameBytes | .scratchBytes | .peakRequestBytes | .peakReplyBytes | .observationFrameBytes => true
+  | .inputFrameBytes | .scratchBytes | .peakRequestBytes | .peakReplyBytes | .observationFrameBytes
+  | .batchGroupMembers => true
   | _ => false
 
 def serial (first next : Vector) : Vector := fun a =>

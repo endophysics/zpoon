@@ -526,6 +526,7 @@ _NU8_PROOFS = {
     "NU8SaplingLifecycle": "Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Local",
     "NU8QuantifiedBatch": "Zcash.Experimental.NU8.Parallel.SpendBatch.Quantified",
     "NU8BatchPublication": "Zcash.Experimental.NU8.Selection.BatchPublication",
+    "NU8FrozenSprout": "Zcash.Experimental.NU8.Monetary.FrozenSprout",
 }
 _PROOF_CLIENTS = _HISTORICAL_PROOFS | _NU8_PROOFS
 _DOWNSTREAM_EXECUTABLES = {_NU8_PEDERSEN_TARGET, _NU8_RECOVERY_TARGET, _NU8_SCRIPT_TARGET,
@@ -660,7 +661,7 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
                 imported = edge["module"]
                 if imported.startswith(experimental) and not (parent == module and imported in bridges):
                     raise ValueError(f"{module} imported outside its experimental bridge: {parent} -> {imported}")
-    elif target not in _PUBLICATION_IMPORTS and target not in ("V7Lifecycle", "NU8MonetaryPublication") and (
+    elif target not in _PUBLICATION_IMPORTS and target not in ("V7Lifecycle", "NU8MonetaryPublication", "NU8Capacity") and (
             target in _PUBLIC_TARGETS or target in _PUBLIC_LEGACY_PROOFS or target in LEGACY_PROOF_CLIENTS
             or target in _HISTORICAL_PROOFS) and any(name.startswith(experimental) for name in nodes):
         raise ValueError(f"stable client imported experimental modules: {target}")
