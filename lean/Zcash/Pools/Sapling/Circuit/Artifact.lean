@@ -34,12 +34,12 @@ abbrev Read (α : Type) := Cursor → Except Error (α × Cursor)
 def word (width : Nat) : Read Nat := fun cursor =>
   (readLE width cursor).mapError fun _ => .truncated
 
-def header (magic : String) (kind : SaplingCircuitKind) : Read Unit := fun cursor => do
+def header (magic : String) (expected : Nat) : Read Unit := fun cursor => do
   let (actualMagic, cursor) ← word 8 cursor
   let expectedMagic := magic.toUTF8.data.foldr (fun b acc => b.toNat + 256 * acc) 0
   if actualMagic != expectedMagic then throw .magic
   let (tag, cursor) ← word 1 cursor
-  if tag = kindByte kind then pure ((), cursor) else throw (.kind tag)
+  if tag = expected then pure ((), cursor) else throw (.kind tag)
 
 def field : Read Fr := fun cursor => do
   let (value, next) ← word 32 cursor
@@ -92,8 +92,8 @@ open Wire
     little-endian 32-bit counts and the ordered triples of sparse forms. The
     variable namespace is a byte tag followed by a little-endian 32-bit index;
     each coefficient is strictly below Fr, not reduced from an invalid word. -/
-def decodeSystem (kind : SaplingCircuitKind) (bytes : ByteArray) : Except Error System := do
-  let ((), cursor) ← header "ZPR1CS01" kind ⟨bytes, 0, bytes.size⟩
+def Wire.systemFor (tag : Nat) (bytes : ByteArray) : Except Error System := do
+  let ((), cursor) ← header "ZPR1CS01" tag ⟨bytes, 0, bytes.size⟩
   let (p, cursor) ← word 4 cursor
   let (n, cursor) ← word 4 cursor
   let (r, cursor) ← word 4 cursor
@@ -101,6 +101,9 @@ def decodeSystem (kind : SaplingCircuitKind) (bytes : ByteArray) : Except Error 
   let (rows, endCursor) ← manyList row r cursor []
   if endCursor.position != bytes.size then throw .trailingBytes
   pure ⟨p, n, rows⟩
+
+def decodeSystem (kind : SaplingCircuitKind) (bytes : ByteArray) : Except Error System :=
+  Wire.systemFor (kindByte kind) bytes
 
 /-- The original bytes plus their literal decoded system and checked dimensions.
     Well-formedness alone neither selects historical parameters nor authenticates
@@ -124,8 +127,8 @@ def validate (kind : SaplingCircuitKind) (bytes : ByteArray) : Except Error (Val
 
 /-- Syntax interpretation of the separate assignment snapshot. The leading
     primary one is a recorded value, not injected or repaired by this parser. -/
-def decodeAssignment (kind : SaplingCircuitKind) (bytes : ByteArray) : Except Error Assignment := do
-  let ((), cursor) ← header "ZPRASN01" kind ⟨bytes, 0, bytes.size⟩
+def Wire.assignmentFor (tag : Nat) (bytes : ByteArray) : Except Error Assignment := do
+  let ((), cursor) ← header "ZPRASN01" tag ⟨bytes, 0, bytes.size⟩
   let (p, cursor) ← word 4 cursor
   let (n, cursor) ← word 4 cursor
   if (p + n) * 32 > cursor.remaining then throw .truncated
@@ -133,6 +136,9 @@ def decodeAssignment (kind : SaplingCircuitKind) (bytes : ByteArray) : Except Er
   let (aux, endCursor) ← manyArray field n cursor (Array.emptyWithCapacity n)
   if endCursor.position != bytes.size then throw .trailingBytes
   pure ⟨primary, aux⟩
+
+def decodeAssignment (kind : SaplingCircuitKind) (bytes : ByteArray) : Except Error Assignment :=
+  Wire.assignmentFor (kindByte kind) bytes
 
 namespace Validated
 
