@@ -262,6 +262,19 @@ theorem ScriptEnrichment.inputShapes {prepared jobs normal enriched}
       simpa only [SourceReceiptShape, SuccessfulNativeReceipt, sameKind, SourceEmptyReceiptData,
         SourceNoTreeResult, SourceNoModernResult, SourceZeroCryptoCounts] using shapes.1
 
+/-- The selected signature check is independent of every other receipt
+meaning, including any locally produced proof in the normalized input. -/
+theorem Installed.localAuthorization_enriched {p packet result mode supplied normalized blake}
+    (done : Installed p packet result)
+    (ran : MixedBlockValidation.localSignatureReceipts mode p.scope supplied p.residualJobs = .ok normalized)
+    (enrichment : ScriptEnrichment normalized packet.residual) :
+    MixedBlockValidation.LocalJoinSplitAuthorization mode.deployment blake result := by
+  intro row member observation witnessed
+  have residual := signature_residual done.produced.slots done.aligned member witnessed
+  obtain ⟨original, listed, signed⟩ := enrichment.signature residual witnessed
+  have checked := normalized_signature ran listed signed
+  simpa only [MixedBlockValidation.Accepted.prepared, done.scope_eq] using checked
+
 /-- At the installed edge the provider only interprets wire rows. The local
 signature statement comes instead from the selected normalization, even in a
 completion that also installs locally derived trees and coinbase recovery. -/
@@ -282,11 +295,7 @@ theorem Installed.standaloneWire_enriched {p packet result deployment supplied n
     rw [← suppliedRows]
     exact wire_meanings primitives (enrichment.inputShapes done.residual)
       (fun j r found => provider j r (suppliedRows ▸ found))
-  · intro row member observation witnessed
-    have residual := signature_residual done.produced.slots done.aligned member witnessed
-    obtain ⟨original, listed, signed⟩ := enrichment.signature residual witnessed
-    have checked := normalized_signature ran listed signed
-    simpa only [MixedBlockValidation.Accepted.prepared, done.scope_eq, LocalSignatureMode.deployment] using checked
+  · exact done.localAuthorization_enriched ran enrichment
 
 theorem Installed.standaloneWire {p packet result deployment supplied blake}
     (done : Installed p packet result)

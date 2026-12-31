@@ -2,6 +2,7 @@ module
 
 public import Zcash.Validation.Historical.ActionMode
 public import Zcash.Validation.Historical.LocalStateMode
+public import Zcash.Validation.Historical.JoinSplitPlan.Groth16Mode
 
 @[expose] public section
 
@@ -20,6 +21,7 @@ structure AuthorizationMode where
   action : Ironwood.ProofMode
   sapling : SaplingMode
   state : LocalState.Mode := {}
+  sproutGroth16 : JoinSplitPlan.Groth16Mode := .native
   deriving DecidableEq, BEq
 
 namespace AuthorizationMode
@@ -28,7 +30,7 @@ def stateFlag (flag : String) : Bool :=
   flag == "--local-state-trees" || flag == "--local-coinbase-recovery"
 
 def isFlag (flag : String) : Bool :=
-  stateFlag flag || Ironwood.ProofMode.isFlag flag ||
+  stateFlag flag || Ironwood.ProofMode.isFlag flag || JoinSplitPlan.Groth16Mode.isFlag flag ||
     ["--local-sapling", "--local-groth16", "--local-redjubjub"].contains flag
 
 /-- Select before acquiring keys or opening providers. Unknown, repeated or
@@ -38,6 +40,8 @@ def select (flags : List String) : Option AuthorizationMode := do
   guard (operations.eraseDups.length == operations.length)
   let state : LocalState.Mode := ⟨operations.contains "--local-state-trees",
     operations.contains "--local-coinbase-recovery"⟩
+  let (sprout, flags) := flags.partition JoinSplitPlan.Groth16Mode.isFlag
+  let sproutGroth16 ← JoinSplitPlan.Groth16Mode.select sprout
   let (actions, sapling) := flags.partition Ironwood.ProofMode.isFlag
   let action ← Ironwood.ProofMode.select actions
   let strategy ← match sapling with
@@ -46,7 +50,7 @@ def select (flags : List String) : Option AuthorizationMode := do
     | ["--local-groth16"] => some .compareProofs
     | ["--local-redjubjub"] => some .compareSignatures
     | _ => none
-  return ⟨action, strategy, state⟩
+  return ⟨action, strategy, state, sproutGroth16⟩
 
 /-- Retained replay does not collect the Sapling comparison transcript. -/
 def retained (flags : List String) : Option AuthorizationMode := do

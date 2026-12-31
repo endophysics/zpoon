@@ -48,6 +48,56 @@ theorem pure_returns {failure : Type} {a b : α} : Returns (failure := failure) 
   rintro ⟨_,_,r⟩
   exact Except.ok.inj (EST.Out.ok.inj r).1
 
+/-- A backend decorator must use the selected checker, not replace the
+authorizer with supplied positive proof receipts. -/
+def JoinSplitProofAuthorizer (p : Providers) (backend : Backend Transport) : Prop :=
+  ∀ scope receipts e, Returns (backend.authorize scope receipts) e →
+    p.sproutGroth16.mode ≠ .native ∧ JoinSplitPlan.Groth16Verified scope
+
+theorem withSproutGroth16_returned {p base scope supplied calls}
+    (selected : p.sproutGroth16.mode ≠ .native)
+    (ran : Returns ((withSproutGroth16 p base).authorize scope supplied) calls) :
+    ∃ rows,
+      p.sproutGroth16.normalize scope
+        (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state (p.receiptMode.jobs scope)))
+        supplied = .ok rows ∧ Returns (base.authorize scope rows) calls := by
+  simp only [withSproutGroth16, selected, ↓reduceIte] at ran
+  obtain ⟨rows, made, issued⟩ := transport_bind ran
+  obtain ⟨s,t,made⟩ := made
+  have mapped := (EST.Out.ok.inj made).1
+  change (p.sproutGroth16.normalize scope _ supplied).mapError _ = .ok rows at mapped
+  refine ⟨rows, ?_, issued⟩
+  cases normalized : p.sproutGroth16.normalize scope
+      (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state (p.receiptMode.jobs scope))) supplied with
+  | error err => simp [normalized, Except.mapError] at mapped
+  | ok checked => simpa [normalized, Except.mapError] using mapped
+
+theorem withSproutGroth16_authorizer {p base} (selected : p.sproutGroth16.mode ≠ .native) :
+    JoinSplitProofAuthorizer p (withSproutGroth16 p base) := by
+  intro scope receipts e ran
+  obtain ⟨rows, checked, _⟩ := withSproutGroth16_returned selected ran
+  exact ⟨selected, JoinSplitPlan.Groth16Route.normalize_verified selected checked⟩
+
+theorem backend_sproutAuthorizer {p base} (selected : p.sproutGroth16.mode ≠ .native)
+    (ran : Returned (backend p) base) : JoinSplitProofAuthorizer p base := by
+  obtain ⟨s,t,ran⟩ := ran
+  unfold backend at ran
+  obtain ⟨core,_,_,ran⟩ := returned_bind (x := backendCore p) ran
+  have same : withSproutGroth16 p core = base := (EST.Out.ok.inj ran).1
+  exact same ▸ withSproutGroth16_authorizer selected
+
+theorem withEquihash_sproutAuthorizer {p base} (owned : JoinSplitProofAuthorizer p base) :
+    JoinSplitProofAuthorizer p (withEquihash base) := by
+  intro scope rows calls ran
+  cases gate : ConcreteEquihash.checkCandidate scope rows with
+  | error e =>
+    simp only [withEquihash, gate] at ran
+    obtain ⟨_,_,bad⟩ := ran
+    cases bad
+  | ok unit =>
+    cases unit
+    exact owned scope rows calls (by simpa only [withEquihash, gate] using ran)
+
 /-- The live attempt obtained its backend from the configured provider and
 ran the selected validator with the realized backend. In particular neither
 a caught IO exception nor an exhausted budget can produce a checked child. -/

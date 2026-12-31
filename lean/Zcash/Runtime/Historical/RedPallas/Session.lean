@@ -169,6 +169,7 @@ private def run (sha blake : String) (plan : HistoryPlan)
     IO UInt32 := do
   let state := plan.authorization.state
   let standalone := match plan.joinSplitSignatures with | some (.standalone _) => true | _ => false
+  let sproutGroth16 ← JoinSplitProofs.initializeRoute plan.authorization.sproutGroth16
   let history ← History.Backend.create blake
   try
     let notes ← TreeBackends.create plan.native
@@ -179,7 +180,7 @@ private def run (sha blake : String) (plan : HistoryPlan)
         redJubjub plan.equihash (if plan.localSaplingTree then some pedersen else none)
         (plan.recovery.map fun selected => (selected.name, fun scope rows receiptMode => selected.recover scope rows receiptMode))
         plan.profile plan.sprout plan.joinSplitSignatures
-        (plan.authorization.sapling == .compareProofs) localAuth state
+        (plan.authorization.sapling == .compareProofs) localAuth state sproutGroth16
       return 0
     finally
       notes.stop

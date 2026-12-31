@@ -4,6 +4,7 @@ public import Zcash.Chain.Historical.SproutExec
 public import Zcash.Chain.Historical.SeedExec
 public import Zcash.Runtime.Historical.Protocol
 public import Zcash.Runtime.Historical.JoinSplitSignatures
+public import Zcash.Runtime.Historical.JoinSplitProofs
 public import Zcash.Runtime.Historical.History
 public import Zcash.Runtime.Historical.ScriptTrace
 public import Zcash.Runtime.Historical.SaplingTree
@@ -34,6 +35,7 @@ public structure Providers where
   localSapling : Option SaplingGroth16.Keys := none
   actionMode : Zcash.Validation.Historical.Ironwood.ProofMode
   checkAction : Zcash.Primitives.Ironwood.Input → Zcash.Validation.Historical.Ironwood.LocalAuthorization.Verdict
+  sproutGroth16 : JoinSplitPlan.Groth16Route := .native
 
 public def Providers.receiptMode (p : Providers) : MixedBlockValidation.ReceiptMode :=
   p.actionMode.receiptMode p.localSapling.isSome
@@ -43,13 +45,18 @@ The full internal schedule remains with the pending owner for the scope check. -
 public def externalJobs (state : LocalState.Mode) (jobs : List Job) : List Job :=
   if state.enabled then jobs.filter (fun j => state.external j.kind) else jobs
 
+/-- The same residual projection is used for plans, resume coverage and
+finished reports. All three independent owners preserve slot ordering. -/
+public def Providers.wireJobs (p : Providers) (jobs : List Job) : List Job :=
+  p.sproutGroth16.mode.wireJobs (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state jobs))
+
 public def stateFields (state : LocalState.Mode) : List (String × Json) :=
   (if state.trees then [("treeOperations", .str "local")] else []) ++
   (if state.recovery then [("coinbaseRecovery", .str "local")] else [])
 
 public abbrev Transport := ExceptT Failure IO
 
-public def backend (p : Providers) : IO (Backend Transport) := do
+private def backendCore (p : Providers) : IO (Backend Transport) := do
   let job ← p.sequence.modifyGet fun n => (n + 1, n + 1)
   let trace ← IO.mkRef []
   let sha := fun requests => ExceptT.mk do
@@ -107,6 +114,20 @@ public def backend (p : Providers) : IO (Backend Transport) := do
       noteJob, checked, inspect⟩ : Exchanges Transport)
   return ⟨sha, blake, authorize, job⟩
 
+/-- Normalize the proof slots before signatures and Script enrichment. No
+Groth16 source is reconstructed by those downstream owners. -/
+public def withSproutGroth16 (p : Providers) (base : Backend Transport) : Backend Transport :=
+  if p.sproutGroth16.mode = .native then base else
+  { base with authorize := fun scope supplied => do
+      let jobs := JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state (p.receiptMode.jobs scope))
+      let rows ← ExceptT.mk (pure ((p.sproutGroth16.normalize scope jobs supplied).mapError
+        (Failure.finish ∘ MixedBlockValidation.Error.joinSplitInputs)))
+      base.authorize scope rows }
+
+public def backend (p : Providers) : IO (Backend Transport) := do
+  let core ← backendCore p
+  pure (withSproutGroth16 p core)
+
 /-- Apply an opt-in checked exchange realization without replacing the live
 provider, authorizer, job allocation or historical issuance path. -/
 public def attemptWith (p : Providers) (limit : Nat)
@@ -130,12 +151,14 @@ public def attemptWith (p : Providers) (limit : Nat)
           | none => []
           | some ⟨_, inventory⟩ => [("ironwoodProofMode", toJson p.actionMode.name),
               ("localAction", Zcash.Runtime.Historical.Ironwood.observation p.actionMode inventory)]
-        unless saplingFields.isEmpty && actionFields.isEmpty && !p.state.enabled do
-          let row := Json.mkObj <| stateFields p.state ++ saplingFields ++ actionFields ++ [
+        let sproutFields := if p.sproutGroth16.mode == .native then [] else
+          JoinSplitProofs.fields p.sproutGroth16.mode ++
+            [("sproutGroth16Proofs", JoinSplitProofs.observations accepted.result)]
+        unless saplingFields.isEmpty && actionFields.isEmpty && sproutFields.isEmpty && !p.state.enabled do
+          let row := Json.mkObj <| stateFields p.state ++ saplingFields ++ actionFields ++ sproutFields ++ [
             ("finished", toJson true), ("issued", toJson (c.generation + 1)),
             ("height", toJson accepted.result.after.height),
-            ("receiptJobs", Protocol.encodeJobs (JoinSplitSignatures.wireJobs p.joinSplitSignatures
-                (externalJobs p.state (accepted.result.receipts.map (·.job)))))]
+            ("receiptJobs", Protocol.encodeJobs (p.wireJobs (accepted.result.receipts.map (·.job))))]
           IO.eprintln row.compress
       return result
   catch _ =>
@@ -234,6 +257,8 @@ public def code : Failure → String
   | .finish (.joinSplitInputs (.localSignatureUnsupported _)) => "joinsplit-signature-unsupported"
   | .finish (.joinSplitInputs (.localSignatureDisagreement ..)) => "joinsplit-signature-disagreement"
   | .finish (.joinSplitInputs (.localSignatureInvalid ..)) => "joinsplit-signature"
+  | .finish (.joinSplitInputs (.localGroth16Invalid ..)) => "sprout-groth16"
+  | .finish (.joinSplitInputs (.localGroth16Disagreement ..)) => "sprout-groth16-disagreement"
   | .finish (.joinSplitInputs _) => "joinsplit-inputs"
   | .finish (.ironwoodRecovery _) => "ironwood-recovery-provider"
   | .finish (.noteTreeTransport _) | .finish (.saplingTreeTransport _) | .finish (.historyTransport _) => "provider"

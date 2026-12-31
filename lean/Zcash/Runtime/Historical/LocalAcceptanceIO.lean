@@ -1,6 +1,6 @@
 -- Legacy header: the concrete Ironwood verifier imports the upstream proof port.
 import Zcash.Chain.Historical.Ironwood.LocalAcceptance
-import Zcash.Runtime.Historical.BranchStagedIO
+import Zcash.Runtime.Historical.BranchStateIO
 import Zcash.Runtime.Historical.BranchSelectionIO
 
 namespace Zcash.Runtime.Historical.BranchProbe
@@ -61,53 +61,6 @@ def LocalIONativeMeanings (primitives : HistoricalPrimitives) (mode : ProofMode)
   ExactNativeMeanings primitives
     (nextNativeContext edge.source.raw edge.before edge.result.commitments.projection.block edge.result.prepared.era)
     edge.result.prepared ((mode.receiptMode keys.isSome).jobs edge.result.checked.scope) edge.result.receipts
-
-theorem preparation_resources {sha blake j before cursor time scope}
-    (bound : ∀ plan, MixedBlockCommitments.Staged.preflight cursor = .ok plan →
-      MixedBlockCommitments.Staged.ResourceBound plan)
-    (ready : MixedBlockValidation.prepareExactM (m := Id) sha blake j before cursor time = .ok scope) :
-    ∃ plan, MixedBlockProjection.planExact cursor = .ok plan ∧
-      MixedBlockCommitments.checkCount plan.view.transactions.length = .ok () ∧
-      MixedBlockCommitments.Staged.ResourceBound plan := by
-  open MixedBlockCommitments.Staged in
-  cases checked : preflight cursor with
-  | error e =>
-    unfold MixedBlockValidation.prepareExactM at ready
-    split at ready
-    · cases ready
-    · simp [decodeExactM, checked] at ready
-  | ok plan =>
-    have within := bound plan checked
-    unfold preflight at checked
-    cases planned : MixedBlockProjection.planExact cursor with
-    | error => simp [planned, Except.mapError, bind, Except.bind] at checked
-    | ok plan' =>
-      cases count : MixedBlockCommitments.checkCount plan'.view.transactions.length with
-      | error => simp [planned, count, Except.mapError, bind, Except.bind] at checked
-      | ok u =>
-        cases u
-        cases bounded : checkResources plan' with
-        | error => simp [planned, count, bounded, Except.mapError, bind, Except.bind] at checked
-        | ok u =>
-          cases u
-          have eq : plan' = plan := by
-            simpa [planned, count, bounded, Except.mapError, bind, Except.bind, pure, Except.pure] using checked
-          subst plan
-          exact ⟨plan', rfl, count, within⟩
-
-theorem noteIdealTruth (tree) : NoteTreeStaged.Truthful tree (NoteTreeStaged.idealExchange tree) := by
-  intro q replies ran r mem _
-  cases Except.ok.inj ran
-  have same := List.mem_singleton.mp mem
-  cases same
-  rfl
-
-theorem saplingIdealTruth (tree) : SaplingTreeStaged.Truthful tree (SaplingTreeStaged.idealExchange tree) := by
-  intro q replies ran r mem _
-  cases Except.ok.inj ran
-  have same := List.mem_singleton.mp mem
-  cases same
-  rfl
 
 private theorem exactMeanings {primitives context prepared jobs receipts}
     (shapes : ExactNativeReceiptShapes prepared jobs receipts)
