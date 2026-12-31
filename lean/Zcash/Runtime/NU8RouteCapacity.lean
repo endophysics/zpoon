@@ -719,15 +719,15 @@ theorem operate_publish_covered {r ss line key budget full old p attempts memo a
 
 /-- All eligibility and ancestry restrictions still come from the retained
 book. These ceilings cover the selection's *actual* published suffix. -/
-structure SupportedBook (m : Meaning) (root : Branch.Path) (paid : Parallel.SpendBatch.OwnedEntry → Prop)
+structure SupportedBook (m : Meaning) (recipes : SourcePlan) (root : Branch.Path) (paid : Parallel.SpendBatch.OwnedEntry → Prop)
     (book : Book) (tip : Tip) : Prop where
-  history : LiveBook.Sound m root paid book
+  history : RetainedBook m recipes root paid book
   nominated : nominate book = .ok tip
   live : LiveFrames book.current.session book.current.generation book.current.active
   sessionABI : book.current.session < 2 ^ 64
   generationABI : book.current.generation + (replacement book.current.active tip.path).length ≤ 2 ^ 64
 
-theorem SupportedBook.generation {m root paid book tip} (d : SupportedBook m root paid book tip)
+theorem SupportedBook.generation {m recipes root paid book tip} (d : SupportedBook m recipes root paid book tip)
     {i : Nat} (reached : i < (replacement book.current.active tip.path).length) :
     book.current.generation + i < 2 ^ 64 := by
   have bound := d.generationABI
@@ -765,10 +765,11 @@ theorem published_source {m root paid book key} {v : Validators IO} {s : World}
 geometry as well as each source edge in its new parent context. A successful
 return is forced by the prescribed source sequence and available local
 effects, before receipt-level paid/batch claims are applied. -/
-theorem publish_sufficient {m root paid book tip} {v : Validators IO} {s : World} {D : Type}
+theorem publish_sufficient {m recipes root paid book tip} {v : Validators IO} {s : World} {D : Type}
     {demand host} {edgeNeed : D → Vector} {permits : Controller → Request → D → Prop}
     {follows : ∀ c x, D → Checked c x → Prop} {live : World → Prop}
-    (domain : SupportedBook m root paid book tip)
+    (domain : SupportedBook m recipes root paid book tip)
+    (native : LiveBook.Sound m root paid book)
     (cover : Covers host (schedule [selectionStorage book, selectionReplay book tip,demand]))
     (source : ∀ base, rewind book.current.session book.current.generation book.current.active
         (handles book.current.active tip.path) = .ok base →
@@ -789,7 +790,7 @@ theorem publish_sufficient {m root paid book tip} {v : Validators IO} {s : World
   obtain ⟨base,cut⟩ := selected_rewind book tip domain.live
   have streamed := publish_complete (s := s) domain.nominated rfl cut (source base cut)
     (cover.trans (schedule_member (by simp))) available liveAt
-  have certified := published_source domain.history (streamed.weaken fun _ _ h => h.2.1) laws
+  have certified := published_source native (streamed.weaken fun _ _ h => h.2.1) laws
   exact (At.unique streamed certified).weaken (fun _ _ ⟨work,readback⟩ =>
     ⟨work.1,work.2.1,work.2.2.1,work.2.2.2.1,readback⟩)
 

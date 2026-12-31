@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Experimental.NU8.Resources.RouteCapacity
+public import Zcash.Runtime.NU8HistoricalTariff
 import all Zcash.Experimental.NU8.Resources.Replacement
 
 @[expose] public section
@@ -54,6 +54,26 @@ theorem publication_admin_covered {line book tip demand host progress}
   apply Nat.le_trans _ (cover (.work axis))
   simp only [publicationNeed,schedule,serial,Axis.peak,Bool.false_eq_true,↓reduceIte]
   omega
+
+/-- Charge the controller at private progress and the source budget of
+exactly the calls reached. On refusal those calls include one more edge
+than private progress, even when the first dispatch failed. -/
+theorem publication_prefix_covered {m v line book tip base s result t demand parents cost host}
+    (cover : Covers host (publicationNeed line book tip demand))
+    (priced : ReplayTariff m v ⟨base,book.current.generation,book.current.session⟩
+      (replacement book.current.active tip.path) 0 s result t demand parents cost)
+    (axis : Attempt.UnitOfWork) :
+    let progress := (settle book.current (replacement book.current.active tip.path).length result).progress
+    administrationAt book tip progress axis + cost axis ≤ host (.work axis) := by
+  have reached := priced.length
+  have bound := priced.covered axis
+  cases result with
+  | ok _ =>
+    exact (Nat.add_le_add_left bound _).trans (publication_admin_covered cover (Nat.le_refl _) axis)
+  | error stop =>
+    simp only [Nat.zero_add] at reached
+    have progress : stop.progress ≤ (replacement book.current.active tip.path).length := by omega
+    exact (Nat.add_le_add_left bound _).trans (publication_admin_covered cover progress axis)
 
 /-- Connect the same vector to the existing measured replacement semantics.
 Only the validators' source prices are taken from the edge itinerary. -/

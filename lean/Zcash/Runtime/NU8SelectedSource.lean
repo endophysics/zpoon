@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Runtime.NU8WorkerSupply
+public import Zcash.Runtime.NU8HistoricalTariffReplay
 public import Zcash.Runtime.NU8BatchSelectedSource
 public import Zcash.Runtime.NU8MeasuredSpool
 public import Zcash.Runtime.NU8ReportRefinementMeasured
@@ -26,6 +27,13 @@ structure Endpoint where
 
 def Endpoint.validators (e : Endpoint) (limit : Nat) : Validators IO :=
   recordedValidators e.historical e.providers e.action e.attempts id (fun _ => none) e.memo limit
+
+/-- The selected session reports the very same owner and historical root
+used by its deployed providers and its retained eligibility evidence. -/
+structure ReportOrigin (e : Endpoint) (replay : NU8Prefix.Replay) (ss : NU8Selection.Session)
+    (root : Zcash.Chain.Historical.Branch.Path) : Prop where
+  owner : ss.batch = e.providers.batch
+  anchor : replay.controller.active = root
 
 /-- Enabled and individual checks have different coefficient and wire
 schedules. Both are indexed by the same source, actual parent, entry
@@ -57,7 +65,7 @@ inductive SelectedServices (deterministic : Prop) {live : World → Prop} (refs 
 /-- A source transition at this exact prefix, with transport and operating
 conditions for *its* jobs. No premise about a successful validation, a
 successful replay, or a retained child's equality with the expected tip. -/
-def EdgeSupply (e : Endpoint) (limit : Nat) (m : Meaning) (deterministic : Prop) {live : World → Prop}
+def EdgeSupply (recipes : SourcePlan) (e : Endpoint) (limit : Nat) (m : Meaning) (deterministic : Prop) {live : World → Prop}
     (refs : NU8AttemptCapacity.References live) (diskBytes : Nat)
     (c : Controller) (x : Request) (s : World) (price : Vector) (after : State → Prop) : Prop :=
   let p := e.providers
@@ -65,7 +73,7 @@ def EdgeSupply (e : Endpoint) (limit : Nat) (m : Meaning) (deterministic : Prop)
   let raw := x.block.source
   let q := modernScope c x
   ∃ i : SourceHistory.Input, ∃ trees mmr plan r rows job cut width extra,
-    SupportedSource m parent c.generation raw i ∧ SourceAllowed m parent c.generation raw i p.scripts.pq.identity ∧
+    recipes x.rank = .modern i ∧ SupportedSource m parent c.generation raw i ∧ SourceAllowed m parent c.generation raw i p.scripts.pq.identity ∧
     SourceHistory.Canonical m parent c.generation raw i trees mmr ∧
     Admitted m q (i.fill trees mmr) plan p.scripts.pq.identity r ∧
     (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows ∧
@@ -79,16 +87,39 @@ def EdgeSupply (e : Endpoint) (limit : Nat) (m : Meaning) (deterministic : Prop)
       ModernConfirmation live p e.action c.session q s supervisor) ∧
     SelectedServices deterministic refs p e.action m q i.block (i.fill trees mmr) s c.session job plan r extra
 
+/-- Actual priced prefix on the original ranked replacement, including a
+refused last dispatch. The final world and progress are from this publication. -/
+def PublicationDispatch (m : Meaning) (v : Validators IO) (book : Book) (tip : Tip) (s : World)
+    (demand : Vector) (result : Result) (t : World) : Prop :=
+  ∃ base r parents cost,
+    rewind book.current.session book.current.generation book.current.active
+      (handles book.current.active tip.path) = .ok base ∧
+    ReplayTariff m v ⟨base,book.current.generation,book.current.session⟩
+      (replacement book.current.active tip.path) 0 s r t demand parents cost ∧
+    result = finish book tip (settle book.current (replacement book.current.active tip.path).length r)
+
+theorem PublicationDispatch.budget {m v line book tip s demand result t host}
+    (ran : PublicationDispatch m v book tip s demand result t)
+    (cover : Covers host (publicationNeed line book tip demand)) (meter : Resources.Replacement.Host m) :
+    ∃ base r parents cost,
+      ReplayTariff m v ⟨base,book.current.generation,book.current.session⟩
+        (replacement book.current.active tip.path) 0 s r t demand parents cost ∧
+      Resources.Replacement.budget meter (replacement book.current.active tip.path) parents = cost ∧
+      ∀ axis, administrationAt book tip result.progress axis + cost axis ≤ host (.work axis) := by
+  obtain ⟨base,r,parents,cost,_,priced,rfl⟩ := ran
+  exact ⟨base,r,parents,cost,priced,priced.budget meter,publication_replay_covered cover priced⟩
+
 /-- The rewind restores the checked common ancestor from the retained book.
 From there the original occurrences, actual issued worlds and budget
 determine the historical and activation/modern calls. The result is the
 CLI's actual commit readout and the selected source and charge evidence used
 by monetary consumers. -/
-theorem publish_recorded_source {m root paid tip ss line budget full s live supervisor demand} {host : Vector}
+theorem publish_recorded_source {m recipes receiptMode root paid tip ss line budget full s live supervisor demand} {host : Vector}
     {deterministic : Prop}
     (e : Endpoint) (replay : NU8Prefix.Replay)
     (command : PublishCommand ss line (ticket ss.book tip) budget full)
-    (domain : SupportedBook m root paid ss.book tip)
+    (domain : SupportedBook m recipes root paid ss.book tip)
+    (owner : ss.batch = e.providers.batch) (anchor : replay.controller.active = root)
     (operatorRoom : ss.capacity = none ∨ ∃ n, ss.capacity = some n ∧ host .replayEdges ≤ n)
     (budgetRoom : (replacement ss.book.current.active tip.path).length ≤ budget)
     (cover : Covers host (publicationNeed line ss.book tip demand))
@@ -97,13 +128,20 @@ theorem publish_recorded_source {m root paid tip ss line budget full s live supe
     (actionMode : NU8AttemptCapacity.ActionMode e.providers e.action)
     (effects : NU8AttemptCapacity.Effects e.providers live)
     (historical : HistoricalEdgeSupply)
-    (historicalDelivery : HistoricalDelivery m (e.validators (ss.book.current.generation + budget))
+    (historicalDelivery : HistoricalDelivery receiptMode m (e.validators (ss.book.current.generation + budget))
       (ss.book.current.generation + budget) historical live host)
-    (settlement : RetainedSettlement m root ss.book tip)
+    (pastPrice : ∀ c x w price after, route c.active.image = .ok .historical →
+      historical c x w price after → EdgeAllowance m c x price)
+    (modernPrice : ∀ c x w price after,
+      (route c.active.image = .ok .activation ∨ route c.active.image = .ok .modern) →
+      x.block.receipts.isEmpty = true →
+      EdgeSupply recipes e (ss.book.current.generation + budget) m deterministic effects.refs
+        (host .attemptSpoolBytes) c x w price after → EdgeAllowance m c x price)
+    (registered : RegisteredInputs ss.book 0 (Zcash.Experimental.NU8.Selection.sequence ss.book.current.active))
     (sources : ∀ base, rewind ss.book.current.session ss.book.current.generation ss.book.current.active
         (handles ss.book.current.active tip.path) = .ok base →
-      Itinerary (e.validators (ss.book.current.generation + budget)) historical
-        (EdgeSupply e (ss.book.current.generation + budget) m deterministic effects.refs (host .attemptSpoolBytes))
+      Itinerary (e.validators (ss.book.current.generation + budget)) (RankedHistory recipes receiptMode historical)
+        (EdgeSupply recipes e (ss.book.current.generation + budget) m deterministic effects.refs (host .attemptSpoolBytes))
         ⟨base,ss.book.current.generation,ss.book.current.session⟩
         (replacement ss.book.current.active tip.path) s demand)
     (retained : ∀ base, rewind ss.book.current.session ss.book.current.generation ss.book.current.active
@@ -119,9 +157,11 @@ theorem publish_recorded_source {m root paid tip ss line budget full s live supe
       result.progress = (replacement ss.book.current.active tip.path).length ∧
       (∀ axis, administrationAt ss.book tip result.progress axis + demand (.work axis) ≤ host (.work axis)) ∧
       (deterministic → result.book.current.active.image.batchEntries = []) ∧
-      SourceSpine m root result.book.current.active ∧
+      SourceSpine m recipes root result.book.current.active ∧
       RegisteredInputs result.book 0 (Zcash.Experimental.NU8.Selection.sequence result.book.current.active) ∧
-      result.book.tips = ss.book.tips ∧ result.book.journal = ss.book.journal) := by
+      result.book.tips = ss.book.tips ∧ result.book.journal = ss.book.journal ∧ ReportOrigin e replay ss root ∧
+      PublicationDispatch m v ss.book tip s demand result t) := by
+  have settlement := RetainedSettlement.ofHistory domain.history domain.nominated registered
   obtain ⟨base,cut⟩ := selected_rewind ss.book tip domain.live
   obtain ⟨prior,common⟩ := settlement.rewind domain.history domain.nominated cut
   have routeRoom : Covers host (schedule [selectionStorage ss.book, selectionReplay ss.book tip, demand]) :=
@@ -133,13 +173,14 @@ theorem publish_recorded_source {m root paid tip ss line budget full s live supe
   have rebuild := (sources base cut).rebuild (n := 0) (budget := ss.book.current.generation + budget)
     (deterministic := deterministic)
     (live := live) (host := host) (routeRoom.trans (schedule_member (by simp)))
-    (Nat.add_le_add_left budgetRoom _) historicalDelivery (by
+    (Nat.add_le_add_left budgetRoom _) pastPrice modernPrice historicalDelivery (by
       intro c x t price after edge active enough funded
-      obtain ⟨i,trees,mmr,plan,r,rows,job,cut,width,extra,d,valid,canon,admitted,shape,coordinates,profile,sessionWidth,
+      obtain ⟨i,trees,mmr,plan,r,rows,job,cut,width,extra,indexed,d,valid,canon,admitted,shape,coordinates,profile,sessionWidth,
         rfl,rfl,spool,confirm,services⟩ := edge
-      have step : SourceStep m c.active.image.phase c.generation x.block.source
-          (.modern ((i.fill trees mmr).after c.active.image.phase.view)) :=
-        .modern d.original.facts canon
+      have step : SourceStep m (recipes x.rank) c.active.image.phase c.generation x.block.source
+          (.modern ((i.fill trees mmr).after c.active.image.phase.view)) := by
+        rw [indexed]
+        exact .modern d.original.facts canon admitted.construction
       have paidRow := spool.modern
         (host := host) (funded.trans ((right _ _).trans (left _ _)))
       cases services with
@@ -164,16 +205,19 @@ theorem publish_recorded_source {m root paid tip ss line budget full s live supe
           ⟨alive,out,result,⟨after,source⟩,after.symm ▸ step,fun yes => strict (audit yes)⟩
     ) initial prior (retained base cut)
   have published := settle_complete
-    (post := fun path => SourceSpine m root path ∧ (deterministic → path.image.batchEntries = []))
-    domain.nominated rfl cut (rebuild.weaken fun _ _ ⟨alive,out,ran,history,originals,clean⟩ =>
+    (post := fun path => SourceSpine m recipes root path ∧ (deterministic → path.image.batchEntries = []))
+    domain.nominated rfl cut (rebuild.weaken fun _ _ ⟨alive,out,ran,history,originals,clean,_⟩ =>
       ⟨alive,out,ran,settlement.matches common originals history,history,clean⟩)
   have ok := published.weaken fun _ _ h => And.intro h.1 h.2.1
   have observed := operate_publish_covered (r := replay) (old := e.historical) (p := e.providers)
     (attempts := e.attempts) (action := e.action) (memo := e.memo) command room ok
   refine ⟨publication_command_covered cover,observed,?_⟩
-  exact published.weaken (fun _ _ ⟨alive,ok,matched,progress,tips,journal,history,clean⟩ =>
+  have billed := publication_replay_tariff domain.nominated rfl cut
+    (rebuild.weaken fun _ _ ⟨alive,_,_,_,_,_,priced⟩ => ⟨alive,priced⟩)
+  exact (At.unique published billed).weaken (fun _ _
+    ⟨⟨alive,ok,matched,progress,tips,journal,history,clean⟩,_,result,parents,cost,priced,installed⟩ =>
     ⟨alive,ok,matched,progress,publication_admin_covered cover progress.le,clean,history,
-      RegisteredInputs.installed domain.history domain.nominated matched journal tips,tips,journal⟩)
+      RegisteredInputs.installed domain.history domain.nominated matched journal tips,tips,journal,⟨owner,anchor⟩,base,result,parents,cost,cut,priced,installed⟩)
 
 /-- The CLI operation, install and report sequence, with its private response
 projected away only after the terminal frame. The standard owner-bound
@@ -210,16 +254,17 @@ open NU8ReportRefinement in
 /-- Apply the selected-source result at the actual CLI installation point.
 The report capacity is negotiated on this immutable post-install snapshot;
 no pre-publication report is assumed to have its size or its owner. -/
-theorem serve_publication {e : Endpoint} {ss line key budget full s} {post : Result → Prop}
+theorem serve_publication {e : Endpoint} {ss line key budget full s} {post : Result → World → Prop}
     {installed : IO.Ref NU8Selection.Session} {replay invocation} {host : Vector}
     (command : PublishCommand ss line key budget full)
     (room : key.withinCapacity (ss.capacityFor key) = true)
     (selected : At (publishM (e.validators (ss.book.current.generation + budget)) ss.book key) s
-      (fun r _ => r.status = .published ∧ post r))
+      (fun r t => r.status = .published ∧ post r t))
     (storage : ReportSupply e ss line key budget full s installed replay invocation host) :
     At (servedPublication e replay installed ss line invocation) s (fun next _ =>
-      ∃ result, post result ∧ next = {ss with book := result.book, saved := none} ∧
-        result.status = .published ∧
+      ∃ (result : Result) (publishedAt : World),
+        publishM (e.validators (ss.book.current.generation + budget)) ss.book key s = .ok result publishedAt ∧
+        next = {ss with book := result.book, saved := none} ∧ result.status = .published ∧ post result publishedAt ∧
         let plan := selectPublicationReport replay ss key.rank full result invocation (line.utf8ByteSize + 1)
           (some e.attempts)
         ∃ u extent, plan.DemandAt u extent ∧ extent.wireBytes ≤ host .observationBytes ∧
@@ -236,7 +281,7 @@ theorem serve_publication {e : Endpoint} {ss line key budget full s} {post : Res
     simp only [operate_publish command,room,Bool.true_eq_false,and_false,↓reduceIte]
     apply bind_run ran
     rfl
-  refine ⟨_,z,?_,result,fact,rfl,published,u,_,measured,covered .observationBytes,
+  refine ⟨_,z,?_,result,t,ran,rfl,published,fact,u,_,measured,covered .observationBytes,
     covered .observationPayloadBytes,covered .observationFrames,
     (measuredReport_last_frame (SelectedReport.demand_is_measured measured)).trans
       (covered .observationFrameBytes)⟩
