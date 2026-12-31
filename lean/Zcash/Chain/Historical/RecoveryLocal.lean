@@ -4,6 +4,7 @@ public import Zcash.Chain.Historical.RecoveryAead
 public import Zcash.Chain.Historical.RecoveryCommitment
 public import Zcash.Pools.Orchard.Recovery.CommitmentRepresentation
 public import Zcash.Pools.Orchard.Recovery.LocalProofs
+public import Zcash.Validation.Historical.RecoveryLocal
 
 @[expose] public section
 
