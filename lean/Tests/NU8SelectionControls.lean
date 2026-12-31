@@ -32,7 +32,17 @@ private def lifecycle (channel provider marker : String) : IO Unit := do
   let send := fun (job : Nat) => do
     let .ok n ← b.allocateJob | throw (IO.userError "missing job")
     unless n == job do throw (IO.userError "reused job")
-    b.exchangeJson job (.mkObj [("job", toJson job), ("channel", .str channel)])
+    let query ← if channel == "sapling" then
+      IO.ofExcept <| (SaplingTree.requestWire (⟨⟨job, 1, 2, 3⟩, 0,
+        ⟨.empty, ⟨0, by decide⟩,
+          Zcash.Pools.Sapling.NoteTree.uncommitted, Zcash.Pools.Sapling.NoteTree.uncommitted⟩⟩ :
+        Zcash.Validation.Historical.SaplingTreeStaged.Request)).mapError reprStr
+    else
+      IO.ofExcept <| (NoteTree.requestWire (⟨⟨job, 1, 2, 3⟩, 0,
+        ⟨.empty, ⟨0, by decide⟩,
+          Zcash.Pools.Orchard.NoteTree.uncommitted, Zcash.Pools.Orchard.NoteTree.uncommitted⟩⟩ :
+        Zcash.Validation.Historical.NoteTreeStaged.Request)).mapError reprStr
+    b.exchangeJson query
   let positive := fun (job : Nat) => do
     let .ok rows ← send job | throw (IO.userError "missing positive")
     let .ok value := rows[0]!.getObjVal? "result" | throw (IO.userError "missing result")

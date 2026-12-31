@@ -24,7 +24,7 @@ with open(os.environ['PEER_PIDS'], 'a') as f:
     print(os.getpid(), file=f)
 request, = json.loads(sys.stdin.buffer.readline())
 job = request['job']
-assert sys.argv[-1] == {'sapling': '--sapling-tree-lines', 'action': '--note-tree-lines'}[request['channel']]
+assert sys.argv[-1] == {'sapling': '--sapling-tree-lines', 'shared': '--note-tree-lines'}[request['pool']]
 with open(os.environ['EVENTS'], 'a') as f:
     print(json.dumps([os.getpid(), request]), file=f)
 answer = json.dumps([{'request': request, 'result': job + 40}]).encode() + b'\\n'
@@ -86,8 +86,10 @@ class LeanLifecycle(unittest.TestCase):
                                      peer_pids=peer_pids)
             self.assertTrue(marker.exists(), proc.stderr)
             rows = [json.loads(row) for row in events.read_bytes().splitlines()]
-            self.assertEqual([r for _, r in rows], [{'channel': channel, 'job': j}
-                                                    for j in ([1] if damage else [1, 3])], proc.stderr)
+            self.assertEqual([r['job'] for _, r in rows], [1] if damage else [1, 3], proc.stderr)
+            first = rows[0][1]
+            self.assertEqual(first['pool'], 'sapling' if channel == 'sapling' else 'shared')
+            self.assertTrue(all(r == dict(first, job=r['job']) for _, r in rows))
             if damage:
                 self.assertNotEqual(proc.returncode, 0)
                 self.assertIn(b'unconfirmed tree provider retirement', proc.stderr)
@@ -101,7 +103,7 @@ class LeanLifecycle(unittest.TestCase):
                 event = result['control']
                 self.assertIs(event['writeFailed'], True)
                 self.assertEqual(event['reply'], '!' + expected)
-                self.assertEqual(json.loads(event['request']), [{'channel': channel, 'job': 2}])
+                self.assertEqual(json.loads(event['request']), [dict(first, job=2)])
 
     def test_completed_launcher_does_not_disown_detached_peer(self):
         # A stale entry naming another live session is not authority to kill it.
