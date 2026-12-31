@@ -23,8 +23,11 @@ private def rewards (path height reserve : String) : IO Unit := do
     ("subsidy",toJson basis.subsidy),("reserve",toJson basis.child),
     ("deferred",toJson deferred),("fdldf",toJson (Economics.future co h basis.subsidy))]).compress
 
-def main (args : List String) : IO Unit :=
-  match args with
+private def withEconomics (run : List String → IO Unit) : List String → IO Unit
   | ["--economics",profile,height,reserve] => rewards profile height reserve
-  | _ => NU8Acceptance.run args (some NU8RedPallas.observed)
-    (some Zcash.Validation.Historical.Ironwood.LocalDecision.check)
+  | args => run args
+
+def main : List String → IO Unit :=
+  withEconomics fun args =>
+    NU8Acceptance.run args (some NU8RedPallas.observed)
+      (some Zcash.Validation.Historical.Ironwood.LocalDecision.check)
