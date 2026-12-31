@@ -200,15 +200,15 @@ private theorem append_debits {d i check attempts book key origin s t result bef
 /-- Take the same `publishM` result and world exported by `publish_recorded_money`.
    No successful pre-existing settlement, terminal payment, or qualified
    authorization for that result is supplied by the caller. -/
-theorem native_served_charged {e d replay installed ss line invocation key budget s m root origin xs vs log}
+theorem native_served_charged {e d replay installed ss line invocation key budget s m root origin xs trace log}
     {post : Result → World → Prop}
     {owner : OwnedSession cap} {path : owner.Coordinates}
     (served : ServedSelection e replay installed ss line invocation key budget s
       (fun result t => ReportOrigin e replay ss root ∧ post result t))
     (providers : e.providers = d.providers) (mode : e.action = none)
     (session : ss.book.current.session = d.handle.session)
-    (prior : Execution d m root (.selection ss.book) xs origin s vs)
-    (priorFrames : VisitFrames vs) (closed : Closed d path)
+    (prior : RecordedPrefix d m root none e.historical e.memo ss.book xs origin s trace)
+    (closed : Closed d path)
     (frame : RecordedTraceFrame d (e.invocation log budget) none e.attempts ss.book key s)
     (modern : WorkerExchanges d.providers m)
     (historical : NativeHistoricalExchanges m d.providers (e.invocation log budget))
@@ -220,32 +220,33 @@ theorem native_served_charged {e d replay installed ss line invocation key budge
       post result t ∧ ReportOrigin e replay ss root ∧ ss.book.current.session = d.handle.session ∧
       (∀ previous ∈ xs, Publication.Supported d m root previous) ∧
       LiveBook.Sound m root d.Paid result.book ∧ Publication.Supported d m root (.selection ss.book key result) ∧
-      CumulativeDebits d (e.invocation log budget) none e.attempts ss.book key origin s t path (VisitCharges d vs)) := by
-  obtain ⟨earlier,observed,debited⟩ := prior.timeline.accounted priorFrames
+      CumulativeDebits d (e.invocation log budget) none e.attempts ss.book key origin s t path (RecordedPrefixCharges d none trace)) := by
+  obtain ⟨earlier,observed,debited⟩ := prior.accounted
+  have priorSound := prior.sound log budget
   apply served.weaken
   intro next reportAt
   rintro ⟨result,t,ran,installed,published,report,kept⟩
   have exactRun := endpoint_recorded_selector (log := log) providers mode ▸ ran
-  obtain ⟨retained,valid⟩ := native_recorded_retention prior.sound.1 exactRun modern
+  obtain ⟨retained,valid⟩ := native_recorded_retention priorSound.1 exactRun modern
     (fun seen => by
       obtain ⟨a,b,reached⟩ := native_recorded_historical_entered seen
       exact Historical.BranchProbe.attemptWith_native_observed (historical a b) reached)
     (retirement t)
-  exact ⟨result,t,ran,installed,published,kept,report,session,prior.sound.2,retained,valid published,
+  exact ⟨result,t,ran,installed,published,kept,report,session,priorSound.2,retained,valid published,
     append_debits closed observed debited frame exactRun (remaining result t ran)⟩
 
 /-- For the action-local profile the retained observation is mode-aware.
    The authorization conclusion exposes the actual proof and signing
    inventories of the published and eligible images under the exclusion. -/
-theorem action_served_charged {e d replay installed ss line invocation key budget s check m root origin xs vs log}
+theorem action_served_charged {e d replay installed ss line invocation key budget s check m root origin xs trace log}
     {post : Result → World → Prop}
     {owner : OwnedSession cap} {path : owner.Coordinates}
     (served : ServedSelection e replay installed ss line invocation key budget s
       (fun result t => ReportOrigin e replay ss root ∧ post result t))
     (providers : e.providers = d.providers) (mode : e.action = some check)
     (session : ss.book.current.session = d.handle.session)
-    (prior : NU8LocalAction.LocalExecution d check m root e.historical e.memo (.selection ss.book) xs origin s vs)
-    (priorFrames : NU8LocalAction.ActionVisitFrames vs) (closed : Closed d path)
+    (prior : RecordedPrefix d m root (some check) e.historical e.memo ss.book xs origin s trace)
+    (closed : Closed d path)
     (frame : RecordedTraceFrame d (e.invocation log budget) (some check) e.attempts ss.book key s)
     (laws : NU8LocalAction.PublicationLaws e.historical d.providers check m e.memo)
     (retirement : ∀ t call a w (hit : PublishCall (recordedSelector d (e.invocation log budget) (some check) e.attempts ss.book)
@@ -258,15 +259,16 @@ theorem action_served_charged {e d replay installed ss line invocation key budge
       ActionRetained d check m root (e.invocation log budget) result.book ∧
       NU8LocalAction.LocalSupported d check m root (.selection ss.book key result) ∧
       CumulativeDebits d (e.invocation log budget) (some check) e.attempts ss.book key origin s t path
-        (NU8LocalAction.ActionVisitCharges d check vs)) := by
-  obtain ⟨earlier,observed,debited⟩ := NU8LocalAction.action_timeline_accounted prior.timeline priorFrames
+        (RecordedPrefixCharges d (some check) trace)) := by
+  obtain ⟨earlier,observed,debited⟩ := prior.accounted
+  have priorSound := prior.sound log budget
   apply served.weaken
   intro next reportAt
   rintro ⟨result,t,ran,installed,published,report,kept⟩
   have exactRun := endpoint_recorded_selector (log := log) providers mode ▸ ran
-  obtain ⟨retained,valid⟩ := action_recorded_retention (action_retained_from_execution prior) exactRun laws
+  obtain ⟨retained,valid⟩ := action_recorded_retention priorSound.1 exactRun laws
     (retirement t) published
-  exact ⟨result,t,ran,installed,published,kept,report,session,fun x mem => prior.supported mem,retained,valid,
+  exact ⟨result,t,ran,installed,published,kept,report,session,priorSound.2,retained,valid,
     append_debits closed observed debited frame exactRun (remaining result t ran)⟩
 
 /-- Strict audit can still incur real debits. Empty conditional rows (on
