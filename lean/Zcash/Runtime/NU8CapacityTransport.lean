@@ -58,8 +58,8 @@ theorem header_wire_positive {mode request} (native : mode ≠ .lean) :
 /-- One sent tree request uses the actual single-element array envelope.
 The receive side reserves the physical bounded reader including its LF;
 a short, unsolicited or malformed answer is not a new successful round. -/
-@[no_expose] def treeRecord (query : Lean.Json) : ProviderExtent :=
-  let sent := ((Lean.Json.arr #[query]).compress ++ "\n").utf8ByteSize
+@[no_expose] def treeRecord (query : Historical.NoteTree.Wire.Query) : ProviderExtent :=
+  let sent := (Historical.NoteTree.Wire.requestLine [query]).utf8ByteSize
   let receive := Historical.NoteTree.maxFrameBytes
   ProviderExtent.record sent receive (sent + receive)
 
@@ -97,48 +97,15 @@ theorem tree_row_covered {α ρ ε β R : Type} {d : Nat}
         (ProviderExtent.right (charge first) (treeExtent check finish charge fuel (round+1) (resume node))).trans
           (ih selected)
 
-@[no_expose] def saplingEncoded (request : SaplingTreeStaged.Request) :=
-  Historical.SaplingTree.requestJson request
-
 @[no_expose] def saplingRecord (request : SaplingTreeStaged.Request) : ProviderExtent :=
-  match saplingEncoded request with
+  match Historical.SaplingTree.requestWire request with
   | .error _ => .zero
   | .ok query => treeRecord query
 
 @[no_expose] def actionRecord (request : NoteTreeStaged.Request) : ProviderExtent :=
-  match Historical.NoteTree.requestJson request with
+  match Historical.NoteTree.requestWire request with
   | .error _ => .zero
   | .ok query => treeRecord query
-
-theorem sapling_encoding_available {context i call request}
-    (checked : SaplingTreeStaged.checkRequest context i call = .ok request) :
-    (saplingEncoded request).isOk = true := by
-  unfold SaplingTreeStaged.checkRequest at checked
-  split at checked
-  · rename_i fits
-    cases checked
-    obtain ⟨job,round,position⟩ := fits
-    change call.role.position < 2 ^ 32 at position
-    cases role : call.role <;>
-      simp only [role,SaplingTreeStaged.Site.position] at position <;>
-      simp [saplingEncoded,Historical.SaplingTree.requestJson,role,Nat.not_le_of_lt job,Nat.not_le_of_lt round,
-        Nat.not_le_of_lt position,pure,Except.pure,Except.isOk] <;> rfl
-  · cases checked
-
-theorem action_encoding_available {context i call request}
-    (checked : NoteTreeStaged.checkRequest context i call = .ok request) :
-    (Historical.NoteTree.requestJson request).isOk = true := by
-  unfold NoteTreeStaged.checkRequest at checked
-  split at checked
-  · rename_i fits
-    cases checked
-    obtain ⟨job,round,position⟩ := fits
-    change call.role.position < 2 ^ 32 at position
-    cases role : call.role <;>
-      simp only [role,NoteTreeStaged.Site.position] at position <;>
-      simp [Historical.NoteTree.requestJson,Historical.NoteTree.jobBound,Historical.NoteTree.wordBound,role,
-        Nat.not_le_of_lt job,Nat.not_le_of_lt round,Nat.not_le_of_lt position,pure,Except.pure,Except.isOk] <;> rfl
-  · cases checked
 
 /-- Tree demand follows the source inputs, selected tree algorithm and the
 actual allocated round owner. No measured number of calls is supplied. -/
@@ -604,6 +571,6 @@ theorem streamed_complete {m s g raw i b live atWorld}
   have success := ordinary_complete services source domain.faithful domain.initialS domain.initialM
     valid.time treeCalls (fun c demand u hu _ => available c demand delivered u hu) liveAt
   have validSource := (source.successor domain.faithful domain.initialS domain.initialM valid.time).2
-  exact success.weaken fun _ _ ⟨live,out,seen,post⟩ => ⟨live,out,seen,post,post.symm ▸ validSource⟩
+  exact success.weaken fun _ _ ⟨live,out,seen,post,_⟩ => ⟨live,out,seen,post,post.symm ▸ validSource⟩
 
 end Zcash.Runtime.NU8Capacity

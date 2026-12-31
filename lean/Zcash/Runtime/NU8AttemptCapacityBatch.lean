@@ -3,6 +3,7 @@ module
 import all Init.System.IO
 import all Init.System.ST
 import all Zcash.Runtime.NU8AttemptCapacity
+import all Zcash.Runtime.NU8CapacityCheck
 import all Zcash.Runtime.NU8Acceptance
 import all Zcash.Runtime.NU8BatchOwner
 import all Zcash.Runtime.NU8BatchOwnerProofs
@@ -60,6 +61,17 @@ theorem BatchSetup.build_eq (config : BatchSetup) (p : NU8Acceptance.Providers) 
   cases hs : p.localPedersen <;> cases ha : p.localSinsemilla <;>
     simp only [BatchSetup.backend,Setup.base,Setup.actionTree,hs,ha,Bool.false_eq_true,↓reduceIte] <;> rfl
 
+theorem BatchSetup.channels (config : BatchSetup) (p : NU8Acceptance.Providers) (session : Nat)
+    (h : NU8BatchOwner.Handle) (check : Action) (mode : Mode) :
+    TreeChannels p config.toSetup (config.backend p session h check mode).ordinary := by
+  constructor
+  · intro native
+    cases localAction : p.localSinsemilla <;>
+      simp only [BatchSetup.backend,Setup.actionTree,Setup.base,native,localAction,Bool.false_eq_true,↓reduceIte] <;> rfl
+  · intro native
+    cases localSapling : p.localPedersen <;>
+      simp only [BatchSetup.backend,Setup.actionTree,Setup.base,native,localSapling,Bool.false_eq_true,↓reduceIte] <;> rfl
+
 def BatchSetup.FreshLifetime (config : BatchSetup) (u v : World) : Prop :=
   (IO.mkRef none : IO _) u = .ok config.lifetime v
 
@@ -97,7 +109,7 @@ there is no second plan-limit read inside the parallel collector. -/
 inductive BatchPoolAt (p : NU8Acceptance.Providers) (bp : Parallel.Plan) (entry : World) :
     Option NU8ParallelPool.Pool → World → Prop where
   | serial (selected : p.workers = none) : BatchPoolAt p bp entry none entry
-  | parallel (opened : NU8ParallelPool.create bp entry = .ok pool t) :
+  | parallel (selected : p.workers.isSome = true) (opened : NU8ParallelPool.create bp entry = .ok pool t) :
       BatchPoolAt p bp entry (some pool) t
 
 def batchScript (p : NU8Acceptance.Providers) (bp : Parallel.Plan) (pool : Option NU8ParallelPool.Pool)
@@ -455,7 +467,7 @@ theorem BatchDelivery.realize {live config p h check mode lock bp r entry sessio
   | some n =>
     apply (At.capture (d.pool (by simp [workers]))).bind
     intro pool start ⟨opened,hStart⟩
-    have pooled : BatchPoolAt p bp entry (some pool) start := .parallel opened
+    have pooled : BatchPoolAt p bp entry (some pool) start := .parallel (by simp [workers]) opened
     apply at_finally (d.body refs own checked funding (some pool) pooled hStart)
     intro result t ⟨hl,observed,returned,source,trace,u,v,w,rows,recovered,read,diag,logged⟩
     have same := source.recovery
@@ -492,7 +504,7 @@ lifetime write of the collector and to the one owner that made it. The
 condition is at the core's exit, not at fresh allocation, and excludes
 concurrent invalidation only during the still-live claim. -/
 structure ClaimUse (live : World → Prop) (h : NU8BatchOwner.Handle) (lock : NU8BatchOwner.LockModel h)
-    (config : BatchSetup) (token : NU8BatchOwner.Token plan) (entries : List OwnedEntry) (s : World) where
+    (config : BatchSetup) (token : NU8BatchOwner.Token plan) (mode : Mode) (entries : List OwnedEntry) (s : World) where
   readAt : World
   claimedAt : World
   loaded : config.Loaded h token s readAt
@@ -505,22 +517,23 @@ structure ClaimUse (live : World → Prop) (h : NU8BatchOwner.Handle) (lock : NU
   /-- All exported conditional observations belong to the same live
   journal, including after any earlier failed or abandoned attempt. -/
   trace : ∀ row ∈ entries, (lock.state s).HasEntry row
+  strict : mode = .strict → entries = []
 
 theorem ClaimUse.claim {h : NU8BatchOwner.Handle} {lock : NU8BatchOwner.LockModel h}
-    {plan} {token : NU8BatchOwner.Token plan} {live config entries s}
-    (use : ClaimUse live h lock config token entries s) :
+    {plan} {token : NU8BatchOwner.Token plan} {live config mode entries s}
+    (use : ClaimUse live h lock config token mode entries s) :
     NU8BatchOwner.claim h token use.readAt = .ok true use.claimedAt :=
   use.settled.accepted ▸ use.claimReturned
 
 theorem ClaimUse.entriesAfterClaim {h : NU8BatchOwner.Handle} {lock : NU8BatchOwner.LockModel h}
-    {plan} {token : NU8BatchOwner.Token plan} {live config entries s}
-    (use : ClaimUse live h lock config token entries s) :
+    {plan} {token : NU8BatchOwner.Token plan} {live config mode entries s}
+    (use : ClaimUse live h lock config token mode entries s) :
     ∀ row ∈ entries, (lock.state use.claimedAt).HasEntry row :=
   fun row seen => (use.readFrame.trans (lock.claim_history use.claimReturned)).hasEntry (use.trace row seen)
 
 theorem ClaimUse.entriesAfterRetire {h : NU8BatchOwner.Handle} {lock : NU8BatchOwner.LockModel h}
-    {plan} {token : NU8BatchOwner.Token plan} {live config entries s}
-    (use : ClaimUse live h lock config token entries s) :
+    {plan} {token : NU8BatchOwner.Token plan} {live config mode entries s}
+    (use : ClaimUse live h lock config token mode entries s) :
     ∀ row ∈ entries, (lock.state use.retirement.finish).HasEntry row :=
   fun row seen => (use.retirementFrame.trans (lock.retire_history use.retirement.retired)).hasEntry
     (use.entriesAfterClaim row seen)
@@ -569,11 +582,21 @@ private theorem BatchWireUse.entries {h : NU8BatchOwner.Handle} {lock : NU8Batch
     {config p check mode bp token limits trace rows u v}
     (answered : batchWire config p h check token limits trace u = .ok (.ok rows) v)
     (selected : BatchShieldedSource check mode bp rows)
-    (timed : BatchWireUse lock check token rows v) :
+    (timed : BatchWireUse lock check mode token rows v) :
     ∀ entry ∈ rows.flatMap Batch.Reply.entries, (lock.state v).HasEntry entry := by
   cases check with
   | none => exact BatchWireUse.native_entries (by simpa only [batchWire] using answered) timed
   | some _ => exact BatchWireUse.local_entries selected timed
+
+private theorem BatchWireUse.strict_entries {h : NU8BatchOwner.Handle} {lock : NU8BatchOwner.LockModel h}
+    {config p check bp token limits trace rows u v}
+    (answered : batchWire config p h check token limits trace u = .ok (.ok rows) v)
+    (selected : BatchShieldedSource check .strict bp rows)
+    (timed : BatchWireUse lock check .strict token rows v) :
+    rows.flatMap Batch.Reply.entries = [] := by
+  cases check with
+  | none => exact BatchWireUse.native_strict (by simpa only [batchWire] using answered) timed
+  | some _ => exact ActionLocalSelection.audit_no_entries (selected.gate rfl)
 
 /-- Lifecycle laws are requested only after this exact validator exit and
 for the exact wire call and hook write in its collected prefix. -/
@@ -590,7 +613,7 @@ def BatchUses (live : World → Prop) (config : BatchSetup) (p : NU8Acceptance.P
     batchBegin h check mode bp begin = .ok (.ok token) install →
     config.Installed h token install wireAt →
     batchWire config p h check token limits trace wireAt = .ok (.ok observed.shielded) wireDone →
-    BatchWireUse lock check token observed.shielded wireDone ∧
+    BatchWireUse lock check mode token observed.shielded wireDone ∧
     (lock.state wireDone).Continues (lock.state collected) ∧
     (lock.state collected).Continues (lock.state exit) ∧
     Nonempty (BatchHookFrame config h lock token live install wireAt collected exit)
@@ -601,7 +624,7 @@ private theorem BatchUses.claimUse {live config p h lock check mode session q x 
     (hl : live exit) (demand : Demanded q x c) (path : BatchExit config p h check mode session q x c plan
       start entered collected exit observed out) :
     ∃ token : NU8BatchOwner.Token (Parallel.Plan.ofPrepared session (Setup.realization p) config.limits c plan),
-      Nonempty (ClaimUse live h lock config token observed.entries exit) := by
+      Nonempty (ClaimUse live h lock config token mode observed.entries exit) := by
   obtain ⟨pool,coins,scripts,_,_,_,_,_,_,recovery,_⟩ := path.collectedSite.reached
   obtain ⟨limits,trace,token,wireAt,wireDone,_,_,_,wire,answered,shielded,_⟩ := recovery.reached
   obtain ⟨begin,install,begunAt,began,wrote⟩ := wire.reached
@@ -615,9 +638,12 @@ private theorem BatchUses.claimUse {live config p h lock check mode session q x 
     (kept.trans initialized)
   obtain ⟨⟨⟩,finish,retired,hFinish⟩ := finished
   refine ⟨token,⟨⟨readAt,claimedAt,loaded,readFrame,result,claimed,settled,
-    ⟨retireAt,finish,reloaded,retired,hFinish⟩,retireFrame,?_⟩⟩⟩
-  intro row seen
-  exact (throughCollector.trans throughValidator).hasEntry (timed.entries answered shielded row seen)
+    ⟨retireAt,finish,reloaded,retired,hFinish⟩,retireFrame,?_,?_⟩⟩⟩
+  · intro row seen
+    exact (throughCollector.trans throughValidator).hasEntry (timed.entries answered shielded row seen)
+  · intro strict
+    subst mode
+    exact timed.strict_entries answered shielded
 
 /-- Mode selection and reporting belong to the same owner. Reporting is
 entered after the real retirement, not in every live world. -/
@@ -626,15 +652,15 @@ structure BatchSelection (p : NU8Acceptance.Providers) (h : NU8BatchOwner.Handle
   handle : p.batch = some h
   snapshot : At (NU8BatchOwner.mode h) s (fun selected t => selected = some mode ∧ live t)
   report : ∀ {lock : NU8BatchOwner.LockModel h} {config plan token entries u}
-    (used : ClaimUse live h lock config (plan := plan) token entries u),
+    (used : ClaimUse live h lock config (plan := plan) token mode entries u),
     At (NU8BatchOwner.reportDocument h) used.retirement.finish (fun _ t => live t)
 
 private def Claimed (live : World → Prop) (h : NU8BatchOwner.Handle) (lock : NU8BatchOwner.LockModel h)
-    (config : BatchSetup) (q : Scope) (x : Prescription)
+    (config : BatchSetup) (mode : Mode) (q : Scope) (x : Prescription)
     (r : Except Failure (Ready q)) (s : World) : Prop :=
   live s ∧ ∃ out, r = .ok out ∧ out.after = x.after q.before ∧
     ∃ (plan : Parallel.Plan) (token : NU8BatchOwner.Token plan),
-      Nonempty (ClaimUse live h lock config token out.assurance.entries s)
+      Nonempty (ClaimUse live h lock config token mode out.assurance.entries s)
 
 private theorem retire_at {live : World → Prop} {config : BatchSetup}
     {h : NU8BatchOwner.Handle} {token : NU8BatchOwner.Token plan} {s : World}
@@ -653,16 +679,17 @@ private theorem retire_at {live : World → Prop} {config : BatchSetup}
 candidate. The trace witness survives the actual claim and retirement;
 a mode switch does not reconstruct or replace the issued rows. -/
 def PrescribedOut {h : NU8BatchOwner.Handle} (lock : NU8BatchOwner.LockModel h)
-    (q : Scope) (x : Prescription) (r : Except Failure (Ready q)) : Prop :=
+    (mode : Mode) (q : Scope) (x : Prescription) (r : Except Failure (Ready q)) : Prop :=
   ∃ out, r = .ok out ∧ out.after = x.after q.before ∧
+    (mode = .strict → out.assurance.entries = []) ∧
     ∃ retiredAt, ∀ entry ∈ out.assurance.entries, (lock.state retiredAt).HasEntry entry
 
 /-- After legal owner steps, readback joins both the frozen request and the
 terminal row at the original ticket. In particular a retry cannot replace
 the observation of an earlier successful claim. -/
 theorem ClaimUse.rows {h : NU8BatchOwner.Handle} {lock : NU8BatchOwner.LockModel h}
-    {live config plan} {token : NU8BatchOwner.Token plan} {entries u s t rows}
-    (claimed : ClaimUse live h lock config token entries u)
+    {live config mode plan} {token : NU8BatchOwner.Token plan} {entries u s t rows}
+    (claimed : ClaimUse live h lock config token mode entries u)
     (continued : (lock.state u).Continues (lock.state s))
     (trace : NU8BatchOwner.sessionTrace h s = .ok rows t) :
     ∀ entry ∈ entries, rows[entry.row.sequence]? = some (entry.request,entry.row) :=
@@ -670,7 +697,7 @@ theorem ClaimUse.rows {h : NU8BatchOwner.Handle} {lock : NU8BatchOwner.LockModel
 
 set_option maxHeartbeats 1500000 in
 private theorem selected_batch {p : NU8Acceptance.Providers} {check : Action}
-    {h mode session traces record q s live} {P : Except Failure (Ready q) → Prop} (noCompare : p.redpallas = none)
+    {h mode session traces record q s live} {P : Except Failure (Ready q) → Prop} (actionMode : ActionMode p check)
     (selected : BatchSelection p h mode live s)
     (body : ∀ t, NU8BatchOwner.mode h s = .ok (some mode) t → live t →
       At (NU8Acceptance.attemptWithAction p session traces id (some h)
@@ -686,14 +713,15 @@ private theorem selected_batch {p : NU8Acceptance.Providers} {check : Action}
       subst chosen
       exact body t read ht
     | some check =>
-      simp only [selectedWorker,NU8Acceptance.attemptAuthorized,noCompare,Option.isSome,Bool.false_eq_true,↓reduceIte,
+      have compatible : p.redpallas.isSome = false := by simpa using actionMode.compatible
+      simp only [selectedWorker,NU8Acceptance.attemptAuthorized,compatible,Bool.false_eq_true,↓reduceIte,
         selected.handle]
       apply (At.capture selected.snapshot).bind
       intro chosen t ⟨read,same,ht⟩
       subst chosen
       exact body t read ht
   | some emit =>
-    simp only [selectedWorker,NU8Acceptance.attemptRecordAuthorized,noCompare,Option.isSome,Bool.and_false,
+    simp only [selectedWorker,NU8Acceptance.attemptRecordAuthorized,actionMode.compatible,
       Bool.false_eq_true,↓reduceIte,selected.handle]
     apply (At.capture selected.snapshot).bind
     intro chosen t ⟨read,same,ht⟩
@@ -706,7 +734,7 @@ abbrev BatchPrimitives (live : World → Prop) (p : NU8Acceptance.Providers)
   ∀ entry, NU8BatchOwner.mode h s = .ok (some mode) entry →
     ∀ (config : BatchSetup) u, config.Reached p live q entry job u →
     Services live m (config.backend p session h check mode).ordinary q x ∧
-      BatchTrees live m (config.backend p session h check mode) q x u
+      BatchSelectedTrees live m p config.toSetup (config.backend p session h check mode) q x u
 
 abbrev BatchCollectors (live : World → Prop) (p : NU8Acceptance.Providers)
     (h : NU8BatchOwner.Handle) (mode : Mode) (lock : NU8BatchOwner.LockModel h)
@@ -746,7 +774,7 @@ set_option maxHeartbeats 1500000 in
 /-- Adequacy on the real selected batch branch, including its private
 claim, retirement, and the original recording callback. -/
 theorem batch_authorized_complete {p : NU8Acceptance.Providers} {live h mode check session traces record q x plan r s m job}
-    (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (noCompare : p.redpallas = none)
+    (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (actionMode : ActionMode p check)
     (profile : Profile p q) (e : Effects p live) (selection : BatchSelection p h mode live s)
     (rounds : ∀ t, NU8BatchOwner.mode h s = .ok (some mode) t → RoundSetup p live t job)
     (source : Acceptance.Admitted m q x plan p.scripts.pq.identity r) (prior : Fidelity m q.before)
@@ -760,8 +788,8 @@ theorem batch_authorized_complete {p : NU8Acceptance.Providers} {live h mode che
     (uses : BatchLifecycle live p h mode lock check session q x plan s job)
     (output : RecordOutput live traces record) :
     At (selectedWorker p check session traces record q) s
-      (fun result t => live t ∧ PrescribedOut lock q x result) := by
-  apply selected_batch noCompare selection
+      (fun result t => live t ∧ PrescribedOut lock mode q x result) := by
+  apply selected_batch actionMode selection
   intro u modeRead _
   let round := rounds u modeRead
   unfold NU8Acceptance.attemptWithAction
@@ -813,7 +841,9 @@ theorem batch_authorized_complete {p : NU8Acceptance.Providers} {live h mode che
   obtain ⟨services,trees⟩ := primitives u modeRead config s₁₁ reached
   have validation := batch_complete_owned
     (collectedEvidence := fun _ entered done observed => BatchCollected config p h check mode _ observed entered done)
-    services ((config.build_eq p session h check mode).symm ▸ source) prior initialS initialM time trees
+    services ((config.build_eq p session h check mode).symm ▸ source) prior initialS initialM time
+    (fun c w t demand atTrees alive =>
+      (trees c w t demand atTrees alive).realize (config.channels p session h check mode))
     (fun c demand w hw entered => by
       obtain ⟨delivery⟩ := collect u modeRead config s₁₁ reached c demand w hw entered
       have accepted := AuthorizationProgress.transparent_complete source.obligations.modern
@@ -823,7 +853,7 @@ theorem batch_authorized_complete {p : NU8Acceptance.Providers} {live h mode che
         exact ⟨_,accepted⟩
       exact delivery.realize e.refs own checked
         (funding u modeRead config s₁₁ reached c demand w hw entered delivery) hw) l₁₁
-  have run := checked_run profile (s := s₁₁) (post := Claimed live h lock config q x) (by
+  have run := checked_run profile (s := s₁₁) (post := Claimed live h lock config mode q x) (by
     obtain ⟨_,t,result,hl,out,rfl,after,c,demand,observed,
       ⟨entered,done,collectorAt,collected,collectorSite,tail⟩,_,entries,_⟩ := validation
     have path : BatchExit config p h check mode session q x c plan s₁₁ entered done t observed out :=
@@ -836,19 +866,19 @@ theorem batch_authorized_complete {p : NU8Acceptance.Providers} {live h mode che
   let checked (v : Except (Except Failure (Ready q)) (Except Failure (Ready q))) (t : World) : Prop :=
     live t ∧ ∃ out : Ready q, v = .ok (.ok out) ∧ out.after = x.after q.before ∧
       ∃ (plan : Parallel.Plan) (token : NU8BatchOwner.Token plan) (u : World)
-        (use : ClaimUse live h lock config token out.assurance.entries u), use.retirement.finish = t
+        (use : ClaimUse live h lock config token mode out.assurance.entries u), use.retirement.finish = t
   apply At.bind (p := checked)
   · let beforeCleanup (result : Except (Except Failure (Ready q)) (Except Failure (Ready q))) (t : World) : Prop :=
       ∃ (out : Ready q), result = .ok (.ok out) ∧ out.after = x.after q.before ∧
         ∃ (plan : Parallel.Plan) (token : NU8BatchOwner.Token plan) (u : World)
-          (use : ClaimUse live h lock config token out.assurance.entries u), use.claimedAt = t
+          (use : ClaimUse live h lock config token mode out.assurance.entries u), use.claimedAt = t
     refine at_finally (p := beforeCleanup) ?_ ?_
     swap
     · intro _ t ⟨out,done,after,_,_,_,use,world⟩
       subst t
       exact (retire_at use.retirement).weaken (fun _ _ ⟨stillLive,finished⟩ =>
         ⟨stillLive,out,done,after,_,_,_,use,finished.symm⟩)
-    apply At.bind (p := Claimed live h lock config q x)
+    apply At.bind (p := Claimed live h lock config mode q x)
     · cases hc : check <;>
         simp only [hc,BatchSetup.backend,config,Setup.base,Setup.actionTree,Setup.observers,
           Setup.pallasEnabled,Setup.workerCollector,Option.map_none,Option.map_some] at run ⊢ <;>
@@ -878,7 +908,7 @@ theorem batch_authorized_complete {p : NU8Acceptance.Providers} {live h mode che
     io_ref e.refs at y using hy; intro _ z hz
     io_ref e.refs at z using hz; intro _ u hu
     io_ref e.refs at u using hu; intro _ w hw
-    have result : PrescribedOut lock q x (.ok out) := ⟨out,rfl,after,use.retirement.finish,use.entriesAfterRetire⟩
+    have result : PrescribedOut lock mode q x (.ok out) := ⟨out,rfl,after,use.strict,use.retirement.finish,use.entriesAfterRetire⟩
     cases localSaplingMode : p.localSapling <;> cases record <;>
       (try simp only [localSaplingMode,Option.isSome_none,Option.isSome_some,Bool.false_eq_true,↓reduceIte,io_pure_bind]) <;>
       attempt_tail e recording output into traces at w with hw and result

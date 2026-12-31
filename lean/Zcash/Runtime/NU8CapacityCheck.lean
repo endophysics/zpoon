@@ -3,6 +3,7 @@ module
 import all Zcash.Experimental.NU8.Acceptance.Ready
 import all Zcash.Validation.Historical.SaplingTreeStaged
 import all Zcash.Validation.Historical.NoteTreeStaged
+public import Zcash.Runtime.Historical.NoteTreeCapacity
 public import Zcash.Runtime.NU8CapacityIO
 public import Zcash.Experimental.NU8.Acceptance.Progress
 public import Zcash.Experimental.NU8.Acceptance.ReadyIO
@@ -89,21 +90,37 @@ def actionAnswer (m : Meaning) (context : NoteTreeStaged.Context)
 @[no_expose] def actionIO (b : Backend IO) (context : NoteTreeStaged.Context) :=
   NoteTreeStaged.resolve b.action context
 
-def SaplingPrimitives (live : World → Prop) (m : Meaning) (b : Backend IO)
-    (context : SaplingTreeStaged.Context) (program : SaplingTreeStaged.Program α) (start : World) : Prop :=
+def SaplingTurns (live : World → Prop) (m : Meaning) (b : Backend IO)
+    (context : SaplingTreeStaged.Context) (program : SaplingTreeStaged.Program α) (start : World)
+    (turn : SaplingTreeStaged.Request → Zcash.Runtime.Historical.NoteTree.Wire.Query → World → Prop) : Prop :=
   ∀ rem i call resume s,
     RoundPrefix (saplingIO b context) (saplingAnswer m context) SaplingTreeStaged.maxRounds 0 program start
       (rem+1) i (.call call resume) s → live s →
     ∀ request, SaplingTreeStaged.checkRequest context i call = .ok request →
-      At (b.sapling request) s (fun out t => out = SaplingTreeStaged.idealExchange m.pedersen request ∧ live t)
+      ∀ query, Zcash.Runtime.Historical.SaplingTree.requestWire request = .ok query →
+      Zcash.Runtime.Historical.NoteTree.CanonicalSingletonFits query →
+      turn request query s
 
-def ActionPrimitives (live : World → Prop) (m : Meaning) (b : Backend IO)
-    (context : NoteTreeStaged.Context) (program : NoteTreeStaged.Program α) (start : World) : Prop :=
+abbrev SaplingPrimitives (live : World → Prop) (m : Meaning) (b : Backend IO)
+    (context : SaplingTreeStaged.Context) (program : SaplingTreeStaged.Program α) (start : World) :=
+  SaplingTurns live m b context program start fun request _ s =>
+    At (b.sapling request) s (fun out t => out = SaplingTreeStaged.idealExchange m.pedersen request ∧ live t)
+
+def ActionTurns (live : World → Prop) (m : Meaning) (b : Backend IO)
+    (context : NoteTreeStaged.Context) (program : NoteTreeStaged.Program α) (start : World)
+    (turn : NoteTreeStaged.Request → Zcash.Runtime.Historical.NoteTree.Wire.Query → World → Prop) : Prop :=
   ∀ rem i call resume s,
     RoundPrefix (actionIO b context) (actionAnswer m context) NoteTreeStaged.maxRounds 0 program start
       (rem+1) i (.call call resume) s → live s →
     ∀ request, NoteTreeStaged.checkRequest context i call = .ok request →
-      At (b.action request) s (fun out t => out = NoteTreeStaged.idealExchange m.sinsemilla request ∧ live t)
+      ∀ query, Zcash.Runtime.Historical.NoteTree.requestWire request = .ok query →
+      Zcash.Runtime.Historical.NoteTree.CanonicalSingletonFits query →
+      turn request query s
+
+abbrev ActionPrimitives (live : World → Prop) (m : Meaning) (b : Backend IO)
+    (context : NoteTreeStaged.Context) (program : NoteTreeStaged.Program α) (start : World) :=
+  ActionTurns live m b context program start fun request _ s =>
+    At (b.action request) s (fun out t => out = NoteTreeStaged.idealExchange m.sinsemilla request ∧ live t)
 
 /-- The selected request inherits numerically representable scope and round
 coordinates from the actual guard, before the native adapter is entered. -/
@@ -139,7 +156,9 @@ private theorem sapling_io {live : World → Prop} {m : Meaning} {b : Backend IO
   | error => simp only [SaplingTreeStaged.resolve,h]; exact At.pure ⟨rfl,hs⟩
   | ok r =>
     simp only [SaplingTreeStaged.resolve,h,bind,pure]
-    exact (available rem i call resume s reached hs r h).bind fun _ _ ⟨rfl,ht⟩ => At.pure ⟨rfl,ht⟩
+    obtain ⟨query,encoded,frame⟩ := Zcash.Runtime.Historical.NoteTree.sapling_frame_capacity h
+    exact (available rem i call resume s reached hs r h query encoded frame).bind
+      fun _ _ ⟨rfl,ht⟩ => At.pure ⟨rfl,ht⟩
 
 private theorem action_io {live : World → Prop} {m : Meaning} {b : Backend IO}
     (context : NoteTreeStaged.Context) (program : NoteTreeStaged.Program α) {start : World}
@@ -153,7 +172,9 @@ private theorem action_io {live : World → Prop} {m : Meaning} {b : Backend IO}
   | error => simp only [NoteTreeStaged.resolve,h]; exact At.pure ⟨rfl,hs⟩
   | ok r =>
     simp only [NoteTreeStaged.resolve,h,bind,pure]
-    exact (available rem i call resume s reached hs r h).bind fun _ _ ⟨rfl,ht⟩ => At.pure ⟨rfl,ht⟩
+    obtain ⟨query,encoded,frame⟩ := Zcash.Runtime.Historical.NoteTree.action_frame_capacity h
+    exact (available rem i call resume s reached hs r h query encoded frame).bind
+      fun _ _ ⟨rfl,ht⟩ => At.pure ⟨rfl,ht⟩
 
 def TreePrimitives (live : World → Prop) (m : Meaning) (b : Backend IO)
     (sc : SaplingTreeStaged.Context) (mc : NoteTreeStaged.Context) (inputs : Trees.Inputs) (s : World) : Prop :=
@@ -392,8 +413,9 @@ theorem ordinary_complete {live m b q x plan r} (env : Services live m b q x)
     (collect : ∀ c, Demanded q x c → ∀ u, live u → CollectReached b q s c x.header u →
       At (b.collect c plan) u (fun out t => out = .ok r ∧ live t))
     (liveAt : live s) :
-    At (validateM b q) s (fun result t => live t ∧ ∃ out, result = .ok out ∧ out.after = x.after q.before) := by
-  refine (validate_complete (evidence := fun _ _ _ _ => True) env source prior initialS initialM time
+    At (validateM b q) s (fun result t => live t ∧
+      ∃ out, result = .ok out ∧ out.after = x.after q.before ∧ out.assurance.entries = []) := by
+  refine (validate_complete (evidence := fun _ _ assurance _ => assurance.entries = []) env source prior initialS initialM time
     trees ?_ liveAt).weaken ?_
   · intro c e demand _ u hu reached
     obtain ⟨_,a,authorized,same⟩ := source.authorized demand e
@@ -405,10 +427,9 @@ theorem ordinary_complete {live m b q x plan r} (env : Services live m b q x)
     apply (env.milestone "collected" s₁ hs₁).bind
     intro _ _ ⟨_,hs₂⟩
     simp only [authorized,Except.map]
-    exact At.pure ⟨hs₂,_,_,rfl,same,trivial⟩
-  · intro result t h
-    obtain ⟨live,out,returned,post,_⟩ := h
-    exact ⟨live,out,returned,post⟩
+    exact At.pure ⟨hs₂,_,_,rfl,same,rfl⟩
+  · intro result t ⟨live,out,returned,post,_,_,_,_,deterministic,_⟩
+    exact ⟨live,out,returned,post,deterministic⟩
 
 /-- Each row retains the actual evidence kind, constructor and group slot.
 A positive group uses its issued aggregate evidence, not counterfactual

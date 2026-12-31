@@ -117,7 +117,7 @@ abbrev WorkerPrimitives (live : World → Prop) (p : NU8Acceptance.Providers)
     ∀ (a : NU8AttemptCapacity.Setup) u, NU8AttemptCapacity.SetupReach p live q entry job a u →
     ∀ observations t, NU8AttemptCapacity.ObservationAt p check u observations t →
     Services live m (a.backend p check session observations) q x ∧
-      OrdinaryTrees live m (a.backend p check session observations) q x t
+      NU8AttemptCapacity.OrdinarySelectedTrees live m p a (a.backend p check session observations) q x t
 
 abbrev WorkerCollectors (live : World → Prop) (p : NU8Acceptance.Providers)
     (check : NU8AttemptCapacity.Action) (q : Scope) (x : Prescription)
@@ -382,21 +382,23 @@ theorem reached_source_at {m s g raw i trees mmr plan r rows live p action sessi
     (source : Admitted m (scope s g raw) (i.fill trees mmr) plan p.scripts.pq.identity r)
     (projected : (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows)
     (room : g < budget) (ready : p.sapling.supervision = some supervisor)
-    (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (noCompare : p.redpallas = none)
+    (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (actionMode : NU8AttemptCapacity.ActionMode p action)
     (profile : NU8AttemptCapacity.Profile p (scope s g raw)) (effects : NU8AttemptCapacity.Effects p live)
     (edge : ModernEdge live atWorld m s g raw i (i.fill trees mmr) p old action attempts memo budget session job
       host plan r rows)
     (initial : live atWorld) :
     At ((recordedValidators old p action attempts id (fun _ => none) memo budget).modern session (scope s g raw))
       atWorld (fun result next => live next ∧
-        ∃ out, result = .ok out ∧ out.after = (i.fill trees mmr).after s ∧ Source m (scope s g raw) out.after) := by
+        ∃ out, result = .ok out ∧ out.after = (i.fill trees mmr).after s ∧ Source m (scope s g raw) out.after ∧
+          out.assurance.entries = []) := by
   have native := domain.native_of_coordinates source.obligations.schedule edge.coordinates projected
   have funded := worker_covered domain source.obligations.schedule.prepared projected native edge.cover
   have validSource := (source.successor domain.faithful domain.initialS domain.initialM valid.time).2
   apply reached_modern room _ edge.spool
   refine prepared_modern (old := old) (action := action) (memo := memo) (session := session)
     (q := scope s g raw) (post := fun result =>
-      ∃ out, result = .ok out ∧ out.after = (i.fill trees mmr).after s ∧ Source m (scope s g raw) out.after)
+      ∃ out, result = .ok out ∧ out.after = (i.fill trees mmr).after s ∧ Source m (scope s g raw) out.after ∧
+        out.assurance.entries = [])
     room ready effects.refs (edge.confirm supervisor ready) ?_ ?_ initial
   · intro result h
     obtain ⟨out,returned,_,_⟩ := h
@@ -404,12 +406,13 @@ theorem reached_source_at {m s g raw i trees mmr plan r rows live p action sessi
     rfl
   · intro traces extra u entered hu emit
     obtain ⟨individual,⟨rounds⟩⟩ := edge.run u entered hu
-    have ran := NU8AttemptCapacity.individual_complete (traces := traces) noConflict noCompare profile effects
+    have ran := NU8AttemptCapacity.individual_complete (traces := traces) noConflict actionMode profile effects
       individual rounds source domain.faithful domain.initialS domain.initialM valid.time
       (edge.primitives funded u entered)
       (fun entry mode a w reached obs t observed c hit v opened =>
         Classical.choice (edge.collectors funded u entered entry mode a w reached obs t observed c hit v opened)) emit hu
-    exact ran.weaken fun _ _ ⟨alive,out,result,after⟩ => ⟨alive,out,result,after,after.symm ▸ validSource⟩
+    exact ran.weaken fun _ _ ⟨alive,out,result,after,deterministic⟩ =>
+      ⟨alive,out,result,after,after.symm ▸ validSource,deterministic⟩
 
 def reportNeed (plan : SelectedReport) (extent : NU8Report.Extent) : Vector
   | .observationBytes => extent.wireBytes

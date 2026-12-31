@@ -34,10 +34,12 @@ It charges nomination, ticket reads, rewind and settlement even with no
 new block. Each reached modern worker is priced at its own parent. Budget
 the selected native payloads (including owner information), retained typed
 evidence, any parallel packet files, and each mandatory spool append.
-`covered_publication_money` joins publication with the selected opening
-and charged-history laws, then checks report delivery on that same result.
-Measurement and delivery require a stable snapshot and the same ordered
-document fragments. The measured extent pays for the actual frame sizes.
+`Selection.publish_recorded_money` joins publication with the selected
+opening and charged-history laws, then delivers the full report on that
+same installed result. Measurement and delivery require a stable snapshot
+and the same ordered document fragments. The CLI reports public monetary
+coordinates, not opened witnesses. The measured extent pays for the
+actual frame sizes.
 
 The contract starts at a checked historical predecessor. It requires fresh
 rounds, reference ownership, available provider calls, sufficient configured
@@ -45,13 +47,20 @@ quotas, and a working spool and sink. Deadline confirmation concerns only
 the returned worker call. Conditional claims use the reached validation exit
 and journal, not an earlier empty lifetime.
 
-For individual validation, `WorkerInputs.delivered` constructs the Script,
-mixed and recovery collector results from the reached producer services,
-including the selected serial or pooled path. For enabled batching,
-`BatchDelivery` still requires reached Script and recovery service contracts
-and a correctly functioning funded wire: the proof supplies wire admission,
-not the native service itself. A historical-only edge still uses the separate
-historical checker.
+| Selected validation mode | Reached producers | Capacity and monetary boundary |
+|---|---|---|
+| Individual, serial (default) or `--parallel` | `WorkerInputs.delivered` follows the selected Script/PQ, mixed-authorization and recovery producers. Spent scripts come from the resolved parent, not the current block's byte count. | Source VM events and coordinates bound the Script primitive frames. The native tree channels use the checked compression request and its canonical echoed reply. Parallel execution additionally needs the pool and its speculative retained results. Individual edges contribute no conditional entries. |
+| `--spend-batch audit` | `BatchWorkerInputs.delivered` uses the reached serial or pooled Script/recovery producers and the funded wire. Native authorization retains proof and Binding for eligible groups; local Action authorization uses its local proof/Binding and the selected ordered SpendAuth audit. | Uses the same tree and Script guards as individual validation. The owner needs remaining tickets and individual quota; the audit mode at reached native group starts must agree with the selection. Strict edges contribute no conditional entries. Monetary publication needs no bad-event exclusion when its retained cut and eligible contenders are also free of conditional entries. |
+| `--spend-batch conditional` | Same reached batch producers and owner, with conditional positives or funded ordered fallback. | Wire admission and remaining owner credit are established before use; spent credits are not restored on failure or rewind. Monetary publication retains the bad-event qualification over the installed and eligible paths. |
+| Local/native/comparison choices | Header and recovery follow their selected Lean, native or comparison arms; local Pedersen or Sinsemilla replaces its own tree exchange. Local Sapling uses its original proof rows; RedJubjub compares signatures with native evidence. The CLI RedPallas observer checks the reached comparison gate; an eligible native batch compares Binding only. Complete local Action authorization is an alternative to RedPallas comparison, not a way to skip that comparison. | Local Script ownership needs the same checked event shape but no child for the owned operation; native or comparison arms still require their reached services and agreeing primitive meanings. Unsupported selector combinations are not claimed. |
+
+The replacement contract starts at or after the last checked historical
+predecessor and uses both the fresh activation and modern edges. A
+historical-only edge uses the separate historical checker. Configured
+quotas, finite owner coordinates, provider termination, kernel/host
+behavior, spool availability and the output sink remain independent
+operating conditions. A valid transition is not evidence that any of
+those services is available.
 
 | Control | Effect on the live route |
 |---|---|
@@ -60,8 +69,8 @@ historical checker.
 | 16 MiB per invocation and 8 MiB diagnostic accumulation | Optional detail only. Inspect omission metadata. Attempt identity, refusal, charges and mandatory authorization evidence are separate. |
 | SpendAuth cap 1,024; width 1–16 | Conditional security policy, not transport capacity. A chunk is not an extra coefficient draw. No refund on failure, cancellation or rewind. |
 | Native ABI and provider formats | Session/site coordinates must be representable. Each mixed vector count is below 65,536. `SupportedSource.native_of_coordinates` derives V7 counts from checked allocations. For older jobs `Transport.OldCoordinates.of_windows` uses the actual counted component and an enclosing wire window within the original block (at most 2,000,000 bytes). This is a source-coordinate obligation, not a premise about a JSON packet fitting. |
-| Historical Script primitive interface | Individual hash/verify calls still use the shared 40 MiB frame with 256 KiB request headroom. Local V5/V6 signing does not send its spent-script preimage through this interface. The event-frame guard remains a separate service limitation; the logical envelope is not a proof of native admission. |
-| Native tree primitive interface | Reached requests and their representable job and round indices determine the wire reservation. The shared 16 KiB compressed-frame guard still applies. Neither this guard nor the Script guard has a universal schema-fit proof; native capacity completeness is partial at these boundaries. |
+| Historical Script primitive interface | The shared 40 MiB frame counts LF; replies reserve the raw echoed request. Source hash operands are at most 520 bytes, reached programs at most 10,000 bytes, and source-bound verify requests carry the 32-byte digest. The local V5/V6 signing route evaluates the original digest tree without sending its spent-script preimage through this event channel. The separate historical BLAKE route uses ordered byte/count partitioning and streams a large preimage into one personalized hash. Its 16 MiB per-input guard applies to each transported input, not to the total streamed preimage. |
+| Native tree primitive interface | The 16 KiB limit covers both directions, including LF, for the full native array limit of sixteen canonical rows. A dependent worker round sends one row; its actual typed frame and echoed node or null fit without a provider-size premise. Finite job/round coordinates and active owner checks still apply; late, truncated and malformed replies are not a successful tree round. |
 | Provider deadlines and diagnostics | Time and process availability remain host obligations. Budget the reply echo plus the selected proof or signature result and all retained records. A short reply or a dead provider cannot authorize the next operation. |
 | Legacy 64 MiB response / 256 MiB session | Archived single-frame reader only. The streamed reader requires spool space for retained logical bytes, not a session-sized string. |
 

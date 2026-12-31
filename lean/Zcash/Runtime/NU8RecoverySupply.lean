@@ -11,6 +11,8 @@ import all Zcash.Runtime.NU8ParallelWire
 import all Zcash.Runtime.NU8ParallelPool
 import all Zcash.Runtime.NU8ParallelDispatch
 public import Zcash.Runtime.NU8AttemptCapacity
+public import Zcash.Runtime.NU8ScriptSupply
+import all Zcash.Runtime.NU8AttemptCapacityBatch
 public import Zcash.Runtime.Historical.Protocol
 public import Zcash.Runtime.NU8Acceptance
 public import Zcash.Runtime.NU8Recovery
@@ -715,5 +717,41 @@ theorem delivery {live a p check session c plan r entry coins scripts rows model
   | none => exact selected source refs native trace own hs
   | some pool =>
     exact parallel source refs native trace own (io.pool pool trace s reached hs) (poolPositive reached) hs
+
+open NU8AttemptCapacity (BatchSetup BatchPoolAt BatchRecoveryAt batchRecovery)
+
+/-- The enabled collector has a different prefix, but sends the same
+recovery job through the same serial or pooled producer after its wire
+barrier. Its trace and pool are the ones reached by that prefix. -/
+structure BatchServices {live : World → Prop} (refs : References live) (a : BatchSetup)
+    (p : NU8Acceptance.Providers) (h : NU8BatchOwner.Handle) (check : Action) (mode : Parallel.SpendBatch.Mode)
+    (bp : Parallel.Plan) (r : Answers) (entry : World) (coins : NU8Report.Document)
+    (scripts : NU8Transparent.Collected) where
+  traceOwned : ∀ pool rows trace s, BatchRecoveryAt a p h check mode bp entry pool coins scripts rows trace s →
+    live s → refs.owns trace
+  native : ∀ pool rows trace s, BatchRecoveryAt a p h check mode bp entry pool coins scripts rows trace s →
+    live s → NativeSupply live p bp.owner.candidate.job r.recovery
+  pool : ∀ pool rows trace s, BatchRecoveryAt a p h check mode bp entry (some pool) coins scripts rows trace s →
+    live s → PoolIO live p pool bp.owner.candidate.job
+
+theorem batch_delivery {live a p h check mode bp r entry coins scripts model}
+    (refs : References live) (source : SourceRows model p bp.owner.candidate.job r.recovery)
+    (io : BatchServices refs a p h check mode bp r entry coins scripts) :
+    ∀ pool rows trace s, BatchRecoveryAt a p h check mode bp entry pool coins scripts rows trace s →
+      live s → At (batchRecovery p bp pool trace) s (fun out t => out = .ok r.recovery ∧ live t) := by
+  intro pool rows trace s reached hs
+  have own := io.traceOwned pool rows trace s reached hs
+  have native := io.native pool rows trace s reached hs
+  cases pool with
+  | none => exact selected source refs native trace own hs
+  | some pool =>
+    have positive : 0 < pool.plan.owner.limits.workers := by
+      obtain ⟨_,_,_,_,_,_,_,_,atWire,_,_,_,_,_⟩ := reached.reached
+      obtain ⟨_,_,atBegin,_,_⟩ := atWire.reached
+      obtain ⟨_,_,_,_,_,_,atScript,_,_⟩ := atBegin.reached
+      obtain ⟨_,_,started,_,_⟩ := atScript.reached
+      cases started with
+      | parallel _ opened => exact NU8ScriptSupply.pool_positive opened
+    exact parallel source refs native trace own (io.pool pool rows trace s reached hs) positive hs
 
 end Zcash.Runtime.NU8RecoverySupply

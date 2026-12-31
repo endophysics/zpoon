@@ -31,7 +31,7 @@ def Endpoint.validators (e : Endpoint) (limit : Nat) : Validators IO :=
 schedules. Both are indexed by the same source, actual parent, entry
 world and selected invocation. A conditional reserve is per edge, not a
 fresh security quota: the owner state is read at the reached wire call. -/
-inductive SelectedServices {live : World → Prop} (refs : NU8AttemptCapacity.References live)
+inductive SelectedServices (deterministic : Prop) {live : World → Prop} (refs : NU8AttemptCapacity.References live)
     (p : NU8Acceptance.Providers) (action : NU8AttemptCapacity.Action) (m : Meaning) (q : Scope)
     (block : Block.Result) (x : Prescription) (s : World) (session job : Nat) (plan : MixedShielded.Plan)
     (r : Answers) : Vector → Prop where
@@ -41,22 +41,23 @@ inductive SelectedServices {live : World → Prop} (refs : NU8AttemptCapacity.Re
       (inputs : ∀ host, CoveredWorker host p action m q block session job plan r →
         ∀ u, ModernStart s u → WorkerPrimitives live p action m q x session job u ∧
           WorkerInputs m refs p action q x session job plan r u) :
-      SelectedServices refs p action m q block x s session job plan r zero
+      SelectedServices deterministic refs p action m q block x s session job plan r zero
   | batch {h mode extra} (lock : NU8BatchOwner.LockModel h)
+      (audit : deterministic → mode = .strict)
       (run : ∀ u, ModernStart s u → live u → NU8AttemptCapacity.BatchSelection p h mode live u ∧
         (∀ entry, NU8BatchOwner.mode h u = .ok (some mode) entry →
           Nonempty (NU8AttemptCapacity.RoundSetup p live entry job)))
       (inputs : ∀ host, CoveredWorker host p action m q block session job plan r →
         ∀ u, ModernStart s u → NU8AttemptCapacity.BatchPrimitives live p h mode action session m q x u job ∧
-          NU8AttemptCapacity.BatchCollectors live p h mode lock action session q x plan r u job)
+          BatchWorkerInputs m refs p h mode lock action session q x plan r u job)
       (capacity : ∀ u, ModernStart s u → ReachedBatchCapacity live p h mode lock action session q x plan r u job extra)
       (lifetime : ∀ u, ModernStart s u → NU8AttemptCapacity.BatchLifecycle live p h mode lock action session q x plan u job) :
-      SelectedServices refs p action m q block x s session job plan r extra
+      SelectedServices deterministic refs p action m q block x s session job plan r extra
 
 /-- A source transition at this exact prefix, with transport and operating
 conditions for *its* jobs. No premise about a successful validation, a
 successful replay, or a retained child's equality with the expected tip. -/
-def EdgeSupply (e : Endpoint) (limit : Nat) (m : Meaning) {live : World → Prop}
+def EdgeSupply (e : Endpoint) (limit : Nat) (m : Meaning) (deterministic : Prop) {live : World → Prop}
     (refs : NU8AttemptCapacity.References live) (diskBytes : Nat)
     (c : Controller) (x : Request) (s : World) (price : Vector) (after : State → Prop) : Prop :=
   let p := e.providers
@@ -68,7 +69,7 @@ def EdgeSupply (e : Endpoint) (limit : Nat) (m : Meaning) {live : World → Prop
     SourceHistory.Canonical m parent c.generation raw i trees mmr ∧
     Admitted m q (i.fill trees mmr) plan p.scripts.pq.identity r ∧
     (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows ∧
-    Transport.OldCoordinates plan raw.raw.size ∧ NU8AttemptCapacity.Profile p q ∧
+    Transport.OldCoordinates plan raw.raw.size ∧ NU8AttemptCapacity.Profile p q ∧ c.session < 2 ^ 64 ∧
     price = serial (workerNeed m parent c.generation raw i p e.action c.session job plan r rows)
       (serial (spoolRowNeed cut width) extra) ∧
     after = (fun child => child = (i.fill trees mmr).after parent ∧ Source m q child) ∧
@@ -76,13 +77,14 @@ def EdgeSupply (e : Endpoint) (limit : Nat) (m : Meaning) {live : World → Prop
       (modernPreparation e.historical p e.action e.memo limit c.session q) s cut width diskBytes ∧
     (∀ supervisor, p.sapling.supervision = some supervisor →
       ModernConfirmation live p e.action c.session q s supervisor) ∧
-    SelectedServices refs p e.action m q i.block (i.fill trees mmr) s c.session job plan r extra
+    SelectedServices deterministic refs p e.action m q i.block (i.fill trees mmr) s c.session job plan r extra
 
 /-- A checked historical predecessor is supplied by the retained book. From
 that cut the original occurrences, actual issued worlds and budget determine
 all activation/modern calls. The result is the CLI's actual commit readout
 and the same selected source/charge theorem used by monetary consumers. -/
 theorem publish_recorded_source {m root paid tip ss line budget full s live supervisor demand} {host : Vector}
+    {deterministic : Prop}
     (e : Endpoint) (replay : NU8Prefix.Replay)
     (command : PublishCommand ss line (ticket ss.book tip) budget full)
     (domain : SupportedBook m root paid ss.book tip)
@@ -91,14 +93,17 @@ theorem publish_recorded_source {m root paid tip ss line budget full s live supe
     (cover : Covers host (publicationNeed line ss.book tip demand))
     (ready : e.providers.sapling.supervision = some supervisor)
     (noConflict : (e.providers.localRedJubjub && e.providers.localSapling.isSome) = false)
-    (noCompare : e.providers.redpallas = none)
+    (actionMode : NU8AttemptCapacity.ActionMode e.providers e.action)
     (effects : NU8AttemptCapacity.Effects e.providers live)
     (sources : ∀ base, rewind ss.book.current.session ss.book.current.generation ss.book.current.active
         (handles ss.book.current.active tip.path) = .ok base →
       Itinerary (e.validators (ss.book.current.generation + budget))
-        (EdgeSupply e (ss.book.current.generation + budget) m effects.refs (host .attemptSpoolBytes)) tip.path
+        (EdgeSupply e (ss.book.current.generation + budget) m deterministic effects.refs (host .attemptSpoolBytes)) tip.path
         ⟨base,ss.book.current.generation,ss.book.current.session⟩
         (replacement ss.book.current.active tip.path) s demand)
+    (retained : ∀ base, rewind ss.book.current.session ss.book.current.generation ss.book.current.active
+        (handles ss.book.current.active tip.path) = .ok base →
+      deterministic → base.image.batchEntries = [])
     (laws : let v := e.validators (ss.book.current.generation + budget)
             ∀ result t, publishM v ss.book (ticket ss.book tip) s = .ok result t →
               ∀ call a w, LiveBook.PublishCall v ss.book (ticket ss.book tip) s t call a w → call.Facts m paid)
@@ -111,6 +116,7 @@ theorem publish_recorded_source {m root paid tip ss line budget full s live supe
       Matches result.book.current.active tip.path ∧
       result.progress = (replacement ss.book.current.active tip.path).length ∧
       (∀ axis, administrationAt ss.book tip result.progress axis + demand (.work axis) ≤ host (.work axis)) ∧
+      (deterministic → result.book.current.active.image.batchEntries = []) ∧
       LiveBook.Sound m root paid result.book ∧
       (∀ a ∈ LiveBook.entries ss.book result, paid a) ∧
       (¬ Parallel.SpendBatch.TranscriptBad ((LiveBook.entries ss.book result).map Parallel.SpendBatch.OwnedEntry.observation) →
@@ -123,39 +129,45 @@ theorem publish_recorded_source {m root paid tip ss line budget full s live supe
     · exact capacity_default ss tip auto
     · exact capacity_supplied selected (routeRoom.trans (schedule_member (by simp))) enough
   have rebuild := (sources base cut).rebuild (n := 0) (budget := ss.book.current.generation + budget)
+    (deterministic := deterministic)
     (live := live) (host := host) (routeRoom.trans (schedule_member (by simp)))
     (Nat.add_le_add_left budgetRoom _) (by
       intro c x t price after edge active enough funded
-      obtain ⟨i,trees,mmr,plan,r,rows,job,cut,width,extra,d,valid,_canon,admitted,shape,coordinates,profile,
+      obtain ⟨i,trees,mmr,plan,r,rows,job,cut,width,extra,d,valid,_canon,admitted,shape,coordinates,profile,sessionWidth,
         rfl,rfl,spool,confirm,services⟩ := edge
       have paidRow := spool.modern
         (host := host) (funded.trans ((right _ _).trans (left _ _)))
       cases services with
       | individual selected rounds inputs =>
-        exact reached_source_at (old := e.historical) (action := e.action) (session := c.session)
+        have checked := reached_source_at (old := e.historical) (action := e.action) (session := c.session)
           (attempts := e.attempts) (memo := e.memo) (job := job) (host := host)
-          d valid admitted shape enough ready noConflict noCompare profile effects
+          d valid admitted shape enough ready noConflict actionMode profile effects
           ⟨rounds,coordinates,funded.trans (left _ _),paidRow,fun h u start => (inputs host h u start).1,
-            fun h u start => WorkerInputs.delivered selected (inputs host h u start).2,confirm⟩ active
-      | @batch h mode extra lock rounds inputs capacity lifetime =>
+            fun h u start => WorkerInputs.delivered selected sessionWidth d.generationABI (inputs host h u start).2,
+            confirm⟩ active
+        exact checked.weaken fun _ _ ⟨alive,out,result,after,source,individual⟩ =>
+          ⟨alive,out,result,⟨after,source⟩,fun _ => individual⟩
+      | @batch h mode extra lock audit rounds inputs capacity lifetime =>
         have checked := reached_batch_source_at (m := m) (old := e.historical) (action := e.action) (session := c.session)
           (attempts := e.attempts) (memo := e.memo) (job := job) (host := host) (lock := lock) (mode := mode)
-          d valid admitted shape enough ready noConflict noCompare profile effects
+          d valid admitted shape enough ready noConflict actionMode profile effects
           ⟨rounds,coordinates,funded.trans (left _ _),paidRow,fun h u start => (inputs host h u start).1,
-            fun h u start => (inputs host h u start).2,
+            fun h u start => BatchWorkerInputs.delivered admitted sessionWidth d.generationABI (inputs host h u start).2,
             fun u start => (capacity u start).weaken (funded.trans ((right _ _).trans (right _ _))),
             lifetime,confirm⟩ active
-        exact checked.weaken fun _ _ ⟨alive,out,result,after,source,_⟩ => ⟨alive,out,result,after,source⟩
-    ) initial
-  have published := settle_complete domain.nominated rfl cut rebuild
+        exact checked.weaken fun _ _ ⟨alive,out,result,after,source,strict,_⟩ =>
+          ⟨alive,out,result,⟨after,source⟩,fun yes => strict (audit yes)⟩
+    ) initial (retained base cut)
+  have published := settle_complete (post := fun path => deterministic → path.image.batchEntries = [])
+    domain.nominated rfl cut rebuild
   have ok := published.weaken fun _ _ h => And.intro h.1 h.2.1
   have observed := operate_publish_covered (r := replay) (old := e.historical) (p := e.providers)
     (attempts := e.attempts) (action := e.action) (memo := e.memo) command room ok
   have certified := published_source domain.history (published.weaken fun _ _ h => h.2.1) laws
   refine ⟨?_,observed,?_⟩
   · exact publication_command_covered cover
-  · exact (At.unique published certified).weaken (fun _ _ ⟨h,readback⟩ =>
-      ⟨h.1,h.2.1,h.2.2.1,h.2.2.2.1,publication_admin_covered cover h.2.2.2.1.le,readback⟩)
+  · exact (At.unique published certified).weaken (fun _ _ ⟨⟨alive,ok,matched,progress,_,_,clean⟩,readback⟩ =>
+      ⟨alive,ok,matched,progress,publication_admin_covered cover progress.le,clean,readback⟩)
 
 /-- The CLI operation, install and report sequence, with its private response
 projected away only after the terminal frame. The standard owner-bound

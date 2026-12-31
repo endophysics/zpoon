@@ -16,7 +16,9 @@ import Zcash.Runtime.NU8OldScript
 public import Zcash.Experimental.NU8.Acceptance.ActionLocalSelection
 public import Zcash.Validation.Historical.ConcretePedersen
 import Zcash.Experimental.NU8.Acceptance.ProtocolPedersen
+import all Zcash.Experimental.NU8.Acceptance.Ready
 public import Zcash.Runtime.NU8CapacityCheck
+import all Zcash.Runtime.NU8CapacityCheck
 public import Zcash.Runtime.NU8Acceptance
 
 public section
@@ -240,26 +242,129 @@ def Setup.earlyGate (p : NU8Acceptance.Providers) (action : Action) : Bool :=
 def Setup.actionTree (a : Setup) (p : NU8Acceptance.Providers) (b : Backend IO) : Backend IO :=
   if p.localSinsemilla then ProtocolSinsemilla.withLocalTree b (NU8ProtocolSinsemilla.observe a.action) else b
 
-/-- With no injected RedPallas comparison callback these are precisely the
-ordinary deterministic choices. `observations` is used only by the separate
-post-collection gate; the other cases need no such allocation. -/
+/-- The CLI supplies the concrete observer, not an arbitrary backend
+transform. Complete local Action authorization excludes comparison. -/
+structure ActionMode (p : NU8Acceptance.Providers) (check : Action) : Prop where
+  compatible : (check.isSome && p.redpallas.isSome) = false
+  comparison : ∀ f, p.redpallas = some f → f = NU8RedPallas.observed
+
+theorem ActionMode.ordinary {p : NU8Acceptance.Providers} {check : Action}
+    (h : p.redpallas = none) : ActionMode p check :=
+  ⟨by simp [h], fun _ hit => by rw [h] at hit; cases hit⟩
+
+theorem ActionMode.compare {p : NU8Acceptance.Providers}
+    (h : p.redpallas = some NU8RedPallas.observed) : ActionMode p none :=
+  ⟨rfl, fun _ hit => Option.some.inj (hit.symm.trans h)⟩
+
+def Setup.postPallas (p : NU8Acceptance.Providers) : Bool :=
+  p.localSinsemilla || p.redpallas.isSome
+
+/-- The ordinary deterministic choices of the CLI. `rows` is allocated
+only when the inspector runs separately after the collector. -/
 def Setup.backend (a : Setup) (p : NU8Acceptance.Providers) (action : Action) (session : Nat)
     (rows : Option (IO.Ref Json)) : Backend IO :=
   let b := a.base p action session
   let observe := rows.elim (fun _ => pure ()) NU8RedPallas.observe
   if Setup.earlyGate p action then a.actionTree p b
   else if p.localSinsemilla then ProtocolSinsemilla.backend b (NU8ProtocolSinsemilla.observe a.action) observe
+  else if p.redpallas.isSome then RedPallas.withObserver observe b
   else b
 
 theorem Setup.build_eq (a : Setup) (p : NU8Acceptance.Providers) (check : Action) (session : Nat) (rows) :
     (a.backend p check session rows).build = p.scripts.pq.identity := by
-  cases h : Setup.earlyGate p check <;> cases ha : p.localSinsemilla <;> cases hs : p.localPedersen <;>
-    simp only [Setup.backend,Setup.actionTree,Setup.base,h,ha,hs,Bool.false_eq_true,↓reduceIte] <;> rfl
+  cases h : Setup.earlyGate p check <;> cases ha : p.localSinsemilla <;> cases hc : p.redpallas.isSome <;>
+    cases hs : p.localPedersen <;>
+    simp only [Setup.backend,Setup.actionTree,Setup.base,h,ha,hc,hs,Bool.false_eq_true,↓reduceIte] <;> rfl
 
 theorem Setup.send_eq (a : Setup) (p : NU8Acceptance.Providers) (check : Action) (session : Nat) (rows) :
     (a.backend p check session rows).send = Digest.send Digest.sha := by
-  cases h : Setup.earlyGate p check <;> cases ha : p.localSinsemilla <;> cases hs : p.localPedersen <;>
-    simp only [Setup.backend,Setup.actionTree,Setup.base,h,ha,hs,Bool.false_eq_true,↓reduceIte] <;> rfl
+  cases h : Setup.earlyGate p check <;> cases ha : p.localSinsemilla <;> cases hc : p.redpallas.isSome <;>
+    cases hs : p.localPedersen <;>
+    simp only [Setup.backend,Setup.actionTree,Setup.base,h,ha,hc,hs,Bool.false_eq_true,↓reduceIte] <;> rfl
+
+/-- Only the native branches need a live child. Local Pedersen and
+Sinsemilla instead supply their selected concrete exchange semantics. -/
+structure TreeChannels (p : NU8Acceptance.Providers) (a : Setup) (b : Backend IO) : Prop where
+  sapling : p.localPedersen = false → b.sapling = SaplingTree.exchange p.sapling (some a.sapling)
+  action : p.localSinsemilla = false → b.action = p.action.exchange (some a.action)
+
+theorem Setup.channels (a : Setup) (p : NU8Acceptance.Providers) (check : Action) (session : Nat) (rows) :
+    TreeChannels p a (a.backend p check session rows) := by
+  constructor
+  · intro native
+    cases early : Setup.earlyGate p check <;> cases localAction : p.localSinsemilla <;>
+      cases compare : p.redpallas.isSome <;>
+      simp only [Setup.backend,Setup.base,Setup.actionTree,native,early,localAction,compare,
+        Bool.false_eq_true,↓reduceIte] <;> rfl
+  · intro native
+    cases early : Setup.earlyGate p check <;> cases localSapling : p.localPedersen <;>
+      cases compare : p.redpallas.isSome <;>
+      simp only [Setup.backend,Setup.base,Setup.actionTree,native,early,localSapling,compare,
+        Bool.false_eq_true,↓reduceIte] <;> rfl
+
+/-- Availability at the owned native turn, before the actual channel has
+checked the echo, decoded the result or recorded the trace. The reached
+compression request supplies the canonical singleton frame bound. -/
+def NativeTreeTurn (live : World → Prop) (b : NoteTree.Backend) (trace : IO.Ref (Array Json))
+    (query : NoteTree.Wire.Query) (s : World) (correct : NoteTree.Wire.Result → Prop) : Prop :=
+  ∃ result read answered finish,
+    b.OwnerAt query.job.val s read ∧ b.DeliveredAt query result read answered ∧
+    correct result ∧ NoteTree.TraceAt (some trace) query result answered finish ∧ live finish
+
+def SelectedTreeTurns (live : World → Prop) (m : Meaning) (p : NU8Acceptance.Providers) (a : Setup)
+    (b : Backend IO) (sc : SaplingTreeStaged.Context) (mc : NoteTreeStaged.Context)
+    (inputs : ShieldedState.Trees.Inputs) (s : World) : Prop :=
+  SaplingTurns live m b sc (ShieldedState.Trees.saplingPlan inputs) s (fun request query start =>
+    if p.localPedersen then At (b.sapling request) start (fun out t =>
+      out = SaplingTreeStaged.idealExchange m.pedersen request ∧ live t)
+    else NativeTreeTurn live p.sapling a.sapling query start fun result =>
+      ∃ node, SaplingTree.parseResult (NoteTree.Wire.resultJson result) = .ok node ∧
+        SaplingTreeStaged.idealExchange m.pedersen request = .ok [⟨request,node⟩]) ∧
+  ∀ sapling t, SaplingTreeStaged.run b.sapling sc (ShieldedState.Trees.saplingPlan inputs) s =
+      .ok (.ok (.ok sapling)) t →
+    ActionTurns live m b mc (ShieldedState.Trees.modernPlan inputs) t (fun request query start =>
+      if p.localSinsemilla then At (b.action request) start (fun out w =>
+        out = NoteTreeStaged.idealExchange m.sinsemilla request ∧ live w)
+      else NativeTreeTurn live p.action a.action query start fun result =>
+        ∃ node, NoteTree.parseResult (NoteTree.Wire.resultJson result) = .ok node ∧
+          NoteTreeStaged.idealExchange m.sinsemilla request = .ok [⟨request,node⟩])
+
+theorem SelectedTreeTurns.realize {live m p a b sc mc inputs s}
+    (channels : TreeChannels p a b) (turns : SelectedTreeTurns live m p a b sc mc inputs s) :
+    TreePrimitives live m b sc mc inputs s := by
+  constructor
+  · intro rem i call resume start reached hs request selected query encoded fit
+    have supplied := turns.1 rem i call resume start reached hs request selected query encoded fit
+    cases mode : p.localPedersen
+    · simp only [mode,Bool.false_eq_true,↓reduceIte] at supplied
+      obtain ⟨result,read,answered,finish,owned,delivered,⟨node,decoded,meaning⟩,observed,alive⟩ := supplied
+      rw [channels.sapling mode]
+      exact ⟨_,finish,NoteTree.Backend.sapling_exchange_complete encoded owned delivered decoded observed,
+        meaning.symm,alive⟩
+    · simpa only [mode,↓reduceIte] using supplied
+  · intro sapling entered afterSapling rem i call resume start reached hs request selected query encoded fit
+    have supplied := turns.2 sapling entered afterSapling rem i call resume start reached hs request selected query encoded fit
+    cases mode : p.localSinsemilla
+    · simp only [mode,Bool.false_eq_true,↓reduceIte] at supplied
+      obtain ⟨result,read,answered,finish,owned,delivered,⟨node,decoded,meaning⟩,observed,alive⟩ := supplied
+      rw [channels.action mode]
+      exact ⟨_,finish,NoteTree.Backend.action_exchange_complete encoded owned delivered decoded observed,
+        meaning.symm,alive⟩
+    · simpa only [mode,↓reduceIte] using supplied
+
+abbrev SelectedTrees (live : World → Prop) (m : Meaning) (p : NU8Acceptance.Providers) (a : Setup)
+    (b : Backend IO) (q : Scope) (x : Prescription)
+    (authorize : Economics.Candidate → Work → IO (Except Failure (Authorized × Assurance))) (start : World) :=
+  ∀ c w t, Demanded q x c → TreeReached b q authorize start c w t → live t →
+    SelectedTreeTurns live m p a b (saplingContext q b.treeJob c) (actionContext q b.treeJob c) w.effects.inputs t
+
+@[no_expose] def OrdinarySelectedTrees (live : World → Prop) (m : Meaning) (p : NU8Acceptance.Providers) (a : Setup)
+    (b : Backend IO) (q : Scope) (x : Prescription) (start : World) :=
+  SelectedTrees live m p a b q x (readOrdinary b) start
+
+@[no_expose] def BatchSelectedTrees (live : World → Prop) (m : Meaning) (p : NU8Acceptance.Providers) (a : Setup)
+    (b : BatchBackend IO) (q : Scope) (x : Prescription) (start : World) :=
+  SelectedTrees live m p a b.ordinary q x (readBatch b) start
 
 def Setup.realization (p : NU8Acceptance.Providers) : Parallel.Realization := NU8Acceptance.realization p
 
@@ -413,7 +518,7 @@ structure Delivery (live : World → Prop) (a : Setup) (p : NU8Acceptance.Provid
   preGate : Setup.preGate p check session plan r.shielded = .ok ()
   recoveryDelivery : ∀ pool trace s, RecoveryAt a p check session c plan entry pool coins scripts (r.shielded,rows) trace s →
     live s → At (a.recovery p check session pool c trace) s (fun out t => out = .ok r.recovery ∧ live t)
-  postGate : Setup.earlyGate p check = false → p.localSinsemilla = true →
+  postGate : Setup.earlyGate p check = false → Setup.postPallas p = true →
     (RedPallas.inspect plan r.shielded).result = .ok ()
 
 structure SetupWrites {live : World → Prop} (refs : References live) (a : Setup) : Prop where
@@ -561,39 +666,44 @@ theorem Delivery.realize {live a p check session c plan r rows s} (refs : Refere
     (hs : live s) :
     At ((a.backend p check session rows).collect c plan) s (fun value t => value = .ok r ∧ live t) := by
   have raw := collector_service refs writes d checked hs
+  have base : At ((a.base p check session).collect c plan) s (fun value t => value = .ok r ∧ live t) := by
+    unfold Setup.base
+    split <;> exact raw
+  have inspected (gate : Setup.earlyGate p check = false) (enabled : Setup.postPallas p = true) :
+      At ((RedPallas.withObserver (rows.elim (fun _ => pure ()) NU8RedPallas.observe)
+        (a.base p check session)).collect c plan) s (fun value t => value = .ok r ∧ live t) := by
+    simp only [RedPallas.withObserver,RedPallas.collect]
+    apply base.bind
+    intro value u ⟨got,hu⟩
+    subst value
+    have observe : Service live
+        (rows.elim (fun _ => pure ()) NU8RedPallas.observe (RedPallas.inspect plan r.shielded).observations) () := by
+      cases rows with
+      | none => exact Service.pure live ()
+      | some row =>
+        simp only [Option.elim,NU8RedPallas.observe]
+        intro s hs
+        exact (refs.write _ _ (observations row (by simp)) s hs).weaken (fun _ _ h => ⟨rfl,h⟩)
+    apply (observe u hu).bind
+    intro _ v ⟨_,hv⟩
+    rw [d.postGate gate enabled]
+    exact At.pure ⟨rfl,hv⟩
   unfold Setup.backend
   cases gate : Setup.earlyGate p check with
   | true =>
-    simpa only [gate,↓reduceIte,Setup.actionTree] using (show
-        At ((a.actionTree p (a.base p check session)).collect c plan) s (fun value t => value = .ok r ∧ live t) from
-      by unfold Setup.actionTree Setup.base; split <;> split <;> exact raw)
+    simp only [gate,↓reduceIte,Setup.actionTree]
+    split <;> exact base
   | false =>
     cases sinsemilla : p.localSinsemilla with
     | false =>
-      simpa only [gate,sinsemilla,Bool.false_eq_true,↓reduceIte] using (show
-        At ((a.base p check session).collect c plan) s (fun value t => value = .ok r ∧ live t) from
-          by unfold Setup.base; split <;> exact raw)
+      cases compare : p.redpallas.isSome
+      · simpa only [gate,sinsemilla,compare,Bool.false_eq_true,↓reduceIte] using base
+      · simpa only [gate,sinsemilla,compare,Bool.false_eq_true,↓reduceIte] using
+          inspected gate (by simp [Setup.postPallas,sinsemilla,compare])
     | true =>
-      simp only [gate,sinsemilla,Bool.false_eq_true,↓reduceIte,ProtocolSinsemilla.backend,
-        ProtocolSinsemilla.withLocalTree,RedPallas.withObserver,RedPallas.collect]
-      have base : At ((a.base p check session).collect c plan) s (fun value t => value = .ok r ∧ live t) := by
-        unfold Setup.base
-        split <;> exact raw
-      apply base.bind
-      intro value u ⟨got,hu⟩
-      subst value
-      have observe : Service live
-          (rows.elim (fun _ => pure ()) NU8RedPallas.observe (RedPallas.inspect plan r.shielded).observations) () := by
-        cases rows with
-        | none => exact Service.pure live ()
-        | some row =>
-          simp only [Option.elim,NU8RedPallas.observe]
-          intro s hs
-          exact (refs.write _ _ (observations row (by simp)) s hs).weaken (fun _ _ h => ⟨rfl,h⟩)
-      apply (observe u hu).bind
-      intro _ v ⟨_,hv⟩
-      rw [d.postGate gate sinsemilla]
-      exact At.pure ⟨rfl,hv⟩
+      simpa only [gate,sinsemilla,Bool.false_eq_true,↓reduceIte,ProtocolSinsemilla.backend,
+        ProtocolSinsemilla.withLocalTree,RedPallas.withObserver] using
+          inspected gate (by simp [Setup.postPallas,sinsemilla])
 
 /-- Pure condition of the actual local profile wrapper. It is not a
 successful-tree or validator premise. -/
@@ -652,8 +762,8 @@ structure SetupReach (p : NU8Acceptance.Providers) (live : World → Prop) (q : 
 
 inductive ObservationAt (p : NU8Acceptance.Providers) (check : Action) :
     World → Option (IO.Ref Json) → World → Prop where
-  | plain (skip : Setup.earlyGate p check = true ∨ p.localSinsemilla = false) : ObservationAt p check s none s
-  | post (chosen : Setup.earlyGate p check = false ∧ p.localSinsemilla = true)
+  | plain (skip : Setup.earlyGate p check = true ∨ Setup.postPallas p = false) : ObservationAt p check s none s
+  | post (chosen : Setup.earlyGate p check = false ∧ Setup.postPallas p = true)
       (allocated : (IO.mkRef (Json.arr #[]) : IO (IO.Ref Json)) s = .ok rows t) :
       ObservationAt p check s (some rows) t
 
@@ -829,7 +939,7 @@ local Action and Sapling authorization modes use the selected real core;
 all observations stay at the exact worlds where they were produced. -/
 private theorem ordinary_run {p : NU8Acceptance.Providers} {check : Action} {session traces record q s live P}
     (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false)
-    (noCompare : p.redpallas = none)
+    (actionMode : ActionMode p check)
     (profile : Profile p q) (e : Effects p live) {job : Nat} (rounds : RoundSetup p live s job)
     (core : Core live e.refs p check session q s job P) (output : RecordOutput live traces record) :
     At (NU8Acceptance.attemptWithAction p session traces id none
@@ -890,32 +1000,32 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {check : Action} {ses
       change At (finishAttempt p p.localSinsemilla (some ck) a q traces record result) t _
       exact finish_at e output noted ht hr cleanup
   | none =>
-    simp only [hc,Option.map_none,Option.isSome_none,Bool.false_or,Option.isNone_none,Bool.true_and,id_eq,noCompare,
-      Bool.or_false]
+    simp only [hc,Option.map_none,Option.isSome_none,Bool.false_or,Option.isNone_none,Bool.true_and,id_eq]
     by_cases localAuth : (p.localRedJubjub || p.localSapling.isSome) = true
     · simp only [localAuth,↓reduceIte,EarlyReturn.runK]
       have gateAt : Setup.earlyGate p check = true := by simp [Setup.earlyGate,hc,localAuth]
       have entered := use none s₉ (.plain (.inl gateAt)) (by simp) l₉
       simp only [hc,Setup.backend,Setup.earlyGate,Option.isSome_none,Bool.false_or,localAuth,Bool.true_or,↓reduceIte,
-        a,Setup.actionTree,Setup.base,Setup.workerCollector,Setup.observers,Setup.pallasEnabled,noCompare,
-        Option.isNone_none,Bool.true_and,Bool.or_false] at entered
+        a,Setup.actionTree,Setup.base,Setup.workerCollector,Setup.observers,Setup.pallasEnabled,
+        Option.isNone_none,Bool.true_and] at entered
       apply entered.bind
       intro result w ⟨hw,hr,cleanup⟩
-      cases jubjubMode : p.localRedJubjub <;> cases pallasMode : p.localSinsemilla <;>
+      rw [show (p.localSinsemilla || p.redpallas.isSome) = Setup.postPallas p from rfl]
+      cases jubjubMode : p.localRedJubjub <;> cases pallasMode : Setup.postPallas p <;>
         simp only [jubjubMode,pallasMode,Bool.false_eq_true,↓reduceIte,io_pure_bind,NU8Acceptance.Log.modify]
-      · change At (finishAttempt p false none a q traces record result) w _
+      · change At (finishAttempt p p.localSinsemilla none a q traces record result) w _
         exact finish_at e output .here hw hr cleanup
       · apply append_diagnostic_read e.refs .here hw
         intro _ u reached hu
         apply append_diagnostic_update e.refs reached hu fieldsOwned
         intro t noted ht
-        change At (finishAttempt p true none a q traces record result) t _
+        change At (finishAttempt p p.localSinsemilla none a q traces record result) t _
         exact finish_at e output noted ht hr cleanup
       · apply append_diagnostic_read e.refs .here hw
         intro _ u reached hu
         apply append_diagnostic_update e.refs reached hu fieldsOwned
         intro t noted ht
-        change At (finishAttempt p false none a q traces record result) t _
+        change At (finishAttempt p p.localSinsemilla none a q traces record result) t _
         exact finish_at e output noted ht hr cleanup
       · apply append_diagnostic_read e.refs .here hw
         intro _ u reached hu
@@ -925,7 +1035,7 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {check : Action} {ses
         intro _ v seen hv
         apply append_diagnostic_update e.refs seen hv fieldsOwned
         intro z final hz
-        change At (finishAttempt p true none a q traces record result) z _
+        change At (finishAttempt p p.localSinsemilla none a q traces record result) z _
         exact finish_at e output final hz hr cleanup
     · have notLocal := Bool.eq_false_iff.mpr localAuth
       simp only [notLocal,Bool.false_eq_true,↓reduceIte]
@@ -934,8 +1044,8 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {check : Action} {ses
         have gateAt : Setup.earlyGate p check = true := by simp [Setup.earlyGate,hc,gate]
         have entered := use none s₉ (.plain (.inl gateAt)) (by simp) l₉
         simp only [hc,Setup.backend,Setup.earlyGate,Option.isSome_none,Bool.false_or,notLocal,gate,↓reduceIte,
-          a,Setup.actionTree,Setup.base,Setup.workerCollector,Setup.observers,Setup.pallasEnabled,noCompare,
-          Option.isNone_none,Bool.true_and,Bool.or_false] at entered
+          a,Setup.actionTree,Setup.base,Setup.workerCollector,Setup.observers,Setup.pallasEnabled,
+          Option.isNone_none,Bool.true_and] at entered
         apply entered.bind
         intro result w ⟨hw,hr,cleanup⟩
         change At (finishAttempt p p.localSinsemilla none a q traces record result) w _
@@ -945,24 +1055,48 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {check : Action} {ses
         cases h : p.localSinsemilla with
         | false =>
           simp only [h,↓reduceIte,Bool.false_eq_true,EarlyReturn.runK]
-          have entered := use none s₉ (.plain (.inr h)) (by simp) l₉
-          simp only [hc,Setup.backend,Setup.earlyGate,Option.isSome_none,Bool.false_or,notLocal,notGate,
-            Bool.false_eq_true,h,↓reduceIte,a,Setup.base,Setup.workerCollector,Setup.observers,Setup.pallasEnabled,
-            noCompare,Option.isNone_none,Bool.true_and,Bool.or_false] at entered
-          apply entered.bind
-          intro result w ⟨hw,hr,cleanup⟩
-          change At (finishAttempt p false none a q traces record result) w _
-          exact finish_at e output .here hw hr cleanup
+          have gateAt : Setup.earlyGate p check = false := by simp [Setup.earlyGate,hc,notLocal,notGate]
+          cases comparison : p.redpallas with
+          | none =>
+            simp only [comparison]
+            have entered := use none s₉ (.plain (.inr (by simp [Setup.postPallas,h,comparison]))) (by simp) l₉
+            simp only [hc,Setup.backend,Setup.earlyGate,Option.isSome_none,Bool.false_or,notLocal,notGate,
+              Bool.false_eq_true,h,↓reduceIte,a,Setup.base,Setup.workerCollector,Setup.observers,Setup.pallasEnabled,
+              comparison,Option.isSome_none,Option.isNone_none,Bool.true_and,Bool.or_false] at entered
+            apply entered.bind
+            intro result w ⟨hw,hr,cleanup⟩
+            change At (finishAttempt p false none a q traces record result) w _
+            exact finish_at e output .here hw hr cleanup
+          | some f =>
+            simp only [comparison,actionMode.comparison f comparison,io_bind_assoc]
+            apply (At.capture (e.refs.allocOwned (Json.arr #[]) s₉ l₉)).bind
+            intro rows u ⟨made,rowsOwned,hu⟩
+            have owns : ∀ ref ∈ (some rows).toList, e.refs.owns ref := by simpa using rowsOwned
+            have enabled : Setup.postPallas p = true := by simp [Setup.postPallas,h,comparison]
+            have entered := use (some rows) u (.post ⟨gateAt,enabled⟩ made) owns hu
+            simp only [hc,Setup.backend,Setup.earlyGate,Option.isSome_none,Bool.false_or,notLocal,notGate,
+              Bool.false_eq_true,h,↓reduceIte,a,Setup.base,Setup.workerCollector,Setup.observers,Setup.pallasEnabled,
+              comparison,Option.isSome_some,Option.isNone_none,Bool.true_and,Bool.or_false,NU8RedPallas.observed] at entered
+            apply entered.bind
+            intro result w ⟨hw,hr,cleanup⟩
+            simp only [NU8Acceptance.Log.modify,io_pure_bind]
+            apply append_diagnostic_read e.refs .here hw
+            intro _ u reached hu
+            apply append_diagnostic_update e.refs reached hu fieldsOwned
+            intro v noted hv
+            change At (finishAttempt p false none a q traces record result) v _
+            exact finish_at e output noted hv hr cleanup
         | true =>
           simp only [h,↓reduceIte,EarlyReturn.runK,io_bind_assoc,ProtocolSinsemilla.validateM]
           apply (At.capture (e.refs.allocOwned (Json.arr #[]) s₉ l₉)).bind
           intro rows u ⟨made,rowsOwned,hu⟩
           have gateAt : Setup.earlyGate p check = false := by simp [Setup.earlyGate,hc,notLocal,notGate]
           have owns : ∀ ref ∈ (some rows).toList, e.refs.owns ref := by simpa using rowsOwned
-          have entered := use (some rows) u (.post ⟨gateAt,h⟩ made) owns hu
+          have enabled : Setup.postPallas p = true := by simp [Setup.postPallas,h]
+          have entered := use (some rows) u (.post ⟨gateAt,enabled⟩ made) owns hu
           simp only [hc,Setup.backend,Setup.earlyGate,Option.isSome_none,Bool.false_or,notLocal,notGate,
             Bool.false_eq_true,h,↓reduceIte,a,Setup.base,Setup.workerCollector,Setup.observers,Setup.pallasEnabled,
-            noCompare,Option.isNone_none,Bool.true_and,Bool.or_false] at entered
+            Option.isNone_none,Bool.true_and,Bool.or_false] at entered
           apply entered.bind
           intro result w ⟨hw,hr,cleanup⟩
           simp only [NU8Acceptance.Log.modify,io_pure_bind]
@@ -986,7 +1120,7 @@ inductive Individual.Entered (p : NU8Acceptance.Providers) (s : World) : World �
 
 set_option maxHeartbeats 1500000 in
 private theorem selected_ordinary {p : NU8Acceptance.Providers} {check : Action}
-    {session traces record q s live} {P : Except Failure (Ready q) → Prop} (noCompare : p.redpallas = none)
+    {session traces record q s live} {P : Except Failure (Ready q) → Prop} (actionMode : ActionMode p check)
     (individual : Individual p live s) (initial : live s)
     (body : ∀ t, Individual.Entered p s t → live t → At (NU8Acceptance.attemptWithAction p session traces id none
       (check.map fun c => (c,none)) q record) t (fun r u => live u ∧ P r)) :
@@ -1005,7 +1139,8 @@ private theorem selected_ordinary {p : NU8Acceptance.Providers} {check : Action}
         subst mode
         exact body t (.disabled h read) ht
     | some check =>
-      simp only [selectedWorker,NU8Acceptance.attemptAuthorized,noCompare,Option.isSome,Bool.false_eq_true,↓reduceIte]
+      have compatible : p.redpallas.isSome = false := by simpa using actionMode.compatible
+      simp only [selectedWorker,NU8Acceptance.attemptAuthorized,compatible,Bool.false_eq_true,↓reduceIte]
       cases h : p.batch with
       | none => exact body s (.absent h) initial
       | some handle =>
@@ -1015,8 +1150,7 @@ private theorem selected_ordinary {p : NU8Acceptance.Providers} {check : Action}
         subst mode
         exact body t (.disabled h read) ht
   | some emit =>
-    simp only [selectedWorker,NU8Acceptance.attemptRecordAuthorized,noCompare,Option.isSome,Bool.and_false,
-      Bool.false_eq_true,↓reduceIte]
+    simp only [selectedWorker,NU8Acceptance.attemptRecordAuthorized,actionMode.compatible,Bool.false_eq_true,↓reduceIte]
     cases h : p.batch with
     | none => exact body s (.absent h) initial
     | some handle =>
@@ -1030,7 +1164,7 @@ private theorem selected_ordinary {p : NU8Acceptance.Providers} {check : Action}
 are on the exact selected header/tree primitives and ordered collectors,
 never on a returned `Ready` ticket. -/
 theorem individual_complete {p : NU8Acceptance.Providers} {check : Action} {m q x plan r session traces record s live job}
-    (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (noCompare : p.redpallas = none)
+    (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (actionMode : ActionMode p check)
     (profile : Profile p q) (e : Effects p live) (individual : Individual p live s)
     (rounds : ∀ t, Individual.Entered p s t → RoundSetup p live t job)
     (source : Acceptance.Admitted m q x plan p.scripts.pq.identity r) (prior : Fidelity m q.before)
@@ -1040,28 +1174,29 @@ theorem individual_complete {p : NU8Acceptance.Providers} {check : Action} {m q 
     (primitives : ∀ entry, Individual.Entered p s entry → ∀ (a : Setup) u, SetupReach p live q entry job a u →
       ∀ rows t, ObservationAt p check u rows t →
         Services live m (a.backend p check session rows) q x ∧
-        OrdinaryTrees live m (a.backend p check session rows) q x t)
+        OrdinarySelectedTrees live m p a (a.backend p check session rows) q x t)
     (collect : ∀ entry, Individual.Entered p s entry → ∀ (a : Setup) u, SetupReach p live q entry job a u →
       ∀ rows t, ObservationAt p check u rows t → ∀ c, Demanded q x c →
       ∀ v, CollectReached (a.backend p check session rows) q t c x.header v →
       Delivery live a p check session c plan r v)
     (output : RecordOutput live traces record) (initial : live s) :
     At (selectedWorker p check session traces record q) s (fun result t =>
-      live t ∧ ∃ out, result = .ok out ∧ out.after = x.after q.before) := by
-  apply selected_ordinary noCompare individual initial
+      live t ∧ ∃ out, result = .ok out ∧ out.after = x.after q.before ∧ out.assurance.entries = []) := by
+  apply selected_ordinary actionMode individual initial
   intro entry entered _
-  apply ordinary_run noConflict noCompare profile e (rounds entry entered) _ output
+  apply ordinary_run noConflict actionMode profile e (rounds entry entered) _ output
   intro a u reached writes rows t observed owned ht
   have ⟨services,trees⟩ := primitives entry entered a u reached rows t observed
   refine (ordinary_complete services ((a.build_eq p check session rows).symm ▸ source) prior initialS initialM time
-    trees ?_ ht).weaken ?_
+    (fun c w t demand atTrees alive => (trees c w t demand atTrees alive).realize (a.channels p check session rows))
+    ?_ ht).weaken ?_
   · intro c demand v hv opened
     apply (collect entry entered a u reached rows t observed c demand v opened).realize e.refs writes owned _ hv
     rw [demand.prepared]
     exact ⟨_,AuthorizationProgress.transparent_complete source.obligations.modern source.obligations.resources
       source.obligations.historical⟩
-  · intro result w ⟨alive,out,hresult,after⟩
-    refine ⟨alive,⟨out,hresult,after⟩,?_⟩
+  · intro result w ⟨alive,out,hresult,after,deterministic⟩
+    refine ⟨alive,⟨out,hresult,after,deterministic⟩,?_⟩
     intro f failed
     rw [hresult] at failed
     cases failed
@@ -1080,7 +1215,7 @@ def RefusalCleanup {live : World → Prop} (refs : References live) (p : NU8Acce
 the attempt runs local authorization. No collector or tree availability is
 needed for this prefix. -/
 theorem individual_header_refuses {p : NU8Acceptance.Providers} {check : Action} {q session traces record s live c f job}
-    (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (noCompare : p.redpallas = none)
+    (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (actionMode : ActionMode p check)
     (profile : Profile p q) (e : Effects p live) (individual : Individual p live s)
     (rounds : ∀ t, Individual.Entered p s t → RoundSetup p live t job)
     (supported : Supported q) (staged : Economics.staged (Digest.send Digest.sha) q = .ok c)
@@ -1093,9 +1228,9 @@ theorem individual_header_refuses {p : NU8Acceptance.Providers} {check : Action}
     (output : RecordOutput live traces record) (initial : live s) :
     At (selectedWorker p check session traces record q) s (fun result t =>
       live t ∧ result = .error f) := by
-  apply selected_ordinary noCompare individual initial
+  apply selected_ordinary actionMode individual initial
   intro entry entered _
-  apply ordinary_run noConflict noCompare profile e (rounds entry entered) _ output
+  apply ordinary_run noConflict actionMode profile e (rounds entry entered) _ output
   intro a enteredAt reached _ rows u observed _ hu
   have refused : Service live (Header.checkM (a.backend p check session rows).header q c.prepared.block) (.error f) := by
     simp only [Header.checkM,prepared]
@@ -1112,7 +1247,7 @@ The exact failure reaches the worker caller; no availability of trees,
 history, or publication is required. -/
 theorem individual_collect_refuses {p : NU8Acceptance.Providers} {check : Action}
     {q session traces record s live c f w header reply job}
-    (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (noCompare : p.redpallas = none)
+    (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (actionMode : ActionMode p check)
     (profile : Profile p q) (e : Effects p live) (individual : Individual p live s)
     (rounds : ∀ t, Individual.Entered p s t → RoundSetup p live t job)
     (supported : Supported q) (staged : Economics.staged (Digest.send Digest.sha) q = .ok c)
@@ -1127,9 +1262,9 @@ theorem individual_collect_refuses {p : NU8Acceptance.Providers} {check : Action
     (output : RecordOutput live traces record) (initial : live s) :
     At (selectedWorker p check session traces record q) s (fun result t =>
       live t ∧ result = .error f) := by
-  apply selected_ordinary noCompare individual initial
+  apply selected_ordinary actionMode individual initial
   intro entry entered _
-  apply ordinary_run noConflict noCompare profile e (rounds entry entered) _ output
+  apply ordinary_run noConflict actionMode profile e (rounds entry entered) _ output
   intro a enteredAt reached _ rows u observed _ hu
   have completed : Service live (Header.checkM (a.backend p check session rows).header q c.prepared.block) (.ok header) := by
     simp only [Header.checkM,prepared]
@@ -1145,7 +1280,7 @@ theorem individual_collect_refuses {p : NU8Acceptance.Providers} {check : Action
 refusal, before any check, owner begin, or recording callback. -/
 theorem individual_round_mismatch {p : NU8Acceptance.Providers} {check : Action}
     {session traces record s live q job paired}
-    (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (noCompare : p.redpallas = none)
+    (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (actionMode : ActionMode p check)
     (individual : Individual p live s)
     (sapling : ∀ t, Individual.Entered p s t → At p.sapling.allocateJob t (fun j u => j = .ok job ∧
       At p.action.allocateJob u (fun pairedJob v => pairedJob = .ok paired ∧ live v)))
@@ -1156,7 +1291,7 @@ theorem individual_round_mismatch {p : NU8Acceptance.Providers} {check : Action}
     (initial : live s) :
     At (selectedWorker p check session traces record q) s
       (fun r t => live t ∧ r = .error (.provider "tree sessions")) := by
-  apply selected_ordinary noCompare individual initial
+  apply selected_ordinary actionMode individual initial
   intro t entered _
   unfold NU8Acceptance.attemptWithAction
   simp only [noConflict,Bool.false_eq_true,↓reduceIte]

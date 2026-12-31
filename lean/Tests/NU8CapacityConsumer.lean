@@ -58,8 +58,13 @@ theorem empty_mixed_native_header {m s g raw i check session job plan r} {p : Zc
   unless (← backend.activeJob.get) == some job do
     throw (IO.userError "healthy tree owner was not installed")
   supervisor.confirm
+  let node := Zcash.Pools.Orchard.NoteTree.uncommitted
+  let req : Zcash.Validation.Historical.NoteTreeStaged.Request :=
+    ⟨⟨job, 0, 0, 0⟩, 0, ⟨.empty, ⟨0, by decide⟩, node, node⟩⟩
+  let .ok query := Zcash.Runtime.Historical.NoteTree.requestWire req
+    | throw (IO.userError "first tree request was not representable")
   backend.stop
-  match ← backend.exchangeJson job Lean.Json.null with
+  match ← backend.exchangeJson query with
   | .error .association => pure ()
   | _ => throw (IO.userError "retired owner was not refused before wire IO")
   broken.set true

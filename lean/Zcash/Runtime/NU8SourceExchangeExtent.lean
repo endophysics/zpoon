@@ -3,7 +3,7 @@ module
 public import Zcash.Experimental.NU8.Resources.RouteCapacity
 public import Zcash.Runtime.NU8ResourceTransport
 public import Zcash.Runtime.NU8Recovery
-import all Zcash.Runtime.Historical.ScriptBackend
+public import Zcash.Runtime.Historical.ScriptBackendSchema
 import all Zcash.Runtime.V7PQDriver
 
 @[expose] public section
@@ -15,45 +15,40 @@ open Zcash.Pools.Transparent.Script
 /-- One complete exchange, not a byte count supplied by a caller. The native
 alternative is reserved also when local ownership elides a call. -/
 inductive SourceExchange where
-  | script (request result : Json)
+  | script (request result : Historical.ScriptBackend.Wire)
   | pq (request : Json)
   | recovery (job : Economics.RecoveryJob)
 
 namespace SourceExchange
 
-def eventRequest (context : Json) (pending : VM.Event) : Json :=
-  Json.mkObj [("kind", .str "event"), ("context", context),
-    ("event", Historical.ScriptBackend.eventJson pending)]
-
--- Keep the private historical endpoint and the source projection definitionally aligned.
-private theorem script_request (c e) : eventRequest c e = Historical.ScriptBackend.eventRequest c e := rfl
+open Historical.ScriptBackend (Wire eventWire)
 
 /-- Script uses one compact singleton array, including its LF. PQ/recovery use
 NU8Framing.line. Both provider replies echo the source where required. -/
 def request : SourceExchange → Json
-  | .script q _ => .arr #[q]
+  | .script q _ => .arr #[q.json]
   | .pq q => q
   | .recovery job => NU8Recovery.request job
 
 def requestBytes (x : SourceExchange) : Nat :=
   match x with
-  | .script .. => x.request.compress.utf8ByteSize + 1
+  | .script q _ => (Wire.line [q]).utf8ByteSize
   | _ => NU8Framing.extent x.request
 
 def replyBytes : SourceExchange → Nat
   | .script q result =>
-    (Json.arr #[Json.mkObj [("request",q),("result",result)]]).compress.utf8ByteSize + 1
+    (Wire.line [Wire.echoed q result]).utf8ByteSize
   | .pq q => V7PQ.replyCapacity q
   | .recovery j => NU8Recovery.replyCapacity j (NU8Recovery.request j)
 
 def line (x : SourceExchange) : String :=
   match x with
-  | .script .. => x.request.compress ++ "\n"
+  | .script q _ => Wire.line [q]
   | _ => NU8Framing.line x.request
 
 theorem request_bound (x : SourceExchange) : x.line.utf8ByteSize ≤ x.requestBytes := by
   cases x with
-  | script q result => simp only [line,requestBytes,String.utf8ByteSize_append]; exact Nat.le_refl _
+  | script q result => exact Nat.le_refl _
   | pq q => exact NU8Framing.line_le_extent _
   | recovery j => exact NU8Framing.line_le_extent _
 
@@ -64,9 +59,9 @@ def scriptEvent (context : Nat → Json) (entry : Nat × VM.Event) : Option Sour
   match entry.2 with
   | .attempt _ => none
   | .hash site alg input output =>
-    some (.script (eventRequest c (.hash site alg input .empty)) (.str (LegacyIdentity.encodeHex output)))
+    some (.script (eventWire c (.hash site alg input .empty)) (Wire.hex output))
   | .verify trial digest answer =>
-    some (.script (eventRequest c (.verify trial digest false)) (.bool answer))
+    some (.script (eventWire c (.verify trial digest false)) (Wire.bool answer))
 
 def pqEvent (id : String) (r : Authorization.PQ.Receipt) : Option SourceExchange := do
   let h := r.header

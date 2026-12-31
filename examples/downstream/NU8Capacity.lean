@@ -30,8 +30,9 @@ theorem exact_recorded_modern {m s g raw i live action session old attempts memo
     {p : Zcash.Runtime.NU8Acceptance.Providers}
     (domain : SupportedSource m s g raw i)
     (allowed : SourceAllowed m s g raw i p.scripts.pq.identity)
+    (sessionWidth : session < 2 ^ 64)
     (attemptRoom : g < budget) (ready : p.sapling.supervision = some supervisor)
-    (compatible : (p.localRedJubjub && p.localSapling.isSome) = false) (ordinary : p.redpallas = none)
+    (compatible : (p.localRedJubjub && p.localSapling.isSome) = false) (mode : Zcash.Runtime.NU8AttemptCapacity.ActionMode p action)
     (profile : Zcash.Runtime.NU8AttemptCapacity.Profile p (scope s g raw))
     (effects : Zcash.Runtime.NU8AttemptCapacity.Effects p live)
     (localProofs : ∀ trees mmr plan original,
@@ -56,16 +57,17 @@ theorem exact_recorded_modern {m s g raw i live action session old attempts memo
           WorkerInputs m effects.refs p action (scope s g raw) (i.fill trees mmr) session job jobs records u) →
       At ((recordedValidators old p action attempts id (fun _ => none) memo budget).modern session (scope s g raw))
         atWorld (fun result next => live next ∧ ∃ out, result = .ok out ∧ out.after = (i.fill trees mmr).after s ∧
-          Source m (scope s g raw) out.after) := by
+          Source m (scope s g raw) out.after ∧ out.assurance.entries = []) := by
   obtain ⟨trees,mmr,jobs,prior,records,canonical,_,selected⟩ := exact_edge session domain allowed localProofs
   obtain ⟨rows,shape⟩ := projected jobs.prepared selected.admitted.obligations.shielded
   refine ⟨trees,mmr,jobs,records,rows,canonical,selected.admitted.obligations,shape,?_⟩
   intro job host cut width modern allocated room spool service
   exact reached_source_at (job := job) (host := host) domain allowed selected.admitted shape attemptRoom ready
-    compatible ordinary profile effects
+    compatible mode profile effects
     ⟨allocated,Transport.OldCoordinates.of_modern modern,room.trans (left _ _),spool.modern (room.trans (right _ _)),
       fun cover u opened => (service cover u opened).1,
-      fun cover u opened => WorkerInputs.delivered selected (service cover u opened).2,confirm⟩ start
+      fun cover u opened => WorkerInputs.delivered selected sessionWidth domain.generationABI (service cover u opened).2,
+      confirm⟩ start
 
 open Zcash.Runtime in
 /-- The selected payloads are admitted against the actual byte settings
@@ -130,53 +132,50 @@ theorem failed_replacement_keeps_money {m p book key tip base s t stop} {v : Val
 
 open Parallel.SpendBatch
 
-/-- At the automatic replay limit, a publication from the last historical
-predecessor uses the negotiated command and observation vectors. The monetary law
-uses the same selected validators, not a second run with a different key. -/
-theorem covered_publication_money {m params root paid tip ss line budget full s live supervisor demand}
+/-- At the automatic replay limit, individual and strict-audit edges can
+publish the exact monetary snapshot without a probabilistic exclusion.
+The retained cut and eligible contenders cannot contain conditional rows. -/
+theorem covered_publication_money {m params root paid tip ss line budget s live supervisor demand}
     {boundary : Boundary m params} (e : Endpoint) (replay : Zcash.Runtime.NU8Prefix.Replay)
-    (command : PublishCommand ss line (ticket ss.book tip) budget full)
+    (command : PublishCommand ss line (ticket ss.book tip) budget true)
     (domain : SupportedBook m root paid ss.book tip) (auto : ss.capacity = none)
     (budgetRoom : (replacement ss.book.current.active tip.path).length ≤ budget)
     (ready : e.providers.sapling.supervision = some supervisor)
     (compatible : (e.providers.localRedJubjub && e.providers.localSapling.isSome) = false)
-    (noCompare : e.providers.redpallas = none)
+    (mode : Zcash.Runtime.NU8AttemptCapacity.ActionMode e.providers e.action)
     (effects : Zcash.Runtime.NU8AttemptCapacity.Effects e.providers live)
     (inputs : Resources.RouteCapacity.Vector) (funded : Covers inputs (publicationNeed line ss.book tip demand))
     (sources : ∀ base, rewind ss.book.current.session ss.book.current.generation ss.book.current.active
         (handles ss.book.current.active tip.path) = .ok base →
       Itinerary (e.validators (ss.book.current.generation + budget))
-        (EdgeSupply e (ss.book.current.generation + budget) m effects.refs (inputs .attemptSpoolBytes)) tip.path
+        (EdgeSupply e (ss.book.current.generation + budget) m True effects.refs (inputs .attemptSpoolBytes)) tip.path
         ⟨base,ss.book.current.generation,ss.book.current.session⟩
         (replacement ss.book.current.active tip.path) s demand)
+    (historicalCut : ∀ base, rewind ss.book.current.session ss.book.current.generation ss.book.current.active
+        (handles ss.book.current.active tip.path) = .ok base → base.image.recent = [])
     (facts : let v := e.validators (ss.book.current.generation + budget)
              ∀ result t, publishM v ss.book (ticket ss.book tip) s = .ok result t →
                ∀ call a w, LiveBook.PublishCall v ss.book (ticket ss.book tip) s t call a w → call.Facts m paid)
     (initial : live s) {installed invocation}
-    (output : ReportSupply e ss line (ticket ss.book tip) budget full s installed replay invocation inputs)
+    (output : ReportSupply e ss line (ticket ss.book tip) budget true s installed replay invocation inputs)
     (laws : SelectionLaws boundary (e.validators (ss.book.current.generation + budget)) (publicationInputs ss.book))
     (current : SelectedSpine boundary ss.book.current.session ss.book.current.active)
     (eligibleSpines : ∀ t ∈ eligible ss.book, Nonempty (SelectedSpine boundary ss.book.current.session t.path))
-    (safe : ∀ result t, publishM (e.validators (ss.book.current.generation + budget)) ss.book
-        (ticket ss.book tip) s = .ok result t →
-      ¬ TranscriptBad ((LiveBook.entries ss.book result).map OwnedEntry.observation)) :
+    (eligibleClean : ∀ t ∈ eligible ss.book, t.path.image.batchEntries = []) :
     let v := e.validators (ss.book.current.generation + budget)
     At (operated replay ss line e.historical e.providers e.attempts e.memo e.action) s
       (fun result t => live t ∧ result.2 = true ∧ result.1.saved = none) ∧
     At (servedPublication e replay installed ss line invocation) s (fun next _ =>
       ∃ result : Result, next = {ss with book := result.book, saved := none} ∧
         (∀ axis, administrationAt ss.book tip result.progress axis + demand (.work axis) ≤ inputs (.work axis)) ∧
+        result.book.current.active.image.batchEntries = [] ∧
         ∃ out : SelectedReadback boundary result.book.current.session result.book.current.active,
           PublicationReplay v ss.book (ticket ss.book tip) result current out) := by
-  obtain ⟨_,committed,selected⟩ := publish_recorded_source e replay command domain (.inl auto) budgetRoom
-    funded ready compatible noCompare effects sources facts initial
-  have money := selected_monetary (selected.weaken fun _ _ h => h.2.1) laws current eligibleSpines safe
-  have served := serve_publication (post := fun result =>
-      (∀ axis, administrationAt ss.book tip result.progress axis + demand (.work axis) ≤ inputs (.work axis)) ∧
-      ∃ out : SelectedReadback boundary result.book.current.session result.book.current.active,
-        PublicationReplay (e.validators (ss.book.current.generation + budget)) ss.book
-          (ticket ss.book tip) result current out) command (capacity_default ss tip auto)
-    ((At.unique selected money).weaken (fun _ _ h => ⟨h.1.2.1,h.1.2.2.2.2.1,h.2.1⟩)) output
-  exact ⟨committed,served.weaken fun _ _ ⟨r,h,next,_⟩ => ⟨r,next,h⟩⟩
+  obtain ⟨committed,served⟩ := publish_recorded_money e replay command domain (.inl auto) budgetRoom
+    funded ready compatible mode effects sources
+    (fun base cut _ => by simp [Image.batchEntries,historicalCut base cut]) facts initial
+    output laws current eligibleSpines (.deterministic trivial eligibleClean)
+  exact ⟨committed,served.weaken fun _ _ ⟨r,next,admin,clean,money⟩ =>
+    ⟨r,next,admin,clean trivial,money⟩⟩
 
 end NU8CapacityConsumer

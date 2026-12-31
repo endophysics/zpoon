@@ -7,6 +7,7 @@ public import Zcash.Experimental.NU8.Acceptance.ActionLocalSelection
 public import Zcash.Runtime.NU8CapacityCheck
 public import Zcash.Runtime.NU8BatchOwnerProofs
 public import Zcash.Runtime.NU8BatchWireTrace
+public import Zcash.Runtime.NU8StrictOwner
 public import Zcash.Runtime.NU8Acceptance
 
 public section
@@ -61,20 +62,21 @@ theorem BatchShieldedSource.gate {check mode bp rows}
 /-- The positive owner calls can be placed on the same ledger as the
 selected wire. No paid rows at validation or retirement are assumed. -/
 def BatchWireUse {h : NU8BatchOwner.Handle} (lock : NU8BatchOwner.LockModel h)
-    (check : Option NU8Acceptance.ActionCheck) (token : NU8BatchOwner.Token bp) (rows : List (Batch.Reply bp))
+    (check : Option NU8Acceptance.ActionCheck) (mode : Mode) (token : NU8BatchOwner.Token bp) (rows : List (Batch.Reply bp))
     (wireDone : World) : Prop :=
   match check with
   | none => ∀ g residual cert, .aggregate g residual cert ∈ rows →
       ∃ u v, NU8BatchOwner.run h token g u = .ok (.ok (.inr cert)) v ∧
-        (lock.state v).Continues (lock.state wireDone)
+        (lock.state v).Continues (lock.state wireDone) ∧
+        (mode = .strict → NU8BatchOwner.StrictStart h token u)
   | some _ => ∀ g residual cert, .localAggregate g residual cert ∈ rows →
       ∃ u v, NU8BatchOwner.runChecked h token g u = .ok (.ok (.inr cert)) v ∧
         (lock.state v).Continues (lock.state wireDone)
 
 theorem BatchWireUse.native_entries {h : NU8BatchOwner.Handle} {lock : NU8BatchOwner.LockModel h}
-    {bp token limits native trace full residual sapling rows u v}
+    {bp mode token limits native trace full residual sapling rows u v}
     (answered : NU8BatchWire.run h (p := bp) token limits native trace full residual sapling u = .ok (.ok rows) v)
-    (timed : BatchWireUse lock none token rows v) :
+    (timed : BatchWireUse lock none mode token rows v) :
     ∀ entry ∈ rows.flatMap Batch.Reply.entries, (lock.state v).HasEntry entry := by
   obtain ⟨_,execution⟩ := NU8BatchWire.wire_returned answered
   intro entry member
@@ -82,14 +84,14 @@ theorem BatchWireUse.native_entries {h : NU8BatchOwner.Handle} {lock : NU8BatchO
   cases row with
   | individual => simp [Batch.Reply.entries] at inside
   | aggregate g residual cert =>
-    obtain ⟨_,_,call,continued⟩ := timed g residual cert seen
+    obtain ⟨_,_,call,continued,_⟩ := timed g residual cert seen
     exact continued.hasEntry ((lock.run_entries call).2 entry inside)
   | localAggregate => exact (execution.no_localAggregate seen).elim
 
 theorem BatchWireUse.local_entries {h : NU8BatchOwner.Handle} {lock : NU8BatchOwner.LockModel h}
     {bp check mode token rows v}
     (selected : BatchShieldedSource (some check) mode bp rows)
-    (timed : BatchWireUse lock (some check) token rows v) :
+    (timed : BatchWireUse lock (some check) mode token rows v) :
     ∀ entry ∈ rows.flatMap Batch.Reply.entries, (lock.state v).HasEntry entry := by
   intro entry member
   obtain ⟨row,seen,inside⟩ := List.mem_flatMap.mp member
@@ -98,5 +100,22 @@ theorem BatchWireUse.local_entries {h : NU8BatchOwner.Handle} {lock : NU8BatchOw
   · simp [Batch.Reply.entries] at inside
   · obtain ⟨_,_,call,continued⟩ := timed g residual cert seen
     exact continued.hasEntry ((lock.runChecked_entries call).2 entry inside)
+
+/-- In a strict native run no positive aggregate can escape its actual
+start lock. This does not require the owner's future mode to stay strict. -/
+theorem BatchWireUse.native_strict {h : NU8BatchOwner.Handle} {lock : NU8BatchOwner.LockModel h}
+    {bp token limits native trace full residual sapling rows u v}
+    (answered : NU8BatchWire.run h (p := bp) token limits native trace full residual sapling u = .ok (.ok rows) v)
+    (timed : BatchWireUse lock none .strict token rows v) :
+    rows.flatMap Batch.Reply.entries = [] := by
+  obtain ⟨_,execution⟩ := NU8BatchWire.wire_returned answered
+  apply List.flatMap_eq_nil_iff.mpr
+  intro row seen
+  cases row with
+  | individual => rfl
+  | aggregate g residual cert =>
+    obtain ⟨_,_,call,_,strict⟩ := timed g residual cert seen
+    cases NU8BatchOwner.run_strict_receipts (strict rfl) call
+  | localAggregate => exact (execution.no_localAggregate seen).elim
 
 end Zcash.Runtime.NU8AttemptCapacity

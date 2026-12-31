@@ -97,7 +97,7 @@ theorem reached_batch_source_at {m s g raw i trees mmr plan r rows live p action
     (source : Admitted m (scope s g raw) (i.fill trees mmr) plan p.scripts.pq.identity r)
     (projected : (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows)
     (room : g < budget) (ready : p.sapling.supervision = some supervisor)
-    (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (noCompare : p.redpallas = none)
+    (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (actionMode : ActionMode p action)
     (profile : Profile p (scope s g raw)) (effects : Effects p live)
     (edge : ModernBatchEdge live atWorld m s g raw i (i.fill trees mmr) p old action attempts memo budget session job
       host plan r rows h mode lock)
@@ -105,6 +105,7 @@ theorem reached_batch_source_at {m s g raw i trees mmr plan r rows live p action
     At ((recordedValidators old p action attempts id (fun _ => none) memo budget).modern session (scope s g raw))
       atWorld (fun result next => live next ∧
         ∃ out, result = .ok out ∧ out.after = (i.fill trees mmr).after s ∧ Source m (scope s g raw) out.after ∧
+          (mode = .strict → out.assurance.entries = []) ∧
           ∃ retiredAt, ∀ e ∈ out.assurance.entries, (lock.state retiredAt).HasEntry e) := by
   have native := domain.native_of_coordinates source.obligations.schedule edge.coordinates projected
   have covered := worker_covered domain source.obligations.schedule.prepared projected native edge.cover
@@ -113,21 +114,22 @@ theorem reached_batch_source_at {m s g raw i trees mmr plan r rows live p action
   refine prepared_modern (old := old) (action := action) (memo := memo) (session := session)
     (q := scope s g raw) (post := fun result =>
       ∃ out, result = .ok out ∧ out.after = (i.fill trees mmr).after s ∧ Source m (scope s g raw) out.after ∧
-        ∃ retiredAt, ∀ e ∈ out.assurance.entries, (lock.state retiredAt).HasEntry e)
+        (mode = .strict → out.assurance.entries = []) ∧
+          ∃ retiredAt, ∀ e ∈ out.assurance.entries, (lock.state retiredAt).HasEntry e)
     room ready effects.refs (edge.confirm supervisor ready) ?_ ?_ initial
   · intro result ⟨_,accepted,_⟩
     rw [accepted]
     rfl
   · intro traces extras u entered hu emit
     obtain ⟨selected,rounds⟩ := edge.run u entered hu
-    have ran := batch_authorized_complete (traces := traces) noConflict noCompare profile effects selected
+    have ran := batch_authorized_complete (traces := traces) noConflict actionMode profile effects selected
       (fun entry read => Classical.choice (rounds entry read)) source domain.faithful domain.initialS domain.initialM
       valid.time (edge.primitives covered u entered) lock (edge.capacity u entered).funded
       (edge.collectors covered u entered) (edge.lifecycle u entered) emit
     refine ran.weaken fun _ _ ⟨alive,prescribed⟩ => ?_
     unfold PrescribedOut at prescribed
-    obtain ⟨out,result,after,owned⟩ := prescribed
-    exact ⟨alive,out,result,after,after.symm ▸ successor,owned⟩
+    obtain ⟨out,result,after,strict,owned⟩ := prescribed
+    exact ⟨alive,out,result,after,after.symm ▸ successor,strict,owned⟩
 
 /-- Derive the selected local witness from its primitive source judgments
 before using the enabled recorded path. A conditional row is still
@@ -140,7 +142,7 @@ theorem reached_local_batch_source_at {m s g raw i trees mmr plan r rows live p 
     (localSource : NU8SelectedEvidence.Realization m p.localSapling action plan)
     (projected : (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows)
     (room : g < budget) (ready : p.sapling.supervision = some supervisor)
-    (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (noCompare : p.redpallas = none)
+    (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (actionMode : ActionMode p action)
     (profile : Profile p (scope s g raw)) (effects : Effects p live)
     (edge : ∀ selected, NU8SelectedEvidence.Selected m p.localSapling action session (scope s g raw)
       (i.fill trees mmr) plan p.scripts.pq.identity r selected →
@@ -150,9 +152,10 @@ theorem reached_local_batch_source_at {m s g raw i trees mmr plan r rows live p 
     At ((recordedValidators old p action attempts id (fun _ => none) memo budget).modern session (scope s g raw))
       atWorld (fun result next => live next ∧
         ∃ out, result = .ok out ∧ out.after = (i.fill trees mmr).after s ∧ Source m (scope s g raw) out.after ∧
+          (mode = .strict → out.assurance.entries = []) ∧
           ∃ retiredAt, ∀ e ∈ out.assurance.entries, (lock.state retiredAt).HasEntry e) := by
   obtain ⟨selected,witness⟩ := localSource.admitted session source
-  exact reached_batch_source_at domain valid witness.admitted projected room ready noConflict noCompare
+  exact reached_batch_source_at domain valid witness.admitted projected room ready noConflict actionMode
     profile effects (edge selected witness) initial
 
 end Zcash.Runtime.NU8Capacity.Selection

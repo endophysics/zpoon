@@ -307,7 +307,7 @@ obligation. -/
 structure OrdinaryGate (p : NU8Acceptance.Providers) (action : Action)
     (plan : MixedShielded.Plan) (rows : List Evidence) : Prop where
   before : action = none → earlyPallas p = true → PallasInputs plan rows
-  after : Setup.earlyGate p action = false → p.localSinsemilla = true → PallasInputs plan rows
+  after : Setup.earlyGate p action = false → Setup.postPallas p = true → PallasInputs plan rows
 
 /-- The selected Action collector uses its owned local gate, never the
 ordinary Pallas inspector on the same returned rows. -/
@@ -341,14 +341,14 @@ theorem pre_gate {m action session q x plan build original r} {p : NU8Acceptance
 theorem post_gate {m action session q x plan build original r} {p : NU8Acceptance.Providers}
     (selected : NU8SelectedEvidence.Selected m p.localSapling action session q x plan build original r)
     (ordinary : OrdinaryGate p action plan r.shielded) (late : Setup.earlyGate p action = false)
-    (sinsemilla : p.localSinsemilla = true) : (RedPallas.inspect plan r.shielded).result = .ok () :=
+    (sinsemilla : Setup.postPallas p = true) : (RedPallas.inspect plan r.shielded).result = .ok () :=
   pallas_inspect (MixedShielded.finish_sound selected.finish) (ordinary.after late sinsemilla)
 
 theorem selected_gates {m action session q x plan build original r} {p : NU8Acceptance.Providers}
     (selected : NU8SelectedEvidence.Selected m p.localSapling action session q x plan build original r)
     (ordinary : OrdinaryGate p action plan r.shielded) :
     Setup.preGate p action session plan r.shielded = .ok () ∧
-    (Setup.earlyGate p action = false → p.localSinsemilla = true →
+    (Setup.earlyGate p action = false → Setup.postPallas p = true →
       (RedPallas.inspect plan r.shielded).result = .ok ()) :=
   ⟨pre_gate selected ordinary, post_gate selected ordinary⟩
 
