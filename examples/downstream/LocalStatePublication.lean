@@ -98,6 +98,31 @@ theorem pedersen_joint_installation {p providers extended profile localSprout li
       laws before contenders ran success
   exact ⟨common, fresh, suffix, fun e mem => ⟨(seen e mem).2, (seen e mem).2.monetary⟩⟩
 
+/-- With no Action policy, the retained Pedersen worker uses the Sapling-only
+validator and publishes its checked inventory with the canonical trees. -/
+theorem pedersen_sapling_installation {p providers extended profile localSprout keys limit book key result}
+    (selected : providers.localSapling = some keys) (trees : providers.state.trees = true)
+    (hash : p.blake = Zcash.Primitives.Blake2b256.hash)
+    (sinsemilla : p.sinsemilla = LocalTrees.sinsemilla) (pedersen : p.pedersen = LocalTrees.pedersen)
+    (laws : LocalIOExchanges p providers (replayBackend providers
+      (withPedersenChecks none profile localSprout .localOnly ∘ withState providers.state .localOnly ∘ extended)) .native)
+    (contenders : ∀ tip ∈ eligible book, SourceTotal tip.path (score tip))
+    (ran : Returned (publishRetained providers limit
+      (withPedersenChecks none profile localSprout .localOnly ∘ withState providers.state .localOnly ∘ extended)
+      (localSprout || providers.state.trees) none book key) result)
+    (success : result.status = .published) :
+    ∃ common fresh, Suffix common fresh result.book.current.active ∧
+      ∀ e ∈ fresh, ∃ tree : LocalTrees.Result e.result.checked.scope,
+        LocalTrees.Source e.result.checked.scope tree ∧ TreeInstallation tree e.result ∧
+          ∃ inventory, SaplingGroth16.checkLocal keys e.result.checked.scope = .ok inventory := by
+  have enabled : providers.state.enabled = true := by simp [Mode.enabled, trees]
+  obtain ⟨_, common, fresh, _, _, _, _, suffix, _, _, seen⟩ :=
+    publishRetained_state_sapling_of_authorizer selected (fun _ => pedersenState_authorizer enabled)
+      (fun checked => by simp [checked]) laws contenders ran success
+  refine ⟨common, fresh, suffix, fun e mem => ?_⟩
+  obtain ⟨scope, tree, rfl, source, caches⟩ := (seen e mem).1.trees trees hash sinsemilla pedersen
+  exact ⟨tree, source, caches, (seen e mem).2⟩
+
 /-- Local computation may fail without any effect on the incumbent or the
 eligible contenders; no partially advanced frontier is published. -/
 theorem refused_local_replay {providers realize sproutMode limit book key result}

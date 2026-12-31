@@ -5,6 +5,7 @@ import all Zcash.Validation.Historical.MixedBlockCommitmentsStagedProofs
 import all Zcash.Validation.Historical.ScriptDigestProofs
 import all Zcash.Validation.Historical.MixedBlockValidationExec
 import all Zcash.Validation.Historical.Ironwood.LocalFinish
+import all Zcash.Validation.Historical.SaplingGroth16.LocalFinishProofs
 import all Zcash.Validation.Historical.NoteTreeStaged
 import all Zcash.Validation.Historical.SaplingTreeStaged
 public import Zcash.Runtime.Historical.BranchIO
@@ -870,6 +871,39 @@ theorem finishNative {send history note sapling hash sinsemilla tree}
   unfold MixedBlockValidation.finishM MixedBlockValidation.finishForM
   exact mapStage (f := (·.map Subtype.val)) (by intro _ _ eq; cases eq)
     (finishBound blake historyLaw action pedersen .native j n scope rows none)
+
+/-- Refine the Sapling-only staged finisher used when the worker does not
+select an Action policy. The local authorization is the one returned by
+that finisher; only the hash and tree replies require transport laws. -/
+theorem finishSapling {send history note sapling hash sinsemilla tree keys j n scope rows sprout accepted}
+    (blake : BlakeReplies (failure := failure) hash send) (historyLaw : HistoryReplies hash history)
+    (action : NoteReplies sinsemilla note) (pedersen : SaplingReplies tree sapling)
+    (ran : Returns (SaplingGroth16.finishLocalM keys send history note sapling j n scope rows sprout) (.ok accepted)) :
+    MixedBlockValidation.finishFor .localOnly hash sinsemilla tree scope rows sprout = .ok accepted.result ∧
+      SaplingGroth16.checkLocal keys accepted.result.checked.scope = .ok accepted.authorization := by
+  have refined : Success (SaplingGroth16.finishLocalM keys send history note sapling j n scope rows sprout)
+      (SaplingGroth16.finishLocalM (m := Id) keys (Blake2b256.Batch.ideal hash) (historyExchange hash)
+        (NoteTreeStaged.idealExchange sinsemilla) (SaplingTreeStaged.idealExchange tree) j n scope rows sprout) := by
+    unfold SaplingGroth16.finishLocalM
+    cases checked : SaplingGroth16.checkLocal keys scope with
+    | error => exact success_pure _
+    | ok inventory =>
+      cases guard : SaplingGroth16.sproutGuard scope rows sprout with
+      | error => exact success_pure _
+      | ok passed =>
+        cases passed
+        apply mapStage (f := SaplingGroth16.attach inventory)
+        · intro _ _ eq; cases eq
+        exact finishBound blake historyLaw action pedersen .localOnly j n scope rows sprout
+  have truthful : ∀ call q r, historyExchange hash call q = .ok r → Blake2b256.Batch.Truthful hash [q] r := by
+    intro call q r eq
+    cases Except.ok.inj eq
+    exact Blake2b256.Batch.ideal_truthful _ _
+  exact SaplingGroth16.finishLocal_shared (SaplingGroth16.finishLocalM_success_truthful keys hash
+    (Blake2b256.Batch.ideal hash) (Blake2b256.Batch.ideal_truthful _) (historyExchange hash) truthful
+    _ (fun _ _ ok r member _ => by cases Except.ok.inj ok; cases List.mem_singleton.mp member; rfl)
+    _ (fun _ _ ok r member _ => by cases Except.ok.inj ok; cases List.mem_singleton.mp member; rfl)
+    j n scope rows accepted (refined _ ran))
 
 /-- A successful IO finisher has the same output, including both local
 inventories, under the canonical interpreted exchanges. Only per-primitive
