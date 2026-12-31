@@ -50,7 +50,7 @@ theorem historical_local_plan (job occurrence input ordinal : Nat) (tx : ScriptD
     ScriptDigest.messageM (m := Id) ConcreteBlake.exchange job occurrence tx previous input ordinal trial =
       ScriptDigest.message Model.hash tx previous input trial := by
   cases plan : ScriptDigest.plan tx previous input trial with
-  | error e => simp [ScriptDigest.messageM, ScriptDigest.message, plan, bind, Except.bind, pure, Except.pure]
+  | error e => simp [ScriptDigest.messageM, ScriptDigest.message, plan, bind, Except.bind, pure]
   | ok selected =>
     cases selected with
     | sprout bytes =>
@@ -118,12 +118,12 @@ private theorem local_run (scope : Scope) (limit fuel : Nat) (work : Work) :
           | ok digests =>
             dsimp only
             cases filledAt : layer.fill digests with
-            | none => simp only [filledAt]
+            | none => rfl
             | some filled =>
               rcases filled with ⟨remaining, rest⟩
               cases rest with
               | nil => simpa only [filledAt] using ih remaining
-              | cons => simp only [filledAt]
+              | cons => rfl
 
 /-- For either source format that uses ZIP-244, the *actual* local IO arm
 answers before any primitive/session availability premise. The plan includes
