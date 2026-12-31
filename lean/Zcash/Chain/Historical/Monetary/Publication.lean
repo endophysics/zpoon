@@ -138,16 +138,36 @@ structure ReplayDomain (edge : Edge) : Prop where
   era : ActionEra edge.result.prepared
   sprout : edge.result.prepared.era = .nu6_3 → SproutFrozen edge.result.commitments.projection.block
 
-def ExtractedSuffix.creators {p primitives base notes witnesses subsequent tip edges live}
+def ExtractedPrefix.creators {p primitives base notes witnesses subsequent tip edges live lookup}
     (cut : CertifiedCut p primitives base notes witnesses)
-    (selected : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
-      base (Inventory.initial notes) tip edges live) :
+    (selected : ExtractedPrefix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) tip edges live lookup) :
     CreatorInventory p primitives base notes witnesses (cutAuthority notes witnesses subsequent) tip live :=
   match selected with
   | .here => .initial cut.openings (fun _ member => ite_eq_left (List.mem_map_of_mem member))
   | .next prior family _ original counts _ step _ =>
     .next (prior.creators cut) family.authorized.openings original step.installation counts
-termination_by structural selected
+
+def ExtractedSuffix.creators {p primitives base notes witnesses subsequent tip edges live}
+    (cut : CertifiedCut p primitives base notes witnesses)
+    (selected : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) tip edges live) :
+    CreatorInventory p primitives base notes witnesses (cutAuthority notes witnesses subsequent) tip live :=
+  selected.certified.creators cut
+
+/-- The replay resolver's installed inventory and the retained suffix read
+the same selected opening, at every original block index. -/
+theorem ExtractedSuffix.creators_openingAt {p primitives base notes witnesses subsequent tip edges live}
+    (cut : CertifiedCut p primitives base notes witnesses)
+    (selected : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) tip edges live) :
+    (selected.creators cut).openingAt = selected.openingAt := by
+  rcases selected with ⟨lookup, selected⟩
+  unfold creators
+  induction selected with
+  | here => rfl
+  | next _ _ _ _ _ _ _ _ ih =>
+    simp only [ExtractedPrefix.creators, CreatorInventory.openingAt, ih]
 
 /-- Open one actual edge after the already fixed inventory. Positions and
 creator membership are derived here; the caller provides only the original
@@ -208,10 +228,10 @@ theorem ExtractedSuffix.extend {p primitives base notes witnesses subsequent com
       rcases secured.era with era | era
       · exact secured.sprout era
       · exact SproutFrozen.ofNu7 (era ▸ installed.admission)
-    let before := retained.creators cut
     obtain ⟨origins, opened⟩ := family.openedObligation (parent_eq := rfl)
-      before trees installed secured.era seen.projection
+      (retained.creators cut) trees installed secured.era seen.projection
       (origin mem retained rfl ⟨[], .here⟩ fixed earlierAuthorized selected selectedProof)
+    rw [retained.creators_openingAt cut] at opened
     have rows := family.readback installed.transactions
     have valid := proofHistory.valid cut.openings.valid
     have tracked := proofHistory.tracked cut.openings.tracked
@@ -237,12 +257,12 @@ theorem ExtractedSuffix.extend {p primitives base notes witnesses subsequent com
     have length := congrArg List.length retained.trace_edges
     simp only [List.length_map, List.length_append] at length
     have bound : prior.length ≤ retained.trace.length := by omega
+    have nextTrace : next.trace = retained.trace ++ [⟨edge, selected, origins⟩] := rfl
     have keeps : next.trace.take prior.length = incumbent.trace := by
-      simpa only [ExtractedSuffix.trace, next, List.take_append_of_le_length bound] using fixed
+      rwa [nextTrace, List.take_append_of_le_length bound]
     have freshAuthorized : ∀ block ∈ next.trace.drop prior.length, authorized block.selected := by
       intro block member
-      rw [show next.trace = retained.trace ++ [⟨edge, selected, origins⟩] from rfl,
-        List.drop_append_of_le_length bound] at member
+      rw [nextTrace, List.drop_append_of_le_length bound] at member
       rcases List.mem_append.mp member with old | new
       · exact earlierAuthorized block old
       · cases List.mem_singleton.mp new

@@ -74,6 +74,89 @@ theorem SaplingAuthorityMatches.value {a b : OutputWitness} (same : SaplingAutho
     a.value.toNat = b.value.toNat :=
   congrArg (fun o : SaplingOpening.Normalized => o.message.value.toNat) same.opening
 
+/-- Selected openings indexed by their original block index. Missing indices
+include the pre-cut history; these slots cannot be filled with new witnesses. -/
+abbrev OpeningLookup (p : Primitives) (hash : Blake2b256.Interpretation) :=
+  Nat → Option ((e : Branch.Edge) × BlockOpenings e Pallas.group p hash)
+
+def OpeningLookup.push {p hash} (prior : OpeningLookup p hash) (index : Nat)
+    {e : Branch.Edge} (family : BlockOpenings e Pallas.group p hash) : OpeningLookup p hash :=
+  fun i => if i = index then some ⟨e, family⟩ else prior i
+
+/-- Resolve the registered authority to the exact selected creator row.
+Sapling may use a different raw Output representative, but not a different
+normalized opening or full point. For an Action, the normalized opening is
+the selected row's `created`; it is paired with the authority's point and key. -/
+inductive SelectedCreation {p hash} (lookup : OpeningLookup p hash) (n : Note) :
+    InitialWitness → Prop where
+  | sapling {idx creator family output registered oi canonical} :
+      lookup idx = some ⟨creator, family⟩ →
+      CreationAuthority family n (.sapling output oi canonical) →
+      SaplingAuthorityMatches output registered →
+      SelectedCreation lookup n (.sapling registered oi canonical)
+  | action {idx creator family opening nk cm} :
+      lookup idx = some ⟨creator, family⟩ →
+      CreationAuthority family n (.action opening nk cm) →
+      opening.commit p = some cm →
+      SelectedCreation lookup n (.action opening nk cm)
+
+theorem SelectedCreation.saplingLookup {p hash} {lookup : OpeningLookup p hash}
+    {n registered oi canonical} (found : SelectedCreation lookup n (.sapling registered oi canonical)) :
+    ∃ idx creator family output, lookup idx = some ⟨creator, family⟩ ∧
+      CreationAuthority family n (.sapling output oi canonical) ∧ SaplingAuthorityMatches output registered := by
+  cases found with
+  | sapling hit row matched => exact ⟨_, _, _, _, hit, row, matched⟩
+
+theorem SelectedCreation.actionLookup {p hash} {lookup : OpeningLookup p hash}
+    {n opening nk cm} (found : SelectedCreation lookup n (.action opening nk cm)) :
+    ∃ idx creator family, lookup idx = some ⟨creator, family⟩ ∧
+      CreationAuthority family n (.action opening nk cm) ∧ opening.commit p = some cm := by
+  cases found with
+  | action hit row point => exact ⟨_, _, _, hit, row, point⟩
+
+/-- Keep the source Spend and its registered key together with the opening
+obligation at the selected creator. The initial-opening-only route requires
+an actual initial inventory member with provenance in the cut itself. -/
+structure SelectedConsumption {e : Branch.Edge} {p hash}
+    (lookup : OpeningLookup p hash) (base : Branch.Path) (initial : List Note)
+    (family : BlockOpenings e Pallas.group p hash) (parent : Branch.Path)
+    (authority : Occurrence → InitialWitness) (s : Spend) (n : Note) : Prop where
+  source : SourceOpenedConsumption family parent authority s n
+  creation : (n ∈ initial ∧ CreationAt (Branch.occurrences base) n) ∨
+    SelectedCreation lookup n (authority n.occurrence)
+
+theorem SelectedConsumption.opened {e : Branch.Edge} {p hash} {lookup : OpeningLookup p hash}
+    {base initial} {family : BlockOpenings e Pallas.group p hash} {parent authority s n}
+    (linked : SelectedConsumption lookup base initial family parent authority s n) :
+    OpenedConsumption (fun id => (authority id).key p) s n :=
+  linked.source.opened
+
+theorem SelectedConsumption.creator {e : Branch.Edge} {p hash} {lookup : OpeningLookup p hash}
+    {base initial} {family : BlockOpenings e Pallas.group p hash} {parent authority s n}
+    (linked : SelectedConsumption lookup base initial family parent authority s n)
+    (postCut : (n.occurrence.pool.commitments (Branch.occurrences base)).length ≤ n.occurrence.position) :
+    SelectedCreation lookup n (authority n.occurrence) :=
+  linked.creation.resolve_left fun preCut => (Nat.not_lt_of_ge postCut) preCut.2.position_lt
+
+-- A registered Sapling opening (including its spend relation and key) is
+-- insufficient once the creator is past the cut and no selected row matches
+-- the registered opening and full point.
+example {e : Branch.Edge} {p hash} {lookup : OpeningLookup p hash}
+    {base initial} {family : BlockOpenings e Pallas.group p hash} {parent authority s n}
+    {registered oi canonical}
+    (source : SourceOpenedConsumption family parent authority s n)
+    (owner : authority n.occurrence = .sapling registered oi canonical)
+    (postCut : (n.occurrence.pool.commitments (Branch.occurrences base)).length ≤ n.occurrence.position)
+    (different : ∀ idx creator f output, lookup idx = some ⟨creator, f⟩ →
+      CreationAuthority f n (.sapling output oi canonical) → ¬ SaplingAuthorityMatches output registered) :
+    OpenedConsumption (fun id => (authority id).key p) s n ∧
+      ¬ SelectedConsumption lookup base initial family parent authority s n := by
+  refine ⟨source.opened, fun linked => ?_⟩
+  have found := linked.creator postCut
+  rw [owner] at found
+  obtain ⟨idx, creator, f, output, hit, row, matched⟩ := found.saplingLookup
+  exact different idx creator f output hit row matched
+
 /-- Construct the conditioned Sapling consumption from the earlier *selected*
 creator and the actual spender. Apply the two opening exclusions to that
 exact creator witness, then transport its agreement to the registered

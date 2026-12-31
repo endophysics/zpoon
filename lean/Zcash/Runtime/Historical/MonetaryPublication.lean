@@ -137,26 +137,41 @@ theorem FullLocalObserved.installation {p keys e} (observed : FullLocalObserved 
 
 /-- Authorization provenance of a fresh native block, associated with its
 one source-exact family rather than a second accounting witness choice. -/
-def NativeSelected {p primitives e} (family : SelectedFamily p primitives e) : Prop :=
+def NativeSelected {p primitives e} (context : NativeOpeningSecurity p primitives e)
+    (family : SelectedFamily p primitives e) : Prop :=
   Observed p.sha p.blake p.sinsemilla p.pedersen e ∧
-  ∃ authorized : AuthorizedFamily e Zcash.Primitives.Pallas.group primitives p.blake (NativeSaplingSite p e)
-      (NativeActionSite p e primitives), family = ⟨_, _, authorized⟩
+  ∃ authorized : AuthorizedFamily e Zcash.Primitives.Pallas.group primitives p.blake (NativeSaplingSite p e context)
+      (NativeActionSite p e primitives context), family = ⟨_, _, authorized⟩
 
 /-- The selected witness rows belong to these exact returned local
 inventories, including their original proof and signing transcripts. -/
-def FullLocalSelected {p primitives e} (keys : SaplingGroth16.Keys)
+def FullLocalSelected {p primitives e keys} (context : FullLocalOpeningSecurity keys primitives e)
     (family : SelectedFamily p primitives e) : Prop :=
   ∃ out : Finished LocalDecision.check, out.result = e.result ∧
     out.Completed .fullLocal (some keys) p.sha p.blake p.sinsemilla p.pedersen e.before
       ⟨e.source.raw, 0, e.source.raw.size⟩ e.source.receivedAt ∧ out.FullActions e.source.raw (some keys) ∧
-    ∃ authorized : AuthorizedFamily e Zcash.Primitives.Pallas.group primitives p.blake (JointSaplingSite out keys e)
-        (JointActionSite out e primitives), family = ⟨_, _, authorized⟩
+    ∃ authorized : AuthorizedFamily e Zcash.Primitives.Pallas.group primitives p.blake
+        (JointSaplingSite out keys e context.sapling) (JointActionSite out e primitives context),
+      family = ⟨_, _, authorized⟩
+
+/-- A fresh block has only one designated extraction context. A different
+proof of membership in the replay cannot change the models or returns. -/
+def NativeReplay {p primitives book key result}
+    (extract : ∀ e, ReplayScope book key result e → NativeOpeningSecurity p primitives e)
+    {e} (family : SelectedFamily p primitives e) : Prop :=
+  ∃ member, NativeSelected (extract e member) family
+
+def FullLocalReplay {p primitives book key result keys}
+    (extract : ∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e)
+    {e} (family : SelectedFamily p primitives e) : Prop :=
+  ∃ member, FullLocalSelected (extract e member) family
 
 /-- Authorization for an already selected edge. Repeated publication may
 retain an earlier route's original evidence instead of rechecking its jobs
 under the fresh route. -/
 def ReplaySelected {p primitives e} (family : SelectedFamily p primitives e) : Prop :=
-  NativeSelected family ∨ ∃ keys, FullLocalSelected keys family
+  (∃ context, NativeSelected context family) ∨
+    ∃ keys, ∃ context : FullLocalOpeningSecurity keys primitives e, FullLocalSelected context family
 
 /-- Monetary preservation for what the native worker *returned*. All fresh
 observations come from real validation returns after the rewind. -/
@@ -170,10 +185,10 @@ theorem publishNative {p providers realize limit book key result base primitives
     (contenders : ∀ tip ∈ eligible book, SourceTotal tip.path (score tip))
     (withinCut : book.current.active.records.length - key.ancestor ≤ priorEdges.length)
     (ran : Returned (publishRetained providers limit realize book key) result) (success : result.status = .published)
-    (selection : ExtractionChoice p primitives NativeSelected)
+    (extract : ∀ e, ReplayScope book key result e → NativeOpeningSecurity p primitives e)
+    (selection : ExtractionChoice p primitives (NativeReplay extract))
     (security : ∀ e, ReplayScope book key result e →
-      ReplayEdgeSecurity cut incumbent key result selection e)
-    (extract : ∀ e, ReplayScope book key result e → NativeOpeningSecurity p primitives e) :
+      ReplayEdgeSecurity cut incumbent key result selection e) :
     Published key result incumbent ReplaySelected selection.Chosen := by
   obtain ⟨tip,common,fresh,picked,owned,agreement,rewound,suffix,sources,seen,_⟩ :=
     publishM_returned (fun _ _ _ done => attemptWith_native_observed laws done) (publishRetained_returned.mp ran) success
@@ -185,12 +200,16 @@ theorem publishNative {p providers realize limit book key result base primitives
     have eligible := eligible_iff.mpr ⟨known, policy⟩
     rw [total_unique total (contenders u eligible)]
     exact best.2 u eligible
-  refine publication_of_suffix cut incumbent old (fun _ auth => .inl auth) pedersen withinCut
+  refine publication_of_suffix cut incumbent old ?_ pedersen withinCut
     owned greatest agreement rewound suffix sources (fun e mem => .native (seen e mem)) selection security ?_
-  intro e mem parent _
-  have actual := seen e mem
-  obtain ⟨family⟩ := authorizedFamily_of_native actual parent (extract e ⟨tip, common, fresh, owned, rewound, suffix, mem⟩)
-  exact ⟨⟨_, _, family⟩, actual, family, rfl⟩
+  · intro e _ authorized
+    obtain ⟨member, issued⟩ := authorized
+    exact .inl ⟨extract e member, issued⟩
+  · intro e mem parent _
+    have actual := seen e mem
+    have scope : ReplayScope book key result e := ⟨tip, common, fresh, owned, rewound, suffix, mem⟩
+    obtain ⟨family⟩ := authorizedFamily_of_native actual parent (extract e scope)
+    exact ⟨⟨_, _, family⟩, scope, actual, family, rfl⟩
 
 /-- Receipt-free Action plus local Sapling, at the exact worker publication
 callback. The opening provider gets the selected locally authorized output
@@ -209,24 +228,28 @@ theorem publishFullLocal {p providers realize limit book key result keys base pr
       RetainedProofs p LocalDecision.check .fullLocal providers.localSapling tip.path)
     (withinCut : book.current.active.records.length - key.ancestor ≤ priorEdges.length)
     (ran : Returned (publishRetained providers limit realize book key) result) (success : result.status = .published)
-    (selection : ExtractionChoice p primitives (FullLocalSelected keys))
+    (extract : ∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e)
+    (selection : ExtractionChoice p primitives (FullLocalReplay extract))
     (security : ∀ e, ReplayScope book key result e →
-      ReplayEdgeSecurity cut incumbent key result selection e)
-    (extract : ∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e) :
+      ReplayEdgeSecurity cut incumbent key result selection e) :
     Published key result incumbent ReplaySelected selection.Chosen := by
   obtain ⟨_,tip,common,fresh,owned,best,agreement,rewound,suffix,sources,_,seen⟩ :=
     publishLocalAuthorizationM laws before contenders ran success
-  refine publication_of_suffix cut incumbent old (fun _ auth => .inr ⟨keys, auth⟩) pedersen withinCut
+  refine publication_of_suffix cut incumbent old ?_ pedersen withinCut
     owned best agreement rewound suffix sources ?_ selection security ?_
+  · intro e _ authorized
+    obtain ⟨member, issued⟩ := authorized
+    exact .inr ⟨keys, extract e member, issued⟩
   · intro e mem
     obtain ⟨out, same, done, _⟩ := seen e mem
     exact .localProofs ⟨out, same, done⟩
   · intro e mem parent era
     obtain ⟨out, same, done, full⟩ := seen e mem
     rw [selected] at done full
+    have scope : ReplayScope book key result e := ⟨tip, common, fresh, owned, rewound, suffix, mem⟩
     obtain ⟨family⟩ := authorizedFamily_of_fullLocal (p := p) (e := e) (out := out)
-      same done full parent hash era (extract e ⟨tip, common, fresh, owned, rewound, suffix, mem⟩)
-    exact ⟨⟨_, _, family⟩, out, same, done, full, family, rfl⟩
+      same done full parent hash era (extract e scope)
+    exact ⟨⟨_, _, family⟩, scope, out, same, done, full, family, rfl⟩
 
 /-- Candidate checking itself never replaces the incumbent. This applies to
 both a failed candidate and a successfully stored but not yet selected one. -/

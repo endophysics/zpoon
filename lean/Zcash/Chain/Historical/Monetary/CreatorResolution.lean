@@ -177,7 +177,8 @@ private theorem CreatorInventory.resolveSapling (history : CreatorInventory h p 
     (trees : RegisteredTrees h parent) (parent_eq : parent.state = e.before) (installed : Installation e)
     (security : OpeningSecurity h p base notes witnesses authority parent current history family)
     {s i w} (source : SaplingSpendSource family.sapling s i w) (positive : w.value ≠ 0) :
-    ∃ n ∈ current.creations, SourceOpenedConsumption family parent authority {s with origin := some n.occurrence} n := by
+    ∃ n ∈ current.creations,
+      SelectedConsumption history.openingAt base notes family parent authority {s with origin := some n.occurrence} n := by
   obtain ⟨k, anchor, site, registered, decoded, origin⟩ := source.registeredOrigin trees parent_eq installed positive
     (security.saplingPath source positive)
   obtain ⟨beforeAnchor, original⟩ := take_index origin.atBlock
@@ -197,8 +198,9 @@ private theorem CreatorInventory.resolveSapling (history : CreatorInventory h p 
         have certified : InitialOpening p n (.sapling o oi canonical) := .sapling pool cm value agrees canonicalPos authRel
         have matched := saplingAgree extraction (security.saplingBinding source positive
           (.inr ⟨oi, canonical, initial, sel, certified⟩) anchored pos extraction)
-        exact ⟨n, member, .sapling parent_eq anchored (source.relabel _) rfl pos sel certified matched
-          (security.saplingKey source positive (.inr initial) anchored sel authRel matched agrees pos canonicalPos)⟩
+        refine ⟨n, member, .sapling parent_eq anchored (source.relabel _) rfl pos sel certified matched
+          (security.saplingKey source positive (.inr initial) anchored sel authRel matched agrees pos canonicalPos), .inl ?_⟩
+        exact ⟨initial, (history.initialOpening initial).2.1⟩
   · obtain ⟨edge, hit, block⟩ := occurrence_edge original
     obtain ⟨prior, retained⟩ := history.read (Nat.le_of_not_gt earlier) hit
     have atTx : edge.result.commitments.projection.block.transactions[site.ordinal]? = some site.tx := by
@@ -249,15 +251,17 @@ private theorem CreatorInventory.resolveSapling (history : CreatorInventory h p 
         .sapling rfl registeredWire same.value canonicalAgrees pos canonicalRel
       have key := security.saplingKey source positive (.inl ⟨o, actual, same⟩) anchored owner canonicalRel
         (same.agrees agrees) canonicalAgrees rfl pos
-      exact ⟨n, member, SourceOpenedConsumption.saplingOfCreator parent_eq registered decoded origin
-        (source.relabel _) prior.family.sapling block selected atOpening rfl owner certified same
-        exclusions.1 exclusions.2 key⟩
+      refine ⟨n, member, .sapling parent_eq anchored (source.relabel _) rfl rfl owner certified
+        (same.agrees agrees) key, .inr ?_⟩
+      rw [owner]
+      exact .sapling retained (.sapling atTx origin.atOutput selected atOpening identity rfl) same
 
 private theorem CreatorInventory.resolveAction (history : CreatorInventory h p base notes witnesses authority parent current)
     (trees : RegisteredTrees h parent) (parent_eq : parent.state = e.before) (installed : Installation e)
     (security : OpeningSecurity h p base notes witnesses authority parent current history family)
     {pool s r i w} (source : ActionSpendSource family.actions pool s r i w) (positive : w.oldValue ≠ 0) :
-    ∃ n ∈ current.creations, SourceOpenedConsumption family parent authority {s with origin := some n.occurrence} n := by
+    ∃ n ∈ current.creations,
+      SelectedConsumption history.openingAt base notes family parent authority {s with origin := some n.occurrence} n := by
   obtain ⟨k, anchor, creator, policy, decoded, location⟩ := source.registeredOrigin trees parent_eq installed security.compression
     positive (security.actionPath source positive)
   have defined : w.oldCommitment p ≠ none := fun bad => security.actionPath source positive policy decoded (.inl bad)
@@ -285,7 +289,8 @@ private theorem CreatorInventory.resolveAction (history : CreatorInventory h p b
         by_contra apart
         exact noOpening ⟨commit.trans (congrArg some full), Ne.symm apart⟩
       exact ⟨n, member, .action parent_eq anchored (source.relabel _) poolEq rfl pos sel certified
-        sameOpening defined (security.actionInitialKey source positive initial sel certified anchored pos sameOpening)⟩
+        sameOpening defined (security.actionInitialKey source positive initial sel certified anchored pos sameOpening),
+        .inl ⟨initial, (history.initialOpening initial).2.1⟩⟩
   · obtain ⟨prior, retained⟩ := history.read (Nat.le_of_not_gt earlier) location.owned
     have valid := prior.family.actions.valid (pool := pool) creator.site.atTx
     cases selected : prior.family.actions.selected pool creator.site.txIndex with
@@ -322,7 +327,10 @@ private theorem CreatorInventory.resolveAction (history : CreatorInventory h p b
         · exact congrArg (fun x : Lifecycle.Opening => x.value.toNat) opened
         · obtain ⟨ivk, defined, key⟩ := relation.receiver_of_nonexceptional receiver
           exact ⟨w.ak, w.rivk, ivk, defined, key⟩
-      exact ⟨n, member, .action parent_eq anchored (source.relabel _) rfl rfl rfl owner auth rfl defined rfl⟩
+      refine ⟨n, member, .action parent_eq anchored (source.relabel _) rfl rfl rfl owner auth rfl defined rfl, .inr ?_⟩
+      rw [owner, ← opened]
+      exact .action retained (.action creator.site.atTx creator.site.selected creator.site.atAction rfl
+        selected atUse atW identity rfl) (opened.symm ▸ full)
 
 private theorem row_eq_of_key {xs : List (Hash32 × Nat)} (unique : (xs.map Prod.fst).Nodup)
     {x y : Hash32 × Nat} (hx : x ∈ xs) (hy : y ∈ xs) (key : x.1 = y.1) : x = y := by
@@ -344,10 +352,11 @@ theorem BlockOpenings.openedObligation (family : BlockOpenings e Pallas.group p 
     (security : OpeningSecurity h p base notes witnesses authority parent current inventory family)
     (parent_eq : parent.state = e.before) :
     ∃ origins, ∀ s ∈ (openedBatch e family.rows origins).spends, 0 < s.value →
-      ∃ n ∈ current.creations, SourceOpenedConsumption family parent authority s n := by
+      ∃ n ∈ current.creations, SelectedConsumption inventory.openingAt base notes family parent authority s n := by
   classical
   have chosen (pool : ShieldedPool) (x : Hash32 × Nat) (member : x ∈ (family.rows pool).spends) (positive : 0 < x.2) :
-      ∃ n ∈ current.creations, SourceOpenedConsumption family parent authority ⟨pool, x.1, x.2, some n.occurrence⟩ n := by
+      ∃ n ∈ current.creations,
+        SelectedConsumption inventory.openingAt base notes family parent authority ⟨pool, x.1, x.2, some n.occurrence⟩ n := by
     cases pool with
     | sapling =>
       obtain ⟨i, w, source⟩ := family.saplingSpend member none
@@ -375,7 +384,7 @@ theorem BlockOpenings.openedObligation (family : BlockOpenings e Pallas.group p 
   have one (pool : ShieldedPool) (s : Spend)
       (member : s ∈ ((family.rows pool).batch pool e.result.commitments.projection.block.hash
         (pool.leafCount e.before) (find pool)).spends) (positive : 0 < s.value) :
-      ∃ n ∈ current.creations, SourceOpenedConsumption family parent authority s n := by
+      ∃ n ∈ current.creations, SelectedConsumption inventory.openingAt base notes family parent authority s n := by
     obtain ⟨x, hit, rfl⟩ := List.mem_map.mp member
     change 0 < x.2 at positive
     have found : ∃ y ∈ (family.rows pool).spends, y.1 = x.1 ∧ 0 < y.2 := ⟨x, hit, rfl, positive⟩
