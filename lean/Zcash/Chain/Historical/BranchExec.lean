@@ -518,8 +518,12 @@ def resumeM [Monad m] (check : Checker m) (c : Controller) (plan : Pending)
   unless current c plan live.owner live.response.source do return ⟨retire c, some .stale, 0⟩
   let supplied := live.response.receipts.map (·.job)
   let requested := wire plan.jobs
-  unless supplied == requested do
-    return ⟨if covered supplied requested then c else retire c, some (.finish (.completion .receipt)), 0⟩
+  unless covered supplied requested do
+    return ⟨retire c, some (.finish (.completion .receipt)), 0⟩
+  -- A terminal negative can end a complete answer before the last job.
+  -- The checker classifies its prefix; only positive omissions can retry.
+  if supplied.length < requested.length && live.response.receipts.all (·.ok) then
+    return ⟨c, some (.finish (.completion .receipt)), 0⟩
   return releaseLive c plan (← switchM check c [] [live.response]) mode
 
 end Zcash.Chain.Historical.Branch

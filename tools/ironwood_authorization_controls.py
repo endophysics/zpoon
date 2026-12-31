@@ -460,6 +460,12 @@ def pending_coverage(channel, state, original, frame):
         equal([state['code'], state['generation'], state['pending'], state['height']],
               ['receipt', owner + 1, None, 0], 'unexpected row retires the owner')
     owner = prepare()
+    state = resume(owner, [residual[0] | {'ok': False, 'code': 'equihash'}])
+    equal([state['code'], state['generation'], state['pending'], state['height']],
+          ['finish', owner + 1, None, 0], 'terminal header refusal is not missing Script evidence')
+    state = resume(owner, residual)
+    equal([state['code'], state['pending'], state['height']], ['stale', None, 0], 'terminal response spent the owner')
+    owner = prepare()
     state = resume(owner, residual[:1])
     equal([state['code'], state['generation'], state['pending'], state['height']],
           ['receipt', owner, owner, 0], 'missing external row keeps the owner')
