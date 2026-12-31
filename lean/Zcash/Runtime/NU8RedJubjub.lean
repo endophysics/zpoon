@@ -10,7 +10,7 @@ namespace Zcash.Runtime.NU8RedJubjub
 open Lean Zcash.Experimental.NU8 Acceptance NU8MixedShieldedWire
 open Zcash.Runtime.WireV7.Transport
 
-private def transaction (j : MixedShielded.Job) : Nat × Nat := match j with
+def transaction (j : MixedShielded.Job) : Nat × Nat := match j with
   | .old r _ => (r.ordinal, match r.view with | .v5 _ => 5 | .v6 _ => 6)
   | .modern j => (j.ordinal,7)
 
@@ -33,6 +33,17 @@ structure Observers where
   sapling : List RedJubjub.Observation → IO Unit
   action : Option (List RedPallas.Observation → IO Unit)
 
+def ownerContext (session : Nat) (p : MixedShielded.Plan) (i : Nat)
+    (position : Nat × Nat) (original : Block.Wire.Tx) (resolved : Coins.Resolved) : Json :=
+  let c := original.source
+  Json.mkObj [
+    ("session",toJson session),("generation",toJson p.prepared.request.parameters.job),
+    ("block",.str p.prepared.block.headerId.displayHex),("fingerprint",.str p.prepared.block.fingerprint.displayHex),
+    ("cut",TypedCoinReport.renderCut p.prepared.request.parent.economics.cut),
+    ("jobIndex",toJson i),("transaction",toJson position.1),("version",toJson position.2),
+    ("original",.str (encodeHex (c.bytes.extract c.position c.limit))),
+    ("spent",TypedCoinReport.renderSpent resolved)]
+
 /-- The legacy fields/native operation remain unchanged. The opaque echo
 additionally binds every reached job to this session/generation, physical
 source and entire resolver row, for both native successes and refusals. -/
@@ -40,19 +51,10 @@ def prepareRequest (session : Nat) (p : MixedShielded.Plan) (limits : Limits) (i
     (j : MixedShielded.Job) : Except String (Unit → Json) := do
   let s ← schema p.prepared j
   if s.items ≥ limits.itemBound then throw "unsupported"
-  let (tx,version) := transaction j
-  let some original := p.prepared.block.view.transactions[tx]? | throw "association"
-  let some resolved := p.prepared.proposal.rows[tx]? | throw "association"
-  return fun _ =>
-    let c := original.source
-    let owner := Json.mkObj [
-      ("session",toJson session),("generation",toJson p.prepared.request.parameters.job),
-      ("block",.str p.prepared.block.headerId.displayHex),("fingerprint",.str p.prepared.block.fingerprint.displayHex),
-      ("cut",TypedCoinReport.renderCut p.prepared.request.parent.economics.cut),
-      ("jobIndex",toJson i),("transaction",toJson tx),("version",toJson version),
-      ("original",.str (encodeHex (c.bytes.extract c.position c.limit))),
-      ("spent",TypedCoinReport.renderSpent resolved)]
-    s.payload (some owner)
+  let position := transaction j
+  let some original := p.prepared.block.view.transactions[position.1]? | throw "association"
+  let some resolved := p.prepared.proposal.rows[position.1]? | throw "association"
+  return fun _ => s.payload (some (ownerContext session p i position original resolved))
 
 def request (session : Nat) (p : MixedShielded.Plan) (limits : Limits) (i : Nat)
     (j : MixedShielded.Job) : Except String Json :=
@@ -126,7 +128,7 @@ private def join (limits : Limits) (native : String) (observe : Observers) (trac
         let remaining ← join limits native observe trace (i+1) bytes cells rest jobs
         return remaining.map fun (es,trace) => (e :: es,trace)
 
-private def sendJob (session : Nat) (p : MixedShielded.Plan) (limits : Limits)
+def sendJob (session : Nat) (p : MixedShielded.Plan) (limits : Limits)
     (x : MixedShielded.Job × Nat) : Except String NU8ParallelWire.LazySend :=
   (prepareRequest session p limits x.2 x.1).map (x.1,·)
 

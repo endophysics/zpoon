@@ -62,14 +62,14 @@ def check (keys : Zcash.Validation.Historical.SaplingGroth16.Keys) (session : Na
        ("binding",toJson true)])))
     return .ok (.localSapling checked)
 
-private structure Slot where
+structure Slot where
   job : MixedShielded.Job
   position : Nat
   emit : Option (Unit → Json)
 
-private def Slot.packet (s : Slot) : Option Json := s.emit.map (· ())
+def Slot.packet (s : Slot) : Option Json := s.emit.map (· ())
 
-private def makeSlot (session : Nat) (p : MixedShielded.Plan) (limits : Limits)
+def makeSlot (session : Nat) (p : MixedShielded.Plan) (limits : Limits)
     (localSapling : Bool) (coversAction : MixedShielded.Job → Bool)
     (indexed : MixedShielded.Job × Nat) : Except Failure Slot := do
   let (job,i) := indexed
@@ -77,7 +77,7 @@ private def makeSlot (session : Nat) (p : MixedShielded.Plan) (limits : Limits)
   let emit ← (NU8RedJubjub.prepareRequest session p limits i job).mapError wireFailure
   return ⟨job,i,some emit⟩
 
-private def schedule (session : Nat) (p : MixedShielded.Plan) (limits : Limits)
+def schedule (session : Nat) (p : MixedShielded.Plan) (limits : Limits)
     (localSapling : Bool := true) (coversAction : MixedShielded.Job → Bool := fun _ => false) :
     Except Failure (List Slot) :=
   (MixedShielded.jobs p).zipIdx.mapM (makeSlot session p limits localSapling coversAction)

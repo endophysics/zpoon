@@ -4,6 +4,7 @@ import all Zcash.Runtime.NU8Acceptance
 meta import Zcash.Runtime.NU8Acceptance
 import Zcash.Runtime.NU8BatchOwner
 import Zcash.Runtime.NU8RedJubjub
+import Zcash.Runtime.NU8SelectedMixedCapacity
 public import Zcash.Runtime.NU8SpendReadback
 meta import Zcash.Runtime.NU8SpendReadback
 
@@ -542,6 +543,23 @@ private def ownerControls (p : Parallel.Plan) : IO Unit := do
     row.aggregate == .missing .notDispatched && failedAs stale (← NU8BatchOwner.run failed token g))
     "fill refusal did not retire the generation and preserve the terminal row"
 
+private def selectedLimits (p : Parallel.Plan) : IO Unit := do
+  let k := NU8MixedShieldedWire.productionLimits
+  let slots ← IO.ofExcept (NU8Capacity.Transport.batchSlots p false false k)
+  let offered q := NU8ParallelWire.admitFrom q NU8Capacity.Transport.MixedSlot.packet slots
+  let priced := NU8Capacity.Transport.batchMixedExtent p false false []
+  let packets := slots.filterMap NU8Capacity.Transport.MixedSlot.packet
+  require (packets.any (fun q => q.getObjValAs? Bool "skipSpendAuth" == .ok true))
+    "emitted eligible residual was absent from the source-sized batch"
+  require (packets.all fun q => (q.getObjVal? "scope" >>= (·.getObjVal? "owner")).isOk)
+    "owner-bearing batch was budgeted against unowned requests"
+  require (priced.requests.bytes > 1 && offered priced.requests.bytes && !offered (priced.requests.bytes - 1))
+    "source-sized batch failed the exact/one-byte-short admission boundary"
+  let localSlots ← IO.ofExcept (NU8Capacity.Transport.batchSlots p false true k)
+  require (localSlots.length == slots.length &&
+    (localSlots.filterMap NU8Capacity.Transport.MixedSlot.packet).length < packets.length)
+    "local Action failed to omit the residual native frame while retaining the occurrence"
+
 public def _root_.main (args : List String) : IO Unit := do
   let [evidenceDir, originalDir, parentDir, sha, blake, native, pq, pqSha, lockSha, shielded] := args
     | throw (IO.userError "expected evidence-dir original-dir parent-dir sha blake native pq pq-sha lock-sha shielded")
@@ -551,6 +569,7 @@ public def _root_.main (args : List String) : IO Unit := do
   let plan ← expectPlan input
   checkTransport evidenceDir input plan
   let p ← prepare parentDir originalDir sha blake native pq pqSha lockSha shielded plan
+  selectedLimits p
   ownerControls p
   ownerFallbackControls p
   strictAttemptControls p

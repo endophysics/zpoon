@@ -38,7 +38,7 @@ def collectNative (limits : Limits) (native : String) (requests : List (Request 
   | .ok (.error _) => return .error "provider"
   | .ok (.ok packets) => return .ok packets
 
-private def request (p : Parallel.Plan) (limits : Limits) (localSapling : Bool)
+def request (p : Parallel.Plan) (limits : Limits) (localSapling : Bool)
     (job : MixedShielded.Job × Nat) : Except String (Request p) := do
   let (j,i) := job
   if localSapling && j.pool == .sapling then return ⟨j,i,none,none⟩
@@ -149,7 +149,7 @@ def run (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p) (limits : Limi
       return .error (wireError "limit")
     incremental h live limits native trace checkFull checkResidual (localVisit gate) requests 0 #[] #[]
 
-private def requestLocalAction (p : Parallel.Plan) (limits : Limits) (localSapling : Bool)
+def requestLocalAction (p : Parallel.Plan) (limits : Limits) (localSapling : Bool)
     (slot : MixedShielded.Job × Nat) : Except String (Request p) :=
   if LocalActionCheck.covers slot.1 then
     .ok ⟨slot.1,slot.2,none,(select p slot.2).filter Batch.eligible⟩

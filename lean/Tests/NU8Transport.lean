@@ -7,7 +7,23 @@ open Lean Zcash.Runtime.NU8MixedShieldedWire
 private def require (condition : Bool) (message : String) : IO Unit :=
   unless condition do throw (IO.userError message)
 
+private def escapedOwner : Json := Json.mkObj [("owner",.str "quote\" slash\\\n accentedé 水")]
+
+private def byteQuotas (healthy : String) (trace : IO.Ref (List Json)) : IO Unit := do
+  let physical := (Zcash.Runtime.NU8Framing.line escapedOwner).utf8ByteSize
+  let echo := Json.mkObj [("request",escapedOwner)]
+  let output := (Zcash.Runtime.NU8Framing.line echo).utf8ByteSize
+  let boundary ← collectWithTrace {productionLimits with requestBytes := physical, outputBytes := output}
+    healthy [escapedOwner] trace
+  require (boundary.toOption == some [echo]) "exact escaped request and reply byte quotas"
+  let shortRequest ← collectWithTrace {productionLimits with requestBytes := physical - 1} healthy [escapedOwner] trace
+  require (match shortRequest with | .error "limit" => true | _ => false) "one byte below escaped request"
+  let shortReply ← collectWithTrace {productionLimits with outputBytes := output - 1} healthy [escapedOwner] trace
+  require (match shortReply with | .error "limit" => true | _ => false) "one byte below escaped reply"
+  IO.println s!"exact escaped request={physical}, reply={output}; each one-byte-short quota refused"
+
 public def main (args : List String) : IO Unit := do
+  if let ["--capacity",healthy] := args then return ← byteQuotas healthy (← IO.mkRef [])
   let [healthy,foreign,malformed] := args
     | throw (IO.userError "expected healthy, foreign and malformed provider paths")
   let request := Json.mkObj [("job",toJson (7 : Nat))]
@@ -25,7 +41,8 @@ public def main (args : List String) : IO Unit := do
   require (match limited with | .error "limit" => true | _ => false) "request limit"
   let again ← collect healthy [request]
   require (match again with | .ok [j] => j == expected | _ => false) "healthy continuation"
-  let escaped := Json.mkObj [("owner",.str "quote\" slash\\\n accentedé 水")]
+  byteQuotas healthy trace
+  let escaped := escapedOwner
   let response := (Json.mkObj [("request",escaped)]).compress
   let chunks := [(response.take 19).toString, (response.drop 19).toString, "\n"]
   let reparsed := framesParts [escaped] (.ok chunks)
