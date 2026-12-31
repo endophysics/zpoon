@@ -2774,6 +2774,7 @@ import all Zcash.Runtime.FeesProfile
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.Protocol
 import all Zcash.Runtime.Historical.ScriptBackend
+import all Zcash.Runtime.Historical.ScriptBackendSchema
 import all Zcash.Runtime.Historical.ScriptTrace
 import all Zcash.Runtime.LegacyIdentity.Sha256
 import all Zcash.Runtime.NU8Compact

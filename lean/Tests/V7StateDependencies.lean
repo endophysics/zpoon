@@ -2773,6 +2773,7 @@ import all Zcash.Primitives.Sinsemilla.Kernel
 import all Zcash.Runtime.FeesProfile
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.NoteTree
+import all Zcash.Runtime.Historical.NoteTreeWire
 import all Zcash.Runtime.Historical.Protocol
 import all Zcash.Runtime.Historical.SaplingTree
 import all Zcash.Runtime.LegacyIdentity.Sha256
