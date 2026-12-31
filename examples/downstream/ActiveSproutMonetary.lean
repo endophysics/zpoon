@@ -1,10 +1,11 @@
-import Zcash.Runtime.Historical.MonetaryPublication
+import Zcash.Runtime.Historical.SproutAssurance
 
 namespace Downstream.ActiveSproutMonetary
 
 open Zcash.Chain.Historical Zcash.Chain.Historical.Branch Zcash.Chain.Historical.Selection
 open Zcash.Chain.Historical.Monetary Zcash.Runtime.Historical.BranchProbe
 open Zcash.Primitives
+open Zcash.Validation.Historical.JoinSplitPlan (selectedCircuit CertifiedCircuit)
 open Zcash.Primitives.Pedersen.Protocol (tree)
 open Zcash.Network.Historical
 open Zcash.Validation.Historical Zcash.Validation.Historical.Ironwood
@@ -34,7 +35,8 @@ its local state decorator; no authorization meaning for a removed native
 job is supplied. Relative conservation needs no initial coverage or backing. -/
 theorem conservation_on_local_replay
     {p providers equihash limit book key result keys base primitives notes witnesses subsequent oldEdges oldInventory
-      native circuit initialSprout cutOpenings incumbentSprout mode}
+      native initialSprout cutOpenings incumbentSprout mode}
+    (c : CertifiedCircuit)
     (laws : LocalIOExchanges p providers (replayBackend providers (worker providers equihash)) .fullLocal)
     (trees : providers.localSprout = true) (proofs : providers.sproutGroth16.mode ≠ .native)
     (keysSelected : providers.localSapling = some keys) (pedersen : p.pedersen = tree) (hash : p.blake = Blake2b256.hash)
@@ -50,21 +52,20 @@ theorem conservation_on_local_replay
     (extract : ∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e)
     (selection : ExtractionChoice p primitives (FullLocalReplay extract))
     (security : ∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result selection e)
-    {ctx : SproutInventoryContext p providers.script native circuit Ed25519.concreteSha512 book.current.active}
+    {ctx : SproutInventoryContext p providers.script native (selectedCircuit c.artifact) Ed25519.concreteSha512 book.current.active}
     (sprout : SproutInventory.History ctx base initialSprout cutOpenings book.current.active incumbentSprout)
     (modeSelected : providers.joinSplitSignatures = some mode)
-    (sproutExtract : ∀ {i j} (call : SproutProofAt p.blake result.book.current.active i j),
-      ReplayScope book key result call.edge → LocalSproutExtraction (p := p) circuit call)
+    (sproutKnowledge : ReplaySproutKnowledge p c book key result)
     (sproutSecurity : ReplaySproutSecurity ctx
       (localGroth16SproutReplayRoute ⟨laws.resources, laws.preparation, laws.completion⟩ trees
         (fun _ issued => replayBackend_sproutAuthorizer (worker_sproutAuthorizer proofs issued equihash))
         hash ran success (fun e mem => (security e mem).era)
         (localReplaySproutSignatureOfReturned ⟨laws.resources, laws.preparation, laws.completion⟩ modeSelected
           (fun _ issued => worker_signatureAuthorizer modeSelected issued equihash) ran success)
-        sproutExtract)
+        sproutKnowledge.extract)
       base initialSprout cutOpenings) :
     ∃ (origin : Path) (atOrigin liveSprout : SproutInventory) (live : Inventory) (edges : List Edge),
-      ∃ (retained : SproutInventoryContext p providers.script native circuit Ed25519.concreteSha512 result.book.current.active),
+      ∃ (retained : SproutInventoryContext p providers.script native (selectedCircuit c.artifact) Ed25519.concreteSha512 result.book.current.active),
         SproutInventory.History ctx base initialSprout cutOpenings origin atOrigin ∧
         SproutInventory.History retained base initialSprout cutOpenings origin atOrigin ∧
         OpenedHistory retained base (Inventory.initial notes) initialSprout cutOpenings edges live liveSprout ∧
@@ -86,7 +87,7 @@ theorem conservation_on_local_replay
       sprout
       (localReplaySproutSignatureOfReturned ⟨laws.resources, laws.preparation, laws.completion⟩ modeSelected
         (fun _ issued => worker_signatureAuthorizer modeSelected issued equihash) ran success)
-      sproutExtract sproutSecurity
+      sproutKnowledge.extract sproutSecurity
   exact ⟨origin, held, liveSprout, live, prior ++ fresh, retained, atOld, atNew, history,
     by simpa only [history.pools.loss_zero, Int.add_zero] using conserved,
     history.absoluteBound cut⟩

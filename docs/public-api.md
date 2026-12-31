@@ -388,6 +388,35 @@ verdict. The [SproutLifecycle client](../examples/downstream/SproutLifecycle.lea
 uses the resulting assignment for the selected old slot. See the
 [worker modes](historical-validation.md#historical-sprout-proof-ownership).
 
+### Selected JoinSplit circuit and setup
+
+* [SproutCircuit](../examples/downstream/SproutCircuit.lean) imports
+  `Zcash.Pools.Sprout.Circuit.WitnessConstruction`. Given an exact
+  `JoinSplit.check` match, `JoinSplit.sound` projects **any** satisfying
+  assignment with this primary vector. `JoinSplit.complete` constructs
+  all wires from `Statement.Holds p w`, with the same `p` and `w` on
+  readback. `JoinSplit.represents_iff` fixes both before quantifying over
+  auxiliary wires. There is no assumption of a wallet-generated assignment.
+* [SproutSetup](../examples/downstream/SproutSetup.lean) applies
+  `HistoricalSetup.certify_sound` to the complete parameter bytes, selected
+  key, ordered matrix, and original radix-21 and radix-1 bases. This is an
+  offline check. The [capture and full native check](../tools/sapling-setup/README.md#sprout-joinsplit)
+  are separate compiled observations, not kernel evaluation of those files.
+* [SproutAssurance](../examples/downstream/SproutAssurance.lean) uses
+  `SproutProofAt.assignCertified` at an installed original proof span.
+  The physical verification key must be the one selected by the local
+  verifier. `ProofCall.Knowledge` is the remaining implication from this
+  certified association and this equation to a satisfying assignment.
+  Neither the checker nor a successful verifier extracts private data.
+  `SproutInventoryContext.fromCertificates` selects once per post-cut
+  occurrence. `certifiedHolding` follows that same projected note to
+  live membership or an actual earlier spend.
+
+The [active monetary client](../examples/downstream/ActiveSproutMonetary.lean)
+uses `ReplaySproutKnowledge.extract` with the returned local worker.
+It neither asks for a replacement native proof receipt nor reopens the
+retained cut. `publishNativeOpened` remains available for the native route.
+
 ## Conditional Sprout lifecycle
 
 `Zcash.Chain.Historical.SproutLifecycle` follows one connected retained path.

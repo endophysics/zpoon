@@ -482,6 +482,9 @@ _HISTORICAL_PROOFS = {
     "V4SaplingInputs": "Zcash.Validation.Historical.SaplingV4Meaning",
     "V4SaplingLifecycle": "Zcash.Chain.Historical.SaplingLifecycle",
     "SproutJoinSplit": "Zcash.Chain.Historical.SproutLocalJoinSplit",
+    "SproutCircuit": "Zcash.Pools.Sprout.Circuit.WitnessConstruction",
+    "SproutSetup": "Zcash.Pools.Sprout.Circuit.HistoricalSetupCertificate",
+    "SproutAssurance": "Zcash.Chain.Historical.SproutSelectedCircuit",
     "SproutLifecycle": "Zcash.Chain.Historical.SproutLifecycle",
     "SproutInterstitial": "Zcash.Chain.Historical.SproutLifecycle",
 }
@@ -595,7 +598,8 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
 
 
 def _check_ordinary_umbrella(package: Path) -> None:
-    setup = ("Zcash.Pools.Sapling.Circuit.HistoricalSetup", "Zcash.Pools.Sapling.Circuit.BellmanSetup")
+    setup = ("Zcash.Pools.Sapling.Circuit.HistoricalSetup", "Zcash.Pools.Sapling.Circuit.BellmanSetup",
+             "Zcash.Pools.Sprout.Circuit.")
     heavy = ("Zcash.Primitives.Ironwood", "Zcash.Validation.Historical.Ironwood",
              "Zcash.Chain.Historical.Ironwood", "Zcash.Experimental", "Ironwood", "Clean")
     # Typed wire inputs and the residual scheduler are ordinary module leaves.
