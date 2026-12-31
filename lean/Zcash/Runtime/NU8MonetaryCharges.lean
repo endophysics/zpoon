@@ -1,11 +1,7 @@
-module
-
-import all Init.System.IO
-import all Init.System.ST
-public import Zcash.Runtime.NU8MonetaryPublication
-public import Zcash.Runtime.NU8LocalActionExperiment
-
-public section
+-- Proof-only leaf for concrete native and joint-local historical monetary selection.
+import Zcash.Runtime.NU8MonetaryPublication
+import Zcash.Runtime.NU8MonetaryHistorical
+import Zcash.Runtime.NU8LocalActionExperiment
 
 namespace Zcash.Runtime.NU8MonetaryPublication
 
@@ -13,15 +9,28 @@ open Zcash.Experimental.NU8 Acceptance Monetary Parallel.SpendBatch
 open Zcash.Runtime.NU8BatchPublication
 open NU8LocalAction (ActionWorker ActionVisitCharges ActionVisitFrames LocalExecution actionCheck)
 
-/-- The historical edge's replay domain and selected opening security, at
-the historical validator actually reached by selection. -/
-structure HistoricalWorkerLaws {m p} (b : Boundary m p) (v : Selection.Validators IO) : Prop where
+/-- The native selected route supplies transport contracts, the designated
+extractor, and witness/link laws, but no second historical acceptance. -/
+structure NativeHistoricalLaws {m p d book} (b : Boundary m p) (i : Invocation) where
   pedersen : m.pedersen = Zcash.Primitives.Pedersen.Protocol.tree
-  opened : ∀ {c : Selection.Controller} {x : Selection.Request} {edges live}
-    (prior : b.Prefix c.active.image.past edges live)
-    (ok : Zcash.Chain.Historical.Branch.Checked (Selection.historicalParent c) x.block),
-    Returned (v.historical c.session (Selection.historicalParent c) x.block) (.ok ok) →
-    HistoricalOpenRule b prior (Zcash.Chain.Historical.Branch.recorded ok)
+  exchanges : NativeHistoricalExchanges m d i
+  domain : HistoricalDomain b (i.validators d book) (publicationInputs book)
+  extract : NativeHistoricalExtraction m p (i.validators d book) (publicationInputs book)
+  openings : HistoricalOfferLaws b (i.validators d book) domain (nativeHistoricalReader exchanges extract)
+
+/-- Local keys and the extractor are fixed on the actual joint route. Its
+historical transport contracts are those of the joint publication itself. -/
+structure JointHistoricalLaws {m p} {d : Deployment} {check : NU8Acceptance.ActionCheck} {book : Selection.Book} (i : Invocation)
+    (laws : NU8LocalAction.PublicationLaws i.old d.providers check m i.memo)
+    (b : Boundary (NU8LocalAction.selectedMeaning d.providers check m) p) where
+  pedersen : m.pedersen = Zcash.Primitives.Pedersen.Protocol.tree
+  checker : check = Zcash.Validation.Historical.Ironwood.LocalDecision.check
+  keys : Zcash.Validation.Historical.SaplingGroth16.Keys
+  configured : d.providers.localSapling = some keys
+  domain : HistoricalDomain b (i.actionValidators d check book) (publicationInputs book)
+  extract : JointHistoricalExtraction keys p (i.actionValidators d check book) (publicationInputs book)
+  openings : HistoricalOfferLaws b (i.actionValidators d check book) domain
+    (jointHistoricalReader laws checker configured extract)
 
 abbrev SelectedReader (m : Meaning) (v : Selection.Validators IO) :=
   ∀ {session q out}, Returned (v.modern session q) (.ok out) →
@@ -55,23 +64,30 @@ abbrev SelectedOpeningLaws {m p} (b : Boundary m p) (v : Selection.Validators IO
     AcceptedOpeningLaws m p c.active.image.past initial b.choice b.authority ok (read seen)
 
 theorem workerSelectionLaws {d book m p} {b : Boundary m p} {i : Invocation}
-    (history : HistoricalWorkerLaws b (i.validators d book))
+    (history : NativeHistoricalLaws (d := d) (book := book) b i)
     (laws : WorkerExchanges d.providers m)
     (openings : SelectedOpeningLaws b (i.validators d book) (nativeSelectedReader laws)) :
-    SelectionLaws b (i.validators d book) := by
-  refine ⟨history.pedersen,history.opened,?_⟩
-  intro c x edges initial prior out seen safe
-  exact ModernOpenRule.ofReached _ safe (openings prior out seen)
+    SelectionLaws b (i.validators d book) (publicationInputs book) := by
+  refine ⟨history.pedersen,?_,?_⟩
+  · intro c x edges live member prior ok seen
+    exact HistoricalOfferLaws.historical (domain := history.domain)
+      (read := nativeHistoricalReader history.exchanges history.extract) history.openings member prior ok seen
+  · intro c x edges initial prior out seen safe
+    exact ModernOpenRule.ofReached _ safe (openings prior out seen)
 
 theorem actionSelectionLaws {d check book m p} {b : Boundary (NU8LocalAction.selectedMeaning d.providers check m) p}
     {i : Invocation}
-    (history : HistoricalWorkerLaws b (i.actionValidators d check book))
-    (laws : NU8LocalAction.Exchanges d.providers check m)
-    (openings : SelectedOpeningLaws b (i.actionValidators d check book) (actionSelectedReader laws)) :
-    SelectionLaws b (i.actionValidators d check book) := by
-  refine ⟨history.pedersen,history.opened,?_⟩
-  intro c x edges initial prior out seen safe
-  exact ModernOpenRule.ofReached _ safe (openings prior out seen)
+    (laws : NU8LocalAction.PublicationLaws i.old d.providers check m i.memo)
+    (history : JointHistoricalLaws (book := book) i laws b)
+    (openings : SelectedOpeningLaws b (i.actionValidators d check book) (actionSelectedReader laws.modern)) :
+    SelectionLaws b (i.actionValidators d check book) (publicationInputs book) := by
+  refine ⟨history.pedersen,?_,?_⟩
+  · intro c x edges live member prior ok seen
+    exact HistoricalOfferLaws.historical (domain := history.domain)
+      (read := jointHistoricalReader laws history.checker history.configured history.extract)
+      history.openings member prior ok seen
+  · intro c x edges initial prior out seen safe
+    exact ModernOpenRule.ofReached _ safe (openings prior out seen)
 
 /-- Both the returned winner and the eligible comparison paths carry their
 own retained inventory. The winning certificate is reusable in a new replay. -/
@@ -82,6 +98,20 @@ structure SelectedMonetary {m p} {b : Boundary m p} (v : Selection.Validators IO
     PublicationReplay v book key result current out
   contenders : ∀ tip ∈ Selection.eligible book, Nonempty (SelectedReadback b book.current.session tip.path)
 
+abbrev NativeMonetaryCallFrame (i : Invocation) (d : Deployment) (m : Meaning) (book : Selection.Book)
+    (call : Selection.LiveBook.Call) (a w : World) (ran : call.Returns (i.validators d book) a w) : Prop :=
+  match call, ran with
+  | .historical .., _ => True
+  | .modern session q out, selected => i.Laws d m book (.modern session q out) a w selected
+
+private theorem nativeMonetaryCallLaw {i : Invocation} {d : Deployment} {m} {book : Selection.Book}
+    {call : Selection.LiveBook.Call} {a w} {ran : call.Returns (i.validators d book) a w}
+    (truth : NativeHistoricalExchanges m d i) (modern : NativeMonetaryCallFrame i d m book call a w ran) :
+    i.Laws d m book call a w ran := by
+  cases call with
+  | historical => exact nativeHistoricalObserved truth ⟨a,w,ran⟩
+  | modern => exact modern
+
 /-- The selected replay uses the same invocation as the charged execution.
 The successful result and every eligible competing branch retain their own
 monetary facts. Charges are read from *all* reached calls, not just those
@@ -91,10 +121,10 @@ theorem chargedSelection {d m root p book xs u s t vs key result}
     (prior : Execution d m root (.selection book) xs u s vs)
     (invocation : Invocation) (frame : Invocation.TraceFrame d invocation book)
     (ran : Selection.publishM (invocation.validators d book) book key s = .ok result t)
-    (laws : ∀ call a w
+    (calls : ∀ call a w
       (hit : Selection.LiveBook.PublishCall (invocation.validators d book) book key s t call a w),
-      invocation.Laws d m book call a w hit.returns)
-    (history : HistoricalWorkerLaws boundary (invocation.validators d book))
+      NativeMonetaryCallFrame invocation d m book call a w hit.returns)
+    (history : NativeHistoricalLaws (d := d) (book := book) boundary invocation)
     (exchanges : WorkerExchanges d.providers m)
     (openings : SelectedOpeningLaws boundary (invocation.validators d book) (nativeSelectedReader exchanges))
     (current : SelectedSpine boundary book.current.session book.current.active)
@@ -111,6 +141,7 @@ theorem chargedSelection {d m root p book xs u s t vs key result}
         entry.request = charge.request := by
   obtain ⟨_,selected,eligible⟩ :=
     selectedPublication (workerSelectionLaws history exchanges openings) current contenders ran success safe
+  have laws := fun call a w hit => nativeMonetaryCallLaw history.exchanges (calls call a w hit)
   exact ⟨prior.authorized invocation frame ran laws success safe,⟨selected,eligible⟩,
     (prior.publish invocation frame ran laws).charges closed frames remaining⟩
 
@@ -127,7 +158,7 @@ theorem chargedActionSelection {d check m root p book xs u s t vs key result}
     (calls : ∀ call a w
       (hit : Selection.LiveBook.PublishCall (i.actionValidators d check book) book key s t call a w),
       NU8LocalAction.CallFrame d check i book call a w hit.returns)
-    (history : HistoricalWorkerLaws boundary (i.actionValidators d check book))
+    (history : JointHistoricalLaws (book := book) i laws boundary)
     (openings : SelectedOpeningLaws boundary (i.actionValidators d check book) (actionSelectedReader laws.modern))
     (current : SelectedSpine boundary book.current.session book.current.active)
     (contenders : ∀ tip ∈ Selection.eligible book, Nonempty (SelectedSpine boundary book.current.session tip.path))
@@ -142,7 +173,7 @@ theorem chargedActionSelection {d check m root p book xs u s t vs key result}
       ∀ charge ∈ cs, ∃ entry : OwnedEntry, path.entries[charge.ticket.sequence]? = some entry ∧
         entry.request = charge.request := by
   obtain ⟨_,selected,eligible⟩ :=
-    selectedPublication (actionSelectionLaws history laws.modern openings) current contenders ran success safe
+    selectedPublication (actionSelectionLaws laws history openings) current contenders ran success safe
   rcases i with ⟨old,log,memo,budget⟩
   exact ⟨prior.authorized log budget frame ran laws calls success safe,⟨selected,eligible⟩,
     (prior.publish log budget frame ran laws calls).charges closed frames remaining⟩

@@ -20,12 +20,12 @@ open Zcash.Chain.Historical.Monetary (Inventory)
 /-- Interpret the native operations of the entered worker arm only. With
 no batch owner, the charged clause is unreachable. -/
 structure WorkerExchanges (p : NU8Acceptance.Providers) (m : Meaning) : Prop where
-  ordinary : ∀ {q out} (seen : Individual q out), seen.Laws m
+  ordinary : OrdinaryExchanges p m
   charged : ∀ {session q out} h, p.batch = some h →
     ∀ (seen : BatchReadback p session h q out) (run : Reached seen), Semantics m run
 
 theorem WorkerExchanges.unowned {providers m} (unowned : providers.batch = none)
-    (ordinary : ∀ {q ready} (seen : Individual q ready), seen.Laws m) : WorkerExchanges providers m :=
+    (ordinary : OrdinaryExchanges providers m) : WorkerExchanges providers m :=
   ⟨ordinary, fun _ selected => by simp [unowned] at selected⟩
 
 /-- The measured skip and source rows are read from the exact returned
@@ -45,7 +45,7 @@ noncomputable def chargedSource {m p session handle q out} {a : BatchReadback p 
 private inductive WorkerReadback (p : NU8Acceptance.Providers) (session : Nat)
     (traces : IO.Ref (Array Lean.Json)) (q : Scope) (out : Ready q) (s t : World) where
   | ordinary (start : World) (ran : ordinaryAttempt p session traces q start = .ok (.ok out) t)
-      (seen : Individual q out)
+      (seen : OrdinaryReturn p session q out)
   | opted (h : NU8BatchOwner.Handle) (mode : Mode) (observed : BatchReadback p session h q out)
       (selected : p.batch = some h) (entered : NU8BatchOwner.mode h s = .ok (some mode) observed.workerAt)
       (log : observed.traceLog = traces) (finish : observed.workerDone = t) (run : Reached observed)
@@ -54,7 +54,7 @@ private theorem readWorker {p session traces q out s t}
     (ran : selectedAttempt p session traces q s = .ok (.ok out) t) :
     Nonempty (WorkerReadback p session traces q out s t) := by
   rcases worker_readback_at ran with ⟨start,ordinary⟩ | ⟨h,mode,seen,selected,entered,log,finish⟩
-  · obtain ⟨seen⟩ := ordinary_read ordinary
+  · obtain ⟨seen⟩ := ordinary_configured_read ordinary
     exact ⟨.ordinary start ordinary seen⟩
   · obtain ⟨run⟩ := seen.reached
     exact ⟨.opted h mode seen selected entered log finish run⟩
@@ -77,7 +77,7 @@ noncomputable def workerSource {m p session traces q out}
     obtain ⟨read⟩ := readWorker ran
     exact ⟨⟨s,t,ran,read⟩⟩)
   match bound.read with
-  | .ordinary _ _ seen => fun prior _ => ordinarySource seen (laws.ordinary seen) prior
+  | .ordinary _ _ seen => fun prior _ => ordinarySource seen.run (laws.ordinary seen) prior
   | .opted handle _ seen selected _ _ _ run =>
     chargedSource run (laws.charged handle selected seen run)
 
@@ -235,7 +235,7 @@ theorem defaultAcceptance {providers m p past initial choice authority historic 
     (ran : LivePath.Command (selectedAttempt providers session log) c keys inputs s t out calls)
     (prior : RetainedOpenings m p past initial choice authority (historic := historic) c.active recent live)
     (unowned : providers.batch = none)
-    (ordinary : ∀ {q ready} (seen : Individual q ready), seen.Laws m)
+    (ordinary : OrdinaryExchanges providers m)
     (openings : ∀ hit ∈ calls, AcceptedOpeningLaws m p past initial choice authority hit.ready
       (workerSource (session := session) (traces := log) ⟨hit.before,hit.after,hit.returned⟩
         (WorkerExchanges.unowned unowned ordinary))) :

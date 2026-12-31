@@ -490,7 +490,6 @@ _PUBLICATION_IMPORTS = {
         (_NU8_PEDERSEN_PUBLICATION, True),
     ),
     "NU8WorkerPublication": (("Zcash.Runtime.NU8LocalActionExperiment", False),),
-    "NU8MonetaryPublication": (("Zcash.Runtime.NU8MonetaryCharges", False),),
     "NU8LocalPublication": (("Zcash.Runtime.NU8LocalSaplingSelected", False),
                             ("Zcash.Runtime.NU8LocalActionSelected", False)),
 }
@@ -661,7 +660,7 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
                 imported = edge["module"]
                 if imported.startswith(experimental) and not (parent == module and imported in bridges):
                     raise ValueError(f"{module} imported outside its experimental bridge: {parent} -> {imported}")
-    elif target not in _PUBLICATION_IMPORTS and target != "V7Lifecycle" and (
+    elif target not in _PUBLICATION_IMPORTS and target not in ("V7Lifecycle", "NU8MonetaryPublication") and (
             target in _PUBLIC_TARGETS or target in _PUBLIC_LEGACY_PROOFS or target in LEGACY_PROOF_CLIENTS
             or target in _HISTORICAL_PROOFS) and any(name.startswith(experimental) for name in nodes):
         raise ValueError(f"stable client imported experimental modules: {target}")

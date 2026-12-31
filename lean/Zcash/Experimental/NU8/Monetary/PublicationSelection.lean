@@ -185,6 +185,19 @@ theorem ImageOpenings.accounting {m p b image live} (h : @ImageOpenings m p b im
     rw [Selection.height_view]
     exact opened.accounting b.cut historical.extracted activation
 
+theorem Boundary.Prefix.stateInvariant {m p} {b : Boundary m p} {past edges live}
+    (prior : b.Prefix past edges live) : Zcash.Validation.Historical.StateInvariant past.state :=
+  (prior.extracted.ancestry b.cut.accepted).stateInvariant
+
+/-- Only witness agreement and creator/link security remain after reading
+the historical worker's fixed authorization family. -/
+def HistoricalOpeningRequirements {m p} (b : Boundary m p) {past edges live edge}
+    (prior : b.Prefix past edges live)
+    (family : Historical.Monetary.SelectedFamily (Selection.primitives m) p edge) : Prop :=
+  b.Chosen family ∧
+  Historical.Monetary.OpeningSecurity (Selection.primitives m) p b.base b.choice.boundary b.witnesses b.authority
+    past live (prior.extracted.creators b.cut) family.authorized.openings
+
 /-- Opening one reached historical edge uses its actual source interpretation,
 the secure era rule, and the per-site extraction/link law. The scheduled
 arithmetic is derived by the existing historical consumer. -/
@@ -193,9 +206,7 @@ structure HistoricalOpenRule {m p} (b : Boundary m p) {past edges live}
   observed : Historical.Monetary.CutObservation (Selection.primitives m) edge
   domain : Historical.Monetary.ReplayDomain edge
   chosen : ∃ family : Historical.Monetary.SelectedFamily (Selection.primitives m) p edge,
-    b.Chosen family ∧
-    Historical.Monetary.OpeningSecurity (Selection.primitives m) p b.base b.choice.boundary b.witnesses b.authority
-      past live (prior.extracted.creators b.cut) family.authorized.openings
+    HistoricalOpeningRequirements b prior family
 
 theorem Boundary.historicalNext {m p} (b : Boundary m p) {past edges live issued source result}
     (prior : b.Prefix past edges live) (pedersen : m.pedersen = tree)
@@ -253,12 +264,20 @@ theorem Boundary.historicalNext {m p} (b : Boundary m p) {past edges live issued
       exact fixed
   exact ⟨_,⟨next,chosen⟩,block,rfl,rfl⟩
 
-/-- Each interpretive premise refers to an actual call of this validator.
-The selection replay itself determines which premises are used. -/
-structure SelectionLaws {m p} (b : Boundary m p) (v : Validators IO) : Prop where
+/-- Only sources nominated by this book can need a new historical opening.
+The winner's source list is fixed before replay; retained contenders do not
+need to meet fresh route or extraction laws. -/
+def publicationInputs (book : Selection.Book) : List Request :=
+  match Selection.nominate book with
+  | .ok tip => Selection.replacement book.current.active tip.path
+  | .error _ => []
+
+/-- Historical laws apply only to this replay's original input list, not
+every other legal historical success the validator could return. -/
+structure SelectionLaws {m p} (b : Boundary m p) (v : Validators IO) (sources : List Request) : Prop where
   pedersen : m.pedersen = tree
-  historical : ∀ {c : Controller} {x : Request} {edges live} (prior : b.Prefix c.active.image.past edges live)
-      (ok : Branch.Checked (Selection.historicalParent c) x.block),
+  historical : ∀ {c : Controller} {x : Request} {edges live}, x ∈ sources →
+      ∀ (prior : b.Prefix c.active.image.past edges live) (ok : Branch.Checked (Selection.historicalParent c) x.block),
       Acceptance.Returned (v.historical c.session (Selection.historicalParent c) x.block) (.ok ok) →
       HistoricalOpenRule b prior (Branch.recorded ok)
   modern : ∀ {c : Controller} {x : Request} {edges initial} (_prior : b.Prefix c.active.image.past edges initial)
@@ -297,15 +316,16 @@ private theorem freshRaw {m p past initial choice authority issued source recent
 
 /-- Only the historical or modern validator selected for this original
 occurrence can extend its corresponding prefix. -/
-theorem ImageOpenings.advance {m p b v c x after live} (before : @ImageOpenings m p b c.active.image live)
-    (edge : ObservedEdge v c x after) (rules : SelectionLaws b v)
+theorem ImageOpenings.advance {m p b v c x after live sources} (before : @ImageOpenings m p b c.active.image live)
+    (edge : ObservedEdge v c x after) (rules : SelectionLaws b v sources) (member : x ∈ sources)
     (safe : ¬ TranscriptBad after.batch) :
     ∃ live', ∃ opened : ImageOpenings b after live',
       ∃ edge : OpenedEdge m p, edge.raw = x.block.source.raw ∧ opened.trace = before.trace ++ [edge] := by
   cases edge with
   | historical out lane returned =>
     obtain ⟨_,prior,trace⟩ := before.onHistorical (Selection.route_old lane).1
-    obtain ⟨_,next,block,atEdge,extended⟩ := b.historicalNext prior rules.pedersen (rules.historical prior out returned)
+    obtain ⟨_,next,block,atEdge,extended⟩ :=
+      b.historicalNext prior rules.pedersen (rules.historical member prior out returned)
     refine ⟨_,.historical next,.historical block, ?_, ?_⟩
     · exact congrArg (·.source.raw) atEdge
     · rw [trace]
@@ -425,9 +445,10 @@ private theorem batchesMonotone {v : Validators IO} {c xs final}
       simp [Selection.Image.batch,(Selection.route_old lane).1] at mem
     | modern out lane empty returned => exact List.mem_append_right _ mem
 
-theorem SelectedSpine.replayedFrom {m p b v c xs next}
-    (rules : @SelectionLaws m p b v)
+theorem SelectedSpine.replayedFrom {m p b v c xs next sources}
+    (rules : @SelectionLaws m p b v sources)
     (replay : Selection.Replayed (@Selection.install) (fun c x out => ObservedEdge v c x out.image) c xs next)
+    (included : xs ⊆ sources)
     (before : SelectedSpine b c.session c.active) (safe : ¬ TranscriptBad next.active.image.batch) :
     ∃ final : SelectedSpine b c.session next.active, before.Ancestor final ∧
       ∃ fresh : List (OpenedEdge m p), fresh.map OpenedEdge.raw = xs.map (·.block.source.raw) ∧
@@ -438,8 +459,9 @@ theorem SelectedSpine.replayedFrom {m p b v c xs next}
     rcases tipRead : before.tip with ⟨live,opened⟩
     have outside : ¬ TranscriptBad ok.image.batch := fun ⟨e,mem,bad⟩ =>
       safe ⟨e,batchesMonotone rest mem,bad⟩
-    obtain ⟨_,current,added,raw,extension⟩ := opened.advance edge rules outside
-    obtain ⟨final,ancestor,fresh,originals,extended⟩ := ih (.next before ok current) safe
+    obtain ⟨_,current,added,raw,extension⟩ := opened.advance edge rules (included List.mem_cons_self) outside
+    obtain ⟨final,ancestor,fresh,originals,extended⟩ :=
+      ih (fun _ found => included (List.mem_cons_of_mem _ found)) (.next before ok current) safe
     refine ⟨final,SelectedSpine.Ancestor.trans (.next .here) ancestor,added :: fresh, ?_, ?_⟩
     · simp only [List.map_cons, raw, originals]
     · change final.trace = before.trace ++ ([added] ++ fresh)
@@ -449,18 +471,18 @@ theorem SelectedSpine.replayedFrom {m p b v c xs next}
       exact congrArg (· ++ fresh) extension
 
 theorem SelectedSpine.replayed {m p b v c xs next}
-    (rules : @SelectionLaws m p b v)
+    (rules : @SelectionLaws m p b v xs)
     (replay : Selection.Replayed (@Selection.install) (fun c x out => ObservedEdge v c x out.image) c xs next)
     (before : SelectedSpine b c.session c.active) (safe : ¬ TranscriptBad next.active.image.batch) :
     Nonempty (SelectedSpine b c.session next.active) :=
-  let ⟨final,_⟩ := replayedFrom rules replay before safe
+  let ⟨final,_⟩ := replayedFrom rules replay (fun _ h => h) before safe
   ⟨final⟩
 
 /-- Advance the retained candidate roster using the actual `completeM`
 return. Invalid or operationally blocked candidates add neither an image
 nor an opening, and no completion call changes the installed spine. -/
 theorem checkedCandidate {m p b v book key request s t result}
-    (rules : @SelectionLaws m p b v)
+    (rules : @SelectionLaws m p b v [request])
     (prior : ∀ tip ∈ book.tips, Nonempty (SelectedSpine b book.current.session tip.path))
     (ran : Selection.completeM v book key request s = .ok result t)
     (safe : ∀ tip ∈ result.1.tips, ¬ TranscriptBad tip.path.image.batch) :
@@ -482,7 +504,7 @@ theorem checkedCandidate {m p b v book key request s t result}
       intro candidate mem
       rcases List.mem_cons.mp mem with rfl | earlier
       · have reached := Selection.observed_edge ⟨_,_,checked⟩
-        obtain ⟨_,opened,_⟩ := spine.tip.2.advance reached rules (safe _ List.mem_cons_self)
+        obtain ⟨_,opened,_⟩ := spine.tip.2.advance reached rules List.mem_cons_self (safe _ List.mem_cons_self)
         exact ⟨.next spine ready opened⟩
       · exact prior candidate earlier
 
@@ -497,6 +519,11 @@ def SelectedReadback.live {m p b session path} (out : @SelectedReadback m p b se
 
 theorem SelectedReadback.accounting {m p b session path} (out : @SelectedReadback m p b session path) :
     ImageAccounting b path.image out.live := out.spine.tip.2.accounting
+
+theorem SelectedReadback.activation {m p b session path} (out : @SelectedReadback m p b session path)
+    (modern : path.image.recent ≠ []) : AtActivation path.image.past := by
+  obtain ⟨_,_,_,_,atActivation,_,_⟩ := out.spine.tip.2.onModern modern
+  exact atActivation
 
 theorem SelectedReadback.trace_inventory {m p b session path} (out : @SelectedReadback m p b session path) :
     (out.spine.trace.map (OpenedEdge.batch b.choice)).foldl Inventory.advance
@@ -566,7 +593,7 @@ structure PublicationReplay {m p} {b : Boundary m p} (v : Validators IO)
 by its own checked path. `Matches` compares the actual published replay to
 the selected checked candidate; no sibling's inventory enters its sum. -/
 theorem selectedPublication {m p b v book key result s t}
-    (rules : @SelectionLaws m p b v)
+    (rules : @SelectionLaws m p b v (publicationInputs book))
     (current : SelectedSpine b book.current.session book.current.active)
     (contenders : ∀ tip ∈ Selection.eligible book, Nonempty (SelectedSpine b book.current.session tip.path))
     (run : Selection.publishM v book key s = .ok result t)
@@ -588,7 +615,10 @@ theorem selectedPublication {m p b v book key result s t}
   have replaySafe : ¬ TranscriptBad next.active.image.batch := by
     rw [installed] at finalSafe
     split at finalSafe <;> exact finalSafe
-  obtain ⟨final,ancestor,fresh,originals,extended⟩ := SelectedSpine.replayedFrom rules replayed common replaySafe
+  have sources : Selection.replacement book.current.active tip.path ⊆ publicationInputs book := by
+    simp [publicationInputs,selected]
+  obtain ⟨final,ancestor,fresh,originals,extended⟩ :=
+    SelectedSpine.replayedFrom rules replayed sources common replaySafe
   have active : next.active = result.book.current.active := by rw [installed]; split <;> rfl
   have nextSession : next.session = book.current.session :=
     replaySession (c := ⟨base,book.current.generation,book.current.session⟩) replayed

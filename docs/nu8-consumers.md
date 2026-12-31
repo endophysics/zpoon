@@ -128,8 +128,11 @@ public ancestry or liveness.
 
 ## Installed monetary accounting
 
-`Zcash.Experimental.NU8.Monetary` and `Zcash.Runtime.NU8MonetaryCharges`
-cover `nu8_acceptance` and `nu8_selection`. Build the public consumer with
+Use `Zcash.Experimental.NU8.Monetary` for the accounting rules and
+`Zcash.Runtime.NU8MonetaryPublication` for acceptance readback. For
+selection through the concrete historical Action checker, import
+`Zcash.Runtime.NU8MonetaryCharges` from a file without a `module` header.
+This proof client is opt-in. Build it with
 `python3 -B tools/public_consumer.py --target NU8MonetaryPublication`.
 
 `crossActivation` carries one certified historical cut and its chosen

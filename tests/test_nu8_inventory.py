@@ -27,7 +27,8 @@ class InventoryControls(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        for name in ("lakefile.toml", "NU8Consumer.lean", "HistoricalPoseidon.lean", "V7Lifecycle.lean"):
+        for name in ("lakefile.toml", "NU8Consumer.lean",
+                     *(f"{client}.lean" for client in inventory.lean_owners.LEGACY_PROOF_CLIENTS)):
             shutil.copyfile(HERE / name, self.root / name)
         for name in inventory.REVIEWED | {"NU8EquihashRuntime", "NU8WorkerPublication"} | inventory.OPT_IN_EXECUTABLES:
             (self.root / f"{name}.lean").touch()
@@ -174,7 +175,8 @@ class InventoryControls(unittest.TestCase):
         path = self.root / "lakefile.toml"
         original = path.read_text()
         for name in ("NU8Consumer", "NU8ProtocolPedersen", "NU8PedersenRuntime",
-                     "NU8EquihashRuntime", "NU8WorkerPublication", "NU8ScriptLocal", "V7Envelope", "V7Lifecycle", "HistoricalPoseidon"):
+                     "NU8EquihashRuntime", "NU8WorkerPublication", "NU8ScriptLocal", "V7Envelope",
+                     *inventory.lean_owners.LEGACY_PROOF_CLIENTS):
             with self.subTest(name=name):
                 path.write_text(original.replace('defaultTargets = [', f'defaultTargets = ["{name}", '))
                 with self.assertRaises(ValueError):
