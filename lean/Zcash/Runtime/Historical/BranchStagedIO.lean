@@ -382,42 +382,38 @@ private theorem scriptZip {send} (law : BlakeReplies (failure := failure) hash s
   unfold digestM
   split
   · exact success_pure _
-  · unfold ScriptZip.runPlanM
+  · rename_i planned _
+    unfold ScriptZip.runPlanM
     dsimp only
-    split
-    · exact success_pure _
-    · rename_i requests _
-      apply reply_step
-      intro r seen
-      cases h : Blake2b256.Batch.check requests r with
-      | error e =>
-        intro _ bad
-        cases pure_returns bad
-      | ok ds =>
-        have eq : Blake2b256.Batch.check requests
-            (Staged.exchangeNonemptyM (m := Id) (Blake2b256.Batch.ideal hash) requests) = .ok ds := by
-          cases requests with
-          | nil =>
-            rw [← pure_returns seen] at h
-            exact h
-          | cons a rs => exact law _ _ _ seen h
-        simp only [eq]
-        split
-        · exact success_pure _
-        · split
-          · exact success_pure _
-          · rename_i requests _
-            apply reply_step
-            intro r seen
-            cases checked : Blake2b256.Batch.check requests r with
-            | error e =>
-              intro _ bad
-              cases pure_returns bad
-            | ok ds =>
-              simp only [law _ _ _ seen checked]
-              cases ds with
-              | nil => exact success_pure _
-              | cons d rest => cases rest <;> exact success_pure _
+    generalize ScriptZip.componentRequests j ti sig v ctx planned = requests
+    apply reply_step
+    intro r seen
+    cases h : Blake2b256.Batch.check requests r with
+    | error e =>
+      intro _ bad
+      cases pure_returns bad
+    | ok ds =>
+      have eq : Blake2b256.Batch.check requests
+          (Staged.exchangeNonemptyM (m := Id) (Blake2b256.Batch.ideal hash) requests) = .ok ds := by
+        cases requests with
+        | nil =>
+          rw [← pure_returns seen] at h
+          exact h
+        | cons a rs => exact law _ _ _ seen h
+      simp only [eq]
+      split
+      · exact success_pure _
+      · apply reply_step
+        intro r seen
+        cases checked : Blake2b256.Batch.check _ r with
+        | error e =>
+          intro _ bad
+          cases pure_returns bad
+        | ok ds =>
+          simp only [law _ _ _ seen checked]
+          cases ds with
+          | nil => exact success_pure _
+          | cons d rest => cases rest <;> exact success_pure _
 
 private theorem scriptMessage {send} (law : BlakeReplies (failure := failure) hash send) (j ti tx ps i ordinal trial) :
     Success (ScriptDigest.messageM send j ti tx ps i ordinal trial)
