@@ -29,12 +29,21 @@ private theorem newStep : NewStageCorrect := by
   cases r
   exact bounds
 
+/-- Recover both the logical public tuple and the private witness from the
+same satisfying assignment. The anchor comes from the actual packing rows,
+including when neither authentication path is enforced. -/
+theorem readback {artifact : Artifact.Validated} {a : Assignment} {p : PublicInputs}
+    (checked : check artifact = true) (sat : Satisfied artifact.system a)
+    (ports : a.publicInputs = primary p) :
+    projectInputs layout a.get = p ∧ Holds p (project a) :=
+  sound_fromSlots oldStep newStep checked sat ports
+
 /-- Arbitrary satisfying assignments of the complete checked matrix express
     the independent statement for exactly the selected original public tuple. -/
 theorem sound {artifact : Artifact.Validated} {a : Assignment} {p : PublicInputs}
     (checked : check artifact = true) (sat : Satisfied artifact.system a)
     (ports : a.publicInputs = primary p) : Holds p (project a) :=
-  sound_fromSlots oldStep newStep checked sat ports
+  (readback checked sat ports).2
 
 /-- Every independently valid witness yields a complete assignment for the
     exact checked matrix: all ordered rows, the original primary vector and
