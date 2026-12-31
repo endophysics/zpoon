@@ -81,6 +81,11 @@ import Tests.SproutPathChecks
 import Tests.SproutFreshControls
 import Tests.SproutInterstitialCases
 import Tests.SproutLifecycleComposition
+import Tests.ActiveSproutMonetary
+import Tests.SproutInventoryCases
+import Tests.Groth16SproutClient
+import Tests.SproutRedPallasRouting
+import Tests.SproutGroth16Publication
 import Tests.SaplingBalancePremises
 import Tests.BellmanQAP
 import Tests.SaplingSetupAlgebra

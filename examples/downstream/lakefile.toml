@@ -78,6 +78,10 @@ name = "MonetaryPublication"
 allowNonModules = true
 
 [[lean_lib]]
+name = "ActiveSproutMonetary"
+allowNonModules = true
+
+[[lean_lib]]
 name = "PallasComposition"
 
 [[lean_lib]]

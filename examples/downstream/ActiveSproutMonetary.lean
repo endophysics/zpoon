@@ -240,4 +240,173 @@ theorem active_freeze_refusal_then_continuation
   exact ⟨same, live, fresh, added, next, nonempty, v4, positive, nonreused, created, active, frozen,
     preserved.sprout, keptChoices, continued, activeBoundary, continuedBoundary⟩
 
+private theorem cut_inventory_at_length {p script native circuit sha512 full base tip initial openings live}
+    {ctx : SproutInventoryContext p script native circuit sha512 full}
+    (history : SproutInventory.History ctx base initial openings tip live)
+    (atCut : tip.records.reverse.length = base.records.reverse.length) : live = initial := by
+  cases history with
+  | cut => rfl
+  | @next parent before after issued source result rest prior kept scope step =>
+    obtain ⟨_, earlier⟩ := prior.suffix
+    have length := earlier.sproutLength
+    simp only [List.length_reverse, List.length_cons] at atCut length
+    omega
+
+private theorem consume_singleton {input : SproutInventory.Input} {seed : SproutHolding} {rest : SproutInventory}
+    (step : SproutInventory.Consume input [seed] rest) (positive : input.note.value ≠ 0) : rest = [] := by
+  have short {xs ys} (consumed : SproutInventory.Consume input xs ys) : ys.length + 1 = xs.length := by
+    cases consumed with
+    | zero amount => exact (positive amount).elim
+    | positive => simp only [List.length_append, List.length_cons]; omega
+  exact List.length_eq_zero_iff.mp (by simpa using short step)
+
+-- The model begins with one certified older holding. The first active
+-- row actually spends it, rather than fabricating a positive deposit in
+-- NU6.3. As this is the only row, the full inventory is its two openings.
+private theorem one_active_row_inventory {p script native circuit sha512 full base common openings live seed k producer site}
+    {ctx : SproutInventoryContext p script native circuit sha512 full}
+    (history : SproutInventory.History ctx base [seed] openings common live)
+    (fromCut : k = base.records.reverse.length) (lastBlock : k + 1 = common.records.reverse.length)
+    (atProducer : ctx.EdgeAt k producer) (layout : producer.sproutSites = [site])
+    (row : producer.sproutSites[0]? = some site)
+    (spends : ((ctx.selection atProducer row).witness.old 0).note.value ≠ 0) :
+    live = [SproutInventory.output producer site 0 (ctx.selection atProducer row).witness 0,
+      SproutInventory.output producer site 0 (ctx.selection atProducer row).witness 1] := by
+  cases history with
+  | cut => omega
+  | @next parent before after issued source result rest prior kept scope ordered =>
+    have atParent : k = parent.records.reverse.length := by simpa using lastBlock
+    have initialDepth := atParent.symm.trans fromCut
+    clear fromCut
+    subst k
+    have same := Option.some.inj (atProducer.indexed.symm.trans kept.sproutLastAt)
+    subst producer
+    have seedOnly := cut_inventory_at_length prior initialDepth
+    subst before
+    have rows : SproutInventory.Rows ctx ⟨kept.sproutLastAt, scope⟩ 0 [site] [seed] live :=
+      layout ▸ ordered
+    clear ordered
+    cases rows with
+    | cons selected first remaining =>
+      cases remaining
+      obtain ⟨_, inputs, checked, updates⟩ := first.checked
+      obtain ⟨middle, rest, consume, consumeOther, _, _, installed⟩ := updates.checked
+      have positive : (inputs 0).note.value ≠ 0 := by
+        rw [(checked 0).note]
+        exact spends
+      have empty := consume_singleton consume positive
+      have noRemainder : rest = [] := by
+        have sub := consumeOther.sublist.length_le
+        rw [empty, List.length_nil] at sub
+        exact List.length_eq_zero_iff.mp (Nat.eq_zero_of_le_zero sub)
+      simpa only [noRemainder, List.nil_append] using installed
+
+/-- Focused replacement with a positive V4 holding on the shared portion.
+The selected ticket discards at least one original child; its nonempty
+replacement has different original inputs, all admitted at NU7. The
+inventories returned by `Published.opened` at the common ancestor and the
+new frozen tip are the *same two notes* selected by the active creator,
+not just equal-valued witnesses. The accepted sources and worker's
+public-pool publication certificate are model inputs. -/
+theorem frozen_replacement_preserves_active_holdings
+    {p script native circuit sha512 primitives base notes witnesses subsequent book key result
+      priorEdges priorInventory seed openings oldSprout common oldHead oldTail producer site}
+    {incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) book.current.active priorEdges priorInventory}
+    {ctx : SproutInventoryContext p script native circuit sha512 book.current.active}
+    {priorAuthorized authorized : ∀ {e}, SelectedFamily p primitives e → Prop}
+    (settled : Published key result incumbent priorAuthorized authorized)
+    (cut : CertifiedCut p primitives base notes witnesses)
+    (old : SproutInventory.History ctx base [seed] openings book.current.active oldSprout)
+    (route : SproutReplayRoute p script native circuit sha512 book key result)
+    (discarded : Suffix common (oldHead :: oldTail) book.current.active)
+    (ancestor : key.ancestor = common.records.length)
+    (freshProgress : key.ancestor < key.selected.length)
+    (differentInputs : key.selected ≠ key.active)
+    (frozen : ∀ e, ReplayScope book key result e → e.result.prepared.era = .nu7)
+    (lastBlock : base.records.reverse.length + 1 = common.records.reverse.length)
+    (atProducer : ctx.EdgeAt base.records.reverse.length producer)
+    (active : producer.result.prepared.era = .nu6_3)
+    (layout : producer.sproutSites = [site])
+    (row : producer.sproutSites[0]? = some site)
+    (spends : ((ctx.selection atProducer row).witness.old 0).note.value ≠ 0)
+    (positive : ((ctx.selection atProducer row).witness.new 0).value ≠ 0) :
+    let picked := ctx.selection atProducer row
+    let held := SproutInventory.output producer site 0 picked.witness 0
+    let inventory := [held, SproutInventory.output producer site 0 picked.witness 1]
+    ∃ (fresh chronological : List Edge) (otherAssets : Inventory),
+      ∃ (replay : SproutReplayCut book key result common (oldHead :: oldTail) fresh)
+        (next : SproutInventoryContext p script native circuit sha512 result.book.current.active),
+        fresh ≠ [] ∧ fresh.map Edge.source ≠ (oldHead :: oldTail).map Edge.source ∧
+        (∀ e ∈ fresh, e.result.prepared.era = .nu7) ∧
+        picked.call.row.input.revision = .groth16 ∧ held.note.value ≠ 0 ∧ held ∈ inventory ∧
+        KeepsSproutAssignments ctx next replay.old replay.new ∧
+        SproutInventory.History ctx base [seed] openings common inventory ∧
+        SproutInventory.History next base [seed] openings common inventory ∧
+        OpenedHistory next base (Inventory.initial notes) [seed] openings chronological otherAssets inventory ∧
+        FrozenSproutBoundary result.book.current.active.state inventory
+          (SproutInventory.discrepancy base.state [seed]) := by
+  dsimp only
+  have proved := settled.opened cut old route (by
+    intro base removed fresh replay parent before issued source accepted rest previous next member nonempty
+    exact (nonempty (SproutInventory.noRows_of_nu7 (replay.lifecycle ctx route)
+      ⟨next.sproutLastAt, previous.inScope⟩ (frozen _ (replay.scope member)))).elim)
+  obtain ⟨tip, actualCommon, prior, removed, fresh, _, live, heldAtCut, liveSprout,
+    _, _, replay, next, owns, _, compared, rewound, _, sources, _, _, _, _, _, keeps,
+    retainedOld, retainedNew, accounting, boundary, _⟩ := proved
+  have depth := congrArg Ticket.ancestor owns
+  change key.ancestor = Selection.cut book.current.active tip.path at depth
+  have chronology := congrArg List.reverse discarded.sproutChronology
+  simp only [List.reverse_reverse, List.reverse_append] at chronology
+  have handlesEq : handles book tip = (oldHead :: oldTail).reverse.map (handle book.current.generation) := by
+    simp only [handles, ← depth, ancestor, chronology, List.length_append, Nat.add_sub_cancel,
+      List.take_append_of_le_length (Nat.le_refl _), List.take_length]
+  have reaches := discarded.restore_all book.current.generation
+  have sameCommon : actualCommon = common := Except.ok.inj (rewound.symm.trans (by simpa only [handlesEq] using reaches))
+  subst actualCommon
+  have sameOld := List.append_cancel_left (replay.old.sproutChronology.symm.trans discarded.sproutChronology)
+  subst removed
+  have nonempty : fresh ≠ [] := by
+    have count := congrArg List.length sources
+    have original := congrArg (fun t : Ticket => t.selected.length) owns
+    change key.selected.length = (originals tip.path).length at original
+    simp [replacement, ← depth] at count
+    simp [originals] at original
+    intro empty
+    rw [empty, List.length_nil] at count
+    omega
+  have distinct : fresh.map Edge.source ≠ (oldHead :: oldTail).map Edge.source := by
+    intro repeated
+    have original : originals result.book.current.active = originals book.current.active := by
+      simp only [originals, replay.new.sproutChronology, discarded.sproutChronology, List.map_append, repeated]
+    exact differentInputs ((congrArg Ticket.selected owns).trans
+      (compared.1.symm.trans (original.trans (congrArg Ticket.active owns).symm)))
+  have eras e (member : e ∈ fresh) := frozen e (replay.scope member)
+  have oldHolding := one_active_row_inventory retainedOld rfl lastBlock atProducer layout row spends
+  have onCommon : common.records.reverse[base.records.reverse.length]? = some producer := by
+    have found := atProducer.indexed
+    rw [discarded.sproutChronology, List.getElem?_append_left (by omega)] at found
+    exact found
+  have newAt : next.EdgeAt base.records.reverse.length producer :=
+    ⟨by rw [replay.new.sproutChronology, List.getElem?_append_left (by omega)]; exact onCommon,
+      keeps.start.symm ▸ atProducer.inScope⟩
+  have preserved := keeps.same _ 0 atProducer.inScope ⟨producer, site, onCommon, row⟩
+  have sameWitness : (next.selection newAt row).witness = (ctx.selection atProducer row).witness := preserved.2.2
+  have tilt := replay.new.sproutLength
+  obtain ⟨lastLive, _, inner, height, liveAtFreeze⟩ := accounting.sprout.frozenAtLength
+    (n := common.records.reverse.length) (by omega) (by omega) (by
+      intro e member
+      rw [replay.new.sproutChronology, List.drop_append_of_le_length (Nat.le_refl _), List.drop_length,
+        List.nil_append] at member
+      exact eras e member)
+  have sameFreeze := Suffix.sproutSameCut inner replay.new height
+  subst lastLive
+  have finalHolding := one_active_row_inventory liveAtFreeze rfl lastBlock newAt layout row (by simpa only [sameWitness])
+  rw [sameWitness] at finalHolding
+  let picked := ctx.selection atProducer row
+  have v4 := actionEraSproutGroth16 (picked.call.source ctx.history)
+    (.inl (by rw [ctx.selection_edge atProducer row]; exact active)) picked.call.checked
+  exact ⟨fresh, prior ++ fresh, live, replay, next, nonempty, distinct, eras, v4, positive, by simp,
+    keeps, oldHolding ▸ retainedOld, oldHolding ▸ retainedNew, finalHolding ▸ accounting, finalHolding ▸ boundary⟩
+
 end Downstream.ActiveSproutMonetary

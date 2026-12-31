@@ -225,9 +225,19 @@ def selected_suffix(channel, init, current, expected, incumbent, alternative, co
         require(installed['state']['maps'][field] != old['state']['maps'][field], 'replacement ' + field)
         equal(child['state']['maps'][field], installed['state']['maps'][field], 'continued ' + field)
     equal(len(installed['state']['maps']['sproutNullifiers']) - len(old['state']['maps']['sproutNullifiers']),
-          6, 'all old slots, including zero-value waivers, inserted their nullifiers')
+          6, 'all six serialized nullifiers were inserted')
     return expected, dict(active=installed['tip'], tip=child['tip'], height=child['height'],
-                          refusedProgress=stopped['progress'], interstitialAnchors=3)
+                          refusedProgress=stopped['progress'])
+
+
+def anchor_summary(anchor):
+    equal([x['joinSplitIndex'] for x in anchor], [0, 1, 2], 'three original JoinSplits')
+    selections = [(row['joinSplitIndex'], earlier['joinSplitIndex'])
+                  for i, row in enumerate(anchor) for earlier in anchor[:i]
+                  if (row['inputRoot'], row['inputFrontier']) ==
+                     (earlier['outputRoot'], earlier['outputFrontier'])]
+    equal(selections, [(2, 0)], 'same-transaction interstitial anchor selection')
+    return dict(joinSplitSites=len(anchor), interstitialAnchors=len(selections))
 
 
 def retained(channel, originals, attempts, advance, selected_init=None):
@@ -270,17 +280,15 @@ def retained(channel, originals, attempts, advance, selected_init=None):
     chosen = [f for f in records(attempts) if f['request']['id'] in ('h431', 'h432')]
     triple, continuation = chosen
     alternative = [originals['h429'], originals['h430'], triple]
-    anchor = next(r['anchorTrace'] for r in rows(triple) if r['job']['kind'] == 8)
-    equal([x['joinSplitIndex'] for x in anchor], [0, 1, 2], 'three original JoinSplits')
-    equal((anchor[2]['inputRoot'], anchor[2]['inputFrontier']),
-          (anchor[0]['outputRoot'], anchor[0]['outputFrontier']), 'same-transaction interstitial anchor selection')
-    require(anchor[1]['outputRoot'] != anchor[2]['inputRoot'], 'interstitial fixture must distinguish origins')
+    counts = anchor_summary(next(r['anchorTrace'] for r in rows(triple) if r['job']['kind'] == 8))
     canonical = [frame['blocks'][0] for frame in records(advance)
                  if 428 <= frame['generation'] <= 480]
     equal(len(canonical), 53, 'original NU7 crossing suffix')
     require(tip(canonical[0]) != tip(alternative[0]), 'missing competing sibling')
     if selected_init is not None:
-        return selected_suffix(channel, selected_init, current, expected, canonical[0], alternative, continuation)
+        expected, summary = selected_suffix(channel, selected_init, current, expected, canonical[0],
+                                            alternative, continuation)
+        return expected, summary | counts
     old = step('advance', [residual(canonical[0])], observe=True)
     equal((old['status'], old['tip']), ('ok', tip(canonical[0])), 'incumbent')
     undo = [old['head']]
@@ -305,7 +313,7 @@ def retained(channel, originals, attempts, advance, selected_init=None):
         equal(frozen['state']['maps'][k], old['state']['maps'][k], 'removed sibling inventory: ' + k)
         equal(following['state']['maps'][k], frozen['state']['maps'][k], 'frozen projection: ' + k)
     return expected, dict(active=active['tip'], height=following['height'], tip=following['tip'],
-                          lateRefusal=bad['code'], interstitial=len(anchor))
+                          lateRefusal=bad['code'], **counts)
 
 
 def main():
