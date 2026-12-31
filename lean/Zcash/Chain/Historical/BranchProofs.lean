@@ -320,8 +320,13 @@ theorem stale_resume {check : Checker Id} {c : Controller} {plan : Pending} {liv
     resumeM check c plan live = ⟨retire c, some .stale, 0⟩ := by
   simp [resumeM, current, old, pure]
 
-theorem retry_only {c : Controller} {answer : Outcome} (retry : answer.failure = some (.finish (.completion .receipt))) :
-    (retryCoverage c answer).published = c := by simp [retryCoverage, retry]
+open Zcash.Primitives.Historical (Job) in
+theorem retry_only {c : Controller} {plan : Pending} {live : LiveCompletion} {mode} {wire : List Job → List Job}
+    (check : Checker Id) (fresh : current c plan live.owner live.response.source = true)
+    (gap : (live.response.receipts.map (·.job) == wire plan.jobs) = false) :
+    (resumeM check c plan live mode wire).published =
+      if covered (live.response.receipts.map (·.job)) (wire plan.jobs) then c else retire c := by
+  simp only [resumeM, fresh, gap, Bool.false_eq_true, if_false, if_true, pure]
 
 theorem healthy_after_failure {check : Checker Id} {c keys blocks x}
     (failed : (switchM check c keys blocks).failure ≠ none)
@@ -405,15 +410,15 @@ theorem resume_monotone (check : Checker Id) (c : Controller) (plan : Pending) (
   have newer := Nat.le_of_lt (switch_fresh check c [] [live.response])
   simp only [resumeM, pure, bind]
   split <;> try exact Nat.le_succ _
-  split <;> try exact Nat.le_succ _
+  split
+  case isFalse => split <;> first | exact Nat.le_succ _ | exact Nat.le_refl _
   generalize switchM check c [] [live.response] = answer at *
   simp only [releaseLive]
   split
   · split
     · split <;> first | exact newer | simp [retire]
     · simp [retire]
-  · unfold retryCoverage
-    split <;> first | exact newer | exact Nat.le_refl _
+  · exact newer
 
 /-- Finite future of a published session. Preparation, snapshots and a live
 coverage retry may keep the controller. A new session is not a transition. -/

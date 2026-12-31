@@ -12,6 +12,10 @@ import all Zcash.Runtime.Historical.RedJubjub.Gate
 namespace Zcash.Runtime.Historical.BranchProbe
 open Lean Zcash.Types Zcash.Validation.Historical Zcash.Chain.Historical.Branch
 open Zcash.Primitives Zcash.Primitives.Historical
+
+private def pendingJobs (state : LocalState.Mode) (signatures : Option JoinSplitPlan.LocalSignatureMode)
+    (jobs : List Job) : List Job :=
+  JoinSplitSignatures.wireJobs signatures (externalJobs state jobs)
 open Zcash.Chain.Historical
 
 private structure ProbeProviders extends Providers where
@@ -68,7 +72,7 @@ private def reply (initial : State) (consensus : Json) (result : Outcome) (full 
       pure <| Json.mkObj [("owner", toJson saved.generation), ("sourceHex", .str (Protocol.hexOfBytes saved.source.raw)),
         ("current", toJson (current c saved saved.generation saved.source)),
         ("receivedAt", toJson saved.source.receivedAt), ("parent", parent),
-        ("jobs", Protocol.encodeJobs (JoinSplitSignatures.wireJobs joinSplitSignatures (externalJobs stateMode saved.jobs)))]
+        ("jobs", Protocol.encodeJobs (pendingJobs stateMode joinSplitSignatures saved.jobs))]
   let signatureFields := match joinSplitSignatures with
     | none => []
     | some mode =>
@@ -106,7 +110,7 @@ private def reply (initial : State) (consensus : Json) (result : Outcome) (full 
     ("code", .str ((result.failure.map code).getD "ok")), ("state", state),
     ("occurrence", occurrence), ("issued", toJson log.issued), ("captured", captured),
     ("pending", toJson (plan.map Pending.generation)),
-    ("jobs", (plan.map fun saved => Protocol.encodeJobs (JoinSplitSignatures.wireJobs joinSplitSignatures (externalJobs stateMode saved.jobs))).getD .null)]
+    ("jobs", (plan.map fun saved => Protocol.encodeJobs (pendingJobs stateMode joinSplitSignatures saved.jobs)).getD .null)]
   let out ← IO.getStdout
   out.putStrLn row.compress
   out.flush
@@ -141,6 +145,7 @@ private def operate (p : ProbeProviders) (c : Controller) (plan : Option Pending
     let selected ← if op == "deliver" then do pure (← capture.get).plan else pure plan
     let some active := selected | return refuse .stale
     let result ← resumeM check c active ⟨owner, block⟩ p.receiptMode
+      (pendingJobs p.state p.joinSplitSignatures)
     return (result, if result.published.generation == c.generation then plan else none)
   | "advance", [_] =>
     unless obj.size == 4 do return refuse .record
