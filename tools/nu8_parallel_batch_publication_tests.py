@@ -2,13 +2,12 @@
 """Targeted reader controls using genuine exchanges from the publication packet.
 
 Usage: python3 tools/nu8_parallel_batch_publication_tests.py PACKET
-Default: mutate temporary copies, without running actors or using file seals.
+Default: apply local semantic overlays to complete captures without running actors.
 The separate actor subcommand runs original and deliberately altered provider
 exchanges in one real worker session with local RedPallas comparison.
 """
 import argparse
 from copy import deepcopy
-from io import BytesIO
 import os
 from pathlib import Path
 import shlex
@@ -18,36 +17,41 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from bonsai_session import Session
-from nu8_reports import captured, report_file
+from nu8_acceptance_projection import _patch
+from nu8_reports import captured, iter_wire
 from nu8_parallel_batch_publication import (
     LOCK, Group, LANES, RECOVERY_CONTROL, RECOVERY_REFUSAL, ROOT, attempt, batch_report,
     check_attempt, check_lane, check_publication_ticket, check_recovery_control, checked_inputs,
-    decode, equal, positive, recovery, seal, state_check, steps, wire,
+    decode, equal, positive, read_report, recovery, seal, state_check, steps, wire,
 )
 
 
-def mutable_report(report):
-    with BytesIO() as data:
-        report.copy_logical(data)
-        return decode(data.getvalue())
+def lane_reports(packet, lane):
+    with (packet / 'lanes' / lane / 'replies.jsonl').open('rb') as stream:
+        reports = captured(stream)
+        read_report(reports)
+        for step, report in zip(steps(lane), reports, strict=True):
+            yield step, report.body
 
 
 class PublicationReadback(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.inputs = checked_inputs(PACKET / 'inputs')
-        cls.mixed = list(report_file(PACKET / 'lanes/mixed/replies.jsonl'))
-        offers = {step.label: (i, step) for i, step in enumerate(steps('mixed'), 1)}
-        cls.positive_line, cls.positive_step = offers['late-abort']
-        cls.residual = mutable_report(cls.mixed[cls.positive_line])['attempts'][1]
-        failed_line, failed_step = offers['exhausted-replacement']
-        cls.exhausted, = mutable_report(cls.mixed[failed_line])['attempts']
-        cls.exhausted_expectation, = failed_step.attempts
-        with (PACKET / 'lanes/serial/replies.jsonl').open('rb') as f:
-            reports = captured(f)
-            next(reports)  # startup
-            accepted = [mutable_report(next(reports))['attempts'][0] for _ in range(3)]
-        _, cls.original, cls.pq = accepted
+        for lane in ('serial', 'selection'):
+            check_lane(PACKET / 'lanes' / lane, lane, cls.inputs['legacy'], {})
+        for step, body in lane_reports(PACKET, 'mixed'):
+            if step.label == 'late-abort':
+                cls.positive_step = step
+                cls.residual = body['attempts'][1]
+            elif step.label == 'exhausted-replacement':
+                cls.exhausted, = body['attempts']
+                cls.exhausted_expectation, = step.attempts
+        for step, body in lane_reports(PACKET, 'serial'):
+            if step.label == 'original-h601':
+                cls.original, = body['attempts']
+            elif step.label == 'healthy-h602':
+                cls.pq, = body['attempts']
 
     def read_attempt(self, observed, genuine, expected):
         blocks, _, _, consensus, ancestry = self.inputs['legacy']
@@ -55,48 +59,39 @@ class PublicationReadback(unittest.TestCase):
                       genuine['scope']['session'], genuine['generation'], ancestry[expected.name][0], consensus)
 
     def reject(self, genuine, expected, mutate, reason):
-        row = deepcopy(genuine)
-        mutate(row)
         with self.assertRaisesRegex(ValueError, reason):
-            self.read_attempt(row, genuine, expected)
+            self.read_attempt(mutate(genuine), genuine, expected)
 
     def test_lane_rejects_review_tampering_even_without_file_seals(self):
         def omit_instances(at):
-            at['shielded'][0]['response']['residual']['calls'][0]['args']['instances'] = []
+            return _patch(at, ('shielded', 0, 'response', 'residual', 'calls', 0, 'args', 'instances'), [])
 
         def consistent_binding_message(at):
             frame, = at['shielded']
-            request, reply = frame['request'], frame['response']
-            other = request['bundle']['actions'][0]['auth']['message']
-            request['bundle']['binding']['message'] = other
-            reply['request']['bundle']['binding']['message'] = other
-            reply['residual']['calls'][-1]['args']['message'] = other
+            other = frame['request']['bundle']['actions'][0]['auth']['message']
+            changed = _patch(frame, ('request', 'bundle', 'binding', 'message'), other)
+            changed = _patch(changed, ('response', 'request'), changed['request'])
+            changed = _patch(changed, ('response', 'residual', 'calls', -1, 'args', 'message'), other)
+            return _patch(at, ('shielded', 0), changed)
 
         def null_legacy(at):
-            at['transparent']['legacy'] = [None, None]
+            return _patch(at, ('transparent', 'legacy'), [None, None])
 
         def null_old(at):
-            at['old'] = [None]
+            return _patch(at, ('old',), [None])
 
-        with TemporaryDirectory() as tmp:
-            out = Path(tmp)
-            (out / 'requests.jsonl').symlink_to(PACKET / 'lanes/mixed/requests.jsonl')
-            check_lane(PACKET / 'lanes/mixed', 'mixed', self.inputs['legacy'], {})
-            for mutate, reason in ((omit_instances, 'reached proof instances'),
-                                   (consistent_binding_message, 'original shielded request'),
-                                   (null_legacy, 'legacy trace'),
-                                   (null_old, 'old script trace')):
-                with self.subTest(mutation=mutate.__name__):
-                    changed = mutable_report(self.mixed[self.positive_line])
-                    mutate(changed['attempts'][1])
-                    with (out / 'replies.jsonl').open('wb') as replies:
-                        for i, original in enumerate(self.mixed):
-                            if i == self.positive_line:
-                                replies.write(wire(changed))
-                            else:
-                                original.copy_logical(replies)
-                    with self.assertRaisesRegex(ValueError, 'mixed/late-abort: .*' + reason):
-                        check_lane(out, 'mixed', self.inputs['legacy'], {})
+        path = PACKET / 'lanes/mixed'
+        check_lane(path, 'mixed', self.inputs['legacy'], {})
+        for mutate, reason in ((omit_instances, 'reached proof instances'),
+                               (consistent_binding_message, 'original shielded request'),
+                               (null_legacy, 'legacy trace'),
+                               (null_old, 'old script trace')):
+            with self.subTest(mutation=mutate.__name__):
+                def change(step, body):
+                    return _patch(body, ('attempts', 1), mutate) if step.label == 'late-abort' else body
+
+                with self.assertRaisesRegex(ValueError, 'mixed/late-abort: .*' + reason):
+                    check_lane(path, 'mixed', self.inputs['legacy'], {}, control=change)
 
     def test_residual_cannot_replace_instances_binding_or_source_sites(self):
         expected = self.positive_step.attempts[1]
@@ -104,41 +99,43 @@ class PublicationReadback(unittest.TestCase):
         for control in ('reordered-instances', 'binding-key', 'omitted-binding', 'extra-individual',
                         'leaked-local-individual', 'duplicate', 'omitted', 'reordered', 'message', 'span', 'foreign-owner'):
             with self.subTest(control=control):
-                row = deepcopy(self.residual)
+                row = self.residual
                 frame, = row['shielded']
                 request, residual = frame['request'], frame['response']['residual']
                 actions = request['bundle']['actions']
                 spans = request['scope']['records']
                 reason = 'original shielded request'
                 if control == 'reordered-instances':
-                    residual['calls'][0]['args']['instances'].reverse()
+                    residual = _patch(residual, ('calls', 0, 'args', 'instances'), lambda x: x[::-1])
                     reason = 'reached proof instances'
                 elif control == 'binding-key':
                     other = actions[0]['rk']
-                    residual['derived'] = residual['calls'][-1]['args']['key'] = other
+                    residual = _patch(dict(residual, derived=other), ('calls', -1, 'args', 'key'), other)
                     reason = 'Binding key'
                 elif control == 'omitted-binding':
-                    residual['calls'].pop()
+                    residual = dict(residual, calls=residual['calls'][:-1])
                     reason = 'Binding key'
                 elif control == 'extra-individual':
-                    residual['calls'].insert(1, self.original['shielded'][0]['response']['calls'][1])
+                    calls = residual['calls']
+                    residual = dict(residual, calls=[calls[0], self.original['shielded'][0]['response']['calls'][1], *calls[1:]])
                     reason = 'individual decisions'
                 elif control == 'leaked-local-individual':
-                    row['redpallas'].append({'role': 'actionSignature', 'index': 0})
+                    row = dict(row, redpallas=[*row['redpallas'], {'role': 'actionSignature', 'index': 0}])
                     reason = 'local signature dispatch'
                 elif control == 'duplicate':
-                    actions[1] = deepcopy(actions[0])
+                    request = _patch(request, ('bundle', 'actions', 1), actions[0])
                 elif control == 'omitted':
-                    actions.pop()
+                    request = _patch(request, ('bundle', 'actions'), actions[:-1])
                 elif control == 'reordered':
-                    actions.reverse()
+                    request = _patch(request, ('bundle', 'actions'), actions[::-1])
                 elif control == 'message':
-                    actions[1]['auth']['message'] = actions[0]['auth']['message']
+                    request = _patch(request, ('bundle', 'actions', 1, 'auth', 'message'), actions[0]['auth']['message'])
                 elif control == 'span':
-                    spans[1] = deepcopy(spans[0])
+                    request = _patch(request, ('scope', 'records', 1), spans[0])
                 else:
-                    request['scope']['owner']['generation'] += 1
-                frame['response']['request'] = request
+                    request = _patch(request, ('scope', 'owner', 'generation'), lambda n: n + 1)
+                row = _patch(row, ('shielded', 0), dict(frame, request=request,
+                                                       response=dict(frame['response'], request=request, residual=residual)))
                 with self.assertRaisesRegex(ValueError, reason):
                     self.read_attempt(row, self.residual, expected)
 
@@ -146,37 +143,42 @@ class PublicationReadback(unittest.TestCase):
         def wrong_parent_and_spent(at):
             parent = at['resolution']['parent']
             spend = at['resolution']['rows'][1]['spent'][0]
-            entry = next(r['coin'] for r in parent['entries'] if r['coin']['hash'] == spend['hash'])
-            entry['value'] = spend['value'] = str(int(spend['value']) + 1)
+            i = next(i for i, r in enumerate(parent['entries']) if r['coin']['hash'] == spend['hash'])
+            changing = str(int(spend['value']) + 1)
+            changed = _patch(at, ('resolution', 'parent', 'entries', i, 'coin', 'value'), changing)
+            return _patch(changed, ('resolution', 'rows', 1, 'spent', 0, 'value'), changing)
 
         def changed_tree_operand_and_echo(at):
-            tree = at['action'][0]
-            tree['request']['left'] = tree['replies'][0]['request']['left'] = '00' * 32
+            changed = _patch(at, ('action', 0, 'request', 'left'), '00' * 32)
+            return _patch(changed, ('action', 0, 'replies', 0, 'request', 'left'), '00' * 32)
 
         for mutate, reason in (
             (wrong_parent_and_spent, 'checked resolver parent'),
-            (lambda at: at['resolution'].update(childReserve='0'), 'resolution childReserve'),
-            (lambda at: at.update(sapling=[]), 'sapling tree trace'),
+            (lambda at: _patch(at, ('resolution', 'childReserve'), '0'), 'resolution childReserve'),
+            (lambda at: dict(at, sapling=[]), 'sapling tree trace'),
             (changed_tree_operand_and_echo, 'action tree trace'),
-            (lambda at: at['history'].update(root='00' * 32), 'independently reconstructed MMR'),
+            (lambda at: _patch(at, ('history', 'root'), '00' * 32), 'independently reconstructed MMR'),
         ):
             with self.subTest(reason=reason):
                 self.reject(self.residual, self.positive_step.attempts[1], mutate, reason)
 
     def test_pq_charges_and_recovered_plaintext_are_checked(self):
         def substituted_pq_message(at):
-            at['transparent']['pq'][0]['message'] = '00' * 32
+            return _patch(at, ('transparent', 'pq', 0, 'message'), '00' * 32)
 
         def forged_recovery(at):
             exchange, = at['recovery']
-            exchange['response']['recoveredOutputs'][0]['value'] += 1
-            exchange['responseFrame'] = wire(exchange['response']).decode()
-            exchange['responseBytes'] = len(exchange['responseFrame'].encode())
+            response = _patch(exchange['response'], ('recoveredOutputs', 0, 'value'), lambda value: value + 1)
+            # This control must also update the native response's one framed
+            # scalar. The genuine response here has exactly two original notes.
+            frame = b''.join(iter_wire(response))
+            return _patch(at, ('recovery', 0),
+                          dict(exchange, response=response, responseFrame=frame.decode(), responseBytes=len(frame)))
 
         self.read_attempt(self.pq, self.pq, attempt('h602'))
         for mutate, reason in (
             (substituted_pq_message, 'PQ trace'),
-            (lambda at: at['charges'].update(dynamic=0), 'exact script charges'),
+            (lambda at: _patch(at, ('charges', 'dynamic'), 0), 'exact script charges'),
             (forged_recovery, 'recovered output mismatch'),
         ):
             with self.subTest(reason=reason):
@@ -185,7 +187,7 @@ class PublicationReadback(unittest.TestCase):
     def test_live_stage_failure_cannot_be_read_as_authorized_or_constructed(self):
         self.read_attempt(self.exhausted, self.exhausted, self.exhausted_expectation)
         stages = self.residual['stages']
-        self.reject(self.exhausted, self.exhausted_expectation, lambda at: at.update(stages=stages),
+        self.reject(self.exhausted, self.exhausted_expectation, lambda at: dict(at, stages=stages),
                     'authorization/construction barrier')
 
     def test_allocation_history_and_failed_prefix_are_immutable(self):
@@ -230,11 +232,9 @@ class PublicationReadback(unittest.TestCase):
 
 class JointObservationReadback(unittest.TestCase):
     def reply(self, lane, label):
-        with (PACKET / 'lanes' / lane / 'replies.jsonl').open('rb') as f:
-            next(f)
-            for step, line in zip(steps(lane), f):
-                if step.label == label:
-                    return decode(line)
+        for step, body in lane_reports(PACKET, lane):
+            if step.label == label:
+                return body
         self.fail(f'missing recorded {lane}/{label}')
 
     def test_controlled_recovery_preserves_genuine_exchange_and_nonempty_input(self):
@@ -266,28 +266,44 @@ class JointObservationReadback(unittest.TestCase):
     def test_publication_rank_and_ticket_ownership(self):
         for lane in ('selection', 'fork'):
             plans = {}
-            with (PACKET / 'lanes' / lane / 'replies.jsonl').open('rb') as stream:
-                next(stream)
-                for step, line in zip(steps(lane), stream, strict=True):
-                    if step.op == 'plan':
-                        plans[step.label] = decode(line)
-                    if step.op != 'publish':
-                        continue
-                    with self.subTest(lane=lane, command=step.label):
-                        row = decode(line)
-                        check_publication_ticket(step, row, plans)
-                        issued = plans[step.fields['ticket']]['ticket']
-                        if step.fields['stale_owner'] or step.fields['stale_ticket']:
-                            reason = 'preserve the fresh plan'
-                            wrong_rank, wrong_ticket = issued['rank'], None
-                        else:
-                            reason = 'issued rank and retire the ticket'
-                            wrong_rank, wrong_ticket = 0, issued
-                            if step.label == 'switch-across-activation':
-                                wrong_rank = plans['only-longer-light']['rank']
-                        for wrong in (dict(row, rank=wrong_rank), dict(row, ticket=wrong_ticket)):
-                            with self.assertRaisesRegex(ValueError, reason):
-                                check_publication_ticket(step, wrong, plans)
+            for step, row in lane_reports(PACKET, lane):
+                if step.op == 'plan':
+                    plans[step.label] = {k: row[k] for k in ('ticket', 'rank')}
+                if step.op != 'publish':
+                    continue
+                with self.subTest(lane=lane, command=step.label):
+                    check_publication_ticket(step, row, plans)
+                    issued = plans[step.fields['ticket']]['ticket']
+                    if step.fields['stale_owner'] or step.fields['stale_ticket']:
+                        reason = 'preserve the fresh plan'
+                        wrong_rank, wrong_ticket = issued['rank'], None
+                    else:
+                        reason = 'issued rank and retire the ticket'
+                        wrong_rank, wrong_ticket = 0, issued
+                        if step.label == 'switch-across-activation':
+                            wrong_rank = plans['only-longer-light']['rank']
+                    for wrong in (dict(row, rank=wrong_rank), dict(row, ticket=wrong_ticket)):
+                        with self.assertRaisesRegex(ValueError, reason):
+                            check_publication_ticket(step, wrong, plans)
+
+    def test_monetary_tickets_cannot_be_substituted_between_checked_and_installed(self):
+        path = PACKET / 'lanes/selection'
+        published = self.reply('selection', 'installed-spend-state')
+        if 'monetary' not in published:
+            self.skipTest('the bounded legacy packet did not emit monetary images')
+        inputs = checked_inputs(PACKET / 'inputs')['legacy']
+        check_lane(path, 'selection', inputs, {})
+
+        def changed(step, row):
+            if step.label != 'installed-spend-state':
+                return row
+            tip = next(t for t in row['checked'] if t['rank'] == row['rank'])
+            tickets = tip['monetary']['modernEdges'][-1]['attemptTickets']
+            self.assertNotEqual(tickets, row['monetary']['modernEdges'][-1]['attemptTickets'])
+            return _patch(row, ('monetary', 'modernEdges', -1, 'attemptTickets'), tickets)
+
+        with self.assertRaisesRegex(ValueError, 'installed-spend-state: .*edge and ticket owner'):
+            check_lane(path, 'selection', inputs, {}, control=changed)
 
     def test_strict_cap_preflight_refuses_even_one_valid_charged_prefix(self):
         strict = self.reply('mixed', 'rechecked-strict')['batch']

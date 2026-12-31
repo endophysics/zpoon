@@ -12,13 +12,16 @@ TOOLS = Path(__file__).resolve().parents[1] / 'tools'
 sys.path.insert(0, str(TOOLS))
 
 from bonsai_session import Session
-from nu8_reports import (FRAME_BYTES, PROTOCOL, IncompleteReport, WorkerExit, canonical_sha, captured, identical)
+from nu8_reports import (FRAME_BYTES, PROTOCOL, IncompleteReport, ReportReader, WorkerExit,
+                         canonical_sha, captured, decode_frame, identical, logical_file)
 from v7_digest_json import encoded
 
 
-def physical(body, *, invocation=0, width=4096, committed=False, pieces=None):
+def physical(body, *, invocation=0, width=4096, committed=None, pieces=None):
     owner = body.get('owner', [body.get('session'), body.get('generation')])
     header = dict(protocol=PROTOCOL, invocation=invocation)
+    if committed is None:
+        committed = body['status'] == 'ok' and body['progress'] > 0
     outcome = dict(header, event='outcome', owner=owner, status=body['status'],
                    progress=body['progress'], committed=committed)
     if 'operation' in body:
@@ -58,12 +61,124 @@ class Reports(unittest.TestCase):
     def test_incomplete_report_is_not_a_verdict(self):
         for committed in (False, True):
             with self.subTest(committed=committed):
-                pieces = list(physical(self.body, committed=committed))
+                body = self.body if committed else dict(self.body, status='rejected')
+                pieces = list(physical(body, committed=committed))
                 with self.assertRaises(IncompleteReport) as err:
                     list(captured(BytesIO(b''.join(pieces[:-1]) + b'{"event":')))
                 self.assertIs(err.exception.committed, committed)
                 self.assertEqual(err.exception.owner, (7, 2))
                 self.assertIn('do not resubmit' if committed else 'no publication committed', str(err.exception))
+
+    def test_acceptance_rejects_contradictory_commit_before_using_body(self):
+        for status, bit in (('ok', False), ('rejected', True), ('operational', True)):
+            body = dict(self.body, status=status)
+            frames = list(physical(body, committed=bit))
+            for capture in (frames[0], b''.join(frames)):
+                with self.subTest(status=status, committed=bit, complete=len(capture) != len(frames[0])):
+                    with self.assertRaisesRegex(IncompleteReport, 'contradictory acceptance publication') as err:
+                        list(captured(BytesIO(capture)))
+                    self.assertEqual(err.exception.owner, (7, 2))
+                    self.assertIsNone(err.exception.committed)
+
+    def test_bound_acceptance_zero_progress_uses_submitted_command(self):
+        detach = dict(op='switch', session=7, generation=1, detach=[0], blocks=[])
+        empty = dict(detach, detach=[])
+        observe = dict(op='observe', session=7, generation=2)
+        for command, bit in ((detach, True), (empty, False), (observe, False)):
+            with self.subTest(command=command):
+                first = next(physical(dict(self.body, progress=0), committed=bit))
+                def interrupted():
+                    raise ValueError('stdout closed')
+                with self.assertRaises(IncompleteReport) as err:
+                    ReportReader().take(decode_frame(first), interrupted, acceptance_request=command)
+                self.assertEqual(err.exception.owner, (7, 2))
+                self.assertIs(err.exception.committed, bit)
+                with self.assertRaisesRegex(IncompleteReport, 'publication unknown') as err:
+                    list(captured(BytesIO(first)))
+                self.assertIsNone(err.exception.committed)
+                wrong = next(physical(dict(self.body, progress=0), committed=not bit))
+                with self.assertRaisesRegex(IncompleteReport, 'contradictory acceptance publication for') as err:
+                    ReportReader().take(decode_frame(wrong), interrupted, acceptance_request=command)
+                self.assertIsNone(err.exception.committed)
+
+    def test_bound_acceptance_rejects_wrong_command_owner_or_progress(self):
+        switch = dict(op='switch', session=7, generation=1, detach=[], blocks=[{}, {}])
+        for command, body in ((switch, self.body), (dict(switch, blocks=[{}], generation=0), self.body),
+                              (dict(switch, blocks=[{}], session=8), self.body)):
+            first = next(physical(body))
+            with self.subTest(command=command):
+                with self.assertRaisesRegex(IncompleteReport, 'acceptance command .*mismatch') as err:
+                    ReportReader().take(decode_frame(first), self.fail, acceptance_request=command)
+                self.assertIsNone(err.exception.committed)
+
+    def test_bound_session_retains_zero_progress_commit_on_worker_exit(self):
+        startup = dict(session=7, generation=0, status='initialized', progress=0)
+        detached = dict(startup, generation=1, status='ok')
+        command = dict(op='switch', session=7, generation=0, detach=[11], blocks=[])
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / 'boot').write_bytes(b''.join(physical(startup)))
+            (root / 'undo').write_bytes(b''.join(physical(detached, invocation=1, committed=True)))
+            code = '''import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+sys.stdout.buffer.write((root / "boot").read_bytes())
+sys.stdout.buffer.flush()
+for line in sys.stdin.buffer:
+    if b'"op":"switchEnd"' in line:
+        break
+else:
+    raise RuntimeError("no complete switch")
+sys.stdout.buffer.write((root / "undo").read_bytes())
+sys.exit(9)
+'''
+            with Session([sys.executable, '-c', code, root], step_timeout=3) as worker:
+                worker.receive()
+                self.assertTrue(identical(worker.exchange_json(command, bind_acceptance=True), detached))
+                with self.assertRaises(WorkerExit) as err:
+                    worker.finish()
+                self.assertIs(err.exception.committed, True)
+                self.assertEqual(err.exception.owner, (7, 1))
+
+    def test_campaign_requires_framed_reports_unless_explicitly_legacy(self):
+        from nu8_acceptance_campaign import expected_files, recorded_reports, reply_capture
+
+        startup = dict(session=7, generation=0, status='initialized', progress=0)
+        detached = dict(startup, generation=1, status='ok')
+        command = dict(op='switch', session=7, generation=0, detach=[11], blocks=[])
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            legacy = lambda key: logical_file(folder / (key + '.json'))
+            (folder / 'start.json').write_bytes(encoded(startup))
+            (folder / 'detach.json').write_bytes(encoded(detached))
+            self.assertIn(reply_capture('start'), expected_files({'start': []}))
+            self.assertNotIn(reply_capture('start'), expected_files({'start': []}, legacy_reports=True))
+            with self.assertRaises(FileNotFoundError):
+                with recorded_reports(folder, 'start', legacy):
+                    self.fail('missing framed evidence silently treated as legacy')
+            with recorded_reports(folder, 'start', legacy, legacy_reports=True) as take:
+                self.assertTrue(identical(take('start', None), startup))
+            transcript = folder / reply_capture('start')
+            transcript.write_bytes(b''.join(physical(startup)) +
+                                   b''.join(physical(detached, invocation=1, committed=True)))
+            with self.assertRaisesRegex(ValueError, 'legacy mode cannot discard framed evidence'):
+                with recorded_reports(folder, 'start', legacy, legacy_reports=True):
+                    self.fail('accepted framed evidence as legacy')
+            with recorded_reports(folder, 'start', self.fail) as take:
+                self.assertTrue(identical(take('start', None), startup))
+                self.assertTrue(identical(take('detach', command), detached))
+            with self.assertRaisesRegex(ValueError, 'surplus framed report'):
+                with recorded_reports(folder, 'start', self.fail) as take:
+                    take('start', None)
+            with self.assertRaisesRegex(ValueError, 'contradictory acceptance publication for switch'):
+                with recorded_reports(folder, 'start', self.fail) as take:
+                    take('start', None)
+                    take('detach', dict(command, detach=[]))
+            (folder / 'detach.json').write_bytes(encoded(dict(detached, height=599)))
+            with self.assertRaisesRegex(ValueError, 'framed/logical report mismatch'):
+                with recorded_reports(folder, 'start', self.fail) as take:
+                    take('start', None)
+                    take('detach', command)
 
     def test_detach_outcome_survives_interrupted_observation(self):
         for status, committed, owner in (('checked', True, [7, 4, 9]), ('wrongContext', False, [7, 3, 9])):

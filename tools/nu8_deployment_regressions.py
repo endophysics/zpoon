@@ -13,6 +13,7 @@ from pathlib import Path
 
 import nu8_acceptance_campaign as campaign
 from nu8_acceptance_campaign import A, B, C, D, SPENDS, ALT, FUNDED, Step, digest, require, wire
+from nu8_reports import logical_file
 import v7_state_tree_reference as trees
 
 
@@ -49,17 +50,9 @@ def originals(root):
 
 def needed(root):
     names = {path for path in campaign.expected_files(sessions()) if path != 'identity.json'}
-    requests = {}
-    for path in sorted(names):
-        if not path.endswith('.json') or path.endswith('.request.json'):
-            continue
-        for attempt in json.loads((root / 'Campaign' / path).read_bytes())['attempts']:
-            for family in ('sapling', 'action'):
-                for row in attempt[family]:
-                    req = row['request']
-                    key = ('sapling' if family == 'sapling' else 'sinsemilla', req['level'], req['left'], req['right'])
-                    requests.setdefault(key, {'request': req})
-    return requests
+    return campaign.runtime.compression_inputs(
+        root / 'Campaign' / path for path in sorted(names)
+        if path.endswith('.json') and not path.endswith('.request.json'))
 
 
 def run(root, paths):
@@ -81,20 +74,20 @@ def run(root, paths):
         'files': {p.name: digest(p) for p in folder.iterdir()}}))
 
 
-def verify(root):
+def verify(root, *, legacy_reports=False):
     groups, blocks = sessions(), originals(root)
     folder = root / 'Campaign'
     def read(name):
-        return json.loads((folder / (name + '.json')).read_bytes())
+        return logical_file(folder / (name + '.json'))
     identity = read('identity')
-    names = campaign.expected_files(groups) | {'compressions.json'}
+    names = campaign.expected_files(groups, legacy_reports=legacy_reports) | {'compressions.json'}
     require(names == {p.name for p in folder.iterdir()} and
             identity['files'] == {n: digest(folder / n) for n in names - {'identity.json'}}, 'campaign inventory')
     require(set(identity['programs']) == set(campaign.COMPONENTS) and
             identity['controls'] == {k: campaign.plan(root, steps) for k, steps in groups.items()}, 'execution plan')
-    records = read('compressions')
+    records = json.loads((folder / 'compressions.json').read_bytes())
     require([campaign.runtime._key(row) for row in records] == list(needed(root)), 'compression schedule')
-    known, jobs, rounds = campaign.verify_sessions(root, blocks, groups, read, records)
+    known, jobs, rounds = campaign.verify_sessions(root, blocks, groups, read, records, legacy_reports=legacy_reports)
     require(set(known) == {'h599', 'funded-h599', A, B, C, D, SPENDS, FUNDED, ALT}, 'positive inventory')
     require(known[ALT] != known[A] and known[FUNDED]['fdldf'] == 8333334, 'funded or competing state')
     for bad, good in [('h601-bad-legacy-auth', B), ('h603-bad-old-binding', D),
@@ -113,15 +106,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=['run', 'verify'])
     parser.add_argument('--root', required=True, type=Path)
+    parser.add_argument('--legacy-reports', action='store_true', help='verify an older logical-only campaign')
     for role in campaign.COMPONENTS:
         parser.add_argument('--' + role, type=Path)
     args = parser.parse_args()
+    if args.mode == 'run' and args.legacy_reports:
+        parser.error('--legacy-reports applies only to verification')
     root = args.root.resolve()
     if args.mode == 'run':
         if not all(getattr(args, role) for role in campaign.COMPONENTS):
             parser.error('run needs all worker and provider executables')
         run(root, {role: getattr(args, role).resolve(strict=True) for role in campaign.COMPONENTS})
-    verify(root)
+    verify(root, legacy_reports=args.legacy_reports)
 
 
 if __name__ == '__main__':

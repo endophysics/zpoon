@@ -44,7 +44,7 @@ def fixture(quota):
 
     reply('initialized')
     for line in sys.stdin.buffer:
-        if len(line) - 1 > quota:
+        if len(line) > quota:
             refuse('frame exceeds operational limit')
             continue
         request = loads(line)
@@ -106,11 +106,12 @@ class Staging(unittest.TestCase):
                                         dict(OWNER, op='switchEnd'), observe]
                 self.assertEqual(sent.read_bytes(), b''.join(map(encoded, expected)))
 
-    def test_cap_46_refuses_once_and_observe_continues(self):
+    def test_physical_quota_refuses_once_and_observe_continues(self):
         begin, end = (dict(OWNER, op=op) for op in ('switchBegin', 'switchEnd'))
-        self.assertLessEqual(len(encoded(OBSERVE)) - 1, 46)
-        self.assertGreater(len(encoded(begin)) - 1, 46)
-        for cap, wrapper in ((46, False), (46, True), (47, False)):
+        self.assertEqual(len(encoded(begin)), 48)
+        self.assertEqual(len(encoded(end)), 46)
+        self.assertEqual(len(encoded(OBSERVE)), 44)
+        for cap, wrapper in ((46, False), (46, True), (47, False), (48, False)):
             with self.subTest(cap=cap, wrapper=wrapper), tempfile.TemporaryDirectory() as tmp:
                 sent = Path(tmp) / 'sent'
                 option = 'hidden-cap' if wrapper else Path('--frame-bytes')
@@ -126,7 +127,7 @@ class Staging(unittest.TestCase):
                     self.assertEqual((healthy['status'], healthy['height'], healthy['generation']), ('ok', 600, 2))
                     self.assertEqual(worker.outcome['invocation'], 2)
                     worker.finish()
-                request = [DETACH] if cap == 46 else [begin, dict(OWNER, op='switchDetach', handle=1), end]
+                request = [DETACH] if cap < 48 else [begin, dict(OWNER, op='switchDetach', handle=1), end]
                 self.assertEqual(sent.read_bytes(), b''.join(map(encoded, [*request, OBSERVE])))
 
 

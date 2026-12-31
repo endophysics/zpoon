@@ -4,7 +4,6 @@ The reader checks source joins and native observations; it never reinterprets
 receipt substitution as a primitive failure or runs a native verifier.
 """
 from hashlib import sha256
-import json
 
 import fees_reference as fees
 from ironwood_recovery_reference import check_action
@@ -12,7 +11,7 @@ from nu8_acceptance_bundles import legacy_plan
 from nu8_acceptance_exact import exact
 from nu8_acceptance_scripts import check_scripts
 import nu8_acceptance_trees as runtime
-from nu8_reports import array
+from nu8_reports import array, logical_file
 
 import nu8_acceptance_projection as projection
 from nu8_recoverable import recovery_request
@@ -195,7 +194,7 @@ def check_recovery(name, case, a, raw, occurrences):
 def isolated_parent(root, case):
     """For standalone observation probes, establish the same checked predecessor as the session loop."""
     def read(name):
-        return json.loads((root / 'Campaign' / (name + '.json')).read_bytes())['observed']
+        return logical_file(root / 'Campaign' / (name + '.json'))['observed']
     origin = 'live-h599' if case.startswith('live-') else 'funded-h599' if case == FUNDED else 'h599'
     previous = read(origin)
     projection.check_initial(root, previous, origin)

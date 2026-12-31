@@ -45,15 +45,10 @@ def _binding(root, inputs):
             'scope': 'Only missing Pedersen and Sinsemilla inputs. Recorded provider answers, not a proof of primitive truth.'}
 
 
-def collect(root, executable, *, additional=()):
-    """After sealing the campaign, query only gaps, including unchanged and eager paths."""
-    inputs, known = _seed(root)
-    binding = _binding(root, inputs)
-    exact(identity.info(executable), binding['provider'], 'foreign compression provider')
+def compression_inputs(paths, *, known=()):
+    """Keep distinct primitive requests in first-use order, not the source reports."""
     missing = {}
-    paths = [root / 'Campaign' / name for name in sorted(identity.load(root / 'Campaign/files.json'))
-             if name.endswith('.json') and not name.endswith('.request.json') and name != 'identity.json']
-    for path in [*paths, *additional]:
+    for path in paths:
         for attempt in logical_file(path)['attempts']:
             for family, kind in (('sapling', 'sapling'), ('action', 'sinsemilla')):
                 for row in attempt[family]:
@@ -61,6 +56,17 @@ def collect(root, executable, *, additional=()):
                     key = kind, req['level'], req['left'], req['right']
                     if key not in known:
                         missing.setdefault(key, {'request': req})
+    return missing
+
+
+def collect(root, executable, *, additional=()):
+    """After sealing the campaign, query only gaps, including unchanged and eager paths."""
+    inputs, known = _seed(root)
+    binding = _binding(root, inputs)
+    exact(identity.info(executable), binding['provider'], 'foreign compression provider')
+    paths = [root / 'Campaign' / name for name in sorted(identity.load(root / 'Campaign/files.json'))
+             if name.endswith('.json') and not name.endswith('.request.json') and name != 'identity.json']
+    missing = compression_inputs([*paths, *additional], known=known)
     with trees.Trees(executable) as native:
         answers = native.record_runtime_inputs(list(missing.values()))
     exact([_key(r) for r in answers], list(missing), 'supplement input association')

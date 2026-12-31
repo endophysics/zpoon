@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 
-from nu8_reports import (FRAME_BYTES, LEGACY_FRAME_BYTES, LEGACY_TOTAL_BYTES,
+from nu8_reports import (FRAME_BYTES, LEGACY_FRAME_BYTES, LEGACY_TOTAL_BYTES, UNBOUND_REQUEST,
                          IncompleteReport, ProtocolError, ReportReader, WorkerExit, decode_frame, iter_wire)
 from v7_digest_json import encoded, loads
 
@@ -25,8 +25,8 @@ HEX = re.compile(r'[0-9a-f]*')
 
 
 def _worker_frame_bytes(argv, configured):
-    # The worker counts the JSON body, not the final LF. A launcher that hides
-    # the worker's argv can supply its effective input quota explicitly.
+    # --frame-bytes counts the complete physical record, including LF.
+    # A launcher may supply the effective quota if it hides the worker's argv.
     option = next((str(argv[i + 1]) for i in range(len(argv) - 1) if str(argv[i]) == '--frame-bytes'), '')
     reported = int(option) if option.isascii() and option.isdecimal() else None
     if configured is not None:
@@ -259,7 +259,7 @@ class Session:
             # Oversized data frames inside it are drained by the worker as
             # one staged refusal. Otherwise send exactly one legacy record,
             # which is either accepted or refused once under the same quota.
-            if max(len(begin), len(end)) - 1 <= self.input_frame_bytes:
+            if max(len(begin), len(end)) <= self.input_frame_bytes:
                 self._write(begin, deadline)
                 for handle in request['detach']:
                     self._write(encoded(dict(owner, op='switchDetach', handle=handle)), deadline)
@@ -269,8 +269,8 @@ class Session:
                 return
         self._write(encoded(request) if original is None else original, deadline)
 
-    def exchange_json(self, request, *, capture=None):
-        """Submit one logical command and optionally record its canonical legacy evidence form."""
+    def exchange_json(self, request, *, capture=None, bind_acceptance=False):
+        """Submit one logical command; optionally bind its acceptance acknowledgement."""
         deadline = self._limit()
         if capture is not None:
             for data in iter_wire(request):
@@ -282,7 +282,7 @@ class Session:
             if self.reports.streamed:
                 raise IncompleteReport(self.reports.invocation, None, exc) from exc
             raise
-        return self._receive(deadline)
+        return self._receive(deadline, acceptance_request=request if bind_acceptance else UNBOUND_REQUEST)
 
     def _frame(self, deadline, limit):
         offset = 0
@@ -307,13 +307,14 @@ class Session:
                 raise ProtocolError('early stdout EOF')
             self._poll(deadline)
 
-    def _receive(self, deadline):
+    def _receive(self, deadline, *, acceptance_request=UNBOUND_REQUEST):
         try:
             bound = self.reports.frame_bytes
             first_limit = (max(bound, MAX_FRAME) if self.reports.streamed is None and self.streaming_start
                            else bound if self.reports.streamed else MAX_FRAME)
             first, raw = self._frame(deadline, first_limit)
-            report = self.reports.take(first, lambda: self._frame(deadline, bound)[0], raw=raw)
+            report = self.reports.take(first, lambda: self._frame(deadline, bound)[0], raw=raw,
+                                       acceptance_request=acceptance_request)
         except IncompleteReport:
             raise
         except (OSError, ProtocolError) as exc:
@@ -341,7 +342,8 @@ class Session:
             return digest
         except OSError as exc:
             if report.outcome is not None:
-                raise IncompleteReport(report.outcome['invocation'], report.outcome, exc) from exc
+                raise IncompleteReport(report.outcome['invocation'], report.outcome, exc,
+                                       commitment=report.commitment) from exc
             raise
 
     def save_logical(self, path):
@@ -373,7 +375,7 @@ class Session:
             return self._finish()
         except (OSError, ProtocolError) as exc:
             if self.outcome is not None:
-                raise WorkerExit(self.outcome, exc) from exc
+                raise WorkerExit(self.outcome, exc, commitment=self.last_report.commitment) from exc
             raise
 
     def _finish(self):

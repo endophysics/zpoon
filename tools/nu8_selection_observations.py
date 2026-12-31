@@ -6,13 +6,13 @@ and published state are not taken from the selector's reported winner.
 from __future__ import annotations
 
 from hashlib import sha256
-from itertools import chain
+from itertools import chain, islice
 import json
 from pathlib import Path
 from statistics import median
 
 from nu8_acceptance_exact import exact
-from nu8_reports import Report, captured, canonical_sha, logical_file
+from nu8_reports import Report, array, captured, canonical_sha, logical_file
 import nu8_acceptance_projection as projection
 import nu8_acceptance_stages as stages
 import nu8_acceptance_trees as runtime_trees
@@ -29,6 +29,13 @@ REPLY = {'status', 'rank', 'owner', 'notices', 'height', 'phase', 'tip', 'work',
 POOLS = ('sapling', 'orchard', 'ironwood')
 ENTERED_FAULTS = ('timeout', 'association', 'refusal')
 TREE_FAULTS = (*ENTERED_FAULTS, 'idle')
+MONEY_FIELDS = {'historicalRoot', 'historicalRootHeight', 'historicalTip', 'historicalHeight',
+                'activationPredecessor', 'selected', 'historicalSkippedOutputValue', 'modernSkippedOutputValue',
+                'historicalClaimLoss', 'storedSeedCredit', 'historicalSources', 'modernEdges'}
+EDGE_RECEIPT_FIELDS = {'generation', 'attemptTickets'}
+EDGE_FIELDS = EDGE_RECEIPT_FIELDS | {'receivedAt', 'height', 'parent', 'block', 'fingerprint', 'skippedOutputValue',
+                                    'scheduledIssuance', 'deferredDelta', 'fdldfDelta', 'reserveDelta',
+                                    'publicLedgerDelta'}
 
 
 def digest(obj):
@@ -257,6 +264,70 @@ def common(a, b):
     return next((j for j, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
 
 
+def _monetary_agreement(installed, contender, label):
+    """Only issuance generation and assurance tickets may differ on replay."""
+    exact({k: v for k, v in installed.items() if k != 'modernEdges'},
+          {k: v for k, v in contender.items() if k != 'modernEdges'}, label)
+    projection._rows_eq(label,
+                        ({k: v for k, v in edge.items() if k not in EDGE_RECEIPT_FIELDS}
+                         for edge in installed['modernEdges']),
+                        ({k: v for k, v in edge.items() if k not in EDGE_RECEIPT_FIELDS}
+                         for edge in contender['modernEdges']))
+
+
+class _ChargeJournal:
+    """Bind each command's settled ledger to the exact attempts which extended it."""
+    def __init__(self, first, session):
+        self.rows = []
+        self.config = None
+        self.mode = None
+        if 'batch' in first:
+            report = first['batch']
+            cap = report['cap']
+            require(type(cap) is int and 0 <= cap <= 1024, 'invalid selector charge capacity')
+            exact(report['session'], session, 'selector charge session')
+            self.config = {k: report[k] for k in ('session', 'cap', 'width', 'quota', 'entropy')}
+            self.mode = report['mode']
+            require(self.mode in ('serial', 'audit', 'conditional'), 'invalid selector charge mode')
+
+    def _rows(self, report, label):
+        require(isinstance(report, dict) and self.config is not None, label + ' missing charge journal')
+        exact({k: report[k] for k in self.config}, self.config, label + ' charge journal configuration')
+        exact(report['mode'], self.mode, label + ' charge journal mode')
+        rows = report['rows']
+        require(array(rows) and len(rows) <= self.config['cap'], label + ' charge journal extent')
+        exact([report['attempts'], report['pending']], [len(rows), 0], label + ' settled charge journal')
+        return rows
+
+    def attempt(self, trace, generation, height, successful, label):
+        if height < 600 or self.mode in (None, 'serial'):
+            require('batch' not in trace, label + ' unexpected attempt charge journal')
+            return {'generation': generation, 'parent': trace['parent'], 'mode': 'individual', 'tickets': []}
+        rows = self._rows(trace.get('batch'), label + ' attempt')
+        previous = iter(rows)
+        projection._rows_eq(label + ' immutable attempt charges', islice(previous, len(self.rows)), self.rows)
+        tickets = []
+        audited = False
+        for row in previous:
+            exact([row['sequence'], row['generation'], row['mode']],
+                  [len(self.rows), generation, self.mode], label + ' fresh charge occurrence')
+            self.rows.append(row)
+            if successful and row['mode'] == 'conditional':
+                exact([row['aggregate'], row['abort'], row['loss']], [True, None, None],
+                      label + ' unsuccessful selected charge')
+                tickets.append(row['sequence'])
+            elif successful:
+                audited = True
+        mode = 'conditional' if tickets else 'audit' if audited else 'individual'
+        return {'generation': generation, 'parent': trace['parent'], 'mode': mode, 'tickets': tickets}
+
+    def command(self, reply, label):
+        if self.config is None:
+            require('batch' not in reply and 'assurance' not in reply, label + ' unexpected charge observation')
+        else:
+            exact(self._rows(reply.get('batch'), label), self.rows, label + ' attempt-to-command charge journal')
+
+
 class Observation:
     def __init__(self, source, root, name, first, records, *, blocks=None, script=None, curated=True, profile=None,
                  advance=None):
@@ -272,6 +343,11 @@ class Observation:
         self.g, self.r, self.notices = self.h, 0, 0
         self.paths, self.totals = {'root': []}, {'root': self.work}
         self.times, self.issued = {}, []
+        self.sources, self.admission, self.installed = {}, {}, {}
+        self.money_assets = {}
+        self.money = 'monetary' in first
+        require(self.money or 'diagnostics' not in first, 'missing streamed monetary observation')
+        self.charges = _ChargeJournal(first, self.session)
         self.active = 'root'
         self.limits = {'anchor': None, 'retainedFrom': 0, 'maxUndo': None}
         self.saved, self.tickets = None, {}
@@ -369,10 +445,55 @@ class Observation:
             exact(self.agreement[n], meta(state)['history'], n + ' validator history binding')
         self.states[n] = state
 
+    def monetary(self, n, report, receipts, label, state=None):
+        require(isinstance(report, dict) and set(report) == MONEY_FIELDS, label + ' monetary fields')
+        path = self.paths[n]
+        historical_count = min(len(path), max(0, 599 - self.h))
+        predecessor = path[historical_count - 1] if historical_count else 'root'
+        exact([report['historicalRoot'], report['historicalRootHeight'], report['historicalTip'],
+               report['historicalHeight']],
+              [self.tip('root'), self.h, self.tip(predecessor), self.h + historical_count],
+              label + ' monetary historical range')
+        projection._rows_eq(label + ' monetary historical originals', report['historicalSources'],
+                            (self.sources[x]['fingerprint'] for x in islice(path, historical_count)))
+        selected = report['selected']
+        exact([selected['height'], selected['tip'], selected['profile']],
+              [self.h + len(path), self.tip(n), self.profile], label + ' monetary tip')
+        if state is not None and n not in self.money_assets:
+            summary = meta(state)
+            self.money_assets[n] = {
+                'typedCoinValue': sum(c['payload']['value'] for c in state['entries']),
+                'transparent': summary['transparentValueBalance'], 'frozenSprout': summary['sproutValueBalance'],
+                'sapling': summary['saplingValueBalance'], 'orchard': summary.get('orchardValueBalance', 0),
+                'ironwood': summary.get('ironwoodValueBalance', 0), 'deferred': summary['deferredValueBalance'],
+                'fdldf': state['fdldf'], 'storedReserve': state['historical']['nsmRaw'],
+            }
+        if n in self.money_assets:
+            exact({k: v for k, v in selected.items() if k not in ('height', 'tip', 'profile')},
+                  self.money_assets[n], label + ' monetary assets')
+        edges = report['modernEdges']
+        require(array(edges) and len(edges) == len(path) - historical_count, label + ' monetary edge count')
+        for x, edge in zip(islice(path, historical_count, None), edges, strict=True):
+            exact(set(edge), EDGE_FIELDS, label + ' monetary edge fields')
+            source = self.sources[x]
+            exact({k: edge[k] for k in source}, source, label + ' monetary original edge')
+            expected = receipts[x]
+            exact(edge['generation'], expected['generation'], label + ' monetary edge generation')
+            exact(edge['attemptTickets'], expected['tickets'], label + ' monetary edge tickets')
+
+    def check_assurance(self, n, actual, receipts, label):
+        require(array(actual), label + ' missing assurance')
+        projection._rows_eq(label + ' assurance receipt', actual,
+                            (receipts[x] for x in reversed(self.paths[n]) if x in receipts))
+
     def envelope(self, reply, label, full, status, rank, progress):
-        report_fields = {'monetary', 'detailMonetary', 'diagnostics', 'operation'}
+        report_fields = {'monetary', 'detailMonetary', 'diagnostics', 'operation', 'batch', 'assurance'}
         require(set(reply) - report_fields == REPLY, label + ' reply shape')
-        if 'monetary' in reply:
+        require(('monetary' in reply) == self.money, label + ' omitted monetary observations')
+        self.charges.command(reply, label)
+        if self.charges.config is not None:
+            self.check_assurance(self.active, reply.get('assurance'), self.installed, label + ' installed')
+        if self.money:
             require((reply['monetary'] is not None) == full, label + ' monetary observation scope')
         info = self.describe(self.active)
         expected = [status, rank, self.owner(), self.notices, progress, self.saved]
@@ -383,16 +504,24 @@ class Observation:
         if full:
             self.capture(self.active, reply['state'])
             exact(reply['issued'], self.issued, label + ' generation journal')
+            if self.money:
+                self.monetary(self.active, reply['monetary'], self.installed, label + ' installed', reply['state'])
             roster = {self.script.ranks[name]: name for name in self.paths}
             for tip in reply['checked']:
                 name = roster.pop(tip['rank'], None)
                 require(name is not None, label + ' known contender inventory')
                 expected = self.describe(name)
-                if 'monetary' in reply:
-                    require(tip.get('monetary') is not None, label + ' missing contender monetary report')
+                if self.money:
+                    self.monetary(name, tip.get('monetary'), self.admission, label + ' contender')
                     if name == self.active:
-                        exact(tip['monetary'], reply['monetary'], label + ' selected monetary report')
-                exact({k: v for k, v in tip.items() if k != 'monetary'}, expected,
+                        _monetary_agreement(reply['monetary'], tip['monetary'], label + ' selected monetary agreement')
+                else:
+                    require('monetary' not in tip, label + ' unexpected contender monetary report')
+                if self.charges.config is not None:
+                    self.check_assurance(name, tip.get('assurance'), self.admission, label + ' contender')
+                else:
+                    require('assurance' not in tip, label + ' unexpected contender assurance')
+                exact({k: v for k, v in tip.items() if k not in ('monetary', 'assurance')}, expected,
                       label + ' known contender inventory')
             require(not roster, label + ' known contender inventory')
         else:
@@ -403,7 +532,10 @@ class Observation:
         op = req['op']
         if 'operation' in result:
             require(op in ('detach', 'publish') and result['operation'] == op, label + ' report operation')
+        require(('detailMonetary' in result) == (self.money and op == 'inspect' and status == 'checked'),
+                label + ' inspected monetary scope')
         rank, attempts, detail = None, [], None
+        keep_installed = None
         if op == 'receive' and n:
             rank = self.script.ranks[n]
             if status != 'duplicate':
@@ -428,7 +560,11 @@ class Observation:
                        time > self.times[n] + 7200], [n != 'median', n != 'target', status == 'timeDeferred'],
                       n + ' context failure classification')
                 if status == 'checked':
-                    require(int(header_hash(block), 16) <= decode(bits), n + ' original target')
+                    height = self.h + len(self.paths[parent]) + 1
+                    tip = header_hash(block)
+                    require(int(tip, 16) <= decode(bits), n + ' original target')
+                    self.sources[n] = {'height': height, 'parent': self.tip(parent), 'block': tip,
+                                       'fingerprint': sha256(block).hexdigest(), 'receivedAt': self.times[n]}
                     self.windows[n] = win[-112:] + [(time, bits)]
                     self.paths[n] = self.paths[parent] + [n]
                     self.totals[n] = self.totals[parent] + compact_work(bits)
@@ -437,8 +573,17 @@ class Observation:
         elif op == 'inspect':
             rank = self.script.ranks[n]
             self.capture(n, result['detail'])
+            if 'detailMonetary' in result:
+                self.monetary(n, result['detailMonetary'], self.admission, label + ' inspected', result['detail'])
         elif op == 'capacity':
             detail = self.capacity = req['edges']
+        elif op == 'batchMode' and status == 'checked':
+            require(self.charges.config is not None and req['mode'] in ('individual', 'audit', 'conditional'),
+                    label + ' invalid charge mode selection')
+            self.charges.mode = 'serial' if req['mode'] == 'individual' else req['mode']
+            self.g += 1
+            self.r += 1
+            self.saved = None
         elif op == 'plan':
             rank = self.decide(label)
             if self.saved is not None:
@@ -473,6 +618,8 @@ class Observation:
                     elif progress < len(suffix) and self.h + cut + progress + 1 < 600:
                         attempts.append((suffix[progress], self.g+progress, status, 'resource'))
                     if status == 'published':
+                        require(progress == len(suffix), label + ' incomplete installed suffix')
+                        keep_installed = cut
                         self.active = n
                         self.issued = self.issued[:cut] + [[self.script.ranks[x], self.session, self.g+j, self.times[x]]
                                                           for j, x in enumerate(suffix)]
@@ -485,7 +632,8 @@ class Observation:
             self.publications[label] = [self.active, status, step.progress, digest(result['state'])]
         elif op == 'detach' and status == 'checked':
             self.active, rank = n, self.script.ranks[n]
-            self.issued = self.issued[:len(self.paths[n])]
+            keep_installed = len(self.paths[n])
+            self.issued = self.issued[:keep_installed]
             self.g += 1
         elif op == 'audit':
             d = result['detail']
@@ -494,9 +642,16 @@ class Observation:
         if op not in ('inspect', 'audit'):
             exact(result['detail'], detail, label + ' side data')
         require(len(attempts) == len(result['attempts']), label + ' attempted edge count')
+        replayed = {}
         for (x, gen, outcome, reason), trace in zip(attempts, result['attempts'], strict=True):
             height = self.h + len(self.paths[self.script.parents[x]]) + 1
             self.validate_attempt(trace, x, gen, height, outcome, reason)
+            receipt = self.charges.attempt(trace, gen, height, outcome == 'checked', label)
+            if height >= 600 and outcome == 'checked':
+                if op == 'check':
+                    self.admission[x] = receipt
+                elif keep_installed is not None:
+                    replayed[x] = receipt
             if height < 600:
                 self.old_jobs += 1
                 if outcome == 'checked' or reason in TREE_FAULTS:
@@ -515,6 +670,10 @@ class Observation:
                 tree_fault(event, reason, raw(self.blocks[x]), self.old_tree_jobs if height < 600 else self.jobs)
                 if reason in ENTERED_FAULTS:
                     self.faults.append([reason, event['request']])
+        if keep_installed is not None:
+            kept = islice(self.paths[self.active], keep_installed)
+            replayed.update((x, self.installed[x]) for x in kept if x in self.installed)
+            self.installed = replayed
         self.envelope(result, label, req['observe'], status, rank, step.progress)
 
     def validate_attempt(self, trace, name, generation, height, status, reason):

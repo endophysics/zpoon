@@ -13,6 +13,7 @@ import tempfile
 import nu8_acceptance_campaign as campaign
 from nu8_acceptance_campaign import digest, require
 from nu8_acceptance_exact import exact
+from nu8_reports import logical_file
 import nu8_deployment_live as live
 import nu8_deployment_regressions as regression
 from nu8_transport_integration import continued, unpublished
@@ -24,7 +25,7 @@ def load(path):
 
 def transport(folder, blocks, read):
     def response(name):
-        return load(folder / (name + '.json'))
+        return logical_file(folder / (name + '.json'))
 
     def exchange(name, before, block, detach=0):
         raw = load(folder / (name + '.request.json'))
@@ -89,7 +90,7 @@ def transport(folder, blocks, read):
     return {name: status for name, status, _ in faults}
 
 
-def review(evidence, suffix, worker):
+def review(evidence, suffix, worker, *, legacy_reports=False):
     primary, secondary = evidence / 'regressions', evidence / 'deployments/supplement'
     groups = regression.sessions()
     extra = {k: v for k, v in campaign.sessions().items() if k.startswith('live-')}
@@ -105,7 +106,10 @@ def review(evidence, suffix, worker):
             identity = load(folder / 'identity.json')
             wanted = programs if scope == primary else {k: v for k, v in programs.items() if k != 'controls'}
             exact(identity['programs'], wanted, 'inconsistent program identities')
-            names = campaign.expected_files(sessions) - {'identity.json'}
+            names = campaign.expected_files(sessions, legacy_reports=legacy_reports) - {'identity.json'}
+            if legacy_reports:
+                require(not any((folder / campaign.reply_capture(name)).exists() for name in sessions),
+                        'legacy mode cannot discard framed evidence')
             exact(identity['files'], {f: digest(folder / f) for f in names | {'compressions.json'}}, 'inventory')
             for name in names:
                 (root / 'Campaign' / name).symlink_to(folder / name)
@@ -123,10 +127,11 @@ def review(evidence, suffix, worker):
                 exact(row, records.setdefault(campaign.runtime._key(row), row), 'contradictory primitive response')
 
         def read(name):
-            return load(root / 'Campaign' / (name + '.json'))
+            return logical_file(root / 'Campaign' / (name + '.json'))
 
         transcript = list(records.values())
-        known, jobs, rounds = campaign.verify_sessions(root, blocks, groups | extra, read, transcript)
+        known, jobs, rounds = campaign.verify_sessions(root, blocks, groups | extra, read, transcript,
+                                                       legacy_reports=legacy_reports)
         exact(set(known), set(campaign.VERSIONS) | {'h599', 'live-h599', 'funded-h599'}, 'required positive')
         controls = campaign.challenges.controls(root, blocks, read, known, transcript)
         outcomes = transport(evidence / 'run/transport', blocks, read)
@@ -142,5 +147,7 @@ if __name__ == '__main__':
     parser.add_argument('--evidence', type=Path, required=True)
     parser.add_argument('--suffix-sha256', required=True)
     parser.add_argument('--worker-sha256', required=True)
+    parser.add_argument('--legacy-reports', action='store_true', help='verify older logical-only campaigns')
     args = parser.parse_args()
-    print(json.dumps(review(args.evidence.resolve(strict=True), args.suffix_sha256, args.worker_sha256), sort_keys=True))
+    print(json.dumps(review(args.evidence.resolve(strict=True), args.suffix_sha256, args.worker_sha256,
+                            legacy_reports=args.legacy_reports), sort_keys=True))

@@ -21,7 +21,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from bonsai_session import Session
-from nu8_reports import canonical_sha, captured, iter_wire
+from nu8_reports import array, canonical_sha, captured, iter_wire
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -687,7 +687,7 @@ def keys(obj, names, label):
 
 
 def numbers(values):
-    require(type(values) is list and all(type(x) is int and x >= 0 for x in values), 'natural array')
+    require(array(values) and all(type(x) is int and x >= 0 for x in values), 'natural array')
     return values
 
 
@@ -814,7 +814,11 @@ def check_start(row, lane, inputs):
 
 
 def same_prefix(actual, previous, label):
-    equal(actual[:len(previous)], previous, label + ' immutable charged rows')
+    require(len(actual) >= len(previous), label + ' immutable charged rows')
+    rows = iter(actual)
+    for old in previous:
+        equal(next(rows), old, label + ' immutable charged rows')
+    return rows
 
 
 def check_group(row, expected, *, gen, mode, seq, chunk, history, label):
@@ -838,25 +842,26 @@ def batch_report(report, lane, session, mode, previous, planned, label):
     keys(report, 'session mode entropy cap width quota attempts pending aggregateCalls individualCalls '
          'logicalCoefficientBytes rows', label + ' batch ledger')
     rows = report['rows']
+    require(array(rows) and len(rows) <= lane.cap, label + ' attempted beyond cap')
     count = len(rows)
-    require(type(rows) is list and count <= lane.cap, label + ' attempted beyond cap')
     equal([report['session'], report['mode'], report['entropy'], report['cap'], report['width'],
            report['quota'], report['attempts'], report['pending'], report['aggregateCalls']],
           [session, mode, 'os-after-freeze', lane.cap, lane.width, lane.quota, count, 0, count],
           label + ' batch totals')
-    same_prefix(rows, previous, label)
+    fresh = same_prefix(rows, previous, label)
     equal(count, len(previous) + sum(len(groups) for _, groups in planned), label + ' charged extent')
     index = len(previous)
+    last_invocation = previous[-1]['invocation'] if index else -1
     for gen, groups in planned:
         history = b''
         invocation = None
         for chunk, g in enumerate(groups):
-            row = rows[index]
+            row = next(fresh)
             history = check_group(row, g, gen=gen, mode=mode, seq=index, chunk=chunk, history=history, label=label)
             if invocation is None:
                 invocation = row['invocation']
-                if index:
-                    require(invocation > rows[index - 1]['invocation'], label + ' recycled group invocation')
+                require(invocation > last_invocation, label + ' recycled group invocation')
+                last_invocation = invocation
             else:
                 equal(row['invocation'], invocation, label + ' chunk reparented to unrelated invocation')
             index += 1
@@ -907,7 +912,7 @@ def shielded(trace, expected, raw, occurrences, rows, q, cut, scope_owner):
     # Both sides must independently match original operands. In particular
     # a request/echo/call agreeing on a foreign Binding message is not enough.
     frames = trace['shielded']
-    require(type(frames) is list and len(frames) == 1, name + ' one reached shielded bundle')
+    require(array(frames) and len(frames) == 1, name + ' one reached shielded bundle')
     frame, = frames
     keys(frame, 'request response', name + ' shielded')
     equal(frame['request'], request, name + ' original shielded request (scope, Actions, proof, Binding)')
@@ -921,7 +926,7 @@ def check_resolution(trace, block, name, height, consensus, q, cut, occurrences)
     resolved = trace['resolution']
     parent = resolved['parent']
     keys(parent, 'context balances reserve entries', name + ' resolver parent')
-    equal(hx(wire({k: v for k, v in parent.items() if k != 'context'})), PARENT_SEALS[block.parent],
+    equal(canonical_sha({k: v for k, v in parent.items() if k != 'context'}), PARENT_SEALS[block.parent],
           name + ' independently checked resolver parent coins and economics')
     balances = [int(x) for x in parent['balances']]
     reserve = int(parent['reserve'])
@@ -930,11 +935,24 @@ def check_resolution(trace, block, name, height, consensus, q, cut, occurrences)
     meta = {k + 'ValueBalance': value for k, value in zip(
         ('transparent', 'sprout', 'sapling', 'orchard', 'ironwood', 'deferred'), balances[:6], strict=True)}
     meta.update(tip=block.raw[4:36][::-1].hex(), height=height - 1, nsmValueBalance=reserve)
-    entries = [projection._entry(row['coin']) for row in parent['entries']]
+
+    def entries():
+        return (projection._entry(row['coin']) for row in parent['entries'])
+
     reference_parent = dict(historical=dict(snapshot=[dict(state=meta)], profile=dict(consensus=consensus)),
-                            entries=entries, fdldf=balances[6])
-    _, frames, _, _ = projection._project_transactions(entries, {'occurrences': occurrences}, height)
+                            entries=entries(), fdldf=balances[6])
+    _, frames, _, _ = projection._project_transactions(entries(), {'occurrences': occurrences}, height,
+                                                        include_inventory=False)
     return compare_resolution(name, resolved, reference_parent, cut, occurrences, frames, block.raw, q, locks)
+
+
+def array_wire(rows, encode):
+    yield b'['
+    for i, row in enumerate(rows):
+        if i:
+            yield b','
+        yield from encode(row)
+    yield b']'
 
 
 def construction(trace, name, height, scope_owner):
@@ -946,18 +964,27 @@ def construction(trace, name, height, scope_owner):
             equal({k: req[k] for k in owner}, owner, name + ' ' + family + ' tree owner')
             return {k: v for k, v in req.items() if k not in owner}
 
-        rounds = []
         label = name + ' ' + family + ' tree trace'
-        require(type(trace[family]) is list, label)
-        for row in trace[family]:
+        require(array(trace[family]), label)
+
+        def reply_wire(reply):
+            keys(reply, 'request result', label)
+            yield from iter_wire(dict(request=without_owner(reply['request']), result=reply['result']), lf=False)
+
+        def round_wire(row):
             keys(row, 'request replies', label)
-            require(type(row['replies']) is list, label)
-            replies = []
-            for reply in row['replies']:
-                keys(reply, 'request result', label)
-                replies.append(dict(request=without_owner(reply['request']), result=reply['result']))
-            rounds.append(dict(request=without_owner(row['request']), replies=replies))
-        equal(hx(wire(rounds)), pin, label + ' ordered independent operands and results')
+            require(array(row['replies']), label)
+            yield b'{"replies":'
+            yield from array_wire(row['replies'], reply_wire)
+            yield b',"request":'
+            yield from iter_wire(without_owner(row['request']), lf=False)
+            yield b'}'
+
+        stamp = sha256()
+        for data in array_wire(trace[family], round_wire):
+            stamp.update(data)
+        stamp.update(b'\n')
+        equal(stamp.hexdigest(), pin, label + ' ordered independent operands and results')
     leaves = height - 599
     equal(trace['history'], dict(branch=1122054290, root=root, leaves=leaves, nodes=2 * leaves - leaves.bit_count()),
           name + ' independently reconstructed MMR')
@@ -969,13 +996,14 @@ def recovery(trace, name, raw, occurrences, *, refused=False):
     from nu8_acceptance_projection import BRANCH
 
     exchanges = trace['recovery']
-    require(type(exchanges) is list, name + ' recovery exchanges')
+    require(array(exchanges) and len(exchanges) == int(name in ('h602', 'live-h602')),
+            name + (' exact controlled recovery refusal' if refused else ' recovery exchanges'))
     records = []
     for exchange in exchanges:
         keys(exchange, 'exit request requestBytes response responseBytes responseFrame', name + ' recovery exchange')
         frame = exchange['responseFrame']
         require(type(frame) is str and frame.endswith('\n') and '\n' not in frame[:-1], name + ' recovery frame')
-        equal([decode(frame), len(wire(exchange['request'])), len(frame.encode())],
+        equal([decode(frame), sum(map(len, iter_wire(exchange['request']))), len(frame.encode())],
               [exchange['response'], exchange['requestBytes'], exchange['responseBytes']],
               name + ' recovery framing and byte accounting')
         records.append({k: exchange[k] for k in ('exit', 'request', 'response')})
@@ -1085,11 +1113,112 @@ def state_for(row, lane):
     return row['state' if lane.worker == 'selection' else 'observed']
 
 
+MONEY_POOLS = ('transparent', 'frozenSprout', 'sapling', 'orchard', 'ironwood', 'deferred', 'fdldf', 'storedReserve')
+
+
+def monetary_balances(state):
+    historical = state['historical']
+    summary = historical['snapshot'][0]['state']
+    return dict(height=summary['height'], tip=summary['tip'], profile=summary['profileSha256'],
+                typedCoinValue=sum(coin['payload']['value'] for coin in state['entries']),
+                transparent=summary['transparentValueBalance'], frozenSprout=summary['sproutValueBalance'],
+                sapling=summary['saplingValueBalance'], orchard=summary.get('orchardValueBalance', 0),
+                ironwood=summary.get('ironwoodValueBalance', 0), deferred=summary['deferredValueBalance'],
+                fdldf=state['fdldf'], storedReserve=historical['nsmRaw'])
+
+
+def monetary_image(report, root, profile, consensus, path, assurance, label, *, state=None):
+    """Check source and issuance coordinates; digest the invariant monetary image."""
+    from nu8_acceptance_projection import subsidy_terms
+
+    keys(report, 'historicalRoot historicalRootHeight historicalTip historicalHeight activationPredecessor '
+         'selected historicalSkippedOutputValue modernSkippedOutputValue historicalClaimLoss storedSeedCredit '
+         'historicalSources modernEdges', label + ' monetary')
+    root_height, root_tip = root
+    height = root_height + len(path)
+    tip = path[-1][2] if path else root_tip
+    historical_height = min(height, 599)
+    historical_count = historical_height - root_height
+    historical_tip = path[historical_count - 1][2] if historical_count else root_tip
+    co = consensus.get('nu7')
+    cut = consensus['activations'].get('nu7')
+    seed = co['initialNsmValueBalance'] if co and cut is not None and 0 < cut <= historical_height and cut > root_height else 0
+    equal([report['historicalRootHeight'], report['historicalRoot'], report['historicalHeight'],
+           report['historicalTip'], report['storedSeedCredit']],
+          [root_height, root_tip, historical_height, historical_tip, seed], label + ' monetary historical boundary')
+    require(array(report['historicalSources']) and len(report['historicalSources']) == historical_count,
+            label + ' monetary historical source count')
+    for observed, occurrence in zip(report['historicalSources'], path[:historical_count], strict=True):
+        equal(observed, occurrence[3], label + ' monetary historical source')
+    require(type(report['historicalSkippedOutputValue']) is int and report['historicalSkippedOutputValue'] >= 0
+            and type(report['historicalClaimLoss']) is int, label + ' monetary historical losses')
+    if not historical_count:
+        equal([report['historicalSkippedOutputValue'], report['historicalClaimLoss']], [0, 0],
+              label + ' monetary empty historical suffix')
+
+    def check_balances(value, at_height, at_tip):
+        keys(value, 'height tip profile typedCoinValue ' + ' '.join(MONEY_POOLS), label + ' monetary balances')
+        equal([value['height'], value['tip'], value['profile']], [at_height, at_tip, profile],
+              label + ' monetary balance identity')
+        require(all(type(value[k]) is int for k in (*MONEY_POOLS, 'typedCoinValue')), label + ' monetary balance type')
+
+    selected = report['selected']
+    check_balances(selected, height, tip)
+    if state is not None:
+        equal(selected, monetary_balances(state), label + ' monetary complete-state balances')
+    boundary = report['activationPredecessor']
+    if height < 599:
+        equal(boundary, None, label + ' monetary inactive activation')
+    else:
+        check_balances(boundary, 599, historical_tip)
+        equal(boundary['fdldf'], 0, label + ' monetary predecessor lockbox')
+        if height == 599:
+            equal(boundary, selected, label + ' monetary predecessor balances')
+
+    edges = report['modernEdges']
+    require(array(edges) and len(edges) == height - historical_height, label + ' monetary modern extent')
+    stamp = sha256()
+    for data in iter_wire({k: v for k, v in report.items() if k != 'modernEdges'}):
+        stamp.update(data)
+    skipped = scheduled_total = 0
+    reserve, deferred, fdldf = (boundary[k] for k in ('storedReserve', 'deferred', 'fdldf')) if boundary else (0, 0, 0)
+    for edge, occurrence, auth in zip(edges, path[historical_count:], assurance, strict=True):
+        h, parent, block, fingerprint, received, generation = occurrence
+        keys(edge, 'height parent block fingerprint receivedAt generation attemptTickets skippedOutputValue '
+             'scheduledIssuance deferredDelta fdldfDelta reserveDelta publicLedgerDelta', label + ' monetary edge')
+        equal([edge[k] for k in ('height', 'parent', 'block', 'fingerprint', 'receivedAt', 'generation', 'attemptTickets')],
+              [h, parent, block, fingerprint, received, generation, auth['tickets']], label + ' monetary edge and ticket owner')
+        equal([auth['generation'], auth['parent']], [generation, parent], label + ' monetary assurance owner')
+        scheduled, _, locks = subsidy_terms(consensus, h, reserve)
+        equal([edge['scheduledIssuance'], edge['publicLedgerDelta'], edge['deferredDelta'], edge['fdldfDelta']],
+              [scheduled, scheduled, *locks], label + ' monetary issuance and locks')
+        require(type(edge['reserveDelta']) is int and type(edge['skippedOutputValue']) is int
+                and edge['skippedOutputValue'] >= 0,
+                label + ' monetary delta type')
+        skipped += edge['skippedOutputValue']
+        scheduled_total += scheduled
+        reserve += edge['reserveDelta']
+        deferred += locks[0]
+        fdldf += locks[1]
+        for data in iter_wire({k: v for k, v in edge.items() if k not in ('generation', 'attemptTickets')}):
+            stamp.update(data)
+    equal(report['modernSkippedOutputValue'], skipped, label + ' monetary summed skipped outputs')
+    if edges:
+        equal([selected['storedReserve'], selected['deferred'], selected['fdldf']], [reserve, deferred, fdldf],
+              label + ' monetary final reserve and lockboxes')
+        equal(selected['frozenSprout'], boundary['frozenSprout'], label + ' monetary frozen Sprout')
+        equal(sum(selected[k] - boundary[k] for k in MONEY_POOLS), scheduled_total, label + ' monetary ledger change')
+        equal((selected['transparent'] - selected['typedCoinValue']) -
+              (boundary['transparent'] - boundary['typedCoinValue']), skipped, label + ' monetary typed-coin discrepancy')
+    return stamp.hexdigest()
+
+
 class Replay:
     """Derive expected ownership and fork plans independently from the issued originals."""
 
-    def __init__(self, lane, inputs, startup, images):
+    def __init__(self, lane, inputs, startup, images, *, streamed=False):
         self.lane, self.inputs, self.images = lane, inputs, images
+        self.streamed = streamed
         self.selection = lane.worker == 'selection'
         self.blocks, self.prefix = inputs[:2]
         self.root = len(self.prefix) - 1
@@ -1103,11 +1232,31 @@ class Replay:
         self.assurance = []
         self.ranks = {'root': 0}
         self.tips = {'root': []}
+        self.admissions = {}
+        self.money = {}
+        self.root_balances = None
         self.limits = {'anchor': None, 'retainedFrom': 0, 'maxUndo': None}
         self.prepared_state = {}
         self.publications = 0
         self.check_public(startup, 'root', True, 'startup')
+        if self.streamed and self.root == 599:
+            self.root_balances = startup['monetary']['selected']
         self.check_ledger(startup, (), 'startup')
+        if self.selection:
+            self.ranked(startup, 'startup')
+
+    def check_monetary(self, report, name, reached, assurance, label, state=None):
+        if self.root_balances is not None:
+            equal(report['activationPredecessor'], self.root_balances, label + ' monetary independently checked predecessor')
+        path = []
+        for source, generation in reached:
+            height, _, tip, fingerprint = self.inputs[4][source]
+            block = self.blocks[source]
+            path.append((height, block.raw[4:36][::-1].hex(), tip, fingerprint, block.clock, generation))
+        stamp = monetary_image(report, (self.root, self.prefix[-1][1]['blockHash']),
+                               PINS[self.lane.domain + '/profile.json'], self.inputs[3], path,
+                               reversed(assurance), label, state=state)
+        equal(stamp, self.money.setdefault(name, stamp), label + ' invariant monetary image: ' + name)
 
     def check_public(self, row, active, observed, label):
         height, total, ancestry = observe_history(self.inputs, active)
@@ -1126,9 +1275,14 @@ class Replay:
                   [self.session, self.generation, [gen for _, gen in reversed(self.active)]],
                   label + ' installed acceptance generations')
         if observed:
-            stamp = state_check(state_for(row, self.lane), self.lane, self.inputs, active, self.images)
+            state = state_for(row, self.lane)
+            stamp = state_check(state, self.lane, self.inputs, active, self.images)
+            if self.streamed:
+                self.check_monetary(row['monetary'], active, self.active, self.assurance, label, state)
             if self.selection and active in self.prepared_state:
                 equal(stamp, self.prepared_state[active], label + ' checked branch vs installed full state')
+        elif self.streamed:
+            equal(row['monetary'], None, label + ' compact monetary image')
         if self.lane.mode is None:
             require('assurance' not in row and 'batch' not in row, label + ' unchanged serial wire')
         else:
@@ -1142,6 +1296,8 @@ class Replay:
         return common(list(name for name, _ in self.active), path_to(self.blocks, tip))
 
     def eligible(self, tip):
+        if self.limits['anchor'] is None:
+            return 'missingAnchor'
         retained, undo = self.limits['retainedFrom'], self.limits['maxUndo']
         n = self.cut(tip)
         if retained > self.root + n:
@@ -1149,16 +1305,26 @@ class Replay:
         return 'horizon' if undo is not None and undo < len(self.active) - n else 'checked'
 
     def ranked(self, row, label):
-        tips = {t['rank']: t for t in row['checked']}
-        equal(len(tips), len(row['checked']), label + ' duplicate retained rank')
-        require(tips.keys() == {self.ranks[t] for t in self.tips}, label + ' retained candidate roster')
-        for tip, assurance in self.tips.items():
+        pending = {self.ranks[name]: name for name in self.tips}
+        require(array(row['checked']), label + ' retained candidate roster')
+        for checked in row['checked']:
+            tip = pending.pop(checked['rank'], None)
+            require(tip is not None, label + ' missing, unknown or duplicate retained rank')
             height, total, blockid, _ = self.inputs[4][tip]
-            equal(tips[self.ranks[tip]],
-                  dict(rank=self.ranks[tip], height=height, tip=blockid, work=str(total),
-                       phase='modern' if height >= 600 else 'historical', cut=self.root + self.cut(tip),
-                       status=self.eligible(tip), assurance=assurance),
+            assurance = self.tips[tip]
+            expected = dict(rank=self.ranks[tip], height=height, tip=blockid, work=str(total),
+                            phase='modern' if height >= 600 else 'historical', cut=self.root + self.cut(tip),
+                            status=self.eligible(tip))
+            if self.lane.mode is not None:
+                expected['assurance'] = assurance
+            equal({k: v for k, v in checked.items() if k != 'monetary'}, expected,
                   label + ' original rank/work/policy/provenance: ' + tip)
+            if self.streamed:
+                self.check_monetary(checked['monetary'], tip,
+                                    ((n, self.admissions[n]) for n in path_to(self.blocks, tip)), assurance, label)
+            else:
+                require('monetary' not in checked, label + ' unexpected legacy contender monetary field')
+        require(not pending, label + ' retained candidate roster')
         if self.limits['anchor'] is None:
             return None
         choices = [tip for tip in self.tips if self.eligible(tip) == 'checked']
@@ -1183,8 +1349,7 @@ class Replay:
             if 'batch' in trace:
                 # The attempt snapshot must agree with the committed prefix of
                 # the outer ledger and cannot borrow a later attempt's rows.
-                prefix_count = len(self.rows) + sum(len(groups) for _, groups in planned) + len(expected.groups)
-                equal(trace['batch']['rows'], row['batch']['rows'][:prefix_count], label + ' attempt-to-session join')
+                same_prefix(row['batch']['rows'], trace['batch']['rows'], label + ' attempt-to-session join')
                 batch_report(trace['batch'], self.lane, self.session, self.mode or 'serial', self.rows,
                              [*planned, (gen, expected.groups)], label + ' attempt ledger')
             planned.append((gen, expected.groups))
@@ -1239,7 +1404,8 @@ class Replay:
             equal(row['rank'], self.ranks[name], step.label + ' stored physical rank')
             self.revision += 1
         elif op == 'check' and step.status == 'checked':
-            (name, _), = accepted
+            (name, generation), = accepted
+            self.admissions[name] = generation
             equal(row['rank'], fields['rank'], step.label + ' completed rank')
             self.tips[name] = added + self.tips[self.blocks[name].parent]
             self.generation += 1
@@ -1248,6 +1414,10 @@ class Replay:
             name = next(k for k, v in self.ranks.items() if v == fields['rank'])
             equal(row['rank'], fields['rank'], step.label + ' inspected rank')
             self.prepared_state[name] = state_check(row['detail'], self.lane, self.inputs, name, self.images)
+            if self.streamed:
+                self.check_monetary(row['detailMonetary'], name,
+                                    ((n, self.admissions[n]) for n in path_to(self.blocks, name)),
+                                    self.tips[name], step.label, row['detail'])
         elif op == 'detach':
             cut = len(path_to(self.blocks, step.active))
             self.active = self.active[:cut]
@@ -1282,7 +1452,7 @@ def lane_files(root, lane):
 def read_report(reports):
     report = next(reports, None)
     require(report is not None, 'missing worker report')
-    return report.body
+    return report
 
 
 def check_publication_ticket(step, row, history):
@@ -1297,21 +1467,28 @@ def check_publication_ticket(step, row, history):
               'entered publication must report the issued rank and retire the ticket')
 
 
-def check_lane(out, name, inputs, images):
+def check_lane(out, name, inputs, images, *, control=None):
     lane = LANES[name]
     with (out / 'requests.jsonl').open('rb') as sent, (out / 'replies.jsonl').open('rb') as received:
         reports = captured(received)
-        last = read_report(reports)
+        startup = read_report(reports)
+        last = startup.body
         check_start(last, lane, inputs)
-        replay = Replay(lane, inputs, last, images)
+        replay = Replay(lane, inputs, last, images, streamed=startup.outcome is not None)
+        del startup
         history = {}
         original_recovery = None
         for step in steps(name):
             equal_line = request(step, lane, inputs[0], last, history)
             require(sent.readline() == equal_line, name + '/' + step.label + ': missing or changed worker request')
             saved = last.get('ticket')
-            last = read_report(reports)
+            report = read_report(reports)
+            last = report.body
             try:
+                if report.outcome and 'operation' in report.outcome:
+                    equal(report.outcome['operation'], step.op, 'reported operation')
+                if control is not None:
+                    last = control(step, last)
                 replay.consume(step, last)
                 if step.label == 'conditional-recovery-refusal':
                     attempt_trace, = last['attempts']
@@ -1323,7 +1500,7 @@ def check_lane(out, name, inputs, images):
                         exchange, = trace['recovery']
                         if step.label == 'conditional-recovery-continuation':
                             equal(exchange['response'], original_recovery, 'healthy original H602 recovery result')
-                        stamp = hx(wire(exchange))
+                        stamp = canonical_sha(exchange)
                         equal(stamp, images.setdefault(('recovery', lane.domain, 'h602'), stamp),
                               'H602 exact recovery independent of execution mode')
                 if step.op == 'publish':

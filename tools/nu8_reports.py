@@ -31,6 +31,7 @@ WHITESPACE = b' \t\r\n'
 SPECIAL = re.compile(rb'["\\\x00-\x1f]')
 DELIMITER = re.compile(rb'[ \t\r\n,\]}]')
 HEX = re.compile(r'[0-9a-f]+')
+UNBOUND_REQUEST = object()
 
 
 class ProtocolError(ValueError):
@@ -42,7 +43,12 @@ def _commitment(outcome):
         return None
     # Old selector `checked` frames could be successful detachments whose
     # producer reported false. Without the operation, don't infer rollback.
-    if len(outcome['owner']) == 3 and outcome['status'] == 'checked' and 'operation' not in outcome:
+    if len(outcome['owner']) == 3:
+        if outcome['status'] == 'checked' and 'operation' not in outcome:
+            return None
+    elif outcome['status'] == 'ok' and outcome['progress'] == 0:
+        # A successful detach-only switch and an observation both have zero
+        # progress. The command, not the chunk stream, distinguishes them.
         return None
     return outcome['committed']
 
@@ -54,18 +60,18 @@ def _disposition(committed):
 
 
 class IncompleteReport(ProtocolError):
-    def __init__(self, invocation, outcome, error):
+    def __init__(self, invocation, outcome, error, *, commitment=UNBOUND_REQUEST):
         self.invocation = invocation
         self.owner = tuple(outcome['owner']) if outcome else None
-        self.committed = _commitment(outcome)
+        self.committed = _commitment(outcome) if commitment is UNBOUND_REQUEST else commitment
         super().__init__(f'incomplete NU8 report {invocation}, owner={self.owner}: '
                          f'{_disposition(self.committed)}: {error}')
 
 
 class WorkerExit(ProtocolError):
-    def __init__(self, outcome, error):
+    def __init__(self, outcome, error, *, commitment=UNBOUND_REQUEST):
         self.invocation, self.owner = outcome['invocation'], tuple(outcome['owner'])
-        self.committed = _commitment(outcome)
+        self.committed = _commitment(outcome) if commitment is UNBOUND_REQUEST else commitment
         super().__init__(f'worker shut down after complete NU8 report {self.invocation}, '
                          f'owner={self.owner}: {_disposition(self.committed)}: {error}')
 
@@ -77,6 +83,51 @@ def require(condition, message):
 
 def nat(value):
     return type(value) is int and value >= 0
+
+
+def check_acceptance_outcome(outcome, request=UNBOUND_REQUEST):
+    """Check a framed acceptance acknowledgement against its logical command.
+
+    Omit `request` to check facts available from the frame alone. Pass `None`
+    for startup, or pass the submitted logical command (not its staging parts).
+    The return value is the publication advice supported by that evidence.
+    """
+    require(outcome is not None and len(outcome['owner']) == 2, 'expected a framed acceptance outcome')
+    status, progress, committed = (outcome[k] for k in ('status', 'progress', 'committed'))
+    if status != 'ok':
+        require(not committed, 'contradictory acceptance publication outcome')
+        if status in ('initialized', 'cancelled'):
+            require(progress == 0, 'unexpected progress without an acceptance attempt')
+    elif progress:
+        require(committed, 'contradictory acceptance publication outcome')
+
+    if request is UNBOUND_REQUEST:
+        return _commitment(outcome)
+    session, generation = outcome['owner']
+    if request is None:
+        require(status == 'initialized' and generation == 0, 'invalid acceptance startup outcome')
+        return False
+    require(status != 'initialized', 'initialization does not answer an acceptance command')
+    if status != 'ok':
+        # Failed or stale work can retain a charged progress prefix or keep the
+        # server's owner instead of the foreign owner supplied by the request.
+        return False
+
+    require(isinstance(request, dict), 'invalid successful acceptance command')
+    op, issued = request.get('op'), request.get('generation')
+    require(identical(request.get('session'), session) and nat(issued), 'acceptance command owner mismatch')
+    if op == 'switch':
+        blocks, detach = request.get('blocks'), request.get('detach')
+        require(array(blocks) and array(detach), 'invalid successful acceptance switch request')
+        reached, advance, installs = len(blocks), max(1, len(blocks)), bool(blocks or detach)
+    elif op == 'resume':
+        reached, advance, installs = 1, 1, True
+    else:
+        require(op in ('prepare', 'observe', 'batchMode'), 'unknown successful acceptance command')
+        reached, advance, installs = 0, int(op == 'batchMode'), False
+    require(progress == reached and generation == issued + advance, 'acceptance command progress or owner mismatch')
+    require(committed == installs, 'contradictory acceptance publication for ' + op)
+    return committed
 
 
 class ReportFile:
@@ -303,6 +354,7 @@ class Report:
     outcome: dict | None = None
     high_water: dict | None = None
     logical: bytes | ReportFile | None = None
+    commitment: bool | None = None
 
     @property
     def logical_bytes(self):
@@ -335,7 +387,7 @@ class ReportReader:
         self.session = None
         self.streamed = None
 
-    def take(self, first, read_frame, *, raw=None):
+    def take(self, first, read_frame, *, raw=None, acceptance_request=UNBOUND_REQUEST):
         row, volume = first
         version = row.get('protocol') if isinstance(row, dict) else None
         if isinstance(version, str) and version.startswith('nu8-report-'):
@@ -344,8 +396,10 @@ class ReportReader:
         require(self.streamed is None or streamed == self.streamed, 'changed NU8 report protocol mid-session')
         self.streamed = streamed
         if not streamed:
+            require(acceptance_request is UNBOUND_REQUEST, 'acceptance command requires framed output')
             return Report(row, volume, logical=raw)
         outcome = None
+        commitment = None
         try:
             def check(value, size, event, fields):
                 require(isinstance(value, dict) and set(value) == {'protocol', 'event', 'invocation', *fields}
@@ -376,6 +430,10 @@ class ReportReader:
                     require(status != 'checked', 'invalid selector publish outcome')
                 require(row['committed'] == (published or (operation == 'detach' and status == 'checked')),
                         'contradictory selector publication outcome')
+                require(acceptance_request is UNBOUND_REQUEST, 'acceptance command received a selector outcome')
+                commitment = _commitment(row)
+            else:
+                commitment = check_acceptance_outcome(row, acceptance_request)
             outcome = row
             offset = payload_peak = 0
             frame_peak = volume
@@ -412,7 +470,7 @@ class ReportReader:
                 if not (identical(logical_owner, owner) and body.get('status') == outcome['status']
                         and identical(body.get('progress'), outcome['progress'])
                         and ('operation' in body) == bool(operation_fields) and body.get('operation') == operation):
-                    outcome = dict(outcome, committed=None)
+                    commitment = None
                     raise ProtocolError('NU8 report outcome/body mismatch')
                 if 'diagnostics' in body:
                     diag = body['diagnostics']
@@ -424,13 +482,13 @@ class ReportReader:
                 logical.close()
                 raise
         except (OSError, ValueError, RecursionError) as exc:
-            raise IncompleteReport(self.invocation, outcome, exc) from exc
+            raise IncompleteReport(self.invocation, outcome, exc, commitment=commitment) from exc
         self.session = owner[0], len(owner)
         self.invocation += 1
-        return Report(body, volume, outcome, high, owned)
+        return Report(body, volume, outcome, high, owned, commitment)
 
 
-def captured(stream, *, frame_bytes=FRAME_BYTES, legacy_limit=LEGACY_TOTAL_BYTES):
+def captured(stream, *, frame_bytes=FRAME_BYTES, legacy_limit=LEGACY_TOTAL_BYTES, allow_legacy=True):
     """Read exact physical report evidence, or its explicitly bounded legacy form."""
     reader = ReportReader(frame_bytes=frame_bytes)
     legacy_bytes = 0
@@ -441,7 +499,7 @@ def captured(stream, *, frame_bytes=FRAME_BYTES, legacy_limit=LEGACY_TOTAL_BYTES
         return decode_frame(raw)
 
     while True:
-        bound = (frame_bytes if reader.streamed else LEGACY_FRAME_BYTES if reader.streamed is False
+        bound = (frame_bytes if reader.streamed or not allow_legacy else LEGACY_FRAME_BYTES if reader.streamed is False
                  else max(frame_bytes, LEGACY_FRAME_BYTES))
         raw = stream.readline(bound + 1)
         if not raw:
@@ -449,6 +507,7 @@ def captured(stream, *, frame_bytes=FRAME_BYTES, legacy_limit=LEGACY_TOTAL_BYTES
         require(len(raw) <= bound, 'worker frame too large')
         report = reader.take(decode_frame(raw), frame, raw=raw)
         if report.outcome is None:
+            require(allow_legacy, 'expected framed NU8 report, not a legacy logical line')
             require(report.wire_bytes <= LEGACY_FRAME_BYTES, 'legacy output frame too large')
             legacy_bytes += report.wire_bytes
             require(legacy_limit is None or legacy_bytes <= legacy_limit, 'legacy output limit exceeded')

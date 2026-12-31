@@ -6,13 +6,15 @@ or upgrade the native-meaning, supplied-parent or modern comparison boundary.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 import json
 from pathlib import Path
 import platform
+import subprocess
 from bonsai_session import Session
-from nu8_reports import identical, iter_wire, logical_file
+from nu8_reports import PROTOCOL, captured, check_acceptance_outcome, identical, iter_wire, logical_file
 
 import nu8_acceptance_identity as qualification
 import nu8_acceptance_projection as projection
@@ -252,6 +254,10 @@ def plan(root, steps):
     return ','.join(controls)
 
 
+def reply_capture(name):
+    return name + '.replies.jsonl'
+
+
 def execute(root, blocks, paths, name, steps):
     directory = root / 'Campaign'
     cmd = [paths['worker']]
@@ -266,15 +272,17 @@ def execute(root, blocks, paths, name, steps):
     cmd += [profile, prefix / 'initialize.jsonl', prefix / 'advance.jsonl',
             paths['sha'], paths['blake'], paths['native'], paths['pq'],
             digest(paths['pq']), digest(ROOT / 'crates/bonsai-native/Cargo.lock'), paths['shielded']]
-    with Session(cmd, cwd=ROOT, stderr_path=directory / (name + '.stderr')) as child:
+    with Session(cmd, cwd=ROOT, stdout_path=directory / reply_capture(name),
+                 stderr_path=directory / (name + '.stderr')) as child:
         def capture(key):
             with (directory / (key + '.json')).open('xb') as output:
                 child.copy_logical(output)
         previous = child.receive()
+        check_acceptance_outcome(child.outcome, None)
         capture(name)
         for step in steps:
             with (directory / (step.name + '.request.json')).open('xb') as sent:
-                previous = child.exchange_json(step.request(blocks, previous), capture=sent)
+                previous = child.exchange_json(step.request(blocks, previous), capture=sent, bind_acceptance=True)
             capture(step.name)
             require((previous['status'], previous['reason']) == (step.status, step.reason),
                     f"{step.name}: {previous['status']}/{previous['reason']}")
@@ -313,21 +321,23 @@ def run(root, paths, revision):
     verify(root)
 
 
-def expected_files(workers):
+def expected_files(workers, *, legacy_reports=False):
     names = {'identity.json'}
     for key, steps in workers.items():
         names.update([key + '.json', key + '.stderr'])
+        if not legacy_reports:
+            names.add(reply_capture(key))
         for step in steps:
             names.update([step.name + '.json', step.name + '.request.json'])
     return names
 
 
-def verify(root):
+def verify(root, *, legacy_reports=False):
     blocks = inputs(root)
     folder = root / 'Campaign'
     workers = sessions()
     inventory = json.loads((folder / 'files.json').read_bytes())
-    names = expected_files(workers)
+    names = expected_files(workers, legacy_reports=legacy_reports)
     require(set(inventory) == names and {p.name for p in folder.iterdir()} == names | {'files.json'}, 'case omission')
     export = ROOT.parent / 'manifest.json'
     if export.is_file() and root == ROOT.parent / 'evidence':
@@ -349,82 +359,107 @@ def verify(root):
             'lean/Zcash/Runtime/NU8Acceptance.lean', 'lean/Zcash/Runtime/NU8AcceptanceProbe.lean'}, 'source inventory')
     for path, value in identity['source'].items():
         require(digest(producer / path) == value, 'wrong reviewed source ' + path)
-    known, jobs, rounds = verify_sessions(root, blocks, workers, read, transcript)
-    verify_live(root, blocks, read, known, transcript, workers, jobs, rounds, identity, consumer)
+    known, jobs, rounds = verify_sessions(root, blocks, workers, read, transcript, legacy_reports=legacy_reports)
+    verify_live(root, blocks, read, known, transcript, workers, jobs, rounds, identity, consumer,
+                legacy_reports=legacy_reports)
 
 
-def verify_sessions(root, blocks, workers, read, transcript):
+@contextmanager
+def recorded_reports(folder, session, read, *, legacy_reports=False):
+    """Offer exactly the reports in one capture, tied to the saved logical files."""
+    path = folder / reply_capture(session)
+    if legacy_reports:
+        require(not path.exists(), session + ' legacy mode cannot discard framed evidence')
+        yield lambda key, request: read(key)
+        return
+    with path.open('rb') as physical:
+        reports = captured(physical, allow_legacy=False)
+
+        def take(key, request):
+            report = next(reports, None)
+            require(report is not None, key + ' missing completed framed report')
+            check_acceptance_outcome(report.outcome, request)
+            require(report.copy_logical() == digest(folder / (key + '.json')), key + ' framed/logical report mismatch')
+            return report.body
+
+        yield take
+        require(next(reports, None) is None, session + ' surplus framed report')
+
+
+def verify_sessions(root, blocks, workers, read, transcript, *, legacy_reports=False):
     """Check all attempted jobs, including private branches that never publish."""
     folder = root / 'Campaign'
     known, sessions_seen, jobs, rounds = {}, set(), 0, 0
     for key, steps in workers.items():
-        prev = read(key)
-        session = prev['session']
-        basis = ('supplied-funded' if key == 'funded-h599' else
-                 'funded-history' if key.startswith('live-') else 'historical')
-        require(session not in sessions_seen and prev['basis'] == basis and prev['status'] == 'initialized' and
-                prev['generation'] == 0 and not prev['issued'] and prev['height'] == 599 and not prev['attempts'] and
-                prev['phase'] == 'historical', key + ' genesis replay')
-        sessions_seen.add(session)
-        origin = {'supplied-funded': 'funded-h599', 'funded-history': 'live-h599', 'historical': 'h599'}[basis]
-        projection.check_initial(root, prev['observed'], origin)
-        profile = prev['observed']['historical']['profile']['profileSha256']
-        require(identical(prev['observed'], known.setdefault(origin, prev['observed'])), key + ' cold predecessor')
-        chain, handles, tree_job = [origin], [], 0
-        for step in steps:
-            name = step.name
-            with (folder / (name + '.request.json')).open('rb') as sent:
-                require(all(sent.read(len(piece)) == piece for piece in iter_wire(step.request(blocks, prev)))
-                        and not sent.read(1), name + ' exact command')
-            now = read(name)
-            require((now['status'], now['reason'], now['session'], now['basis']) ==
-                    (step.status, step.reason, session, basis), name + ' outcome')
-            g = prev['generation']
-            require(now['generation'] == g + step.issued(), name + ' lifecycle')
-            attempted = step.blocks if step.op in ('switch', 'resume') and step.status != 'stale' else ()
-            if step.fault == 'retired':
-                attempted = step.blocks
-            require(len(now['attempts']) == len(attempted), name + ' attempts')
-            progress = len(attempted) if step.status == 'ok' else max(0, len(attempted) - 1)
-            require(now['progress'] == progress, name + ' progress')
-            for i, (block, a) in enumerate(zip(attempted, now['attempts'], strict=True)):
-                # Both tree providers allocate once per attempted block, even on early rejection.
-                # Generation also advances on detach; it is not the tree job number.
-                tree_job += 1
-                require(a['treeJob'] == tree_job, name + ' tree job allocation')
-                prior = attempted[i - 1] if i else chain[-1 - step.detach]
-                operation_check(block, a, blocks[block], session, g + i, i < progress,
-                                root=root, profile=profile, fault=step.fault if i == len(attempted) - 1 else '',
-                                parent=known[prior], transcript=transcript)
-                rounds += len(a['sapling']) + len(a['action'])
-                if i >= progress:
-                    require((a['status'], a['reason']) == (step.status, step.reason), name + ' failure stage')
-                if step.fault in ('root', 'reset', 'late'):
-                    require(a['history']['leaves'] == a['height'] - 599 and a['action'] and a['sapling'], name + ' late')
-                jobs += 1
-            if step.op == 'prepare':
-                require(now['announced'] == {'job': g, 'n': 200, 'k': 9,
-                        'raw': blocks[step.blocks[0]]['sourceHex'][:2974]}, name + ' exact pending header')
-            else:
-                require(now['announced'] is None, name + ' unissued job')
-            if step.status == 'ok' and step.op != 'prepare':
-                chain = chain[:len(chain) - step.detach] + list(step.blocks)
-                handles = list(reversed(range(g, g + progress))) + handles[step.detach:]
-            else:
-                require(identical(now['observed'], prev['observed']), name + ' partial publication')
-            require(now['issued'] == handles and now['height'] == 598 + len(chain) and
-                    now['phase'] == ('historical' if len(chain) == 1 else 'modern'), name + ' retained path')
-            target = chain[-1]
-            if target not in known:
-                require(step.blocks == (target,), name + ' missing single-step reference')
-                projection.controls(root, known[chain[-2]], now['observed'], target)
-                known[target] = now['observed']
-            require(identical(now['observed'], known[target]), name + ' replay state')
-            prev = now
+        with recorded_reports(folder, key, read, legacy_reports=legacy_reports) as take:
+            prev = take(key, None)
+            session = prev['session']
+            basis = ('supplied-funded' if key == 'funded-h599' else
+                     'funded-history' if key.startswith('live-') else 'historical')
+            require(session not in sessions_seen and prev['basis'] == basis and prev['status'] == 'initialized' and
+                    prev['generation'] == 0 and not prev['issued'] and prev['height'] == 599 and not prev['attempts'] and
+                    prev['phase'] == 'historical', key + ' genesis replay')
+            sessions_seen.add(session)
+            origin = {'supplied-funded': 'funded-h599', 'funded-history': 'live-h599', 'historical': 'h599'}[basis]
+            projection.check_initial(root, prev['observed'], origin)
+            profile = prev['observed']['historical']['profile']['profileSha256']
+            require(identical(prev['observed'], known.setdefault(origin, prev['observed'])), key + ' cold predecessor')
+            chain, handles, tree_job = [origin], [], 0
+            for step in steps:
+                name = step.name
+                request = step.request(blocks, prev)
+                with (folder / (name + '.request.json')).open('rb') as sent:
+                    require(all(sent.read(len(piece)) == piece for piece in iter_wire(request))
+                            and not sent.read(1), name + ' exact command')
+                now = take(name, request)
+                require((now['status'], now['reason'], now['session'], now['basis']) ==
+                        (step.status, step.reason, session, basis), name + ' outcome')
+                g = prev['generation']
+                require(now['generation'] == g + step.issued(), name + ' lifecycle')
+                attempted = step.blocks if step.op in ('switch', 'resume') and step.status != 'stale' else ()
+                if step.fault == 'retired':
+                    attempted = step.blocks
+                require(len(now['attempts']) == len(attempted), name + ' attempts')
+                progress = len(attempted) if step.status == 'ok' else max(0, len(attempted) - 1)
+                require(now['progress'] == progress, name + ' progress')
+                for i, (block, a) in enumerate(zip(attempted, now['attempts'], strict=True)):
+                    # Both tree providers allocate once per attempted block, even on early rejection.
+                    # Generation also advances on detach; it is not the tree job number.
+                    tree_job += 1
+                    require(a['treeJob'] == tree_job, name + ' tree job allocation')
+                    prior = attempted[i - 1] if i else chain[-1 - step.detach]
+                    operation_check(block, a, blocks[block], session, g + i, i < progress,
+                                    root=root, profile=profile, fault=step.fault if i == len(attempted) - 1 else '',
+                                    parent=known[prior], transcript=transcript)
+                    rounds += len(a['sapling']) + len(a['action'])
+                    if i >= progress:
+                        require((a['status'], a['reason']) == (step.status, step.reason), name + ' failure stage')
+                    if step.fault in ('root', 'reset', 'late'):
+                        require(a['history']['leaves'] == a['height'] - 599 and a['action'] and a['sapling'], name + ' late')
+                    jobs += 1
+                if step.op == 'prepare':
+                    require(now['announced'] == {'job': g, 'n': 200, 'k': 9,
+                            'raw': blocks[step.blocks[0]]['sourceHex'][:2974]}, name + ' exact pending header')
+                else:
+                    require(now['announced'] is None, name + ' unissued job')
+                if step.status == 'ok' and step.op != 'prepare':
+                    chain = chain[:len(chain) - step.detach] + list(step.blocks)
+                    handles = list(reversed(range(g, g + progress))) + handles[step.detach:]
+                else:
+                    require(identical(now['observed'], prev['observed']), name + ' partial publication')
+                require(now['issued'] == handles and now['height'] == 598 + len(chain) and
+                        now['phase'] == ('historical' if len(chain) == 1 else 'modern'), name + ' retained path')
+                target = chain[-1]
+                if target not in known:
+                    require(step.blocks == (target,), name + ' missing single-step reference')
+                    projection.controls(root, known[chain[-2]], now['observed'], target)
+                    known[target] = now['observed']
+                require(identical(now['observed'], known[target]), name + ' replay state')
+                prev = now
     return known, jobs, rounds
 
 
-def verify_live(root, blocks, read, known, transcript, workers, jobs, rounds, identity, consumer):
+def verify_live(root, blocks, read, known, transcript, workers, jobs, rounds, identity, consumer, *, legacy_reports):
     def txids(name):
         return [r['txid'] for r in read(name)['attempts'][0]['resolution']['rows']]
     require(txids(B) == txids('h601-bad-legacy-auth') and blocks[B] != blocks['h601-bad-legacy-auth'],
@@ -464,6 +499,7 @@ def verify_live(root, blocks, read, known, transcript, workers, jobs, rounds, id
     negative_controls(root, blocks, read)
     rejected = challenges.controls(root, blocks, read, known, transcript)
     print(json.dumps({'qualified': 'recorded-observations', 'cases': sum(map(len, workers.values())),
+                      'report_transport': 'legacy-logical-unframed' if legacy_reports else PROTOCOL,
                       'attempts': jobs, 'boots': len(workers), 'projections': sorted(known),
                       'tree_rounds': rounds, 'primitive_inputs': len(transcript),
                       'reader_controls': rejected, 'producer': identity['revision'], 'consumer': consumer,
@@ -505,7 +541,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     cmd = parser.add_subparsers(dest='operation', required=True)
     launch = cmd.add_parser('run')
-    for p in [launch, cmd.add_parser('verify')]:
+    reconsume = cmd.add_parser('verify')
+    reconsume.add_argument('--legacy-reports', action='store_true', help='verify an older logical-only campaign')
+    for p in (launch, reconsume):
         p.add_argument('--evidence', type=Path, required=True)
     for key in COMPONENTS:
         launch.add_argument('--' + key, type=Path, required=True)
@@ -515,7 +553,7 @@ def main():
     if options.operation == 'run':
         run(root, {k: getattr(options, k).resolve(strict=True) for k in COMPONENTS}, options.revision)
     else:
-        verify(root)
+        verify(root, legacy_reports=options.legacy_reports)
 
 
 if __name__ == '__main__':

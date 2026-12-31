@@ -7,6 +7,7 @@ from pathlib import Path
 
 import nu8_acceptance_campaign as campaign
 from nu8_acceptance_campaign import digest, require, wire
+from nu8_reports import logical_file
 import v7_state_tree_reference as trees
 
 
@@ -34,15 +35,8 @@ def originals(root, expected, groups):
 
 
 def compression_inputs(folder, groups):
-    requests = {}
-    for step in (s for steps in groups.values() for s in steps):
-        response = json.loads((folder / (step.name + '.json')).read_bytes())
-        for attempt in response['attempts']:
-            for family, kind in (('sapling', 'sapling'), ('action', 'sinsemilla')):
-                for row in attempt[family]:
-                    q = row['request']
-                    requests.setdefault((kind, q['level'], q['left'], q['right']), {'request': q})
-    return requests
+    return campaign.runtime.compression_inputs(
+        folder / (step.name + '.json') for steps in groups.values() for step in steps)
 
 
 def run(root, blocks, groups, paths, expected):
@@ -61,21 +55,21 @@ def run(root, blocks, groups, paths, expected):
         'files': {p.name: digest(p) for p in folder.iterdir()}}))
 
 
-def verify(root, blocks, groups, expected):
+def verify(root, blocks, groups, expected, *, legacy_reports=False):
     folder = root / 'Campaign'
 
     def read(name):
-        return json.loads((folder / (name + '.json')).read_bytes())
+        return logical_file(folder / (name + '.json'))
 
-    names = campaign.expected_files(groups) | {'compressions.json'}
+    names = campaign.expected_files(groups, legacy_reports=legacy_reports) | {'compressions.json'}
     identity = read('identity')
     require(identity['suffix'] == expected and set(identity['programs']) == set(campaign.COMPONENTS) - {'controls'}
             and {p.name for p in folder.iterdir()} == names and
             identity['files'] == {n: digest(folder / n) for n in names - {'identity.json'}}, 'live campaign inventory')
-    records = read('compressions')
+    records = json.loads((folder / 'compressions.json').read_bytes())
     require([campaign.runtime._key(row) for row in records] == list(compression_inputs(folder, groups)),
             'live compression inputs')
-    known, jobs, rounds = campaign.verify_sessions(root, blocks, groups, read, records)
+    known, jobs, rounds = campaign.verify_sessions(root, blocks, groups, read, records, legacy_reports=legacy_reports)
     lineage = ('live-h599', *campaign.projection.LIVE, 'live-competing-h600', 'live-competing-h601')
     require(set(known) == set(lineage), 'missing accepted live projection')
     require([known[k]['historical']['nsmRaw'] for k in lineage] == [23670, 23651, 23636, 23626, 23607, 23655, 23636],
@@ -95,10 +89,13 @@ def main():
     parser.add_argument('mode', choices=['run', 'verify'])
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--suffix-sha256', required=True)
+    parser.add_argument('--legacy-reports', action='store_true', help='verify an older logical-only campaign')
     roles = set(campaign.COMPONENTS) - {'controls'}
     for role in sorted(roles):
         parser.add_argument('--' + role, type=Path)
     args = parser.parse_args()
+    if args.mode == 'run' and args.legacy_reports:
+        parser.error('--legacy-reports applies only to verification')
     root = args.root.resolve(strict=True)
     groups = {name: steps for name, steps in campaign.sessions().items() if name.startswith('live-')}
     blocks = originals(root, args.suffix_sha256, groups)
@@ -106,7 +103,7 @@ def main():
         if any(getattr(args, role) is None for role in roles):
             parser.error('run requires all provider and worker paths')
         run(root, blocks, groups, {k: getattr(args, k).resolve(strict=True) for k in roles}, args.suffix_sha256)
-    verify(root, blocks, groups, args.suffix_sha256)
+    verify(root, blocks, groups, args.suffix_sha256, legacy_reports=args.legacy_reports)
 
 
 if __name__ == '__main__':

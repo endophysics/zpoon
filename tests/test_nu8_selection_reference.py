@@ -40,6 +40,68 @@ class AnchorTests(unittest.TestCase):
         check(-1, cases.LEGACY_ANCHORS[599], ())
 
 
+class MonetaryReceiptTests(unittest.TestCase):
+    def setUp(self):
+        self.reader = observed.Observation.__new__(observed.Observation)
+        self.reader.h = 599
+        self.reader.profile = 'profile'
+        self.reader.paths = {'child': ['child']}
+        self.reader.tip = {'root': 'old', 'child': 'new'}.__getitem__
+        self.reader.money_assets = {}
+        self.source = {'height': 600, 'parent': 'old', 'block': 'new', 'fingerprint': 'original', 'receivedAt': 7}
+        self.reader.sources = {'child': self.source}
+        startup = {'batch': self.batch([]), 'assurance': []}
+        self.journal = observed._ChargeJournal(startup, 15)
+        self.journal.command(startup, 'boot')
+
+    @staticmethod
+    def batch(rows):
+        return {'session': 15, 'cap': 3, 'width': 2, 'quota': 2, 'entropy': 'os-after-freeze',
+                'mode': 'conditional', 'attempts': len(rows), 'pending': 0, 'rows': rows}
+
+    @staticmethod
+    def charge(sequence, generation):
+        return {'sequence': sequence, 'generation': generation, 'mode': 'conditional',
+                'aggregate': True, 'abort': None, 'loss': None}
+
+    def attempt(self, rows, generation, success):
+        trace = {'parent': 'old', 'generation': generation, 'batch': self.batch(rows)}
+        return self.journal.attempt(trace, generation, 600, success, 'attempt')
+
+    def report(self, generation, tickets):
+        edge = dict(self.source, generation=generation, attemptTickets=tickets, skippedOutputValue=0,
+                    scheduledIssuance=20, deferredDelta=3, fdldfDelta=2, reserveDelta=-1, publicLedgerDelta=20)
+        return {'historicalRoot': 'old', 'historicalRootHeight': 599, 'historicalTip': 'old',
+                'historicalHeight': 599, 'activationPredecessor': {}, 'selected': {'height': 600, 'tip': 'new',
+                                                                                'profile': 'profile'},
+                'historicalSkippedOutputValue': 0, 'modernSkippedOutputValue': 0, 'historicalClaimLoss': 0,
+                'storedSeedCredit': 0, 'historicalSources': [], 'modernEdges': [edge]}
+
+    def test_selected_receipts_come_from_replay_not_admission_or_failed_attempt(self):
+        admitted = [self.charge(0, 599)]
+        contender = self.attempt(admitted, 599, True)
+        charged = [*admitted, self.charge(1, 601)]
+        self.attempt(charged, 601, False)
+        installed = [*charged, self.charge(2, 602)]
+        receipt = self.attempt(installed, 602, True)
+        self.journal.command({'batch': self.batch(installed)}, 'publish')
+        checked = self.report(599, [0])
+        published = self.report(602, [2])
+        self.reader.monetary('child', checked, {'child': contender}, 'contender')
+        self.reader.monetary('child', published, {'child': receipt}, 'installed')
+        observed._monetary_agreement(published, checked, 'same settlement, fresh receipts')
+
+        for generation, tickets, diagnostic in [(599, [2], 'edge generation'), (602, [1], 'edge tickets')]:
+            with self.subTest(generation=generation, tickets=tickets), self.assertRaisesRegex(ValueError, diagnostic):
+                self.reader.monetary('child', self.report(generation, tickets), {'child': receipt}, 'installed')
+        with self.assertRaisesRegex(ValueError, 'attempt-to-command charge journal'):
+            self.journal.command({'batch': self.batch([installed[0], installed[2]])}, 'publish')
+
+    def test_attempt_cannot_adopt_another_generations_charge(self):
+        with self.assertRaisesRegex(ValueError, 'fresh charge occurrence'):
+            self.attempt([self.charge(0, 601)], 602, True)
+
+
 class FiniteSelectionTests(unittest.TestCase):
     def setUp(self):
         self.light = 0x1d00ffff
