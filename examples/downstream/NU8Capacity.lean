@@ -202,6 +202,87 @@ theorem historical_then_activation {m recipes e limit live c x y s price next af
   obtain ⟨activation,post,services⟩ := second ok t reached past
   exact .single (.inl activation) empty services
 
+open Zcash.Runtime.NU8Prefix Zcash.Runtime.Historical Zcash.Chain.Historical in
+/-- Supply two actual positioned lines, not a postulated valid prefix.
+The second service is required only for the installed first return and
+that operation's own post-world. -/
+theorem two_line_startup {m setup file use actions lines live initial x₁ x₂}
+    (height : setup.initial.height = 0) (profile : setup.initial.profile = setup.deployment)
+    (cut : setup.last = 2) (opened : live 0 initial)
+    (decode₁ : decodeAdvance 1 0 (lines 1) = .ok x₁)
+    (decode₂ : decodeAdvance 2 1 (lines 2) = .ok x₂)
+    (first : At file.getLine initial (fun row t => row = lines 1 ∧ live 1 t ∧
+      HistoricalAttemptPrefixSupply m live setup.providers use actions (historicalPrefixInitial setup) x₁ t))
+    (second : ∀ (ok : Branch.Checked (historicalPrefixInitial setup) x₁) t u,
+      file.getLine initial = .ok (lines 1) t →
+      BranchProbe.attemptWith setup.providers 1 use false actions (historicalPrefixInitial setup) x₁ t =
+        .ok (.ok ok) u → live 1 u → At file.getLine u (fun row v => row = lines 2 ∧ live 2 v ∧
+          HistoricalAttemptPrefixSupply m live setup.providers use actions (Branch.install ok) x₂ v))
+    (eof : ∀ s, live 2 s → At file.getLine s (fun row t => row.isEmpty = true ∧ live 2 t)) :
+    At (replayFile setup file use actions) initial (fun r t => live setup.last t ∧
+      HistoricalReplay m (historicalReceiptMode setup.providers actions) setup lines r) :=
+  replayFile_historical_complete height profile
+    (HistoricalPrefixFile.ofTwoLines cut decode₁ decode₂ first second eof
+      (historical_attempt_prefix_delivery m live)) opened
+
+open Zcash.Runtime.NU8Prefix Zcash.Runtime.Historical Zcash.Chain.Historical Zcash.Validation.Historical in
+/-- The selected next-line preparation rules out a parent with a coin
+inserted at index zero of any transaction in that block. Neither the file
+cursor nor the previous block's receipt metadata can mask that change. -/
+theorem no_substituted_coin {m setup file use actions lines live initial c s t}
+    (files : HistoricalPrefixFile setup file use actions lines live (HistoricalAttemptPrefixSupply m live) initial)
+    (reached : HistoricalPrefixReached setup file use actions lines initial c s)
+    (room : c.generation < setup.last) (before : live c.generation s) (after : live (c.generation + 1) t)
+    (read : file.getLine s = .ok (lines (c.generation + 1)) t) :
+    ∃ x scope, decodeAdvance (c.generation + 1) c.generation (lines (c.generation + 1)) = .ok x ∧
+      MixedBlockValidation.prepare m.sha Zcash.Primitives.Blake2b256.Model.hash c.active.state
+        ⟨x.source.raw,0,x.source.raw.size⟩ x.source.receivedAt = .ok scope ∧
+      ∀ tx ∈ scope.commitments.projection.block.transactions, ∀ (d : Branch.Controller) coin v,
+        c.generation = d.generation →
+        d.active.state.utxos[({hash := tx.hash,index := 0} : Zcash.Types.OutPoint)]? = some coin →
+        ¬ HistoricalPrefixReached setup file use actions lines initial d v := by
+  obtain ⟨x,scope,decoded,prepared,vacant⟩ := files.admitted_vacancy reached room before after read
+  exact ⟨x,scope,decoded,prepared,fun tx member _ _ _ generation inserted =>
+    reached.excludes_coin generation (vacant tx member 0) inserted⟩
+
+/-- Reissuing the same V7 transaction at a fresh generation recomputes
+its digest projection. Signing observations and economic rows need not
+be equal as Lean objects for the rank to agree. -/
+theorem fresh_v7_recipe (base m item joined plan occurrence spent first second fees fees') :
+    Recipe.modern (coordinates (issueV7 base m item joined plan occurrence spent 793 first fees)) =
+      Recipe.modern (coordinates (issueV7 base m item joined plan occurrence spent 985 second fees')) :=
+  congrArg Recipe.modern (coordinates_reissue base m item joined plan occurrence spent 793 985 first second fees fees')
+
+open Zcash.Chain.Historical Zcash.Validation.Historical.MixedBlockValidation in
+/-- The selected replay itself initializes the retained book. Publish its
+root with no new work, even though its historical receipt list did not
+include every job. Only the ordinary policy test is needed at this cut. -/
+theorem omitted_startup_publication {m mode setup lines replay edge}
+    (checked : HistoricalReplay m mode setup lines replay)
+    (member : edge ∈ replay.controller.active.records)
+    (omitted : ∃ job, job ∈ edge.result.checked.scope.prepared.jobs ∧
+      job ∉ mode.jobs edge.result.checked.scope)
+    (recipes : SourcePlan) (paid : OwnedEntry → Prop) (session : Nat)
+    (limits : Zcash.Chain.Historical.Selection.Limits)
+    (allowed : assess limits ⟨⟨replay.controller.active,[]⟩,[]⟩ ⟨⟨replay.controller.active,[]⟩,[]⟩ = .checked)
+    (v : Validators IO) (s : World) :
+    let b := start replay.controller session limits
+    let tip : Tip := ⟨0,b.current.active⟩
+    HistoricalPrefixEdge m mode edge ∧
+    mode.jobs edge.result.checked.scope ≠ edge.result.checked.scope.prepared.jobs ∧
+    RetainedBook m recipes replay.controller.active paid b ∧
+    publishM v b (ticket b tip) s = .ok ⟨{b with current := retire b.current},.published,0⟩ s := by
+  intro b tip
+  obtain ⟨job,memberJob,absent⟩ := omitted
+  have sound := RetainedBook.started recipes paid session limits checked
+  have elected : nominate b = .ok tip := by
+    simp [b,tip,start,nominate,winner,eligible,Zcash.Chain.Historical.Selection.start,
+      Zcash.Chain.Historical.Selection.choose,allowed]
+  have registered : RegisteredInputs b 0 (Zcash.Experimental.NU8.Selection.sequence b.current.active) := .nil
+  have settled := RetainedSettlement.ofHistory sound elected registered
+  refine ⟨(checked.spine.source edge member).1,fun eq => absent (eq.symm ▸ memberJob),sound,?_⟩
+  exact publish_empty_replacement (base := b.current.active) sound settled elected (by rfl) (by rfl)
+
 open Zcash.Chain.Historical Zcash.Validation.Historical.MixedBlockValidation in
 /-- A nonempty local historical tip with an actually omitted Sapling job.
 Its residual receipts stay on the retained stack through the fresh
@@ -247,6 +328,27 @@ theorem local_tip_activation {m recipes root paid book tip p g x y s} {v : Valid
   refine ⟨status,progress,matchTip,?_⟩
   rw [current]
   exact past.modern ok ready (.inl activation) empty extended charges step
+
+/-- A provider refusal after successful resolution cannot receive the
+unresolved allowance. It reserves a header exchange, not a measured IO cost.
+The unopened tail requires no parent or provider assumption. -/
+theorem resolved_failure {m c x i price e s t} (xs : List Zcash.Experimental.NU8.Selection.Request) (v : Validators IO)
+    (lane : route c.active.image = .ok .activation ∨ route c.active.image = .ok .modern)
+    (empty : x.block.receipts.isEmpty = true)
+    (source : PreparedSource m (modernScope c x) i)
+    (room : Covers price (attempt m (modernScope c x) (some (i.view (modernScope c x)))))
+    (ran : checkM v c x s = .ok (.error e) t) :
+    let stop : Zcash.Experimental.NU8.Selection.Stop := ⟨e,0,c.generation⟩
+    let prepared := some (i.view (modernScope c x))
+    ReplayTariff m v c (x :: xs) 0 s (.error stop) t price [(c,prepared)]
+      (Resources.Replacement.allowance m c x prepared) ∧
+    1 ≤ Resources.Replacement.allowance m c x prepared .headerExchanges ∧
+    ∀ cost, ¬ ReplayTariff m v c (x :: xs) 0 s (.error stop) t price [(c,none)] cost := by
+  obtain ⟨candidate,_,staged,_⟩ := source.complete
+  refine ⟨ReplayTariff.modern_failure lane empty source room ran,
+    (Projection.modern source).headers lane empty staged,?_⟩
+  intro cost priced
+  cases priced.head_projection lane empty candidate staged
 
 /-- A stopped suffix still owes the source and dispatch work of the failed
 call. Neither its unvisited tail nor a fabricated successful edge is billed. -/
@@ -318,7 +420,7 @@ open Zcash.Experimental.NU8.Selection.LiveBook (PublishCall)
 services start at the actual owner cut, not an empty speculative journal.
 The bad event is excluded on the returned and eligible observations. -/
 theorem conditional_publication_money {m recipes params root tip ss line budget s live supervisor demand}
-    {d : NU8BatchPublication.Deployment} {check : NU8Acceptance.ActionCheck} {origin xs vs log}
+    {d : NU8BatchPublication.Deployment} {check : NU8Acceptance.ActionCheck} {origin xs trace log}
     {journal : OwnedSession cap} {path : journal.Coordinates}
     {boundary : Boundary (NU8LocalAction.selectedMeaning d.providers check m) params} (e : Endpoint) (replay : Zcash.Runtime.NU8Prefix.Replay)
     (command : PublishCommand ss line (ticket ss.book tip) budget true)
@@ -349,8 +451,8 @@ theorem conditional_publication_money {m recipes params root tip ss line budget 
         ¬ TranscriptBad ((LiveBook.entries ss.book result).map OwnedEntry.observation))
     (providers : e.providers = d.providers) (chosen : e.action = some check)
     (session : ss.book.current.session = d.handle.session)
-    (prior : NU8LocalAction.LocalExecution d check m root e.historical e.memo (.selection ss.book) xs origin s vs)
-    (priorFrames : NU8LocalAction.ActionVisitFrames vs) (closed : Closed d path)
+    (prior : RecordedPrefix d m root (some check) e.historical e.memo ss.book xs origin s trace)
+    (closed : Closed d path)
     (frame : RecordedTraceFrame d (e.invocation log budget) (some check) e.attempts ss.book (ticket ss.book tip) s)
     (primitives : NU8LocalAction.PublicationLaws e.historical d.providers check m e.memo)
     (retirement : ∀ t call a w (hit : PublishCall
@@ -366,14 +468,14 @@ theorem conditional_publication_money {m recipes params root tip ss line budget 
       (∀ entry ∈ LiveBook.entries ss.book result, d.Paid entry) ∧
       NU8LocalAction.SelectionValid d check m ss.book (ticket ss.book tip) result ∧
       CumulativeDebits d (e.invocation log budget) (some check) e.attempts ss.book (ticket ss.book tip)
-        origin s t path (NU8LocalAction.ActionVisitCharges d check vs) ∧
+        origin s t path (RecordedPrefixCharges d (some check) trace) ∧
       ∃ out : SelectedReadback boundary result.book.current.session result.book.current.active,
         PublicationReplay v ss.book (ticket ss.book tip) result current out) := by
   have run := (publish_recorded_money e replay command domain owner anchor (.inl auto) budgetRoom
     funded ready compatible mode effects registered sources (fun _ _ impossible => False.elim impossible)
     initial output laws current eligibleSpines (.conditional safe)).2
   have charged := action_served_charged (e := e) (key := ticket ss.book tip) (budget := budget)
-    run providers chosen session prior priorFrames closed frame primitives retirement remaining
+    run providers chosen session prior closed frame primitives retirement remaining
   apply At.weaken charged
   intro next report
   rintro ⟨result,t,ran,installed,published,⟨priced,_,_,money⟩,aligned,_,_,retained,valid,debits⟩
@@ -383,7 +485,7 @@ theorem conditional_publication_money {m recipes params root tip ss line budget 
 conditional rows survive on the incumbent cut, winner or eligible
 contenders. A successful audited call still has a paid owner history. -/
 theorem audit_publication_money {m recipes params root tip ss line budget s live supervisor demand}
-    {d : NU8BatchPublication.Deployment} {origin xs vs log}
+    {d : NU8BatchPublication.Deployment} {origin xs trace log}
     {journal : OwnedSession cap} {path : journal.Coordinates}
     {boundary : Boundary m params} (e : Endpoint) (replay : Zcash.Runtime.NU8Prefix.Replay)
     (command : PublishCommand ss line (ticket ss.book tip) budget true)
@@ -414,8 +516,8 @@ theorem audit_publication_money {m recipes params root tip ss line budget s live
     (eligibleClean : ∀ t ∈ eligible ss.book, t.path.image.batchEntries = [])
     (providers : e.providers = d.providers) (chosen : e.action = none)
     (session : ss.book.current.session = d.handle.session)
-    (prior : Execution d m root (.selection ss.book) xs origin s vs)
-    (priorFrames : VisitFrames vs) (closed : Closed d path)
+    (prior : RecordedPrefix d m root none e.historical e.memo ss.book xs origin s trace)
+    (closed : Closed d path)
     (frame : RecordedTraceFrame d (e.invocation log budget) none e.attempts ss.book (ticket ss.book tip) s)
     (modern : WorkerExchanges d.providers m)
     (historical : NativeHistoricalExchanges m d.providers (e.invocation log budget))
@@ -429,14 +531,14 @@ theorem audit_publication_money {m recipes params root tip ss line budget s live
       (ReportOrigin e replay ss root ∧ PublicationDispatch m v ss.book tip s demand result t ∧
         LiveBook.Sound m root d.Paid result.book ∧
         CumulativeDebits d (e.invocation log budget) none e.attempts ss.book (ticket ss.book tip)
-          origin s t path (VisitCharges d vs) ∧
+          origin s t path (RecordedPrefixCharges d none trace) ∧
         ∃ out : SelectedReadback boundary result.book.current.session result.book.current.active,
           PublicationReplay v ss.book (ticket ss.book tip) result current out) ∧
       LiveBook.entries ss.book result = [] ∧ LiveBook.Authorized m root ss.book (ticket ss.book tip) result) := by
   have run := (covered_publication_money e replay command domain auto owner anchor budgetRoom ready compatible mode
     effects registered inputs funded sources cleanCut initial output laws current eligibleSpines eligibleClean).2
   have charged := native_served_charged (e := e) (key := ticket ss.book tip) (budget := budget)
-    run providers chosen session prior priorFrames closed frame modern historical retirement remaining
+    run providers chosen session prior closed frame modern historical retirement remaining
   apply audit_served eligibleClean
   apply At.weaken charged
   intro next report
@@ -489,14 +591,32 @@ theorem conditional_retry {d : NU8BatchPublication.Deployment} {e : Endpoint} {s
 
 #print axioms Zcash.Runtime.NU8HistoricalCapture.Model.noSpend
 #print axioms Zcash.Runtime.NU8HistoricalCapture.Model.signingReplay
-#print axioms Zcash.Runtime.NU8Capacity.HistoricalFinish.Inputs.selected
+#print axioms HistoricalAuthorizeTurns.native
+#print axioms Zcash.Runtime.NU8HistoricalCapture.ReceiptInventory.profileChecked
+#print axioms Zcash.Runtime.NU8HistoricalCapture.ReceiptInventory.replay
+#print axioms HistoricalFinish.HistorySource.plans
+#print axioms HistoricalFinish.HistorySource.epochStep
+#print axioms HistoricalFinish.SaplingSource.complete
+#print axioms HistoricalFinish.NoteSource.complete
+#print axioms Zcash.Validation.Historical.SourceCompletionRules.checked
+#print axioms HistoricalFinish.Inputs.selected
+#print axioms historical_attempt_prepared_complete
 #print axioms pooled_old_input
 #print axioms historical_then_activation
 #print axioms historical_delivery
 #print axioms replayTo_historical_complete
 #print axioms publish_empty_replacement
 #print axioms publish_activation_replacement
+#print axioms HistoricalPrepare.Inputs.prepare
+#print axioms SpendableParent.vmSource
+#print axioms HistoricalPrefixFile.ofSpendable
+#print axioms HistoricalPrefixReached.determined
+#print axioms two_line_startup
+#print axioms no_substituted_coin
+#print axioms fresh_v7_recipe
+#print axioms omitted_startup_publication
 #print axioms local_tip_activation
+#print axioms resolved_failure
 #print axioms stopped_dispatch
 #print axioms PublicationDispatch.budget
 #print axioms ReplayTariff.historical_failure
@@ -506,6 +626,9 @@ theorem conditional_retry {d : NU8BatchPublication.Deployment} {e : Endpoint} {s
 #print axioms covered_publication_money
 #print axioms conditional_publication_money
 #print axioms audit_publication_money
+#print axioms RecordedPrefix.accounted
+#print axioms RecordedPrefix.sound
+#print axioms RecordedPrefix.spool_then_checked
 #print axioms conditional_retry
 
 end NU8CapacityConsumer

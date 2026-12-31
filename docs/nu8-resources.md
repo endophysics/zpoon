@@ -42,13 +42,20 @@ evidence, any parallel packet files, and each mandatory spool append.
 opening laws, then delivers the full report on that same installed result.
 `conditional_publication_money` and `audit_publication_money` use the actual
 recorded validator return (including its end world), the session's batch
-owner and the replay root. Given the owner timeline, reached retirement
-frames and primitive laws, they retain paid entries and cumulative debits.
-`conditional_retry` includes the stopped attempt and stale command on that
+owner and the replay root. `RecordedPrefix` follows the recorded selector
+for both earlier checks and publications, including the mandatory append.
+It admits a continuation between commands only without new reservations.
+`RecordedPrefix.accounted` projects each command's ordered visits onto the
+same owner charges. The native authorization client requires native ancestry;
+the joint-local client uses the selected local root. Both retain reached
+retirement frames and primitive laws, paid entries and cumulative debits.
+`RecordedPrefix.spool_then_checked` keeps a post-charge append refusal paid
+through a stale submission and fresh check. `conditional_retry` includes the stopped attempt and stale command on that
 owner; stale submission visits no worker. Measurement and delivery require a stable snapshot
 and the same ordered document fragments. The CLI reports public monetary
 coordinates, not opened witnesses. The measured extent pays for the
 actual frame sizes.
+
 Startup uses the configured genesis and file owner. Publication starts at
 the retained common ancestor, including a cut before activation. Both require fresh
 rounds, reference ownership, available provider calls, sufficient configured
@@ -65,7 +72,14 @@ and journal, not an earlier empty lifetime.
 
 `replayTo_historical_complete` follows the startup file loop, including
 parsed advances, generation checks, singleton switches, end-of-file and
-cleanup. `historical_delivery` uses the recorded historical checker before
+cleanup. The next line is admitted only at a controller and IO world reached
+by this session's earlier reads, attempts and installations. `two_line_startup`
+constructs the first two services in that order. `no_substituted_coin` rules
+out inserting an output at index zero of a next-block transaction.
+`HistoricalPrefixFile.ofSpendable` propagates the actual UTXO inventory
+and spendable-output invariant through selected receipt schedules.
+`SpendableParent.vmSource` uses that inventory at the next input; local
+authorization does not require a separate native execution history. `historical_delivery` uses the recorded historical checker before
 activation, including its selected local trees, deadline and priced spool.
 The [NU8Capacity client](../examples/downstream/NU8Capacity.lean) composes a
 historical edge directly with activation and uses mixed itineraries for
@@ -76,14 +90,31 @@ at each rank. In the historical phase these include the selected receipt
 mode, prepared scope and ordered residual receipts. A changed Sprout
 frontier is a different source, even at the same bytes and time. A local
 Sapling or Action tip need not have native receipts for omitted jobs.
-Modern ranks fix the original prescription inputs, not child trees or cache;
-these follow from the common parent and canonical construction. A replay
-may have fresh job and generation numbers.
+The retained book uses the selected startup replay and journal key
+uniqueness. It does not demand a second native history for the same prefix.
+`omitted_startup_publication` initializes and publishes at a root with an
+omitted job. Modern ranks fix the wire view and identities, header, inventory,
+economic balances and reserve, fresh nullifiers and physical shielded events.
+They do not fix digest or signing transcripts, issued jobs, trees or cache.
+`fresh_v7_recipe` projects a V7 transaction at two different jobs; each actual
+issue still needs its own `SourceHistory.Facts`. `SourceStep.determined`
+derives tree and cache agreement from the common parent and those events.
+
+Every entered modern tariff carries the actual resolver projection. A
+refusal following resolution still reserves the prepared candidate and a
+header exchange. Only a failed resolver may use the unresolved allowance;
+unvisited suffixes need no preparation. This is a reserve, not measured IO.
 
 The historical path uses the original commitment preflight and selected
-receipt policy. The selected fold, pure component checks, tree and history
-preflights and independent digest limits establish the guarded reference
-finish. Local authorization evidence where configured, primitive delivery
+receipt policy. `HistoricalPrepare.Inputs.prepare` derives preparation from
+wire framing, commitment identities, the deployed policy, cache geometry,
+coinbase and block predicates, the ordered per-transaction UTXO and pool
+fold, and checked subsidy values. It constructs the canonical jobs on the
+same resolved contexts. A candidate UTXO table alone is not a source. The selected receipt fold, original VM evaluations, local proof equations,
+represented note trees and history, header and payout rules, and preflight
+limits establish the guarded reference finish. The default native Sprout
+and JoinSplit signature schedule retains the original rows. Non-default
+Sprout adapters still need their own pure normalization result. Local authorization evidence where configured, primitive delivery
 at the reached frontiers and exclusive ownership of the capture cells are
 separate requirements. The separate
 [NativeScriptCapacity client](../examples/downstream/NativeScriptCapacity.lean)
