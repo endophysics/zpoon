@@ -20,6 +20,28 @@ example : classify (.prepare (.prepare (.rejected .prepare .headerTime))) = .rej
 example : classify (.finish (.sproutConstruction (.unknownAnchor 1 0))) = .rejected := rfl
 example : classify (.finish (.sproutConstruction (.anchorCache 1 0))) = .blocked := rfl
 
+-- Exercise workCheck's actual transition. Both retire their owner and
+-- preserve the incumbent; only the definite equation failure is invalid.
+open Zcash.Chain.Historical.Branch in
+example (check : Checker Id) (s : Book) (rank : Nat) (x : Candidate) (c : Controller)
+    (ready : checkedAt s rank x = .ok (c, x)) (tx js : Nat) (reason : String)
+    (invalid : check c x = .error (.finish (.joinSplitInputs (.localGroth16Invalid tx js reason)))) :
+    let (book, status) := completeM check s rank x
+    status = .rejected ∧ book.current.active = s.current.active ∧ book.current.generation = s.current.generation + 1 ∧
+      book.tips = s.tips ∧ book.refusals = (rank, .finish (.joinSplitInputs (.localGroth16Invalid tx js reason))) :: s.refusals := by
+  simp only [completeM, ready, invalid, bind, pure]
+  exact ⟨rfl, rfl, rfl, trivial, trivial⟩
+
+open Zcash.Chain.Historical.Branch in
+example (check : Checker Id) (s : Book) (rank : Nat) (x : Candidate) (c : Controller)
+    (ready : checkedAt s rank x = .ok (c, x)) (tx js : Nat)
+    (disagree : check c x = .error (.finish (.joinSplitInputs (.localGroth16Disagreement tx js)))) :
+    let (book, status) := completeM check s rank x
+    status = .blocked ∧ book.current.active = s.current.active ∧ book.current.generation = s.current.generation + 1 ∧
+      book.tips = s.tips := by
+  simp only [completeM, ready, disagree, bind, pure]
+  exact ⟨rfl, rfl, rfl, trivial⟩
+
 example (n : Notice) (later : Nat) (after : n.source.receivedAt ≤ later) (fits : later < 2^64) :
     AttemptFor n ⟨n.source.raw, later⟩ := ⟨rfl, after, fits⟩
 example (n : Notice) : ¬ AttemptFor n ⟨n.source.raw, 2^64⟩ := by simp [AttemptFor]

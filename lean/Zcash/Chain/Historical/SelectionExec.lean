@@ -63,6 +63,7 @@ def classify : Failure → Status
   | .prepare (.prepare (.rejected _ .parent)) => .unknownParent
   | .prepare (.prepare (.rejected _ .receipt)) => .blocked
   | .prepare (.prepare (.rejected ..)) | .prepare .transactionRoot | .prepare .headerCommitment
+  | .finish (.joinSplitInputs (.localGroth16Invalid ..))
   | .finish (.scriptExecution (.script ..)) => .rejected
   | .localAction (.invalid _) | .localAction (.invalidSignature ..) => .rejected
   | .localAction (.unsupported _) => .unsupported
