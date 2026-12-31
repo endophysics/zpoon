@@ -41,6 +41,8 @@ private def failureDetail (e : Branch.Failure) : Json :=
     | .prepare (.prepare (.rejected _ .parent)) => ("prepare", "parent")
     | .prepare (.prepare (.unsupported .nu8)) => ("capability", "nu8")
     | .prepare _ => ("prepare", "validation")
+    | .finish (.joinSplitInputs (.localGroth16Invalid ..)) => ("finish", "sprout-groth16")
+    | .finish (.joinSplitInputs (.localGroth16Disagreement ..)) => ("provider", "sprout-groth16-disagreement")
     | .finish (.completion .receipt) => ("finish", "receipt")
     | .finish _ => ("finish", "validation")
     | .nativeActionSignature _ => ("finish", "validation")
@@ -57,6 +59,10 @@ private def failureDetail (e : Branch.Failure) : Json :=
     | .resource => ("operational", "resource")
     | .stale | .record | .unavailable => ("operational", "context")
   let fields := match e with
+    | .finish (.joinSplitInputs (.localGroth16Invalid tx js reason)) =>
+      [("detail", Json.mkObj [("txIndex", toJson tx), ("joinSplitIndex", toJson js), ("checkError", toJson reason)])]
+    | .finish (.joinSplitInputs (.localGroth16Disagreement tx js)) =>
+      [("detail", Json.mkObj [("txIndex", toJson tx), ("joinSplitIndex", toJson js)])]
     | .localRecovery stop => ("ordinal", toJson (BranchDiagnostics.recoveryOrdinal stop)) ::
         BranchDiagnostics.recoveryFields stop
     | .nativeActionSignature job => [("detail", BranchDiagnostics.nativeActionSignature job)]
