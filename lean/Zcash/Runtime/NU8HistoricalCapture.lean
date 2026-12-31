@@ -135,15 +135,15 @@ theorem ordered_successful {jobs : List Job} {receipts : List Receipt}
       obtain ⟨all, order⟩ := ih tail
       exact ⟨by simp [ok, all], by simp [same, order]⟩
 
-/-- Operational requirements for the actual historical prefix capture: start
-and retire the same provider, allocate/read private cells, and deliver the
-reached source drive. No `attach` or `capture` success is an input. -/
+/-- Operational requirements after starting the historical prefix provider:
+retire that provider, allocate/read private cells, and deliver the reached
+source drive. Startup is supplied separately at its exact reached world.
+No `attach` or `capture` success is an input. -/
 structure HistoricalCaptureService (live : World → Prop) (path : String) (job : Nat)
     (projection : MixedBlockProjection.Projection) (prepared : Prepared) (original : List Receipt)
     (profile : ScriptLocal.Profile) (jobs : List Job) (concrete : Bool := true) where
   cells : HistoricalCaptureCells live
   owns : ScriptBackend.Backend → Prop
-  start : ∀ s, live s → At (ScriptBackend.Backend.create path) s (fun backend t => owns backend ∧ live t)
   retire : ∀ backend, owns backend → ∀ s, live s → At backend.stop s (fun _ t => live t ∧
     ∀ {α : Type} (r : IO.Ref α) x, cells.Holds r x s → cells.Holds r x t)
   fact : DriveFact
@@ -395,13 +395,13 @@ theorem HistoricalCaptureService.attach
 The returned replay cursor and mismatch flag belong to the same live world. -/
 theorem HistoricalCaptureService.capture
     (svc : HistoricalCaptureService live path job projection prepared original profile jobs concrete)
-    (s : World) (ready : live s) :
+    (s : World) (start : At (ScriptBackend.Backend.create path) s (fun backend t => svc.owns backend ∧ live t)) :
     At (ScriptTrace.capture path job projection prepared original concrete false profile jobs) s
       (fun run t => run.receipts = svc.receipts ∧ run.replies = svc.replies ∧
         run.concrete = concrete ∧ run.localSha = profile.enabled ∧ run.hash160 = svc.hash160 ∧
         svc.cells.Holds run.position 0 t ∧ svc.cells.Holds run.mismatch false t ∧ live t) := by
   unfold ScriptTrace.capture
-  apply (svc.start s ready).bind
+  apply start.bind
   intro backend u ⟨owned, ready⟩
   apply at_finally_return (p := fun (run : ScriptTrace.Capture) t =>
     run.receipts = svc.receipts ∧ run.replies = svc.replies ∧

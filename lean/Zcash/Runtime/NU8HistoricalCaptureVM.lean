@@ -70,7 +70,6 @@ the source inventory, and delivery of individual primitives and cells. -/
 def HistoricalCaptureService.ofVM {receipts : List Receipt} {replies : Array (List Batch.Reply)}
     {hash160 : Array VM.Event}
     (cells : HistoricalCaptureCells live) (owns : ScriptBackend.Backend → Prop)
-    (start : ∀ s, live s → At (ScriptBackend.Backend.create path) s (fun backend t => owns backend ∧ live t))
     (retire : ∀ backend, owns backend → ∀ s, live s → At backend.stop s (fun _ t => live t ∧
       ∀ {α : Type} (r : IO.Ref α) x, cells.Holds r x s → cells.Holds r x t))
     (native : ExactSuccessfulReceipts jobs original)
@@ -81,7 +80,6 @@ def HistoricalCaptureService.ofVM {receipts : List Receipt} {replies : Array (Li
     HistoricalCaptureService live path job projection prepared original profile jobs true where
   cells := cells
   owns := owns
-  start := start
   retire := retire
   fact := VMFact sha raw projection prepared prim job profile
   receipts := receipts
