@@ -69,6 +69,7 @@ NU8_IRONWOOD_LEGACY = frozenset({
 
 
 LEGACY_PROOF_CLIENTS = {
+    'NativeScriptCapacity': 'Zcash.Runtime.Historical.ScriptTraceCapacity',
     'LocalStatePublication': 'Zcash.Runtime.Historical.StateRecoveryPublication',
     'MonetaryPublication': 'Zcash.Runtime.Historical.MonetaryPublication',
     'ActiveSproutMonetary': 'Zcash.Runtime.Historical.SproutAssurance',

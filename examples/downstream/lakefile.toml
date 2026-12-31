@@ -78,6 +78,10 @@ name = "MonetaryPublication"
 allowNonModules = true
 
 [[lean_lib]]
+name = "NativeScriptCapacity"
+allowNonModules = true
+
+[[lean_lib]]
 name = "ActiveSproutMonetary"
 allowNonModules = true
 
