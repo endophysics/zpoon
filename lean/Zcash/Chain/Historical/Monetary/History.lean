@@ -63,11 +63,22 @@ theorem History.profile {base initial tip edges live} (history : History base in
   | next _ step ih => exact step.installation.profile_height.1.trans ih
 
 theorem History.agreement {base initial tip edges live} (history : History base initial tip edges live)
-    (cut : initial.Valid) : CutAgreement base.state initial tip.state live (skippedValue edges) := by
+    (cut : initial.Valid) : PoolAgreement base.state initial tip.state live (skippedValue edges) := by
   induction history with
-  | here => exact CutAgreement.refl _ _
+  | here => exact PoolAgreement.refl _ _
   | next prior step ih =>
     simpa [skippedValue, List.sum_append, Edge.after] using ih.add (step.agreement (prior.valid cut))
+
+theorem History.frozenAgreement {base initial tip edges live}
+    (history : History base initial tip edges live) (cut : initial.Valid)
+    (frozen : ∀ edge ∈ edges, SproutFrozen edge.result.commitments.projection.block) :
+    CutAgreement base.state initial tip.state live (skippedValue edges) := by
+  refine ⟨history.agreement cut, ?_⟩
+  induction history with
+  | here => rfl
+  | next _ step ih =>
+    exact (step.installation.frozenBalance (frozen _ (List.mem_append_right _ (by simp)))).trans
+      (ih fun edge mem => frozen edge (List.mem_append_left _ mem))
 
 theorem History.skipped_nonneg {base initial tip edges live} (history : History base initial tip edges live) :
     0 ≤ skippedValue edges := by
@@ -141,7 +152,7 @@ theorem History.secureCut {p primitives base notes witnesses tip edges live}
     (cut : CertifiedCut p primitives base notes witnesses)
     (history : History base (Inventory.initial notes) tip edges live) :
     StateInvariant tip.state ∧ live.Valid ∧
-      CutAgreement base.state (Inventory.initial notes) tip.state live (skippedValue edges) ∧
+      PoolAgreement base.state (Inventory.initial notes) tip.state live (skippedValue edges) ∧
       assetValue tip.state live + skippedValue edges + permittedLoss edges =
         assetValue base.state (Inventory.initial notes) + scheduledIssuance base.state tip.state +
           seedCredit base.state tip.state := by
@@ -155,9 +166,10 @@ signed public-versus-opened discrepancies. -/
 theorem History.assets_nonnegative {p primitives base notes witnesses tip edges live}
     (cut : CertifiedCut p primitives base notes witnesses)
     (history : History base (Inventory.initial notes) tip edges live)
-    (frozenBalance : 0 ≤ base.state.sprout.valueBalance) : 0 ≤ assetValue tip.state live := by
-  obtain ⟨state, _, agree, _⟩ := history.secureCut cut
-  exact assetValue_nonneg state (agree.sprout.symm ▸ frozenBalance) live
+    (frozen : ∀ edge ∈ edges, SproutFrozen edge.result.commitments.projection.block)
+    (frozenBalance : 0 ≤ base.state.sprout.valueBalance) : 0 ≤ assetValue tip.state live :=
+  assetValue_nonneg (history.stateInvariant cut.stateInvariant)
+    ((history.frozenAgreement cut.openings.valid frozen).sprout.symm ▸ frozenBalance) live
 
 private theorem sum_nonneg (values : List Int) (nonnegative : ∀ x ∈ values, 0 ≤ x) : 0 ≤ values.sum := by
   induction values with
@@ -166,9 +178,18 @@ private theorem sum_nonneg (values : List Int) (nonnegative : ∀ x ∈ values, 
     exact Int.add_nonneg (nonnegative hd (by simp))
       (ih fun loss member => nonnegative loss (List.mem_cons_of_mem _ member))
 
+theorem CertifiedCut.publicLedgerBound {p primitives base notes witnesses}
+    (cut : CertifiedCut p primitives base notes witnesses) :
+    trackedLedgerValue base.state + base.state.nsmValueBalance ≤
+      scheduledTotal (sourceBlockSubsidy base.state.profile.consensus) base.state.height +
+        storedNsmSeedCredit base.state.profile.consensus base.state.height := by
+  obtain ⟨losses, _, lossesNonnegative, publicHistory⟩ := cut.accepted.ledgerEpoch.2.2.1
+  have nonnegative := sum_nonneg losses lossesNonnegative
+  omega
+
 /-- An absolute bound is a separate corollary when the inherited assets do
 not exceed the public amount at the cut. In general the signed discrepancy
-is explicit in `CutAgreement.deficit` and may have either sign. -/
+is explicit in `PoolAgreement.deficit` and may have either sign. -/
 theorem History.absoluteBound {p primitives base notes witnesses tip edges live}
     (cut : CertifiedCut p primitives base notes witnesses)
     (history : History base (Inventory.initial notes) tip edges live)
@@ -176,13 +197,10 @@ theorem History.absoluteBound {p primitives base notes witnesses tip edges live}
     assetValue tip.state live ≤
       scheduledTotal (sourceBlockSubsidy base.state.profile.consensus) tip.state.height +
         storedNsmSeedCredit base.state.profile.consensus tip.state.height := by
-  obtain ⟨losses, _, lossesNonnegative, publicHistory⟩ := cut.accepted.ledgerEpoch.2.2.1
-  have nonnegative := sum_nonneg losses lossesNonnegative
-  have exactValue := history.conservation cut.openings.valid
-  have skipped := history.skipped_nonneg
-  rw [history.loss_zero, Int.add_zero] at exactValue
+  have publicBound := cut.publicLedgerBound
+  have value := history.noAdditionalInflation cut.openings.valid (Int.le_refl _)
   unfold ledgerDeficit at noExcess
-  unfold scheduledIssuance seedCredit at exactValue
+  unfold scheduledIssuance seedCredit at value
   omega
 
 end Zcash.Chain.Historical.Monetary

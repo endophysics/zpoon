@@ -91,8 +91,9 @@ structure Boundary.Prefix {m p} (b : Boundary m p) (past : Branch.Path)
   chosen : ∀ block ∈ extracted.trace, b.Chosen block.selected
 
 def Boundary.Prefix.here {m p} (b : Boundary m p) : b.Prefix b.base [] (Inventory.initial b.choice.boundary) :=
-  ⟨Historical.Monetary.ExtractedSuffix.here, by simp [Historical.Monetary.ExtractedSuffix.trace,
-    Historical.Monetary.ExtractedPrefix.trace, Historical.Monetary.ExtractedSuffix.here]⟩
+  ⟨⟨Historical.Monetary.ExtractedSuffix.here, by simp⟩, by
+    simp [Historical.Monetary.ExtractedSuffix.trace, Historical.Monetary.ExtractedPrefix.trace,
+      Historical.Monetary.ExtractedSuffix.here]⟩
 
 /-- An unrelated value at any physically absent ordinal does not affect a
 certificate, including in a nonempty selected historical prefix. -/
@@ -198,13 +199,19 @@ def HistoricalOpeningRequirements {m p} (b : Boundary m p) {past edges live edge
   Historical.Monetary.OpeningSecurity (Selection.primitives m) p b.base b.choice.boundary b.witnesses b.authority
     past live (prior.extracted.creators b.cut) family.authorized.openings
 
+/-- NU7 admission itself implies freeze. Earlier selected historical edges
+must separately be shown to have no JoinSplit descriptions. -/
+structure FrozenDomain (edge : Branch.Edge) : Prop extends Historical.Monetary.ReplayDomain edge where
+  sprout : edge.result.prepared.era = .nu6_3 →
+    Historical.Monetary.SproutFrozen edge.result.commitments.projection.block
+
 /-- Opening one reached historical edge uses its actual source interpretation,
 the secure era rule, and the per-site extraction/link law. The scheduled
 arithmetic is derived by the existing historical consumer. -/
 structure HistoricalOpenRule {m p} (b : Boundary m p) {past edges live}
     (prior : b.Prefix past edges live) (edge : Branch.Edge) : Prop where
   observed : Historical.Monetary.CutObservation (Selection.primitives m) edge
-  domain : Historical.Monetary.ReplayDomain edge
+  domain : FrozenDomain edge
   chosen : ∃ family : Historical.Monetary.SelectedFamily (Selection.primitives m) p edge,
     HistoricalOpeningRequirements b prior family
 
@@ -251,8 +258,9 @@ theorem Boundary.historicalNext {m p} (b : Boundary m p) {past edges live issued
     · exact rules.domain.sprout era
     · exact Historical.Monetary.SproutFrozen.ofNu7 (era ▸ installed.admission)
   have step : Historical.Monetary.Step e live (Historical.Monetary.openedBatch e family.rows origins) :=
-    ⟨installed,rules.domain.era,frozen,deltas.saplingDelta,deltas.orchardDelta,deltas.ironwoodDelta,checked,t,k⟩
-  let next := Historical.Monetary.ExtractedSuffix.next prior.extracted selected origins rules.observed.projection counts
+    ⟨installed,rules.domain.era,deltas.saplingDelta,deltas.orchardDelta,deltas.ironwoodDelta,checked,t,k⟩
+  let next := Historical.Monetary.ExtractedSuffix.next prior.extracted.toExtractedSuffix selected origins
+    rules.observed.projection counts
     (.step ancestry rules.observed) step opened
   let block : Historical.Monetary.OpenedBlock (Selection.primitives m) p := ⟨e,selected,origins⟩
   have chosen : ∀ item ∈ next.trace, b.Chosen item.selected := by
@@ -262,7 +270,13 @@ theorem Boundary.historicalNext {m p} (b : Boundary m p) {past edges live issued
     · exact prior.chosen item earlier
     · cases List.mem_singleton.mp fresh
       exact fixed
-  exact ⟨_,⟨next,chosen⟩,block,rfl,rfl⟩
+  have stays : ∀ edge ∈ edges ++ [e], Historical.Monetary.SproutFrozen edge.result.commitments.projection.block := by
+    intro edge mem
+    rcases List.mem_append.mp mem with old | fresh
+    · exact prior.extracted.frozen edge old
+    · cases List.mem_singleton.mp fresh
+      exact frozen
+  exact ⟨_,⟨⟨next,stays⟩,chosen⟩,block,rfl,rfl⟩
 
 /-- Only sources nominated by this book can need a new historical opening.
 The winner's source list is fixed before replay; retained contenders do not
@@ -357,7 +371,7 @@ theorem ImageOpenings.advance {m p b v c x after live sources} (before : @ImageO
         exact ⟨by simpa only [profile,height] using domain,by simpa only [profile,Selection.Image.height,
           Selection.Image.phase,empty] using within,Nat.le_refl _⟩
       obtain ⟨_,prior,trace⟩ := before.onHistorical empty
-      let start := HistoricalOpenings.ofExtractedSuffix b.choice b.cut prior.extracted
+      let start := HistoricalOpenings.ofExtractedSuffix b.choice b.cut prior.extracted.toExtractedSuffix
       have initial : RetainedOpenings m p c.active.image.past live b.choice b.authority c.active.image.suffix [] live
           (historic := prior.extracted.openingAt) := by
         have lookup : start.creators.openingAt = prior.extracted.openingAt :=

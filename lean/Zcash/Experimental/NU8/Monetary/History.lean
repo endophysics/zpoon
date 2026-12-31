@@ -85,14 +85,16 @@ theorem InventoryHistory.activationSchedule {m p past initial choice authority f
       · exact .inr selected
   exact (reached h).resolve_left (by simp)
 
-/-- Historical ancestry and the caller's single disclosed-at-the-cut opening
-family are reused without choosing another initial inventory. -/
-abbrev Prefix (m : Acceptance.Meaning) (p : Zcash.Pools.Orchard.Statement.Primitives)
+/-- Historical ancestry and one opening family, specialized to a suffix
+after the last active Sprout edge. This exclusion belongs to the NU8
+consumer, not to the underlying historical monetary theorem. -/
+structure Prefix (m : Acceptance.Meaning) (p : Zcash.Pools.Orchard.Statement.Primitives)
     (base : Branch.Path) (notes : List Historical.Monetary.Note)
     (witnesses subsequent : Historical.Monetary.Occurrence → Historical.Monetary.InitialWitness)
-    (past : Branch.Path) (edges : List Branch.Edge) (live : Inventory) :=
-  Historical.Monetary.ExtractedSuffix (Selection.primitives m) p
-    (Historical.Monetary.cutAuthority notes witnesses subsequent) base (Inventory.initial notes) past edges live
+    (past : Branch.Path) (edges : List Branch.Edge) (live : Inventory) extends
+    Historical.Monetary.ExtractedSuffix (Selection.primitives m) p
+      (Historical.Monetary.cutAuthority notes witnesses subsequent) base (Inventory.initial notes) past edges live where
+  frozen : ∀ edge ∈ edges, Historical.Monetary.SproutFrozen edge.result.commitments.projection.block
 
 theorem Prefix.fidelity {m p base notes witnesses subsequent past edges live}
     (cut : Historical.Monetary.CertifiedCut (Selection.primitives m) p base notes witnesses)
@@ -128,7 +130,8 @@ theorem Prefix.accounting {m p base notes witnesses subsequent past edges live}
       (Historical.Monetary.seedCredit base.state past.state) := by
   have h := historical.history
   have valid := cut.openings.valid
-  refine ⟨h.valid valid, Agreement.ofHistorical (h.agreement valid), h.skipped_nonneg, h.loss_zero, h.profile, ?_⟩
+  refine ⟨h.valid valid, Agreement.ofHistorical (h.frozenAgreement valid historical.frozen),
+    h.skipped_nonneg, h.loss_zero, h.profile, ?_⟩
   rw [assetValue_embed,assetValue_embed]
   exact h.conservation valid
 

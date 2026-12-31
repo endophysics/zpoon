@@ -67,10 +67,10 @@ theorem ofRetained {check mode keys} (accepted : RetainedProofs p check mode key
 
 end CertifiedCut
 
-/-- Owned coins are not inferred. This is the value of the actual UTXO table,
-three opened unconsumed accounting inventories, and the installed deferred
-and stored NSM reserves. Sprout is a separately labelled frozen, unopened
-boundary balance in this theorem, not an opened Sprout inventory. -/
+/-- Public-reservoir projection of the assets: actual UTXOs, three opened
+unconsumed inventories, the installed Sprout coordinate, and the deferred
+and stored NSM reserves. It does not claim that the public Sprout
+coordinate is the value of any particular collection of notes. -/
 def assetValue (state : State) (inventory : Inventory) : Int :=
   utxoValue state + state.sprout.valueBalance + (inventory.value .sapling : Int) +
     (inventory.value .orchard : Int) + (inventory.value .ironwood : Int) +
@@ -79,7 +79,7 @@ def assetValue (state : State) (inventory : Inventory) : Int :=
 /-- Pool-by-pool discrepancies are carried unchanged from the cut. For
 transparent outputs this uses *source-counted* newly skipped output value,
 not a deficit inferred by looking at the final UTXO table. -/
-structure CutAgreement (cut : State) (initial : Inventory) (tip : State)
+structure PoolAgreement (cut : State) (initial : Inventory) (tip : State)
     (live : Inventory) (skipped : Int) : Prop where
   transparent : utxoValue tip + skipped - utxoValue cut = tip.transparentValueBalance - cut.transparentValueBalance
   sapling : (live.value .sapling : Int) - (initial.value .sapling : Int) =
@@ -88,31 +88,50 @@ structure CutAgreement (cut : State) (initial : Inventory) (tip : State)
     tip.orchard.valueBalance - cut.orchard.valueBalance
   ironwood : (live.value .ironwood : Int) - (initial.value .ironwood : Int) =
     tip.ironwood.valueBalance - cut.ironwood.valueBalance
+
+/-- Compatibility projection for a suffix with no Sprout JoinSplits. -/
+structure CutAgreement (cut : State) (initial : Inventory) (tip : State)
+    (live : Inventory) (skipped : Int) : Prop extends PoolAgreement cut initial tip live skipped where
   sprout : tip.sprout.valueBalance = cut.sprout.valueBalance
 
-theorem CutAgreement.refl (cut : State) (inventory : Inventory) :
-    CutAgreement cut inventory cut inventory 0 := by
+theorem PoolAgreement.refl (cut : State) (inventory : Inventory) :
+    PoolAgreement cut inventory cut inventory 0 := by
   constructor <;> simp
+
+theorem PoolAgreement.add {cut middle tip : State} {initial before after : Inventory}
+    {skipped burned : Int} (prior : PoolAgreement cut initial middle before skipped)
+    (next : PoolAgreement middle before tip after burned) :
+    PoolAgreement cut initial tip after (skipped + burned) := by
+  obtain ⟨t, s, o, i⟩ := prior
+  obtain ⟨t', s', o', i'⟩ := next
+  exact ⟨by omega, by omega, by omega, by omega⟩
+
+theorem CutAgreement.refl (cut : State) (inventory : Inventory) :
+    CutAgreement cut inventory cut inventory 0 :=
+  ⟨PoolAgreement.refl _ _, rfl⟩
 
 theorem CutAgreement.add {cut middle tip : State} {initial before after : Inventory}
     {skipped burned : Int} (prior : CutAgreement cut initial middle before skipped)
     (next : CutAgreement middle before tip after burned) :
-    CutAgreement cut initial tip after (skipped + burned) := by
-  obtain ⟨t, s, o, i, z⟩ := prior
-  obtain ⟨t', s', o', i', z'⟩ := next
-  exact ⟨by omega, by omega, by omega, by omega, z'.trans z⟩
+    CutAgreement cut initial tip after (skipped + burned) :=
+  ⟨prior.toPoolAgreement.add next.toPoolAgreement, next.sprout.trans prior.sprout⟩
 
 /-- Positive means the legacy public ledger exceeds the specified inventory.
 A negative cut discrepancy is not silently cancelled or ruled out. -/
 def ledgerDeficit (state : State) (inventory : Inventory) : Int :=
   trackedLedgerValue state + state.nsmValueBalance - assetValue state inventory
 
-theorem CutAgreement.deficit {cut tip : State} {initial live : Inventory} {skipped : Int}
-    (agreement : CutAgreement cut initial tip live skipped) :
+theorem PoolAgreement.deficit {cut tip : State} {initial live : Inventory} {skipped : Int}
+    (agreement : PoolAgreement cut initial tip live skipped) :
     ledgerDeficit tip live = ledgerDeficit cut initial + skipped := by
-  obtain ⟨t, s, o, i, z⟩ := agreement
+  obtain ⟨t, s, o, i⟩ := agreement
   unfold ledgerDeficit trackedLedgerValue assetValue
   omega
+
+theorem CutAgreement.deficit {cut tip : State} {initial live : Inventory} {skipped : Int}
+    (agreement : CutAgreement cut initial tip live skipped) :
+    ledgerDeficit tip live = ledgerDeficit cut initial + skipped :=
+  agreement.toPoolAgreement.deficit
 
 /-- Nonnegative total accounting value provided the frozen inherited reservoir
 is nonnegative. No assumption on the sign of a public/hidden cut discrepancy
@@ -125,16 +144,22 @@ theorem assetValue_nonneg {tip : State} (valid : StateInvariant tip)
   unfold assetValue
   omega
 
-theorem CutAgreement.congr {cut tip actual : State} {initial live : Inventory} {skipped : Int}
-    (h : CutAgreement cut initial tip live skipped) (same : ConsensusEq tip actual) :
-    CutAgreement cut initial actual live skipped := by
+theorem PoolAgreement.congr {cut tip actual : State} {initial live : Inventory} {skipped : Int}
+    (h : PoolAgreement cut initial tip live skipped) (same : ConsensusEq tip actual) :
+    PoolAgreement cut initial actual live skipped := by
   have coins := utxoValue_congr same
-  obtain ⟨_, _, _, _, _, _, sprout, sapling, orchard, ironwood, _, transparent, _⟩ := same
+  obtain ⟨_, _, _, _, _, _, _, sapling, orchard, ironwood, _, transparent, _⟩ := same
   exact ⟨by simpa only [coins, transparent] using h.transparent,
     by simpa only [sapling.2.2.2.2] using h.sapling,
     by simpa only [orchard.2.2.2.2] using h.orchard,
-    by simpa only [ironwood.2.2.2.2] using h.ironwood,
-    sprout.2.2.2.symm.trans h.sprout⟩
+    by simpa only [ironwood.2.2.2.2] using h.ironwood⟩
+
+theorem CutAgreement.congr {cut tip actual : State} {initial live : Inventory} {skipped : Int}
+    (h : CutAgreement cut initial tip live skipped) (same : ConsensusEq tip actual) :
+    CutAgreement cut initial actual live skipped := by
+  refine ⟨h.toPoolAgreement.congr same, ?_⟩
+  obtain ⟨_, _, _, _, _, _, sprout, _⟩ := same
+  exact sprout.2.2.2.symm.trans h.sprout
 
 /-- When matching a replay, the same finite ghost inventory retains its
 value; map implementation representation is immaterial. This transports

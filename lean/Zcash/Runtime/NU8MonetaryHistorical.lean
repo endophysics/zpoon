@@ -18,7 +18,7 @@ abbrev HistoricalDomain {m p} (b : Boundary m p) (v : Selection.Validators IO)
     (sources : List Selection.Request) : Prop :=
   ∀ {c : Selection.Controller} {x : Selection.Request} {edges live}, x ∈ sources →
     b.Prefix c.active.image.past edges live → ∀ {ok : Checked (Selection.historicalParent c) x.block},
-    Returned (v.historical c.session (Selection.historicalParent c) x.block) (.ok ok) → ReplayDomain (recorded ok)
+    Returned (v.historical c.session (Selection.historicalParent c) x.block) (.ok ok) → FrozenDomain (recorded ok)
 
 structure HistoricalOffer (m : Meaning) (p : Primitives) (edge : Edge) where
   observed : CutObservation (Selection.primitives m) edge
@@ -38,7 +38,7 @@ abbrev HistoricalOfferLaws {m p} (b : Boundary m p) (v : Selection.Validators IO
     (prior : b.Prefix c.active.image.past edges live)
     (ok : Checked (Selection.historicalParent c) x.block)
     (seen : Returned (v.historical c.session (Selection.historicalParent c) x.block) (.ok ok)),
-    HistoricalOpeningRequirements b prior (read member seen prior.stateInvariant (domain member prior seen)).family
+    HistoricalOpeningRequirements b prior (read member seen prior.stateInvariant (domain member prior seen).toReplayDomain).family
 
 theorem HistoricalOfferLaws.historical {m p v sources} {b : Boundary m p}
     {domain : HistoricalDomain b v sources} {read : HistoricalReader m p v sources}
@@ -48,7 +48,7 @@ theorem HistoricalOfferLaws.historical {m p v sources} {b : Boundary m p}
     (ok : Checked (Selection.historicalParent c) x.block)
     (seen : Returned (v.historical c.session (Selection.historicalParent c) x.block) (.ok ok)) :
     HistoricalOpenRule b prior (recorded ok) :=
-  ⟨(read member seen prior.stateInvariant (domain member prior seen)).observed,domain member prior seen,
+  ⟨(read member seen prior.stateInvariant (domain member prior seen).toReplayDomain).observed,domain member prior seen,
     _,h member prior ok seen⟩
 
 /-- Native historical authorization at the actual tree/transport configuration.

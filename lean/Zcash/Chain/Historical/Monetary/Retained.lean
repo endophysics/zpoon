@@ -412,7 +412,7 @@ that equality, retaining the witness family derived on the fresh replay. -/
 theorem History.matchedAccounting {base initial replay contender edges live}
     (history : History base initial replay edges live) (same : Selection.Matches replay contender)
     (valid : initial.Valid) :
-    CutAgreement base.state initial contender.state live (skippedValue edges) ∧
+    PoolAgreement base.state initial contender.state live (skippedValue edges) ∧
     assetValue contender.state live + skippedValue edges + permittedLoss edges =
       assetValue base.state initial + scheduledIssuance base.state contender.state +
         seedCredit base.state contender.state := by

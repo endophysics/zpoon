@@ -132,11 +132,10 @@ theorem CutObservation.projection {p edge} (seen : CutObservation p edge) :
     obtain ⟨out, same, done⟩ := observed
     exact same ▸ done.source.preparation.commitments.projection
 
-/-- A NU6.3 edge must be Sprout-free. On NU7 the freeze follows from
-source admission. -/
+/-- Secure Action statements are selected by deployment. NU6.3 may still
+carry Sprout rows; their separate occurrence inventory uses the same edge. -/
 structure ReplayDomain (edge : Edge) : Prop where
   era : ActionEra edge.result.prepared
-  sprout : edge.result.prepared.era = .nu6_3 → SproutFrozen edge.result.commitments.projection.block
 
 def ExtractedPrefix.creators {p primitives base notes witnesses subsequent tip edges live lookup}
     (cut : CertifiedCut p primitives base notes witnesses)
@@ -224,10 +223,6 @@ theorem ExtractedSuffix.extend {p primitives base notes witnesses subsequent com
     obtain ⟨trees, counts⟩ := ancestry.registeredTrees pedersen saplingRoot cut.modernRoot
     obtain ⟨selected, selectedProof⟩ := select edge mem ancestry.stateInvariant secured.era
     let family := selected.authorized.openings
-    have frozen : SproutFrozen result.commitments.projection.block := by
-      rcases secured.era with era | era
-      · exact secured.sprout era
-      · exact SproutFrozen.ofNu7 (era ▸ installed.admission)
     obtain ⟨origins, opened⟩ := family.openedObligation (parent_eq := rfl)
       (retained.creators cut) trees installed secured.era seen.projection
       (origin mem retained rfl ⟨[], .here⟩ fixed earlierAuthorized selected selectedProof)
@@ -251,7 +246,7 @@ theorem ExtractedSuffix.extend {p primitives base notes witnesses subsequent com
       (installedFreshEntries secured.era installed.binding installed.admission installed.fold installed.completed)
       rows (installed.leafCounts secured.era seen.saplingAppended)
     have step : Step edge current (openedBatch edge family.rows origins) :=
-      ⟨installed, secured.era, frozen, deltas.saplingDelta, deltas.orchardDelta, deltas.ironwoodDelta,
+      ⟨installed, secured.era, deltas.saplingDelta, deltas.orchardDelta, deltas.ironwoodDelta,
         validStep, nextTracked, nextNullifiers⟩
     let next := ExtractedSuffix.next retained selected origins seen.projection counts (.step ancestry seen) step opened
     have length := congrArg List.length retained.trace_edges
@@ -358,7 +353,7 @@ def Published {p primitives base notes witnesses subsequent} {book : Book} {prio
     kept.trace = incumbent.trace.take prior.length ∧ next.trace.take prior.length = kept.trace ∧
     (∀ block ∈ next.trace.drop prior.length, authorized block.selected) ∧
     (∀ block ∈ next.trace, priorAuthorized block.selected) ∧
-    CutAgreement base.state initial result.book.current.active.state live (skippedValue (prior ++ fresh)) ∧
+    PoolAgreement base.state initial result.book.current.active.state live (skippedValue (prior ++ fresh)) ∧
     assetValue result.book.current.active.state live + skippedValue (prior ++ fresh) + permittedLoss (prior ++ fresh) =
       assetValue base.state initial + scheduledIssuance base.state result.book.current.active.state +
         seedCredit base.state result.book.current.active.state
