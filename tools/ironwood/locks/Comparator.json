@@ -2397,32 +2397,6 @@
     ],
     [
       "executable",
-      "Option.ctorIdx",
-      "Init.Prelude",
-      "Option.ctorIdx._impl",
-      null,
-      null,
-      null,
-      null,
-      false,
-      false,
-      true
-    ],
-    [
-      "executable",
-      "Option.ctorIdx._impl",
-      "Init.Prelude",
-      null,
-      null,
-      null,
-      null,
-      null,
-      true,
-      false,
-      true
-    ],
-    [
-      "executable",
       "Option.rec",
       "Init.Prelude",
       null,
@@ -5081,19 +5055,19 @@
     ]
   ],
   "override": {
-    "count": 69,
-    "sha256": "a3bcece1d88dfe620eb15b5a643bd5bf4c8cb25cdeebab3deacb2ffc61b5b1b0"
+    "count": 70,
+    "sha256": "5e8ffa0e9ad58bb64a720074001074ad6f941d25f7361f332cff7f192e5ded7e"
   },
   "packageConfig": "5dd968be6d3cfc4769543b3e990c063c1552bca2cb5b488b23a574b1747bb033",
   "packageManifest": "c28b76ee92faea0176a3490949070faf16f1ec38a0865643152452041f9970b4",
   "runtime": {
-    "count": 3953,
-    "sha256": "c61270d243f4d1e930bbc175c67eb1612d9c606a5e66a63ba11d8545e6858940"
+    "count": 3961,
+    "sha256": "cd8c39bae1de35ae717b825a8ed0e1fdd583e0df7c1f470f8390eba6950d9200"
   },
   "schema": "zcash.ironwood.closure.v1",
   "sources": {
     "count": 169,
-    "sha256": "3e9e34b8114ca744688df2759aa6d16fe48731e7f0b06fb3e2de6ef776cd0665"
+    "sha256": "18341b2ada995127db5ccac7dfec26ccb7963becd69c411ab07f7bba8dfdd31a"
   },
   "statements": {
     "count": 1,

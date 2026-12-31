@@ -196,7 +196,7 @@
     [
       "Zcash.Primitives.Ironwood.Deployment.key",
       "Zcash.Primitives.Ironwood.Deployment",
-      545857468,
+      422800631,
       [
         "propext",
         "Classical.choice",
@@ -15670,8 +15670,8 @@
     ]
   ],
   "override": {
-    "count": 180,
-    "sha256": "452f52377a21a8d5486dff3a5a93ab6b4692c0cba8796b3c4f08676cadbf6949"
+    "count": 181,
+    "sha256": "98c2c4d1e043723ae2a4ada52f9abe4881c19fd5e21ff7b2b7ba778bd711aaf3"
   },
   "packageConfig": "5dd968be6d3cfc4769543b3e990c063c1552bca2cb5b488b23a574b1747bb033",
   "packageManifest": "c28b76ee92faea0176a3490949070faf16f1ec38a0865643152452041f9970b4",
@@ -15682,11 +15682,11 @@
   "schema": "zcash.ironwood.closure.v1",
   "sources": {
     "count": 1025,
-    "sha256": "2d8714266f0cb1782c47636d1c35e3c06c0f1d41b897e4677343b60a34763889"
+    "sha256": "ba5a31bc2ef3f9aaef97a340dfef41fae24e61c73c83ce7041156505aeabfdb4"
   },
   "statements": {
     "count": 24,
-    "sha256": "ba20e1f52e5b57c0bac999056124ea849b0d344c51dc51720f0612312db8f261"
+    "sha256": "25622f26b39fff280712f0aecc50073dd3e194e787a4edd0ac563937b6a5c301"
   },
   "toolchain": "8fb7c58358b1b6d48fcc33c9b1346e0b3e1e0fca517e1e3c0f8d36860b75c205"
 }
