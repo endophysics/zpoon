@@ -19,10 +19,10 @@
       483349291
     ]
   ],
-  "client": "43e1283091e94f9d6bea019f6907d2fc71232124993b3c7849e8ae33128a1d15",
+  "client": "028dcb8cab408ea5114b49317bb4b65a76b699ce05f6760f2b4671bb27fea4d0",
   "dependency": {
-    "count": 1356,
-    "sha256": "e342354f493f6592f5b48ef143aba33b512a98976866087ba0e33db006e56834"
+    "count": 1362,
+    "sha256": "38a9db17d3719990a9b92c72d4d13c93db51563efe841ee7bb5e61dce802cd1f"
   },
   "endpoints": [
     [
@@ -33,6 +33,17 @@
         "propext",
         "Classical.choice",
         "Quot.sound"
+      ]
+    ],
+    [
+      "Zcash.Chain.Historical.Branch.Suffix.fullActions",
+      "Zcash.Chain.Historical.Ironwood.LocalAcceptance",
+      2642951757,
+      [
+        "propext",
+        "Classical.choice",
+        "Quot.sound",
+        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
       ]
     ],
     [
@@ -68,7 +79,7 @@
     [
       "Zcash.Chain.Historical.Branch.validateLocalProofsM_steps",
       "Zcash.Chain.Historical.BranchExec",
-      2458336518,
+      2966400150,
       [
         "propext",
         "Classical.choice",
@@ -167,7 +178,7 @@
     [
       "Zcash.Chain.Historical.Ironwood.localAlternatives",
       "Zcash.Chain.Historical.Ironwood.LocalInstalled",
-      1332191241,
+      1889791385,
       [
         "propext",
         "Classical.choice",
@@ -180,7 +191,7 @@
     [
       "Zcash.Chain.Historical.Ironwood.openFinishedBundle",
       "Zcash.Chain.Historical.Ironwood.LocalInstalled",
-      3653879531,
+      3700168769,
       [
         "propext",
         "Classical.choice",
@@ -193,7 +204,7 @@
     [
       "Zcash.Chain.Historical.Ironwood.openLocalBundle",
       "Zcash.Chain.Historical.Ironwood.LocalInstalled",
-      3878537031,
+      1344982839,
       [
         "propext",
         "Classical.choice",
@@ -224,9 +235,52 @@
       ]
     ],
     [
+      "Zcash.Primitives.Ironwood.Selected.Accepted.originalSpan",
+      "Zcash.Primitives.Ironwood.Selected",
+      103352594,
+      [
+        "propext",
+        "Classical.choice",
+        "Quot.sound",
+        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+      ]
+    ],
+    [
+      "Zcash.Primitives.Ironwood.Selected.check_iff",
+      "Zcash.Primitives.Ironwood.Selected",
+      596611416,
+      [
+        "propext",
+        "Classical.choice",
+        "Quot.sound",
+        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+      ]
+    ],
+    [
+      "Zcash.Primitives.Ironwood.Selected.check_sdk_iff",
+      "Zcash.Primitives.Ironwood.Selected",
+      41492533,
+      [
+        "propext",
+        "Classical.choice",
+        "Quot.sound",
+        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+      ]
+    ],
+    [
+      "Zcash.Primitives.Ironwood.Selected.logicalWidths",
+      "Zcash.Primitives.Ironwood.Selected",
+      674002565,
+      [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    ],
+    [
       "Zcash.Validation.Historical.Ironwood.Finished.Source.actionSignatures",
       "Zcash.Chain.Historical.Ironwood.LocalAcceptance",
-      273252204,
+      3603121907,
       [
         "propext",
         "Classical.choice",
@@ -255,9 +309,20 @@
       ]
     ],
     [
+      "Zcash.Validation.Historical.Ironwood.Finished.Source.selectedAuthorizationAt",
+      "Zcash.Chain.Historical.Ironwood.LocalAcceptance",
+      1469105360,
+      [
+        "propext",
+        "Classical.choice",
+        "Quot.sound",
+        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+      ]
+    ],
+    [
       "Zcash.Validation.Historical.Ironwood.LocalAuthorization.Inventory.atJob",
       "Zcash.Validation.Historical.Ironwood.LocalAuthorization",
-      3418406734,
+      1740423447,
       [
         "propext",
         "Classical.choice",
@@ -277,7 +342,18 @@
     [
       "Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.formal",
       "Zcash.Validation.Historical.Ironwood.LocalDecision",
-      2653880639,
+      2853722019,
+      [
+        "propext",
+        "Classical.choice",
+        "Quot.sound",
+        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+      ]
+    ],
+    [
+      "Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.formalPostNu63",
+      "Zcash.Validation.Historical.Ironwood.LocalDecision",
+      467129734,
       [
         "propext",
         "Classical.choice",
@@ -307,6 +383,17 @@
       ]
     ],
     [
+      "Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.logicalArity",
+      "Zcash.Validation.Historical.Ironwood.LocalDecision",
+      3348659199,
+      [
+        "propext",
+        "Classical.choice",
+        "Quot.sound",
+        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+      ]
+    ],
+    [
       "Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.original",
       "Zcash.Validation.Historical.Ironwood.LocalAuthorizationProofs",
       2957487940,
@@ -319,7 +406,7 @@
     [
       "Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.supported",
       "Zcash.Validation.Historical.Ironwood.LocalDecision",
-      659424342,
+      3518182836,
       [
         "propext",
         "Classical.choice",
@@ -330,7 +417,40 @@
     [
       "Zcash.Validation.Historical.Ironwood.LocalDecision.check_iff",
       "Zcash.Validation.Historical.Ironwood.LocalDecision",
-      2384524836,
+      3180249473,
+      [
+        "propext",
+        "Classical.choice",
+        "Quot.sound",
+        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+      ]
+    ],
+    [
+      "Zcash.Validation.Historical.Ironwood.LocalDecision.check_invalid_iff",
+      "Zcash.Validation.Historical.Ironwood.LocalDecision",
+      2447160215,
+      [
+        "propext",
+        "Classical.choice",
+        "Quot.sound",
+        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+      ]
+    ],
+    [
+      "Zcash.Validation.Historical.Ironwood.LocalDecision.check_postNu63_iff",
+      "Zcash.Validation.Historical.Ironwood.LocalDecision",
+      1730451451,
+      [
+        "propext",
+        "Classical.choice",
+        "Quot.sound",
+        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+      ]
+    ],
+    [
+      "Zcash.Validation.Historical.Ironwood.LocalDecision.check_unsupported_iff",
+      "Zcash.Validation.Historical.Ironwood.LocalDecision",
+      431315584,
       [
         "propext",
         "Classical.choice",
@@ -355,8 +475,8 @@
   ],
   "exporter": "de7112db5aaecac62ad45834643951bfb75cc0f337ff7e251ca802abe869a2c9",
   "loaded": {
-    "count": 6871,
-    "sha256": "355aacba90d8e4ce68d0934c0e82f71432665a4e52593d9780f9405dee976e38"
+    "count": 6875,
+    "sha256": "2bfc43c1abb99a76209b139ac453ecc5be15521287529710e40bf9cffbdd07a4"
   },
   "lowerings": [
     [
@@ -8007,6 +8127,48 @@
     ],
     [
       "executable",
+      "String.Pos.next",
+      "Init.Data.String.Basic",
+      null,
+      [
+        [
+          "all",
+          "standard",
+          "lean_string_utf8_next_fast"
+        ]
+      ],
+      null,
+      null,
+      null,
+      false,
+      false,
+      false
+    ],
+    [
+      "executable",
+      "String.Slice.Pos.next",
+      "Init.Data.String.Basic",
+      null,
+      null,
+      "String.Slice.Pos.nextFast",
+      [
+        "String.Slice.Pos.next_eq_nextFast",
+        "Init.Data.String.Basic",
+        3491060913,
+        3728163784,
+        [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      ],
+      null,
+      false,
+      true,
+      false
+    ],
+    [
+      "executable",
       "String.append",
       "Init.Data.String.Defs",
       null,
@@ -8091,6 +8253,25 @@
           "all",
           "standard",
           "lean_string_utf8_get_fast"
+        ]
+      ],
+      null,
+      null,
+      null,
+      false,
+      false,
+      false
+    ],
+    [
+      "executable",
+      "String.extract",
+      "Init.Data.String.Basic",
+      null,
+      [
+        [
+          "all",
+          "standard",
+          "lean_string_utf8_extract_fast"
         ]
       ],
       null,
@@ -10486,6 +10667,32 @@
     ],
     [
       "executable",
+      "Zcash.Validation.Historical.MixedBlockValidation.Error.ctorIdx",
+      "Zcash.Validation.Historical.MixedBlockValidationExec",
+      "Zcash.Validation.Historical.MixedBlockValidation.Error.ctorIdx._impl",
+      null,
+      null,
+      null,
+      null,
+      false,
+      false,
+      true
+    ],
+    [
+      "executable",
+      "Zcash.Validation.Historical.MixedBlockValidation.Error.ctorIdx._impl",
+      "Zcash.Validation.Historical.MixedBlockValidationExec",
+      null,
+      null,
+      null,
+      null,
+      null,
+      true,
+      false,
+      true
+    ],
+    [
+      "executable",
       "Zcash.Validation.Historical.NoteTreeOccurrences.Pool.ctorIdx",
       "Zcash.Validation.Historical.NoteTreeOccurrenceSpec",
       "Zcash.Validation.Historical.NoteTreeOccurrences.Pool.ctorIdx._impl",
@@ -10842,23 +11049,23 @@
     ]
   ],
   "override": {
-    "count": 216,
-    "sha256": "55e708a6d6fc05d347ce9a73874938d0aa1f05f0d574a4be9c3c5df7816c5300"
+    "count": 218,
+    "sha256": "1b00d5b0e7857c2448120da9d3c2a0719e3c13367c0bf2edfd373361cefebe1b"
   },
   "packageConfig": "f9b5d29ddd74f9e216722949446cac384b90e21587c4b5201af809c593163f9c",
   "packageManifest": "c28b76ee92faea0176a3490949070faf16f1ec38a0865643152452041f9970b4",
   "runtime": {
-    "count": 18483,
-    "sha256": "354e0020a878f42f2f9c209b2fd24c7f5cbe96d19f065c6c999e61d050752cb1"
+    "count": 18710,
+    "sha256": "58626b2377e37537cbe708d2b0c301c795bdeb9052bec95d3b356b101c0ddcfd"
   },
   "schema": "zcash.ironwood.closure.v1",
   "sources": {
-    "count": 1207,
-    "sha256": "118e8e4800e0219d7768d88cc72d1e30fc9afcc771be62ac3c4d5d79f758597d"
+    "count": 1211,
+    "sha256": "691f35ccfae9cd9401b38c404206233e92d043926aa7926c554f33bf035dd8ba"
   },
   "statements": {
-    "count": 30,
-    "sha256": "b4125f533b5a3e9855c14e3826130d1b94b1f5bdac3eb7dc9412526dd9b96232"
+    "count": 41,
+    "sha256": "731cac79689fd05833093032d8b2f60af5dfac2e4c3e60154259bcacf3dd93f7"
   },
   "toolchain": "8fb7c58358b1b6d48fcc33c9b1346e0b3e1e0fca517e1e3c0f8d36860b75c205"
 }

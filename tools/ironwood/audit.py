@@ -22,12 +22,15 @@ from lean_owners import module_source
 from offline_config import strict_json
 
 PRIMITIVE = 'Zcash.Primitives.Ironwood'
+SELECTED = PRIMITIVE + '.Selected'
+EARLIER = PRIMITIVE + '.Deployment.Earlier'
 HISTORICAL = 'Zcash.Validation.Historical.Ironwood'
 STATEMENT = 'Zcash.Pools.Orchard.Statement.Ironwood'
 REPLAY = HISTORICAL + '.Replay'
 LOCAL = HISTORICAL + '.Local'
 MODERN = 'Zcash.Experimental.NU8.Authorization.Shielded.Ironwood'
 NU8_ENTRY = 'Zcash.Experimental.NU8.Acceptance.Ironwood'
+NU8_LOCAL_ACTION = 'Zcash.Experimental.NU8.Acceptance.LocalActionCheck'
 CHAIN = 'Zcash.Chain.Historical.Ironwood'
 BRANCH = 'Zcash.Chain.Historical.Branch'
 LOCAL_ACCEPTANCE = CHAIN + '.LocalAcceptance'
@@ -68,11 +71,15 @@ _NATIVE_SETS = [
     ({VESTA}, ['transcriptReadback', *(_names(PRIMITIVE, 'Input.check_iff Input.Accepted.canonical')),
         *(_names(HISTORICAL, 'SelectedUse.check_iff SelectedUse.fromReplay formalOfMixedStep publish_sound')),
         *(_names(REPLAY, 'runInput_sound run_sound runInput_iff runInput_iff_local')),
-        LOCAL + '.check_iff', HISTORICAL + '.LocalDecision.check_iff',
-        *_names(HISTORICAL, 'LocalAuthorization.Site.supported LocalAuthorization.Site.formal'),
-        *_names(HISTORICAL, 'LocalAuthorization.Site.localVerification Finished.Source.authorizedActions'),
-        BRANCH + '.validateWithLocalAuthorizationM_completed',
+        LOCAL + '.check_iff',
+        *_names(SELECTED, 'check_iff check_sdk_iff Accepted.originalSpan'),
+        *_names(LOCAL_DECISION, 'check_iff check_invalid_iff check_unsupported_iff check_postNu63_iff'),
+        *_names(HISTORICAL + '.LocalAuthorization.Site',
+                'supported formal formalPostNu63 logicalArity localVerification'),
+        *_names(HISTORICAL + '.Finished.Source', 'authorizedActions selectedAuthorizationAt'),
+        *_names(BRANCH, 'validateWithLocalAuthorizationM_completed Suffix.fullActions'),
         *(_names(MODERN, 'AcceptedUse.check_iff FormalUse.consumed')),
+        *_names(NU8_LOCAL_ACTION + '.Residual', 'formal consumedModern'),
         'Zcash.Snark.deployedAcceptsRawBytes_canonical']),
     ({PALLAS}, [*(_names(STATEMENT, 'action inventory poseidonCompatible concreteNullifier')),
         *(_names('Zcash.Circuits.Action', 'ActionSpec actionCircuit_spec_iff'))]),
@@ -101,21 +108,25 @@ _NATIVE_SETS = [
 NATIVE = {endpoint: allowed for allowed, endpoints in _NATIVE_SETS for endpoint in endpoints}
 LOCAL_THEOREM_OWNERS = {
     **dict.fromkeys(_names(LOCAL, 'check_iff check_unsupported_iff'), LOCAL),
-    **dict.fromkeys(_names(HISTORICAL, 'LocalDecision.check_iff LocalAuthorization.Site.supported '
-                         'LocalAuthorization.Site.formal'), LOCAL_DECISION),
+    **dict.fromkeys(_names(LOCAL_DECISION, 'check_iff check_invalid_iff check_unsupported_iff '
+                         'check_postNu63_iff'), LOCAL_DECISION),
+    **dict.fromkeys(_names(HISTORICAL + '.LocalAuthorization.Site',
+                         'supported formal formalPostNu63 logicalArity'), LOCAL_DECISION),
+    **dict.fromkeys(_names(SELECTED, 'check_iff check_sdk_iff logicalWidths Accepted.originalSpan'), SELECTED),
+    **dict.fromkeys(_names(NU8_LOCAL_ACTION + '.Residual', 'formal consumedModern'), NU8_LOCAL_ACTION + 'Formal'),
     **dict.fromkeys(_names(CHAIN, 'localAlternatives openLocalBundle openFinishedBundle LocalOpened.actionAt '
                          'LocalOpened.lifecycle LocalOpened.lifecycleBalance LocalOpened.originOrFailure'),
                     CHAIN + '.LocalInstalled'),
     BRANCH + '.validateWithLocalIronwoodM_source': LOCAL_ACCEPTANCE,
     BRANCH + '.validateWithLocalAuthorizationM_completed': LOCAL_ACCEPTANCE,
     HISTORICAL + '.Finished.Source.authorizedActions': LOCAL_ACCEPTANCE,
+    HISTORICAL + '.Finished.Source.selectedAuthorizationAt': LOCAL_ACCEPTANCE,
+    BRANCH + '.Suffix.fullActions': LOCAL_ACCEPTANCE,
     HISTORICAL + '.LocalAuthorization.Site.localVerification': CHAIN + '.LocalInstalled',
 }
 REQUIRED_RUNTIME = {PRIMITIVE + '.Input.check', REPLAY + '.run', REPLAY + '.runInput'}
-LOCAL_REQUIRED_RUNTIME = {
-    LOCAL + '.check': LOCAL,
-    PRIMITIVE + '.Input.check': PRIMITIVE + '.Invocation',
-    PRIMITIVE + '.Parameters.check': PRIMITIVE + '.Verifier',
+VERIFIER_RUNTIME = {
+    PRIMITIVE + '.Parameters.checkWith': PRIMITIVE + '.Verifier',
     PRIMITIVE + '.postNu63': PRIMITIVE + '.PostNu63',
     'Zcash.Snark.readProof?': 'Ironwood.Snark.Verifier.ProofBytes',
     'Zcash.Snark.deriveChallengesForStatement': 'Ironwood.Snark.Verifier.FiatShamir',
@@ -124,17 +135,28 @@ LOCAL_REQUIRED_RUNTIME = {
     'Zcash.Arithmetic.Msm.evalNat': 'Ironwood.Arithmetic.Msm',
     'Zcash.Arithmetic.Msm.evalNatFast': 'Ironwood.Arithmetic.FastMsm',
 }
+LOCAL_REQUIRED_RUNTIME = {
+    LOCAL + '.check': LOCAL,
+    PRIMITIVE + '.Input.check': PRIMITIVE + '.Invocation',
+    PRIMITIVE + '.Parameters.check': PRIMITIVE + '.Verifier',
+}
 LOCAL_ADOPTION = {
     BRANCH + '.validateWithLocalIronwoodM': LOCAL_ACCEPTANCE,
     BRANCH + '.validateWithLocalAuthorizationM': LOCAL_ACCEPTANCE,
     HISTORICAL + '.LocalAuthorization.checkOccurrence': HISTORICAL + '.LocalAuthorization',
-    'Zcash.Validation.Historical.RedPallas.verifyPlan': 'Zcash.Validation.Historical.RedPallas.PlanCheck',
+    HISTORICAL + '.LocalAuthorization.checkResolved': HISTORICAL + '.LocalAuthorization',
+    'Zcash.Validation.Historical.RedPallas.verifyResolvedPlan': 'Zcash.Validation.Historical.RedPallas.PlanCheck',
     BRANCH + '.validateLocalProofsM': BRANCH + 'Exec',
     BRANCH + '.prepareM': BRANCH + 'Exec',
-    HISTORICAL + '.finishLocalProofsM': HISTORICAL + '.LocalFinish',
-    HISTORICAL + '.LocalAuthorization.run': HISTORICAL + '.LocalAuthorization',
+    **dict.fromkeys(_names(HISTORICAL, 'preauthorize finishPreauthorizedM'), HISTORICAL + '.LocalFinish'),
+    **dict.fromkeys(_names(HISTORICAL + '.LocalAuthorization', 'run runFor'), HISTORICAL + '.LocalAuthorization'),
     LOCAL_DECISION + '.check': LOCAL_DECISION,
+    **dict.fromkeys(_names(SELECTED, 'check parameters reader'), SELECTED),
+    **dict.fromkeys(_names(EARLIER, 'insecurePreNu62 fixedPostNu62'), EARLIER),
 }
+EARLIER_CAPTURE = EARLIER + 'Capture'
+EARLIER_FIXED = frozenset(_names(EARLIER_CAPTURE, 'headerLength insecurePreNu6_2Fixed '
+                               'insecurePreNu6_2Permutation fixedPostNu6_2Fixed fixedPostNu6_2Permutation'))
 FIXTURE = 'Ironwood.Snark.Fixtures.SingleAction.Honest.Fixture'
 # The mixed capture also contains an actual proof, challenges, Action count,
 # and public instances. Only the circuit-fixed part may run in this scope.
@@ -215,13 +237,20 @@ def _check_local_runtime(executable, bodies, *, adoption=False):
     roots = ([BRANCH + '.validateWithLocalAuthorizationM', BRANCH + '.validateWithLocalIronwoodM']
              if adoption else [LOCAL + '.check'])
     require(executable == roots, f'local audit not rooted at {roots}')
-    required = LOCAL_REQUIRED_RUNTIME | LOCAL_ADOPTION if adoption else LOCAL_REQUIRED_RUNTIME
+    required = VERIFIER_RUNTIME | (LOCAL_ADOPTION if adoption else LOCAL_REQUIRED_RUNTIME)
     for name, owner in required.items():
         mod, body = bodies.get(('executable', name), (None, None))
         require(mod == owner and body is not None, f'local audit missing concrete verifier body: {name}')
-    for (scope, name), (mod, _) in bodies.items():
-        if scope == 'executable' and mod.startswith('Ironwood.Snark.Fixtures.'):
+    for (scope, name), (mod, body) in bodies.items():
+        if scope != 'executable':
+            continue
+        if mod.startswith('Ironwood.Snark.Fixtures.'):
             require(mod == FIXTURE and name in FIXED_CAPTURE, f'Local: unexpected captured input: {mod}:{name}')
+        if mod == EARLIER_CAPTURE:
+            owner, _, suffix = name.rpartition('.')
+            point_proof = body is None and owner in EARLIER_FIXED and re.fullmatch(r'_proof_[0-9]+', suffix)
+            require(adoption and (name in EARLIER_FIXED or point_proof),
+                    f'Local: unexpected earlier capture: {mod}:{name}')
 
 
 def inventory(text, root, client, fixture, *, installed_prefix=None):
