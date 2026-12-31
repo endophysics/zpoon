@@ -45,29 +45,24 @@ def finalRequest (job txIndex signingRequest : Nat) (view : View) (ctx : Context
     (planned : Plan) (message : ByteArray) : Batch.Request :=
   scopeRequest signingRequest view.version (Staged.finalRequest job txIndex ctx planned message)
 
-/-- The existing ordered plan is checked before each provider call, with all
-association fields including the signing request and version checked on reply. -/
+/-- Exchange the already assembled ZIP 143/243 preimages as typed requests.
+This layer has no native wire ceiling. Replies must still match every
+association field, including the signing request and version. -/
 def runPlanM [Monad m] (exchange : List Batch.Request → m (List Batch.Reply))
     (job txIndex signingRequest : Nat) (view : View) (ctx : Context) (planned : Plan) :
     m (Except Error Digest) := do
   let components := componentRequests job txIndex signingRequest view ctx planned
-  match Batch.planWithin components with
+  match Batch.check components (← Staged.exchangeNonemptyM exchange components) with
   | .error error => return .error (.batch error)
-  | .ok requests =>
-    match Batch.check requests (← Staged.exchangeNonemptyM exchange requests) with
-    | .error error => return .error (.batch error)
-    | .ok digests =>
-      match planned.finalMessage digests with
-      | none => return .error .finalCardinality
-      | some message =>
-        let request := finalRequest job txIndex signingRequest view ctx planned message
-        match Batch.planWithin [request] with
-        | .error error => return .error (.batch error)
-        | .ok requests =>
-          match Batch.check requests (← exchange requests) with
-          | .error error => return .error (.batch error)
-          | .ok [digest] => return .ok digest
-          | .ok _ => return .error .finalCardinality
+  | .ok digests =>
+    match planned.finalMessage digests with
+    | none => return .error .finalCardinality
+    | some message =>
+      let requests := [finalRequest job txIndex signingRequest view ctx planned message]
+      match Batch.check requests (← exchange requests) with
+      | .error error => return .error (.batch error)
+      | .ok [digest] => return .ok digest
+      | .ok _ => return .error .finalCardinality
 
 def digestM [Monad m] (exchange : List Batch.Request → m (List Batch.Reply))
     (job txIndex signingRequest : Nat) (view : View) (ctx : Context) :

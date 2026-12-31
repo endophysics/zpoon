@@ -14,7 +14,7 @@ namespace Zcash.Validation.Historical.ScriptDigest
 
 open Zcash.Primitives.Historical Zcash.Primitives.Blake2b256
 open Zcash.Primitives.Blake2b256.Batch (Request Reply Truthful)
-open Zcash.Transaction.Digest.V5.Staged (runM run_success)
+open Zcash.Transaction.Digest.V5.Staged (runM run_success runSelectedM_eq run_truthful within_required)
 open Zcash.Pools.Transparent.Script
 open Zcash.Transaction.SignatureDigest
 
@@ -49,11 +49,30 @@ theorem signingRequest_injective {input event input' event' : Nat}
   have inputs : input = input' := by rw [sums] at same; omega
   exact ⟨inputs, by dsimp [s, t] at sums; omega⟩
 
+theorem messageM_modern [Monad m] (exchange : List Request → m (List Reply))
+    (job txIndex : Nat) (tx : TxView) (previous : List Output) (input ordinal : Nat)
+    (trial : VM.Trial) {node} (built : plan tx previous input trial = .ok (.modern node)) :
+    messageM exchange job txIndex tx previous input ordinal trial = (do
+      let answer ← Zcash.Transaction.Digest.V5.Staged.runSelectedM exchange
+        (signingScope job txIndex input ordinal tx) node
+      pure ((answer.map Demand.ready).mapError Error.schedule)) := by
+  simp only [messageM, built]
+
+theorem messageM_modern_complete (hash : Interpretation) (exchange : List Request → List Reply)
+    (truth : ∀ req, Truthful hash req (exchange req)) (job txIndex : Nat)
+    (tx : TxView) (previous : List Output) (input ordinal : Nat) (trial : VM.Trial)
+    {node} (built : plan tx previous input trial = .ok (.modern node)) :
+    messageM (m := Id) exchange job txIndex tx previous input ordinal trial =
+      .ok (.ready (node.eval hash)) := by
+  have ran := run_truthful hash exchange truth (signingScope job txIndex input ordinal tx)
+    node (within_required node)
+  simp [messageM_modern (m := Id) exchange job txIndex tx previous input ordinal trial built,
+    runSelectedM_eq, ran]
+
 theorem messageM_sound (hash : Interpretation) (exchange : List Request → List Reply)
     (truth : ∀ req, Truthful hash req (exchange req)) (job txIndex : Nat)
     (tx : TxView) (previous : List Output) (input ordinal : Nat) (trial : VM.Trial) (d : Demand)
-    {derivedWorkspace : Bool}
-    (ok : messageM (m := Id) exchange job txIndex tx previous input ordinal trial derivedWorkspace = .ok d) :
+    (ok : messageM (m := Id) exchange job txIndex tx previous input ordinal trial = .ok d) :
     message hash tx previous input trial = .ok d := by
   cases built : plan tx previous input trial with
   | error e => simp [messageM, built] at ok
@@ -63,21 +82,9 @@ theorem messageM_sound (hash : Interpretation) (exchange : List Request → List
       simp [messageM, built] at ok
       simpa [message, built] using (Except.ok.inj ok)
     | modern node =>
-      let limit := if derivedWorkspace then
-        Zcash.Transaction.Digest.V5.Staged.required node else Batch.maxInputBytes
-      have choose : messageM (m := Id) exchange job txIndex tx previous input ordinal trial derivedWorkspace =
-          ((runM (m := Id) exchange (signingScope job txIndex input ordinal tx) node limit).map
-            Demand.ready).mapError Error.schedule := by
-        unfold messageM
-        rw [built]
-        rfl
-      rw [choose] at ok
-      cases staged : runM (m := Id) exchange (signingScope job txIndex input ordinal tx) node limit with
-      | error e => simp [staged] at ok
-      | ok digest =>
-        have same := run_success hash exchange truth (signingScope job txIndex input ordinal tx) node staged
-        simp [staged, same] at ok
-        simpa [message, built, same] using (Except.ok.inj ok)
+      have same := messageM_modern_complete hash exchange truth job txIndex tx previous input ordinal trial built
+      rw [same] at ok
+      simpa [message, built] using (Except.ok.inj ok)
     | zip v ctx =>
       cases staged : ScriptZip.digestM (m := Id) exchange job txIndex (signingRequest input ordinal) v ctx with
       | error e => simp [messageM, built, staged] at ok

@@ -84,13 +84,13 @@ theorem old_verify {backend : ScriptBackend.Backend} (assoc : Associated backend
     (reply : oldCall backend identity job input n (.verify trial .empty false) world = .ok answer nextWorld) :
     ∃ digest valid w,
       Zcash.Validation.Historical.ScriptDigest.messageM ScriptBackend.Backend.localBlake job input.occurrence
-        input.signing input.previous input.input n trial true world = .ok (.ok (.ready digest)) w ∧
+        input.signing input.previous input.input n trial world = .ok (.ok (.ready digest)) w ∧
       answer = .verify trial digest.val valid ∧ Authorization.Legacy.scriptEventCheck backend.script answer = true := by
   simp only [oldCall, NU8OldScript.answer] at reply
   change EST.bind _ _ _ = _ at reply
   simp only [EST.bind] at reply
   cases h : Zcash.Validation.Historical.ScriptDigest.messageM ScriptBackend.Backend.localBlake
-    job input.occurrence input.signing input.previous input.input n trial true world with
+    job input.occurrence input.signing input.previous input.input n trial world with
   | error e w => simp only [h] at reply; cases reply
   | ok demand w =>
     simp only [h] at reply

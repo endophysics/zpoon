@@ -20,18 +20,21 @@ open Zcash.Pools.Transparent.Script
 remains an operational quota, not consensus validity. -/
 def maxTranscriptBytes : Nat := 0
 
-def answer (backend : ScriptBackend.Backend) (identity : Json) (job : Nat)
-    (j : Job) (ordinal : Nat) (event : VM.Event) : IO VM.Event := do
-  let context := Json.mkObj [("source", identity), ("job", toJson job),
+def eventContext (identity : Json) (job : Nat) (j : Job) (ordinal : Nat) : Json :=
+  Json.mkObj [("source", identity), ("job", toJson job),
     ("transaction", toJson j.occurrence),
     ("version", toJson (Zcash.Validation.Historical.ScriptExecution.version j.signing)),
     ("branch", toJson j.tx.branch), ("input", toJson j.input), ("ordinal", toJson ordinal)]
+
+def answer (backend : ScriptBackend.Backend) (identity : Json) (job : Nat)
+    (j : Job) (ordinal : Nat) (event : VM.Event) : IO VM.Event := do
+  let context := eventContext identity job j ordinal
   match event with
   | .attempt _ => throw (IO.userError "old-script protocol: unexpected local attempt")
   | .hash .. => NU8ScriptBackend.call backend context event
   | .verify trial .. =>
     match ← Zcash.Validation.Historical.ScriptDigest.messageM ScriptBackend.Backend.localBlake
-        job j.occurrence j.signing j.previous j.input ordinal trial (derivedWorkspace := true) with
+        job j.occurrence j.signing j.previous j.input ordinal trial with
     | .error (.schedule (.batch .inputLimit)) | .error (.zip (.batch .inputLimit)) =>
       backend.refuse .resource "old-script digest input limit"
     | .error e => throw (IO.userError s!"old-script digest: {reprStr e}")
