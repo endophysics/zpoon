@@ -26,7 +26,7 @@ def Operation.localCheck (op : Operation) (out : ByteArray) : Bool :=
 
 inductive Error where
   | transcript | outputWidth | outgoingScalar | outgoingPoint
-  | authenticationFailure | exceptional | plaintextVersion | eskMismatch
+  | authenticationFailure | exceptional | plaintextVersion | plaintextScalar | eskMismatch
   | commitmentMismatch | ephemeralKeyMismatch
   deriving DecidableEq, BEq, Repr
 
@@ -60,7 +60,11 @@ def eval (p : Primitives) : Plan α → Except Error α
     | some b => if b.size == op.width then eval p (next b) else .error .transcript
 end Plan
 
-def plan (input : Input) : Plan Note := do
+/-- The two plaintext policies share the same sender-side authenticated
+decryption and outgoing-key admission. The continuation sees the original
+commitment and ephemeral-key bytes, not reconstructed wire fields. -/
+def Plan.withPlaintext (input : Input)
+    (next : ByteArray → ByteArray → ByteArray → ByteArray → ByteArray → Plan α) : Plan α := do
   Plan.require (input.encCiphertext.size == 580 && input.outCiphertext.size == 80) .outputWidth
   let cv := wire input.cv
   let cmu := wire input.cmu
@@ -75,6 +79,10 @@ def plan (input : Input) : Plan Note := do
   let shared ← Plan.ask (.Shared (le 32 (8 * number esk)) pkd)
   let kdf ← Plan.ask (.Kdf shared epk)
   let plaintext ← Plan.ask (.Note kdf input.encCiphertext)
+  next cmu epk pkd esk plaintext
+
+def plan (input : Input) : Plan Note :=
+  Plan.withPlaintext input fun cmu epk pkd esk plaintext => do
   Plan.require (plaintext[0]! == 2) .plaintextVersion
   let d := part plaintext 1 11
   let valueBytes := part plaintext 12 8

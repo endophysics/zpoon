@@ -126,7 +126,7 @@ theorem rho_of_wire {first last : Cursor} {a : WireV5.Action.View}
 
 theorem progress {sha s c} (prepared : Economics.PreparedFrom sha s c)
     (recovered : ∀ a ∈ (recoveryJob c.prepared).actions,
-      ∃ n, Recovery.Related Economics.LocalRecovery.primitives
+      ∃ n, Recovery.Related Recovery.LocalExec.primitives
         (a.materialize (recoveryJob c.prepared).source.bytes) n)
     (paid : Economics.Payouts c.schedule.required c.prepared.proposal.rows) :
     ∃ r x, Economics.LocalRecovery.collect c.job = .ok r ∧ Economics.finish c r = .ok x := by

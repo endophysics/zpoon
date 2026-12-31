@@ -5,7 +5,7 @@ import Zcash.Pools.Orchard.WireV5.Exec
 meta import Zcash.Runtime.NU8Recovery
 meta import Zcash.Pools.Orchard.WireV5.Exec
 
-open Lean Zcash.Pools.Orchard Zcash.Runtime Zcash.Experimental.NU8.Economics
+open Lean Zcash.Pools.Orchard Zcash.Runtime
 
 /-- Raw Action recovery is deliberately not admission. Feed one original
 820-byte Action as a JSON hex string per line. -/
@@ -17,7 +17,7 @@ def recoverAction (json : Json) : Except String Json := do
   unless endCursor.position == raw.size do throw "incomplete Action framing"
   let input := action.materialize raw
   let rho := toJson (LegacyIdentity.encodeHex (Recovery.wire input.nullifier))
-  match LocalRecovery.recover input with
+  match Recovery.LocalExec.recover input with
   | .error stop => return .mkObj ([ ("ok", .bool false), ("rho", rho) ] ++ NU8Recovery.stopJson stop)
   | .ok (note,calls) =>
     let o := note.project 0

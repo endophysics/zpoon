@@ -92,17 +92,22 @@ def retainedPlan (before : State) (retained : Option Window) : Except Error (Pla
   | some old, some history => .ok (importPlan old.epoch old.start before.height history)
   | _, _ => .error (.history .branch)
 
-/-- All input-field and next-size bounds are checked before any hashing. This
-stage reads only the block held by preparation and the receipt-folded roots. -/
-def candidateLeaf (prepared : Prepared) (completed : Completion)
+/-- All input-field and next-size bounds are checked before any hashing. The
+roots are explicitly separated from unrelated completion fields. -/
+def candidateLeafForRoots (prepared : Prepared) (roots : PoolRoots)
     (next : Option Window) : Except Error (Option (Window × Node)) := do
   let some candidate := next | return none
   let height := prepared.before.height + 1
   require (cacheCapacity (height - candidate.start + 1)) (.history .capacity)
   let fields := leafFields candidate.epoch.format height prepared.block
-    (countActivities projectedActivity prepared.block.transactions) (PoolRoots.ofCompletion completed)
+    (countActivities projectedActivity prepared.block.transactions) roots
   let leaf ← (makeLeaf candidate.epoch.format fields).mapError (fun e => .history (.node e))
   pure (some (candidate, leaf))
+
+@[inline]
+def candidateLeaf (prepared : Prepared) (completed : Completion)
+    (next : Option Window) : Except Error (Option (Window × Node)) :=
+  candidateLeafForRoots prepared (PoolRoots.ofCompletion completed) next
 
 def nextPlan (height : Nat) (retained : Frontier) : Option (Window × Node) → Plan (Option Zcash.Commitments.Historical.History)
   | none => pure none

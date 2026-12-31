@@ -2,7 +2,7 @@ module
 
 import Zcash.Experimental.NU8.Acceptance.LocalRecovery
 import Zcash.Pools.Orchard.WireV5.Exec
-meta import Zcash.Experimental.NU8.Acceptance.LocalRecovery
+meta import Zcash.Pools.Orchard.Recovery.LocalExec
 meta import Zcash.Pools.Orchard.WireV5.Exec
 
 open Zcash.Experimental.NU8 Acceptance Zcash.Pools.Orchard
@@ -53,7 +53,7 @@ public def main : IO Unit := do
   let .ok (action, stop) := WireV5.Action.read ⟨actionBytes, 0, actionBytes.size⟩
     | throw (IO.userError "expected original Ironwood Action")
   unless stop.position == actionBytes.size do throw (IO.userError "inexact original Action")
-  let .ok (note,calls) := Economics.LocalRecovery.recover (action.materialize actionBytes)
+  let .ok (note,calls) := Recovery.LocalExec.recover (action.materialize actionBytes)
     | throw (IO.userError "expected successful original Ironwood recovery")
   let output := note.project 0
   unless output.value == 5 && output.plaintextVersion == 3 && output.recipient.size == 43 &&

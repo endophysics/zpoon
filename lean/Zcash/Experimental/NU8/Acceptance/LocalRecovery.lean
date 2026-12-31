@@ -7,7 +7,8 @@ public import Zcash.Experimental.NU8.Acceptance.Proofs
 
 namespace Zcash.Experimental.NU8.Acceptance.LocalRecovery
 open Zcash.Pools.Orchard Zcash.Encoding.Fields Zcash.Validation.Historical
-open Economics.LocalRecovery (collect primitives collected)
+open Economics.LocalRecovery (collect collected)
+open Zcash.Pools.Orchard.Recovery.LocalExec (primitives)
 
 /-- The selected consumer fixes the complete recovery interpretation. All
 other meanings, and the same deployment and represented parent, are retained. -/

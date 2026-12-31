@@ -2,7 +2,7 @@ module
 
 public import Zcash.Pools.Orchard.Recovery.KeysProofs
 public import Zcash.Pools.Orchard.Recovery.CommitmentProofs
-public import Zcash.Validation.Historical.RecoveryLocal
+public import Zcash.Pools.Orchard.Recovery.Local
 
 @[expose] public section
 

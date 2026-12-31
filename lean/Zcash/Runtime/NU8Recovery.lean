@@ -93,7 +93,7 @@ def stage : Recovery.Error → String
   | .commitmentMismatch => "commitmentMismatch"
   | .ephemeralKeyMismatch => "ephemeralKeyMismatch"
 
-def stopJson (stop : LocalRecovery.Stop) : List (String × Json) :=
+def stopJson (stop : Zcash.Pools.Orchard.Recovery.LocalExec.Stop) : List (String × Json) :=
   [("stage",toJson (stage stop.stage)),("operation",toJson stop.operation),
     ("calls",toJson (stop.calls.map callJson))]
 
