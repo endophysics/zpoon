@@ -155,45 +155,33 @@ theorem SproutReplayCut.keeps {p script native circuit sha512 book key result co
     (fun e mem => route.seen e (cut.scope mem))
     (fun call mem => let scope := cut.scope mem; route.meaning call (route.seen call.edge scope) scope)
 
-/-- Only per-occurrence primitive exclusions and live pre-edge coverage
-are supplied: the trace, retained prefix, and fresh assignments are fixed
-before these hypotheses are used. -/
+/-- Only exclusions for reached openings and coverage at the fixed initial
+cut are supplied. Post-cut availability is derived from the exact selected
+retained history, not assumed for a later replay edge. -/
 def ReplaySproutSecurity {p script native circuit sha512 book key result}
     (old : SproutInventoryContext p script native circuit sha512 book.current.active)
     (route : SproutReplayRoute p script native circuit sha512 book key result)
-    (base : Path) (initial : SproutInventory) : Prop :=
+    (base : Path) (initial : SproutInventory)
+    (cutOpenings : SproutInventory.CutOpenings) : Prop :=
   ∀ {common discarded fresh} (replay : SproutReplayCut book key result common discarded fresh)
     {parent before issued source accepted rest}
-    (prior : SproutInventory.History (replay.lifecycle old route) base initial parent before)
+    (prior : SproutInventory.History (replay.lifecycle old route) base initial cutOpenings parent before)
     (remaining : Suffix ⟨accepted.after, ⟨issued, source, parent.state, accepted⟩ :: parent.records⟩
       rest result.book.current.active),
     (⟨issued, source, parent.state, accepted⟩ : Edge) ∈ fresh →
     (⟨issued, source, parent.state, accepted⟩ : Edge).sproutSites ≠ [] →
-    SproutInventory.EdgeSecurity (replay.lifecycle old route) ⟨remaining.sproutLastAt, prior.inScope⟩ before
-
-private theorem sproutSecurity_empty {p script native circuit sha512 path i edge initial}
-    {ctx : SproutInventoryContext p script native circuit sha512 path} {atEdge : ctx.EdgeAt i edge}
-    (empty : edge.sproutSites = []) : SproutInventory.EdgeSecurity ctx atEdge initial := by
-  constructor
-  · intro j site atRow
-    simp [empty] at atRow
-  · intro j site atRow
-    simp [empty] at atRow
-  · intro j k site producer atRow
-    simp [empty] at atRow
-  · intro j site tag atRow
-    simp [empty] at atRow
+    SproutInventory.EdgeSecurity (replay.lifecycle old route) ⟨remaining.sproutLastAt, prior.inScope⟩ base cutOpenings
 
 /-- Proof-only result for the returned path. Both inventories are exposed
 at the exact rewind point, and the selected fresh source trace belongs to
 the actual publication. No witness is put in the worker's result. -/
 def PublishedOpened {p primitives base notes witnesses subsequent script native circuit sha512}
-    {book : Book} {priorEdges priorInventory initialSprout incumbentSprout}
+    {book : Book} {priorEdges priorInventory initialSprout cutOpenings incumbentSprout}
     (key : Ticket) (result : Result)
     (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
       base (Inventory.initial notes) book.current.active priorEdges priorInventory)
     {incumbentContext : SproutInventoryContext p script native circuit sha512 book.current.active}
-    (_ : SproutInventory.History incumbentContext base initialSprout book.current.active incumbentSprout)
+    (_ : SproutInventory.History incumbentContext base initialSprout cutOpenings book.current.active incumbentSprout)
     (route : SproutReplayRoute p script native circuit sha512 book key result)
     (priorAuthorized authorized : ∀ {e}, SelectedFamily p primitives e → Prop) : Prop :=
   ∃ tip common prior removed fresh atCut live atCutSprout liveSprout,
@@ -212,9 +200,9 @@ def PublishedOpened {p primitives base notes witnesses subsequent script native 
       (∀ block ∈ next.trace, priorAuthorized block.selected) ∧
       ctx = replay.lifecycle incumbentContext route ∧
       KeepsSproutAssignments incumbentContext ctx replay.old replay.new ∧
-      SproutInventory.History incumbentContext base initialSprout common atCutSprout ∧
-      SproutInventory.History ctx base initialSprout common atCutSprout ∧
-      OpenedHistory ctx base (Inventory.initial notes) initialSprout (prior ++ fresh) live liveSprout ∧
+      SproutInventory.History incumbentContext base initialSprout cutOpenings common atCutSprout ∧
+      SproutInventory.History ctx base initialSprout cutOpenings common atCutSprout ∧
+      OpenedHistory ctx base (Inventory.initial notes) initialSprout cutOpenings (prior ++ fresh) live liveSprout ∧
       FrozenSproutBoundary result.book.current.active.state liveSprout
         (SproutInventory.discrepancy base.state initialSprout) ∧
       openedAssetValue result.book.current.active.state live liveSprout +
@@ -227,16 +215,16 @@ def PublishedOpened {p primitives base notes witnesses subsequent script native 
 re-running the checker, settling a second branch, or looking up old notes
 in the discarded suffix. -/
 theorem Published.opened {p primitives base notes witnesses subsequent script native circuit sha512}
-    {book : Book} {key result priorEdges priorInventory initialSprout incumbentSprout}
+    {book : Book} {key result priorEdges priorInventory initialSprout cutOpenings incumbentSprout}
     {incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
       base (Inventory.initial notes) book.current.active priorEdges priorInventory}
     {incumbentContext : SproutInventoryContext p script native circuit sha512 book.current.active}
     {priorAuthorized authorized : ∀ {e}, SelectedFamily p primitives e → Prop}
     (published : Published key result incumbent priorAuthorized authorized)
     (cut : CertifiedCut p primitives base notes witnesses)
-    (old : SproutInventory.History incumbentContext base initialSprout book.current.active incumbentSprout)
+    (old : SproutInventory.History incumbentContext base initialSprout cutOpenings book.current.active incumbentSprout)
     (route : SproutReplayRoute p script native circuit sha512 book key result)
-    (security : ReplaySproutSecurity incumbentContext route base initialSprout) :
+    (security : ReplaySproutSecurity incumbentContext route base initialSprout cutOpenings) :
     PublishedOpened key result incumbent old route priorAuthorized authorized := by
   obtain ⟨tip, common, prior, atCut, removed, fresh, live, kept, next, owned, best, compared, rewound,
     discarded, order, _, suffix, sources, fixed, retained, opens, authorizedNext, _, _⟩ := published
@@ -247,16 +235,16 @@ theorem Published.opened {p primitives base notes witnesses subsequent script na
     have length := kept.history.suffix.sproutLength
     omega
   obtain ⟨atCutSprout, oldPrefix⟩ := old.at_prefix discarded inDomain
-  have newPrefix : SproutInventory.History ctx base initialSprout common atCutSprout :=
+  have newPrefix : SproutInventory.History ctx base initialSprout cutOpenings common atCutSprout :=
     oldPrefix.onPrefix ctx discarded suffix keeps.start (fun {i j} inScope original =>
       let kept := keeps.same i j inScope original
       ⟨kept.1.symm, kept.2.2.symm⟩)
   obtain ⟨liveSprout, nextSprout⟩ := newPrefix.extend suffix .here (by
     intro parent current issued source accepted rest previous remaining member
     by_cases empty : (⟨issued, source, parent.state, accepted⟩ : Edge).sproutSites = []
-    · exact sproutSecurity_empty empty
+    · exact SproutInventory.EdgeSecurity.empty empty
     · exact security replay previous remaining member empty)
-  let accounting : OpenedHistory ctx base (Inventory.initial notes) initialSprout (prior ++ fresh) live liveSprout :=
+  let accounting : OpenedHistory ctx base (Inventory.initial notes) initialSprout cutOpenings (prior ++ fresh) live liveSprout :=
     ⟨next.history, nextSprout⟩
   exact ⟨tip, common, prior, removed, fresh, atCut, live, atCutSprout, liveSprout, kept, next, replay, ctx,
     owned, best, compared, rewound, order, sources, fixed, retained, opens, authorizedNext, rfl, keeps, oldPrefix, newPrefix,

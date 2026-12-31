@@ -43,3 +43,15 @@ example (state : State) (inventory : Inventory) (input change : TaggedLeaf) :
     simp only [assetValue, balance, utxoValue]
     omega
   exact ⟨by omega, frozen, by omega⟩
+
+-- A genuine source occurrence with a fixed unspent opening cannot be
+-- omitted from a complete inventory, whatever the public pool amount.
+example {primitives notes witnesses} {base : Path} {tag : TaggedLeaf}
+    {cutOpenings : SproutInventory.CutOpenings} {opening : SproutInventory.CutOpening}
+    (created : tag.Created base) (selected : cutOpenings tag = some opening)
+    (unspent : base.state.sprout.nullifiers[opening.nullifier]? = none) :
+    ¬ CompleteOpenedCut primitives base notes witnesses [] cutOpenings := by
+  intro complete
+  obtain ⟨actual, chosen, live⟩ := complete.sproutLive created
+  have same := Option.some.inj (chosen.symm.trans selected)
+  exact List.not_mem_nil (live.mpr (same.symm ▸ unspent))

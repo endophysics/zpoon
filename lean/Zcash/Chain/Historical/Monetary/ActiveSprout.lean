@@ -214,16 +214,17 @@ secure Action domain is still enforced by `History`, not by the standalone
 Sprout history, which is independently useful at earlier Groth16 edges. -/
 structure OpenedHistory {p script native circuit sha512 tip}
     (ctx : SproutInventoryContext p script native circuit sha512 tip) (base : Path)
-    (initial : Inventory) (initialSprout : SproutInventory) (edges : List Edge)
+    (initial : Inventory) (initialSprout : SproutInventory)
+    (cutOpenings : SproutInventory.CutOpenings) (edges : List Edge)
     (live : Inventory) (liveSprout : SproutInventory) : Prop where
   pools : History base initial tip edges live
-  sprout : SproutInventory.History ctx base initialSprout tip liveSprout
+  sprout : SproutInventory.History ctx base initialSprout cutOpenings tip liveSprout
 
 /-- Even if the path contains active Sprout, the signed difference at the
 last live inventory persists unchanged through the reached freeze. -/
 theorem OpenedHistory.agreement {p script native circuit sha512 tip}
-    {ctx : SproutInventoryContext p script native circuit sha512 tip} {base initial initialSprout edges live liveSprout}
-    (history : OpenedHistory ctx base initial initialSprout edges live liveSprout) (valid : initial.Valid) :
+    {ctx : SproutInventoryContext p script native circuit sha512 tip} {base initial initialSprout cutOpenings edges live liveSprout}
+    (history : OpenedHistory ctx base initial initialSprout cutOpenings edges live liveSprout) (valid : initial.Valid) :
     OpenedAgreement base.state initial initialSprout tip.state live liveSprout (skippedValue edges) :=
   ⟨history.pools.agreement valid, history.sprout.value_change⟩
 
@@ -231,8 +232,8 @@ theorem OpenedHistory.agreement {p script native circuit sha512 tip}
 witness family. It can be transported at NU8 activation without imposing
 other-pool security conditions on the earlier Sprout suffix. -/
 theorem SproutInventory.History.frozenBoundary {p script native circuit sha512 tip}
-    {ctx : SproutInventoryContext p script native circuit sha512 tip} {base initial live}
-    (history : SproutInventory.History ctx base initial tip live) :
+    {ctx : SproutInventoryContext p script native circuit sha512 tip} {base initial cutOpenings live}
+    (history : SproutInventory.History ctx base initial cutOpenings tip live) :
     FrozenSproutBoundary tip.state live (SproutInventory.discrepancy base.state initial) := by
   have delta := history.value_change
   unfold FrozenSproutBoundary SproutInventory.discrepancy
@@ -241,12 +242,12 @@ theorem SproutInventory.History.frozenBoundary {p script native circuit sha512 t
 /-- A reached NU7 tail has exactly the inventory at its initial boundary;
 this preserves its other metadata as well as value and discrepancy. -/
 theorem SproutInventory.History.frozenAtLength {p script native circuit sha512 full}
-    {ctx : SproutInventoryContext p script native circuit sha512 full} {base initial tip live}
-    (history : SproutInventory.History ctx base initial tip live) {n : Nat}
+    {ctx : SproutInventoryContext p script native circuit sha512 full} {base initial cutOpenings tip live}
+    (history : SproutInventory.History ctx base initial cutOpenings tip live) {n : Nat}
     (lower : base.records.reverse.length ≤ n) (upper : n ≤ tip.records.reverse.length)
     (frozen : ∀ e ∈ tip.records.reverse.drop n, e.result.prepared.era = .nu7) :
     ∃ common recent, Suffix common recent tip ∧ common.records.reverse.length = n ∧
-      SproutInventory.History ctx base initial common live := by
+      SproutInventory.History ctx base initial cutOpenings common live := by
   induction history with
   | cut opening kept scope => exact ⟨_, [], .here, Nat.le_antisymm lower upper, .cut opening kept scope⟩
   | @next parent before after issued source result rest prior kept scope step ih =>
@@ -270,8 +271,8 @@ theorem SproutInventory.History.frozenAtLength {p script native circuit sha512 f
 /-- Exact whole-pool conservation. The cut may carry a signed Sprout
 shortfall or surplus; it cancels in the relative law, not in the assets. -/
 theorem OpenedHistory.conservation {p script native circuit sha512 tip}
-    {ctx : SproutInventoryContext p script native circuit sha512 tip} {base initial initialSprout edges live liveSprout}
-    (history : OpenedHistory ctx base initial initialSprout edges live liveSprout) (valid : initial.Valid) :
+    {ctx : SproutInventoryContext p script native circuit sha512 tip} {base initial initialSprout cutOpenings edges live liveSprout}
+    (history : OpenedHistory ctx base initial initialSprout cutOpenings edges live liveSprout) (valid : initial.Valid) :
     openedAssetValue tip.state live liveSprout + skippedValue edges + permittedLoss edges =
       openedAssetValue base.state initial initialSprout + scheduledIssuance base.state tip.state +
         seedCredit base.state tip.state := by
@@ -284,8 +285,8 @@ theorem OpenedHistory.conservation {p script native circuit sha512 tip}
 one model. The inherited signed difference is carried, not set to zero. -/
 theorem OpenedHistory.frozenProjection {p script native circuit sha512 tip}
     {ctx : SproutInventoryContext p script native circuit sha512 tip}
-    {base initial initialSprout edges live liveSprout}
-    (history : OpenedHistory ctx base initial initialSprout edges live liveSprout) (valid : initial.Valid)
+    {base initial initialSprout cutOpenings edges live liveSprout}
+    (history : OpenedHistory ctx base initial initialSprout cutOpenings edges live liveSprout) (valid : initial.Valid)
     (stable : liveSprout = initialSprout) :
     CutAgreement base.state initial tip.state live (skippedValue edges) ∧
       assetValue tip.state live + skippedValue edges + permittedLoss edges =
@@ -304,9 +305,12 @@ theorem openedAssetValue_nonneg {tip : State} (valid : StateInvariant tip)
   unfold openedAssetValue
   omega
 
+/-- Relative upper bound for the selected holdings, with no claim that the
+cut includes every inherited asset. -/
 theorem OpenedHistory.noAdditionalInflation {p script native circuit sha512 tip}
-    {ctx : SproutInventoryContext p script native circuit sha512 tip} {base initial initialSprout edges live liveSprout bound}
-    (history : OpenedHistory ctx base initial initialSprout edges live liveSprout) (valid : initial.Valid)
+    {ctx : SproutInventoryContext p script native circuit sha512 tip}
+    {base initial initialSprout cutOpenings edges live liveSprout bound}
+    (history : OpenedHistory ctx base initial initialSprout cutOpenings edges live liveSprout) (valid : initial.Valid)
     (initialBound : openedAssetValue base.state initial initialSprout ≤ bound) :
     openedAssetValue tip.state live liveSprout ≤
       bound + scheduledIssuance base.state tip.state + seedCredit base.state tip.state := by
@@ -315,12 +319,13 @@ theorem OpenedHistory.noAdditionalInflation {p script native circuit sha512 tip}
   have nonnegative := history.pools.skipped_nonneg
   omega
 
-/-- The absolute bound additionally needs inherited backing. In particular
-an unopened or insecure pre-cut prefix is not credited as new issuance. -/
-theorem OpenedHistory.absoluteBound {p script native circuit sha512 tip}
-    {ctx : SproutInventoryContext p script native circuit sha512 tip} {primitives base notes witnesses initialSprout edges live liveSprout}
+/-- An absolute upper bound on the selected holdings only. Aggregate backing
+does not say that the cut opening families cover the inherited assets. -/
+theorem OpenedHistory.selectedAbsoluteBound {p script native circuit sha512 tip}
+    {ctx : SproutInventoryContext p script native circuit sha512 tip}
+    {primitives base notes witnesses initialSprout cutOpenings edges live liveSprout}
     (cut : CertifiedCut p primitives base notes witnesses)
-    (history : OpenedHistory ctx base (Inventory.initial notes) initialSprout edges live liveSprout)
+    (history : OpenedHistory ctx base (Inventory.initial notes) initialSprout cutOpenings edges live liveSprout)
     (backed : 0 ≤ openedLedgerDeficit base.state (Inventory.initial notes) initialSprout) :
     openedAssetValue tip.state live liveSprout ≤
       scheduledTotal (sourceBlockSubsidy base.state.profile.consensus) tip.state.height +
@@ -330,5 +335,74 @@ theorem OpenedHistory.absoluteBound {p script native circuit sha512 tip}
   unfold openedLedgerDeficit at backed
   unfold scheduledIssuance seedCredit at value
   omega
+
+/-- The fixed opening family must account for each original output of the
+other shielded pools; every positive, unspent opening from it is present in
+the certified cut list. This is a separate trusted historical boundary, not
+extraction for the old circuits. -/
+def OtherPoolCutCoverage (primitives : Zcash.Pools.Orchard.Statement.Primitives)
+    (base : Path) (notes : List Note) (witnesses : Occurrence → InitialWitness) : Prop :=
+  ∀ (pool : ShieldedPool) position cm, (pool.commitments (occurrences base))[position]? = some cm →
+    ∃ n : Note, n.occurrence.pool = pool ∧ n.occurrence.position = position ∧ n.commitment = cm ∧
+      CreationAt (occurrences base) n ∧ InitialOpening primitives n (witnesses n.occurrence) ∧
+      (0 < n.value → (pool.nullifiers base.state)[(witnesses n.occurrence).key primitives]? = none → n ∈ notes)
+
+/-- Coverage plus exact initial Sprout inventory classification for the
+same opening family used by the retained history. -/
+structure CompleteOpenedCut (primitives : Zcash.Pools.Orchard.Statement.Primitives)
+    (base : Path) (notes : List Note) (witnesses : Occurrence → InitialWitness)
+    (initialSprout : SproutInventory) (cutOpenings : SproutInventory.CutOpenings) : Prop where
+  otherBoundary : CutBoundary primitives base notes witnesses
+  otherPools : OtherPoolCutCoverage primitives base notes witnesses
+  sprout : SproutInventory.CutBoundary base initialSprout cutOpenings
+  sproutComplete : SproutInventory.CutBoundary.Complete base cutOpenings
+
+/-- At each original non-Sprout occurrence the fixed opening family
+classifies positive live holdings exactly; tree-only zeroes need not be
+present in the monetary list. -/
+theorem CompleteOpenedCut.otherLive {primitives base notes witnesses initialSprout cutOpenings}
+    (complete : CompleteOpenedCut primitives base notes witnesses initialSprout cutOpenings)
+    {pool : ShieldedPool} {position cm} (original : (pool.commitments (occurrences base))[position]? = some cm) :
+    ∃ n : Note, n.occurrence.pool = pool ∧ n.occurrence.position = position ∧ n.commitment = cm ∧
+      CreationAt (occurrences base) n ∧ InitialOpening primitives n (witnesses n.occurrence) ∧
+      (0 < n.value → (n ∈ notes ↔ (pool.nullifiers base.state)[(witnesses n.occurrence).key primitives]? = none)) := by
+  obtain ⟨n, samePool, atPosition, sameCommitment, creator, opened, covered⟩ :=
+    complete.otherPools pool position cm original
+  refine ⟨n, samePool, atPosition, sameCommitment, creator, opened, fun positive => ⟨?_, covered positive⟩⟩
+  intro member
+  simpa only [samePool] using (complete.otherBoundary.opened n member).2
+
+/-- An accepted Sprout output uses its fixed witness and is in the actual
+cut inventory exactly when that opening's nullifier is absent. -/
+theorem CompleteOpenedCut.sproutLive {primitives base notes witnesses initialSprout cutOpenings}
+    (complete : CompleteOpenedCut primitives base notes witnesses initialSprout cutOpenings)
+    {tag : TaggedLeaf} (created : tag.Created base) :
+    ∃ opening, cutOpenings tag = some opening ∧
+      (⟨tag, opening.note⟩ ∈ initialSprout ↔ base.state.sprout.nullifiers[opening.nullifier]? = none) := by
+  obtain ⟨opening, fixed⟩ := complete.sproutComplete tag created
+  refine ⟨opening, fixed, ?_⟩
+  rw [complete.sprout.live]
+  constructor
+  · rintro ⟨other, same, _, unspent⟩
+    exact Option.some.inj (same.symm.trans fixed) ▸ unspent
+  · exact fun unspent => ⟨opening, fixed, rfl, unspent⟩
+
+/-- A coverage-qualified absolute bound: the complete cut certificate is
+derived for exactly the family indexed by the history. Coverage reports what
+is counted; backing separately bounds the inherited assets. -/
+theorem OpenedHistory.absoluteBound {p script native circuit sha512 tip}
+    {ctx : SproutInventoryContext p script native circuit sha512 tip}
+    {primitives base notes witnesses initialSprout cutOpenings edges live liveSprout}
+    (cut : CertifiedCut p primitives base notes witnesses)
+    (history : OpenedHistory ctx base (Inventory.initial notes) initialSprout cutOpenings edges live liveSprout)
+    (sproutCoverage : SproutInventory.CutBoundary.Complete base cutOpenings)
+    (otherCoverage : OtherPoolCutCoverage primitives base notes witnesses)
+    (backed : 0 ≤ openedLedgerDeficit base.state (Inventory.initial notes) initialSprout) :
+    CompleteOpenedCut primitives base notes witnesses initialSprout cutOpenings ∧
+    openedAssetValue tip.state live liveSprout ≤
+      scheduledTotal (sourceBlockSubsidy base.state.profile.consensus) tip.state.height +
+        storedNsmSeedCredit base.state.profile.consensus tip.state.height :=
+  ⟨⟨cut.boundary, otherCoverage, history.sprout.opening.boundary, sproutCoverage⟩,
+    history.selectedAbsoluteBound cut backed⟩
 
 end Zcash.Chain.Historical.Monetary

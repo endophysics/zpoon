@@ -4,7 +4,8 @@ import Zcash.Chain.Historical.Monetary.SproutInventory
 
 namespace Zcash.Chain.Historical.Monetary.SproutInventory
 
-open Branch Zcash.Types Zcash.Pools.Sprout.Statement Zcash.Validation.Historical
+open Branch Zcash.Types Zcash.Primitives Zcash.Primitives.Historical
+open Zcash.Pools.Sprout.Statement Zcash.Validation.Historical
 
 private def exampleSite (tx row : Nat) : SproutSource.Occurrence :=
   ⟨tx, row, .phgr ⟨⟨row * 1802, (row + 1) * 1802⟩, 0, 0, 0,
@@ -80,5 +81,77 @@ example (path : Path) (edge sibling : Edge) (otherEdge : sibling ≠ edge)
   · rintro (⟨_, impossible, _⟩ | ⟨_, _, same, _⟩)
     · omega
     · exact otherEdge same
+
+section CrossBlock
+
+variable {p : Interpreters} {script : ScriptLocal.Profile} {native : HistoricalPrimitives}
+  {circuit : JoinSplitPlan.CircuitModel} {sha512 : Ed25519.Sha512}
+  {full base : Path} {ctx : SproutInventoryContext p script native circuit sha512 full}
+  {initial : SproutInventory} {openings : CutOpenings}
+  {k j : Nat} {producer : Edge} {site : SproutSource.Occurrence}
+
+/-- Creation in A, removal after B, and an authenticated reuse in C. The
+absence after B must produce evidence of the actual spend; the security
+premises supply no liveness of a post-cut output at C. -/
+example {throughB : Path} {afterB : SproutInventory} {consumer : Edge}
+    (prior : History ctx base initial openings throughB afterB)
+    (start : base.records.reverse.length ≤ k)
+    (ordered : throughB.records.reverse.length = k + 2)
+    (atProducer : ctx.EdgeAt k producer) (atRow : producer.sproutSites[j]? = some site) (slot : Slot)
+    (removed : output producer site j (ctx.selection atProducer atRow).witness slot ∉ afterB)
+    (atC : ctx.EdgeAt throughB.records.reverse.length consumer)
+    (reused : ReachedSpend ctx (producer.outputTag j site slot))
+    (current : reused.block = throughB.records.reverse.length)
+    (security : EdgeSecurity ctx atC base openings) : False := by
+  rcases prior.creator_kept_or_spent start (by omega) atProducer atRow slot with live |
+    ⟨earlier, block, exactNote⟩
+  · exact removed live
+  · exact security.no_repeat prior.opening.boundary (.created start atProducer atRow slot)
+      reused earlier current exactNote (.inl (current.symm ▸ block))
+
+/-- The abandoned suffix consumed this note. Rewinding to its creator
+recovers the exact selected note, not a new opening with matching bytes.
+Fresh assignment choices are supplied only for the replacement suffix. -/
+example {common next : Path} {abandoned fresh : List Edge} {oldInventory : SproutInventory}
+    (old : History ctx base initial openings full oldInventory)
+    (oldCut : Suffix common abandoned full) (newCut : Suffix common fresh next)
+    (newHistory : SproutHistory p script next)
+    (freshChoices : ∀ i j, common.records.reverse.length ≤ i → SproutOriginalAt next i j →
+      SproutAssignment native circuit sha512 p.blake next i j)
+    (afterCut : base.records.reverse.length ≤ k)
+    (lastBlock : k + 1 = common.records.reverse.length) (lastRow : j + 1 = producer.sproutSites.length)
+    (atCommon : common.records.reverse[k]? = some producer)
+    (atProducer : ctx.EdgeAt k producer) (atRow : producer.sproutSites[j]? = some site) (slot : Slot)
+    (removed : output producer site j (ctx.selection atProducer atRow).witness slot ∉ oldInventory) :
+    let nextCtx : SproutInventoryContext p script native circuit sha512 next :=
+      ⟨ctx.start, newHistory, (ctx.assignments.restrict oldCut).extend newCut freshChoices⟩
+    let held := output producer site j (ctx.selection atProducer atRow).witness slot
+    SpentBeforeBlock ctx full.records.reverse.length held ∧ ∃ retained,
+      History nextCtx base initial openings common retained ∧ held ∈ retained := by
+  dsimp only
+  let nextCtx : SproutInventoryContext p script native circuit sha512 next :=
+    ⟨ctx.start, newHistory, (ctx.assignments.restrict oldCut).extend newCut freshChoices⟩
+  have reached : k < full.records.reverse.length := by
+    have length := oldCut.sproutLength
+    omega
+  have spent := (old.creator_kept_or_spent afterCut reached atProducer atRow slot).resolve_left removed
+  obtain ⟨retained, prior⟩ := old.at_prefix oldCut (by omega)
+  have inherited {i j} (scope : ctx.start ≤ i) (original : SproutOriginalAt common i j) :
+      let left := ctx.assignments i j scope (oldCut.sproutOriginalInTip original)
+      let right := nextCtx.assignments i j scope (newCut.sproutOriginalInTip original)
+      left.call.row = right.call.row ∧ left.witness = right.witness := by
+    have exactFamily := (ctx.assignments.restrict oldCut).extend_retained newCut freshChoices scope original
+    exact ⟨exactFamily.1.symm, exactFamily.2.2.symm⟩
+  have still := prior.onPrefix nextCtx oldCut newCut rfl inherited
+  have newAt : nextCtx.EdgeAt k producer := ⟨by
+    rw [newCut.sproutChronology, List.getElem?_append_left (show k < common.records.reverse.length by omega)]
+    exact atCommon, atProducer.inScope⟩
+  have same := (inherited (i := k) (j := j) atProducer.inScope ⟨producer, site, atCommon, atRow⟩).2
+  have member := still.last_row_output afterCut lastBlock lastRow newAt atRow slot
+  change (ctx.selection atProducer atRow).witness = (nextCtx.selection newAt atRow).witness at same
+  rw [← same] at member
+  exact ⟨spent, retained, still, member⟩
+
+end CrossBlock
 
 end Zcash.Chain.Historical.Monetary.SproutInventory
