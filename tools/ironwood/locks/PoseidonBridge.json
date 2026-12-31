@@ -4987,7 +4987,7 @@
   "schema": "zcash.ironwood.closure.v1",
   "sources": {
     "count": 1218,
-    "sha256": "2d7daa54c52da81e1797252d41d1d09828d8b688476fc8ce1640bee3642e1e4a"
+    "sha256": "2d869133dbfe2de1334c318d3974a3565403f0e135c773ed4f64291d678ce40c"
   },
   "statements": {
     "count": 5,
