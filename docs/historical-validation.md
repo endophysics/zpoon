@@ -90,7 +90,7 @@ replacement, as well as the separate transparent sibling at H478.
 | `redjubjub_history --local-sapling --local-ironwood --local-pedersen --concrete-blake-history` | Local V4–V6 Sapling proofs and signatures and post-NU6.3 Action proofs. Keep Action signatures, earlier proof revisions, external SHA, other tree and recovery work. | One deterministic mixed candidate. The same receipt schedule is required at every replacement. |
 | `pedersen_branch … local --local-sapling --local-ironwood` | Rebuild both local inventories at each new parent. Keep the ordered residuals, including signature-only jobs and matching append results. | Atomic greatest-work selection; private progress or a refused proof does not install a suffix. |
 | `--compare-ironwood` instead of `--local-ironwood` | Native combined Action verification **and** the local proof on covered revisions. | Neither implementation can override the other. |
-| `redjubjub_history` or `pedersen_branch … local` with `--local-action-authorization [--local-sapling]` | Covered V5/V6 Orchard and Ironwood: local proof, every SpendAuth, and Binding. No combined or signature-only reply for those jobs. Earlier revisions remain native. | Deterministic installed result or fresh retained suffix; the inherited prefix keeps its original assurance. |
+| `redjubjub_history` or `pedersen_branch … local` with `--local-action-authorization [--local-sapling]` | All deployed V5/V6 Orchard revisions and applicable Ironwood: local proof, every SpendAuth, and Binding. No combined or signature-only reply for those jobs. | Deterministic installed result or fresh retained suffix; the inherited prefix keeps its original assurance. |
 | `redjubjub_history --local-sapling --concrete-blake-history --local-pedersen --redpallas-history` | V4–V6 local Sapling; local history hashing, Sapling tree and applicable Action signatures. Keep external SHA, other pools’ proof checks and residual recovery. | Deterministic mixed history; no kind 6 job in the receipt schedule. |
 | `redjubjub_history --local-groth16` | Same original proof and signature equations **plus** native batch comparison. Even a favorable reply cannot override a failing Binding signature. | Deterministic, only on agreement. |
 | `pedersen_branch … local --local-sapling [--local-recovery-keys]` | Local Sapling and Pedersen on every fresh replacement; compare residual appends and replay supported recovery operations. | Atomic retained publication, including greatest-work selection. Private checks alone do not install a branch. |
@@ -174,7 +174,7 @@ without local keys the Pedersen-only check can still veto that success.
 Read the controller's standard output for the actual publication. This is
 not a post-activation NU8 tree or recovery mode.
 
-### Local post-NU6.3 Action proofs on historical and retained paths
+### Local Action authorization on historical and retained paths
 
 `redjubjub_history SHA BLAKE --local-ironwood … INITIALIZE --note-tree NATIVE`
 and `pedersen_branch SHA BLAKE NATIVE INIT local --local-ironwood` select the
@@ -203,7 +203,11 @@ redjubjub_history SHA BLAKE --local-action-authorization --local-sapling INITIAL
 pedersen_branch SHA BLAKE NATIVE INIT local --local-action-authorization --local-sapling
 ```
 
-On the same covered occurrences, the local verifier checks the proof and
+Unlike the post-NU6.3 proof-only and comparison choices, this checks every
+deployed Orchard revision, including original NU5–NU6.1 and fixed NU6.2.
+The era comes from the checked successor profile, not a supplied revision.
+The proof reader follows the [selected circuit policy](ironwood.md#pinned-deployment-material).
+The local verifier checks the original proof and
 RedPallas checks each original SpendAuth and the derived Binding key against
 the resolved common message. The ordered residual list contains neither the
 covered 11/15 jobs nor substitutes 18/19. Remove `--local-sapling` to retain
@@ -342,6 +346,44 @@ check reached rows before reporting a provider fault if a failed job also
 supplies recovered outputs, even for an unselected pool. The generic
 `Branch.guardRecoveryKeys` only vetoes ordinary successes: a checker that
 already failed cannot supply its prepared receipts to that adapter.
+
+### Receipt-free tree and coinbase operations
+
+The historical workers accept `--local-state-trees` and
+`--local-coinbase-recovery` independently. For example:
+
+```sh
+redjubjub_history SHA BLAKE --local-sapling --local-action-authorization --local-state-trees --local-coinbase-recovery --concrete-blake-history INITIALIZE --note-tree NATIVE
+pedersen_branch SHA BLAKE NATIVE INIT local --local-state-trees --local-coinbase-recovery --local-sapling --local-action-authorization
+```
+
+The tree flag removes Sprout append and anchor trace, Sapling, Orchard,
+Ironwood and history append jobs (kinds 4, 7, 8, 9, 12 and 16). It computes
+frontiers, roots and intermediate anchor results from the selected parent
+and ordered effects. The recovery flag removes kinds 10 and 17. It executes
+the zero-OVK plan on the original coinbase: V4 Sapling V1/V2 according to
+the active deployment, modern Sapling V2 and V6 Ironwood V3. It cannot be
+combined with the older `--local-recovery-keys` or `--local-recovery`
+checks, which **still consume** supplied recovery evidence on these workers.
+On the separate NU8 workers `--local-recovery` means independent Ironwood
+recovery. None of these options supplies a Sprout proof or a private opening.
+
+Send only the ordered residuals after *all* selected modes. `preparedJobs`
+identifies the unfiltered work; `receiptJobs` is the external schedule.
+`localStateJobs` and `localCoinbaseNotes` identify locally computed results,
+not SDK observations. A residual reply cannot substitute for them. Replay
+selects a fresh parent and recomputes them; a failed check leaves the
+installed state unchanged. A source association error, unavailable provider
+or exhausted resource is not a negative cryptographic verdict. Keep the
+provider available for unrelated work such as Script. SHA, BLAKE, header,
+Script, JoinSplit, and unselected proof or signature obligations remain
+subject to their own modes and interpretation laws.
+
+`LocalStatePublication` reads the installed caches, recovery plaintexts and
+fresh retained suffix, including refusal preservation. `publishFullLocalState`
+uses this installation in the secure-cut monetary statement; it does not
+establish opening availability, solvency at the cut, or active Sprout
+inventory conservation.
 
 ### Local authenticated recovery
 

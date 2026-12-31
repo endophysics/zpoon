@@ -19,6 +19,15 @@ private def poolName : Zcash.Validation.Historical.ActionAuthorization.Pool → 
   | .orchard => "orchard"
   | .ironwood => "ironwood"
 
+private def revisionName : Zcash.Pools.Orchard.Historical.CircuitRevision → String
+  | .insecurePreNu62 => "InsecurePreNu6_2"
+  | .fixedPostNu62 => "FixedPostNu6_2"
+  | .postNu63 => "PostNu6_3"
+
+private def extractionPolicy : Zcash.Pools.Orchard.Historical.CircuitRevision → String
+  | .insecurePreNu62 => "excluded"
+  | .fixedPostNu62 | .postNu63 => "requires-separate-premises"
+
 private def encodeWord (x : BaseField) : Json :=
   hex (Zcash.Pools.Orchard.Statement.encodeBase x).toWireBytes
 
@@ -26,7 +35,9 @@ private def siteJson {check scope} (mode : ProofMode) (site : LocalAuthorization
   let fields := [
     ("job", ((Protocol.encodeJobs [site.source.job]).getArrVal? 0).toOption.getD .null),
     ("pool", toJson (poolName site.source.pool)),
-    ("revision", toJson "PostNu6_3"),
+    ("revision", toJson (revisionName site.source.revision)),
+    ("instanceArity", toJson (instanceArity site.source.revision)),
+    ("extractionPolicy", toJson (extractionPolicy site.source.revision)),
     ("txIndex", toJson site.source.job.txIndex),
     ("proofSpan", toJson #[site.source.tail.proof.start, site.source.tail.proof.stop]),
     ("proofSha256", hex (Zcash.Primitives.Sha256.hash site.source.proofBytes).val),

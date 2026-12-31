@@ -20,15 +20,15 @@ private def association : Refusal := plain ("association", "redpallas-report")
 
 -- The compact Receipt deliberately does not retain SDK inputs. Decode each
 -- attachment at the same physical position, never by job lookup or count.
-private def attachments (finalize : Json) (receipts : List Receipt) : Except Refusal Attachments := do
+private def attachments (state : LocalState.Mode) (standalone : Bool) (finalize : Json)
+    (receipts : List Receipt) : Except Refusal Attachments := do
   let frames ← (finalize.getObjVal? "receipts" >>= Json.getArr?).mapError fun _ => association
-  -- Standalone JoinSplit authorization adds only these rows; they never
-  -- carry Action attachments. The remaining rows still match by position.
-  let standalone := frames.size != receipts.length
+  -- Internal operations have no wire frame. Only an external slot may
+  -- advance this cursor, including when a native negative ends the prefix.
   let rec go (i : Nat) : List Receipt → Except Refusal Attachments
     | [] => if i = frames.size then .ok [] else .error association
     | receipt :: rest => do
-      if standalone && receipt.job.kind == .joinSplitSignature then
+      if !state.external receipt.job.kind || (standalone && receipt.job.kind == .joinSplitSignature) then
         return none :: (← go i rest)
       let some frame := frames[i]? | throw association
       let report ← match frame.getObjVal? "actionAuthorization" with
@@ -70,8 +70,8 @@ private def inspectReached (scope : MixedBlockValidation.Prepared) (mode : Mixed
   | .error e => ⟨[], .error e⟩
   | .ok items => ⟨items, checkItems items⟩
 
-private def authorize : SignatureCheck := fun finalize scope mode jobs receipts =>
-  match attachments finalize receipts with
+private def authorize (state : LocalState.Mode) (standalone : Bool) : SignatureCheck := fun finalize scope mode jobs receipts =>
+  match attachments state standalone finalize receipts with
   | .error error => (.arr #[], .error (none, error))
   | .ok reports =>
     let checked := inspectReached scope mode jobs receipts reports
@@ -147,29 +147,39 @@ private def selectHistory (args : List String) : Option HistoryPlan := do
   let complete := flags.contains "--local-recovery"
   let pallas := flags.contains "--redpallas-history"
   guard (!(sha && blake) && !(keys && complete) && !(pallas && authorization.action == .fullLocal))
+  guard (!(authorization.state.recovery && (keys || complete)))
   let recovery : Option RecoveryMode := if complete then some .complete else if keys then some .keys else none
   let localNotes := flags.contains "--sinsemilla-history"
   let localSaplingTree := flags.contains "--local-pedersen"
   let hashMode := if sha then "--concrete-sha-history" else if blake then "--concrete-blake-history" else "--checked-history"
   let genesis :: "--note-tree" :: native :: extra := rest | none
   let (extra, joinSplitSignatures) ← JoinSplitSignatures.options extra
-  let (equihash, audit, inventory) ← checkedHistoryOptions hashMode extra (localSaplingTree || recovery.isSome)
-  return ⟨authorization, profile, pallas || localNotes, localNotes, localSaplingTree, flags.contains "--local-sprout",
+  let trees := authorization.state.trees
+  let (equihash, audit, inventory) ← checkedHistoryOptions hashMode extra
+    (localSaplingTree || recovery.isSome || authorization.state.enabled)
+  -- Sinsemilla used to imply comparison. Full-local Action authorization
+  -- has no native signature attachments; only the tree operation applies.
+  let comparePallas := pallas || (localNotes && authorization.action != .fullLocal)
+  return ⟨authorization, profile, comparePallas, localNotes || trees, localSaplingTree || trees,
+    flags.contains "--local-sprout" || trees,
     recovery, hashMode, genesis, native, joinSplitSignatures, equihash, audit, inventory⟩
 
 private def run (sha blake : String) (plan : HistoryPlan)
     (redJubjub : Option SignatureCheck := none) (localAuth : Option LocalAuthorization := none) :
     IO UInt32 := do
+  let state := plan.authorization.state
+  let standalone := match plan.joinSplitSignatures with | some (.standalone _) => true | _ => false
   let history ← History.Backend.create blake
   try
     let notes ← TreeBackends.create plan.native
     try
       serveCheckedHistory sha blake history notes plan.genesis plan.hashMode plan.audit plan.inventory
-        (if plan.comparePallas then some authorize else none) (if plan.localNotes then some sinsemilla else none)
+        (if plan.comparePallas then some (authorize state standalone) else none)
+        (if plan.localNotes then some {sinsemilla with localHistory := state.trees} else none)
         redJubjub plan.equihash (if plan.localSaplingTree then some pedersen else none)
         (plan.recovery.map fun selected => (selected.name, fun scope rows receiptMode => selected.recover scope rows receiptMode))
         plan.profile plan.sprout plan.joinSplitSignatures
-        (plan.authorization.sapling == .compareProofs) localAuth
+        (plan.authorization.sapling == .compareProofs) localAuth state
       return 0
     finally
       notes.stop

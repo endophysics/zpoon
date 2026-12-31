@@ -126,6 +126,46 @@ conditions remain wherever used. Neither these facts nor the runtime trace
 prove signature security, proof-key authenticity, native proof refinement,
 public ancestry or liveness.
 
+## Installed monetary accounting
+
+`Zcash.Experimental.NU8.Monetary` and `Zcash.Runtime.NU8MonetaryCharges`
+cover `nu8_acceptance` and `nu8_selection`. Build the public consumer with
+`python3 -B tools/public_consumer.py --target NU8MonetaryPublication`.
+
+`crossActivation` carries one certified historical cut and its chosen
+openings through the actual predecessor. Embedding counts the stored legacy
+coins, carries the stored reserve without reseeding, and starts FDLDF at
+zero. For a live state, assets are the sum of actual legacy **and** PQ
+payloads, unspent opened Sapling, Orchard and Ironwood notes, frozen Sprout,
+deferred funds, FDLDF and the stored reserve. The exact-claim equation is
+
+```text
+installed assets + skipped output value
+  = cut assets + scheduled issuance + change in stored seed credit
+```
+
+Skipped legacy outputs are measured on original output rows, not obtained
+by subtracting totals. Fees, voluntary removals and reserve reissuance move
+value between coordinates; they are not extra issuance. The absolute bound
+also needs seed backing and a nonnegative initial deficit. No statement
+infers those conditions, private witnesses or a secure original Orchard
+circuit from successful validation.
+
+`switched`, `resumed`, `checkedCandidate` and `selectedPublication` retain
+the accepted edges, fixed opening choices, branch-local creators and fresh
+replay owners. Native and joint local authorization keep their own residual
+laws. `chargedSelection` and `chargedRefusal` use the closed owner's actual
+attempts, including unsuccessful work. A branch switch does not reset the
+budget. A conditional positive still needs the transcript bad-event
+exclusion and the owner, entropy and transport hypotheses.
+
+`monetary` reports the active tip and activation predecessor, typed coin
+sum, **public** pool ledgers, both lockboxes, reserve, source skips and
+ordered edge deltas. Selection reports these with full observations and
+on each checked tip; `inspect` returns `detailMonetary` alongside `detail`.
+The report contains no extracted witnesses. Public pool balances are not
+an observation of the private inventory or its initial discrepancy.
+
 ## Local Action authorization
 
 Select `--local-action-authorization` in `nu8_acceptance` or `nu8_selection`
@@ -140,7 +180,7 @@ not a second signature decision on a locally authorized bundle.
 
 | Occurrence | Proof and Binding | SpendAuth |
 | --- | --- | --- |
-| Historical prefix and replacement | Local for covered post-NU6.3 bundles; earlier revisions remain native. Supply exactly the ordered residual replies. | Same local domain; individual, common V5/V6 message. |
+| Historical prefix and replacement | All deployed Orchard revisions and applicable Ironwood, with the original occurrence’s proof reader. Supply exactly the ordered residual replies. | Same local domain; individual, common V5/V6 message. |
 | V5/V6 in a modern block | Local, original bundle and common message. | Individual. |
 | V7 Orchard, or ineligible Ironwood | Local, original rows and site-specific Binding message. | Individual with each site's message. |
 | Eligible V7 Ironwood | Same local proof and Binding, even if an aggregate succeeds. | Individual by default; audit checks all members. A conditional positive skips individuals. A negative needs funded ordered fallback. |

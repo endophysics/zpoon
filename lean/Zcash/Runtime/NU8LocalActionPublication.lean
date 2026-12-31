@@ -148,7 +148,8 @@ of this issuance, not of a later check on a copy of the input. -/
     Transition (ActionLocal.meaning check p.localSapling m) q out.after build c w r authorized trees mmr ∧
     ActionLocalSelection.Used out session w.plan r.shielded ∧
     (∀ a ∈ out.localActions, a.residual.checker = check) ∧
-    ActionLocalSelection.UsedSapling out p.localSapling session w.plan r.shielded
+    ActionLocalSelection.UsedSapling out p.localSapling session w.plan r.shielded ∧
+    out.skippedOutputs = Monetary.skippedOutputValue c.prepared.proposal.rows
 
 private theorem IndividualReturn.installed {p check m session q out} (a : IndividualReturn p check session q out)
     (laws : Exchanges p check m) (prior : Fidelity (ActionLocal.meaning check p.localSapling m) q.before) :
@@ -160,7 +161,7 @@ private theorem IndividualReturn.installed {p check m session q out} (a : Indivi
     shielded law.scripts law.recovery
   refine ⟨_,_,_,_,_,_,_,ex.sound (m := ActionLocal.meaning check p.localSapling m)
     prior (fun owner h => ctx.header _ owner (h ▸ a.run.stages.observedHeader))
-    interpreted,a.used,?_,a.usedSapling⟩
+    interpreted,a.used,?_,a.usedSapling,a.run.stages.skippedOutputs⟩
   intro checked mem
   obtain ⟨i,j,r,jobAt,replyAt,localAt,_,_⟩ := a.used.owner mem
   exact shielded.selected i j r checked jobAt replyAt localAt
@@ -204,7 +205,7 @@ private theorem Reached.installedActions {p check m session h q out mode} (owned
     ActionLocalSelection.used_batch wire.selected r.actions
   refine ⟨_,_,_,_,_,_,_,work.sound (m := ActionLocal.meaning check p.localSapling m)
     prior (fun owner h => ctx.header _ owner (h ▸ r.stages.observedHeader))
-    interpreted,actions,?_,sapling⟩
+    interpreted,actions,?_,sapling,r.stages.skippedOutputs⟩
   intro checked mem
   obtain ⟨_,_,_,_,replyAt,localAt,_,_⟩ := actions.owner mem
   obtain ⟨original,found,rfl⟩ := Batch.reply_at replyAt

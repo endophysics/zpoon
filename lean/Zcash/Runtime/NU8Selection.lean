@@ -5,6 +5,7 @@ public import Zcash.Runtime.NU8Acceptance
 public import Zcash.Experimental.NU8.Selection.Exec
 import Zcash.Runtime.NU8ProtocolPedersen
 import Zcash.Runtime.NU8BatchOwner
+import Zcash.Runtime.NU8MonetaryReadback
 
 public section
 namespace Zcash.Runtime.NU8Selection
@@ -69,11 +70,12 @@ private def tip (i : Image) := match i.phase with
   | .historical s => s.tip.displayHex
   | .modern s => s.tip.displayHex
 
-private def describe (s : Book) (showAssurance : Bool) (t : Tip) : Json := Json.mkObj ([
+private def describe (root : Branch.Path) (s : Book) (showAssurance : Bool) (t : Tip) : Json := Json.mkObj ([
   ("rank",toJson t.rank),("height",toJson t.path.image.height),("tip",.str (tip t.path.image)),
   ("phase",.str (phase t.path.image)),("work",.str (toString (score t))),
   ("cut",toJson (ancestor s.current.active t.path)),
-  ("status",.str (label (assess s.journal.limits s.current.active t.path)))] ++
+  ("status",.str (label (assess s.journal.limits s.current.active t.path))),
+  ("monetary",NU8MonetaryReadback.image root t.path.image)] ++
   (if showAssurance then [("assurance",toJson (t.path.image.recent.map NU8Acceptance.describeAssurance))] else []))
 
 private def policy (j : Json) : Except String Limits := do
@@ -106,10 +108,13 @@ private def describeTicket (t : Ticket) : Json := .mkObj [
   ("length",toJson t.common),("modern",toJson (!t.phases.2))]
 
 private def report (r : NU8Prefix.Replay) (s : Session) (status : Status) (rank : Option Nat)
-    (progress : Nat) (full : Bool) (attempts : Array Json) (extra : Json := .null) : IO Unit := do
+    (progress : Nat) (full : Bool) (attempts : Array Json) (extra : Json := .null)
+    (detailMonetary : Option Json := none) : IO Unit := do
   let active := s.book.current.active
   let observed ← if full then NU8Prefix.observe r active.image.phase.view else pure Json.null
-  let checked := if full then Json.arr (s.book.tips.toArray.map (describe s.book s.batch.isSome)) else .null
+  let root := r.controller.active
+  let checked := if full then Json.arr (s.book.tips.toArray.map (describe root s.book s.batch.isSome)) else .null
+  let monetary := if full then NU8MonetaryReadback.image root active.image else .null
   let issued := if full then toJson (active.frames.reverse.map fun f =>
     [f.request.rank,f.session,f.generation,f.request.block.source.receivedAt]) else .null
   let assurance ← NU8Acceptance.assuranceFields s.batch active.image.recent
@@ -117,8 +122,9 @@ private def report (r : NU8Prefix.Replay) (s : Session) (status : Status) (rank 
     ("owner",writeOwner (owner s.book)),("notices",toJson s.book.journal.notices.length),
     ("height",toJson active.image.height),("phase",.str (phase active.image)),
     ("tip",.str (tip active.image)),("work",.str (toString active.image.work)),
-    ("progress",toJson progress),("checked",checked),("issued",issued),("state",observed),
-    ("ticket",toJson (s.saved.map describeTicket)),("attempts",.arr attempts),("detail",extra)] ++ assurance)
+    ("progress",toJson progress),("checked",checked),("issued",issued),("state",observed),("monetary",monetary),
+    ("ticket",toJson (s.saved.map describeTicket)),("attempts",.arr attempts),("detail",extra)] ++ assurance ++
+    (detailMonetary.toList.map ("detailMonetary", ·)))
   let out ← IO.getStdout
   out.putStrLn result.compress
   out.flush
@@ -192,9 +198,11 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
   let .ok key := j.getObjVal? "owner" >>= readOwner | return ← immediate .blocked
   let .ok op := j.getObjValAs? String "op" | return ← immediate .blocked
   let .ok full := j.getObjValAs? Bool "observe" | return ← immediate .blocked
-  let reply := fun (next : Session) (status : Status) (rank : Option Nat) (progress : Nat) (extra : Json) => do
-    report r next status rank progress full (← traces.get) extra
+  let replyWith := fun (next : Session) (status : Status) (rank : Option Nat) (progress : Nat)
+      (extra : Json) (monetary : Option Json) => do
+    report r next status rank progress full (← traces.get) extra monetary
     pure next
+  let reply := fun next status rank progress extra => replyWith next status rank progress extra none
   let refuse := fun st => reply session st none 0 .null
   unless key = owner s do return ← refuse .stale
   if op == "batchMode" && obj.size == 4 then
@@ -232,7 +240,9 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
   if op == "inspect" && obj.size == 4 then
     let .ok rank := j.getObjValAs? Nat "rank" | return ← refuse .blocked
     let some t := findTip s rank | return ← refuse .unknownParent
-    return ← reply session .checked (some rank) 0 (← NU8Prefix.observe r t.path.image.phase.view)
+    let observed ← NU8Prefix.observe r t.path.image.phase.view
+    return ← replyWith session .checked (some rank) 0 observed
+      (some (NU8MonetaryReadback.image r.controller.active t.path.image))
   if op == "detach" && obj.size == 4 then
     let .ok rank := j.getObjValAs? Nat "rank" | return ← refuse .blocked
     match detach s rank with
@@ -292,7 +302,7 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
   let mut state : Session := {book := start replay.controller session ⟨.missing,0,none⟩, batch}
   let old : BranchProbe.Providers := ⟨sha,blake,← History.Backend.create blake,
     (← NoteTree.Backend.create native).supervise monitor, (← NoteTree.Backend.createSapling native).supervise monitor,
-    true,← IO.mkRef replay.controller.generation,script,none,none,localSapling⟩
+    true,← IO.mkRef replay.controller.generation,script,none,{},none,localSapling⟩
   let p : NU8Acceptance.Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai script,
     (← NoteTree.Backend.createSapling native).supervise monitor, (← NoteTree.Backend.create native).supervise monitor,shielded,
     #["python3","-I","-S","-B","tools/nu8_header_provider.py"],← IO.mkRef 60000,

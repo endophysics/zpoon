@@ -51,7 +51,7 @@ private theorem individual_read_backend {b : Backend IO} {q out s t}
     exact ⟨⟨b,c,w,r,reply,a,trees,mmr,⟨s,t,ok⟩,
       ⟨stages.domain,stages.prepared,stages.observedHeader,stages.plan,⟨u,l,collect⟩,
         by rw [← same]; exact auth,stages.built,stages.history,stages.same,stages.result,stages.charges,
-        stages.locals,stages.actions⟩,
+        stages.locals,stages.actions,stages.skippedOutputs⟩,
       (congrArg Prod.snd eq).symm⟩,rfl⟩
 
 private theorem individual_profile_backend {b : Backend IO} {q out s t} (localTree : Bool)

@@ -25,14 +25,13 @@ ACTION_AUTHORIZATION_KINDS = ACTION_JOB_KINDS + ACTION_SIGNATURE_KINDS
 ACTION_POOLS = ('orchard', 'ironwood')
 
 
-def original_action(job, activation):
-    return job['kind'] in ACTION_JOB_KINDS and job['height'] >= activation
+def original_action(job):
+    return job['kind'] in ACTION_JOB_KINDS
 
 
-def covered_historical(job, refuse_sapling, action_activation):
+def covered_historical(job, refuse_sapling, refuse_action):
     kind = job['kind']
-    return (refuse_sapling and kind == 6 or
-            action_activation is not None and kind in ACTION_AUTHORIZATION_KINDS and job['height'] >= action_activation)
+    return refuse_sapling and kind == 6 or refuse_action and kind in ACTION_AUTHORIZATION_KINDS
 
 
 def covered_shielded(request, refuse_sapling, refuse_action):
@@ -50,7 +49,7 @@ def historical(a, command):
             for raw in sys.stdin.buffer:
                 request = json.loads(raw)
                 jobs = request['jobs'] if request.get('command') == 'execute' else []
-                blocked = any(covered_historical(j, a.refuse, a.action_activation) for j in jobs)
+                blocked = any(covered_historical(j, a.refuse, a.refuse_action) for j in jobs)
                 append(a.log, dict(provider='historical', command=request['command'],
                                    kinds=[j['kind'] for j in jobs], blocked=blocked))
                 if blocked:
@@ -72,7 +71,7 @@ def historical(a, command):
 def shielded(a, command):
     data = sys.stdin.buffer.read()
     requests = [json.loads(line) for line in data.splitlines()]
-    blocked = any(covered_shielded(q, a.refuse, a.action_activation is not None) for q in requests)
+    blocked = any(covered_shielded(q, a.refuse, a.refuse_action) for q in requests)
     if blocked:
         append(a.log, dict(provider='shielded', request=requests, blocked=True))
         return 86
@@ -89,7 +88,7 @@ def main():
     p.add_argument('executable', type=Path)
     p.add_argument('log', type=Path)
     p.add_argument('--refuse', action='store_true')
-    p.add_argument('--action-activation', type=int, help='also refuse Action verdicts; preserve earlier historical revisions')
+    p.add_argument('--refuse-action', action='store_true', help='refuse Action authorization at every admitted revision')
     a, native_args = p.parse_known_args()
     a.native_args = native_args
     command = [str(a.executable), *a.native_args]

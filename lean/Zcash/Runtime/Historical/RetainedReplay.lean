@@ -18,19 +18,27 @@ theorem publishRetained_returned {p limit realize localSprout actions book owner
   Iff.rfl
 
 theorem replayBackend_standalone {p realize backend deployment}
+    (native : p.state.enabled = false)
     (mode : p.joinSplitSignatures = some (.standalone deployment)) :
     (replayBackend p realize backend).authorize = fun scope receipts =>
       (realize backend).authorize scope (receipts.filter (fun r => r.job.kind != .joinSplitSignature)) := by
-  simp [replayBackend, mode, JoinSplitSignatures.replayReceipts]
+  simp [replayBackend, native, mode, JoinSplitSignatures.replayReceipts]
 
-theorem replayBackend_native {p realize backend} (mode : p.joinSplitSignatures = none) :
+theorem replayBackend_native {p realize backend} (native : p.state.enabled = false)
+    (mode : p.joinSplitSignatures = none) :
     replayBackend p realize backend = realize backend := by
-  simp [replayBackend, mode]
+  simp [replayBackend, native, mode]
 
 theorem replayBackend_compare {p realize backend deployment}
-    (mode : p.joinSplitSignatures = some (.compare deployment)) :
+    (native : p.state.enabled = false) (mode : p.joinSplitSignatures = some (.compare deployment)) :
     replayBackend p realize backend = realize backend := by
-  simp [replayBackend, mode]
+  simp [replayBackend, native, mode]
+
+theorem replayBackend_localState {p realize backend} (active : p.state.enabled = true)
+    (mode : p.joinSplitSignatures = none) :
+    (replayBackend p realize backend).authorize = fun scope receipts =>
+      (realize backend).authorize scope (receipts.filter fun row => p.state.external row.job.kind) := by
+  simp [replayBackend, active, mode]
 
 /-- A stopped replay leaves both the incumbent and comparison set intact. -/
 theorem publishRetained_refused {p limit realize localSprout actions book owner result}

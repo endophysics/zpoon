@@ -56,6 +56,14 @@ private theorem issue_exact {q c w a trees mmr out assurance}
   · cases ok; exact ⟨by assumption,rfl,rfl⟩
   · contradiction
 
+private theorem issue_skippedOutputs {q c w a trees mmr out assurance}
+    (ok : issue q c w a trees mmr assurance = .ok out) :
+    out.skippedOutputs = Monetary.skippedOutputValue c.prepared.proposal.rows := by
+  unfold issue at ok
+  split at ok
+  · cases ok; rfl
+  · contradiction
+
 private theorem issue_assurance {q c w a trees mmr out assurance}
     (ok : issue q c w a trees mmr assurance = .ok out) : out.assurance = assurance := by
   unfold issue at ok

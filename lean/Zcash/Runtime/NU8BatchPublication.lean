@@ -878,9 +878,11 @@ theorem batch_worker_installedLocal {m p session traces h q out}
   obtain ⟨a⟩ := batch_returned returned
   exact a.installedLocal selected prior (laws a) outside
 
-theorem Reached.sound {m p session h q out} {a : BatchReadback p session h q out}
+theorem Reached.transition {m p session h q out} {a : BatchReadback p session h q out}
     (r : Reached a) (law : Semantics m r) (prior : Fidelity m q.before)
-    (outside : ¬ TranscriptBad out.batch) : Source m q out.after := by
+    (outside : ¬ TranscriptBad out.batch) :
+    Transition m q out.after a.backend.ordinary.build r.candidate r.work r.answers.counterfactual
+      r.authorized r.trees r.history := by
   have safe : ¬ TranscriptBad r.answers.observations := by
     simpa [Ready.batch,Assurance.batch,r.assurance,r.answers.entries_exact] using outside
   have executed : Execution m.sha m.pedersen m.sinsemilla a.backend.ordinary.build q
@@ -889,8 +891,13 @@ theorem Reached.sound {m p session h q out} {a : BatchReadback p session h q out
       Batch.authorize_counterfactual r.authorization safe,law.trees,r.stages.history,r.stages.same,
       r.stages.result,r.stages.charges⟩
   have boundary := a.build_eq.symm ▸ law.observations
-  exact ⟨_,_,_,_,_,_,_,executed.sound prior (r.header_sound law.header)
-    (boundary.interpreted (Batch.authorize_checked r.authorization))⟩
+  exact executed.sound prior (r.header_sound law.header)
+    (boundary.interpreted (Batch.authorize_checked r.authorization))
+
+theorem Reached.sound {m p session h q out} {a : BatchReadback p session h q out}
+    (r : Reached a) (law : Semantics m r) (prior : Fidelity m q.before)
+    (outside : ¬ TranscriptBad out.batch) : Source m q out.after :=
+  ⟨_,_,_,_,_,_,_,r.transition law prior outside⟩
 
 theorem Reached.step {m p session h q out} {a : BatchReadback p session h q out}
     (r : Reached a) (law : Semantics m r) (outside : ¬ TranscriptBad out.batch) :

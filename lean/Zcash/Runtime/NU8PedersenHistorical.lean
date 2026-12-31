@@ -214,7 +214,8 @@ private theorem backend {old sha b} (p : Providers sha old) (ran : Returned (Bra
           · simp only [equal, ↓reduceIte] at ran
             obtain ⟨capture,returned,ran⟩ := transportBind ran
             have captured : Returned (ScriptTrace.capture old.note.path job scope.commitments.projection
-                scope.prepared selected old.localHash false old.script (BranchProbe.jobs old scope)) capture := by
+                scope.prepared selected old.localHash false old.script
+                (BranchProbe.externalJobs old.state (BranchProbe.jobs old scope))) capture := by
               obtain ⟨s,t,ran⟩ := returned
               obtain ⟨step,w,attempt,rest⟩ := returned_bind ran
               change EST.tryCatch _ _ s = _ at attempt

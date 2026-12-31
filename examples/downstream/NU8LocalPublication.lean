@@ -94,7 +94,7 @@ example {old p check m memo root traces limit book key result keys}
   obtain ⟨tip,best,_,matchesTip,image,_⟩ :=
     Zcash.Runtime.NU8LocalAction.selected_publication laws initial current candidates ran success safe
   obtain ⟨_,_,_,actual⟩ := image.edge hit
-  obtain ⟨_,_,_,_,_,_,_,step,actions,_,sapling⟩ := actual
+  obtain ⟨_,_,_,_,_,_,_,step,actions,_,sapling,_⟩ := actual
   obtain ⟨usedSapling,sessions⟩ := sapling keys localKeys
   refine ⟨⟨tip,best,matchesTip⟩,_,_,_,_,_,_,_,step,?_,?_⟩
   · intro a mem

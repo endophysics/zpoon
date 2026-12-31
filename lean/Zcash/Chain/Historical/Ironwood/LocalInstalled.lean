@@ -14,8 +14,8 @@ def LocalDecision.aggregate : RedPallas.Aggregate :=
   fun revision rows bytes =>
     ∃ actions : List PublicInputs,
       actions.map (fun action => action.instanceValues.map encodeBase) = rows ∧
-        Supported ⟨revision, actions, bytes⟩ ∧
-        (Input.mk revision actions bytes).Accepted postNu63
+        Selected.Supported ⟨revision, actions, bytes⟩ ∧
+        Selected.Accepted ⟨revision, actions, bytes⟩
 
 private theorem LocalDecision.planAggregate {source : Occurrence} {plan : Plan}
     (ran : LocalDecision.check (input source plan) = .accepted) :
@@ -71,17 +71,17 @@ variable {site : LocalSite result} {f : Family (input site.source site.plan)} {w
 
 /-- The selected checker alone establishes verifier acceptance. A represented
 producer still has the same pointwise extraction/failure alternatives. -/
-theorem localAlternatives (site : LocalSite result) {f : Family (input site.source site.plan)}
-    (linked : Matches site.supported f)
+theorem localAlternatives (site : LocalSite result) {support : Supported (input site.source site.plan)}
+    {f : Family (input site.source site.plan)} (linked : Matches support f)
     (compatible : Compatible p) :
     (∃ ws, Extracted (input site.source site.plan) f p ws ∧
       ∀ {index : Nat} {use : ActionUse}, site.plan.actions[index]? = some use →
         ∃ w, ws[index]? = some w ∧ ActionRelation group p .postNu63 use.inputs w) ∨ Failure f := by
-  rcases linked.alternatives site.formal compatible with ⟨ws, extracted⟩ | failure
+  rcases linked.alternatives (site.formalPostNu63 support.revision) compatible with ⟨ws, extracted⟩ | failure
   · exact .inl ⟨ws, extracted, fun atUse => SelectedUse.witnessAt extracted.ordered atUse⟩
   · exact .inr failure
 
-private theorem modernEffects (site : LocalSite result)
+private theorem modernEffects (site : LocalSite result) (modern : site.source.revision = .postNu63)
     (rules : SourceCompletionRules result.prepared result.completion result.after) :
     (result.after.orchard.active = true ∧ result.after.orchard.current = result.completion.orchard ∧
       result.after.orchard.anchors = result.prepared.before.orchard.anchors.insert
@@ -95,6 +95,7 @@ private theorem modernEffects (site : LocalSite result)
       result.after.ironwood.valueBalance = result.prepared.before.ironwood.valueBalance + result.prepared.ironwoodDelta) := by
   have era : result.prepared.era = .nu6_3 ∨ result.prepared.era = .nu7 := by
     have selected := site.revision
+    rw [modern] at selected
     change site.source.pool.revision result.prepared.era = some .postNu63 at selected
     cases pool : site.source.pool <;> cases era : result.prepared.era <;>
       simp_all [Pool.revision, Era.orchardCircuit, Era.hasIronwood]
@@ -111,6 +112,7 @@ structure LocalOpened (before : State) (raw : ByteArray) (receivedAt : Nat)
   source : LocalSource before raw receivedAt result
   original : site.source.Original result.prepared result.commitments.projection raw
   inputs : SourcePlan group Blake2b256.hash site.source site.plan
+  modern : site.source.revision = .postNu63
   fold : SourcePreparedFold before result.commitments.projection.block result.prepared
   rules : SourceCompletionRules result.prepared result.completion result.after
   signatures : site.Signatures algorithms
@@ -136,12 +138,14 @@ theorem openLocalBundle (source : LocalSource before raw receivedAt result)
     (prepared : prepareBlock before result.commitments.projection.block receivedAt = .ok result.prepared)
     (fold : SourcePreparedFold before result.commitments.projection.block result.prepared)
     (rules : SourceCompletionRules result.prepared result.completion result.after)
-    (signed : site.Signatures algorithms) (linked : Matches site.supported f)
+    (signed : site.Signatures algorithms) {support : Supported (input site.source site.plan)}
+    (linked : Matches support f)
     (compatible : Compatible p) (events : Exclusions f) (bases : FixedBaseAgreement p) :
     ∃ ws, Extracted (input site.source site.plan) f p ws ∧
       ∀ {T : Type} (transcript : T), ResidualConditions group algorithms site.source site.plan transcript ws →
         ∃ tx bundle, LocalOpened before raw receivedAt site algorithms f p ws tx bundle := by
-  obtain ⟨ws, extracted⟩ := linked.extract site.formal compatible events
+  have modern : site.source.revision = .postNu63 := support.revision
+  obtain ⟨ws, extracted⟩ := linked.extract (site.formalPostNu63 modern) compatible events
   refine ⟨ws, extracted, ?_⟩
   intro T transcript residual
   have original : site.source.Original result.prepared result.commitments.projection raw :=
@@ -153,11 +157,11 @@ theorem openLocalBundle (source : LocalSource before raw receivedAt result)
   have balance := inventoryBalance original inputs.toSourcePlanFields signed.binding laws
     extracted.ordered residual
   have ordered : OrderedActions (ActionRelation group p site.source.revision)
-      (site.plan.actions.map ActionUse.inputs) ws := site.postNu63.symm ▸ extracted.ordered
+      (site.plan.actions.map ActionUse.inputs) ws := modern.symm ▸ extracted.ordered
   have net := PoolNet.present present rfl serialized ordered balance
-  have effects := modernEffects site rules
+  have effects := modernEffects site modern rules
   have bound : result.prepared.before = before := source.binding.1
-  exact ⟨tx, bundle, source, original, inputs, fold, rules, signed, selected, present,
+  exact ⟨tx, bundle, source, original, inputs, modern, fold, rules, signed, selected, present,
     extracted, (protocolBases_iff p).mpr bases, balance, net,
     net.publicDelta PoolEffects.sourceContributions_sound,
     installedNet fold (bound ▸ effects.1.2.2.2.2) (bound ▸ effects.2.2.2.2.2) selected net.publicBalance⟩
@@ -169,20 +173,24 @@ theorem openFinishedBundle {keys} {out : Finished LocalDecision.check}
     (finished : Finished.Source .localOnly keys Sha256.hash Blake2b256.hash before
       ⟨raw, 0, raw.size⟩ receivedAt out)
     (parent : StateInvariant before) {slot : Nat} {job : Job}
-    (atJob : (LocalAuthorization.jobs out.result.checked.scope)[slot]? = some job) :
+    (atJob : (LocalAuthorization.jobs out.result.checked.scope false)[slot]? = some job) :
     ∃ site : LocalSite out.result, (out.action.bind fun sites => sites.val[slot]?) = some site ∧
       site.source.job = job ∧
       site.source.Original out.result.prepared out.result.commitments.projection raw ∧
       (input site.source site.plan).Accepted postNu63 ∧
-      ∀ {f : Family (input site.source site.plan)}, site.Signatures algorithms →
-        Matches site.supported f → Compatible p → Exclusions f → FixedBaseAgreement p →
+      ∀ {support : Supported (input site.source site.plan)} {f : Family (input site.source site.plan)},
+        site.Signatures algorithms → Matches support f → Compatible p → Exclusions f → FixedBaseAgreement p →
         ∃ ws, Extracted (input site.source site.plan) f p ws ∧
           ∀ {T : Type} (transcript : T), ResidualConditions group algorithms site.source site.plan transcript ws →
             ∃ tx bundle, LocalOpened before raw receivedAt site algorithms f p ws tx bundle := by
-  obtain ⟨inventory, returned, _⟩ := finished.actionPresent (by decide)
-  obtain ⟨site, atSite, owner⟩ := inventory.atJob atJob
+  obtain ⟨inventory, returned, ran⟩ := finished.actionPresent (by decide)
+  have proofOnly := (LocalAuthorization.runFor_policy (full := false) ran).1
+  have indexed : (LocalAuthorization.jobs out.result.checked.scope inventory.fullCoverage)[slot]? = some job := by
+    simpa only [proofOnly] using atJob
+  obtain ⟨site, atSite, owner⟩ := inventory.atJob indexed
+  have modern := inventory.modern proofOnly (List.mem_of_getElem? atSite)
   have fold := finished.fold parent
-  refine ⟨site, ?_, owner, site.original finished.preparation finished.prepareBlock fold, site.formal,
+  refine ⟨site, ?_, owner, site.original finished.preparation finished.prepareBlock fold, site.formalPostNu63 modern,
     fun signed linked compatible events bases =>
     openLocalBundle finished.preparation finished.prepareBlock fold finished.transition
       signed linked compatible events bases⟩
@@ -200,15 +208,18 @@ theorem openFinishedAuthorizedBundle {keys} {out : Finished LocalDecision.check}
     ∃ site : LocalSite out.result, (out.action.bind fun sites => sites.val[slot]?) = some site ∧
       site.source.job = job ∧
       site.source.Original out.result.prepared out.result.commitments.projection raw ∧
-      (input site.source site.plan).Accepted postNu63 ∧ Verification algorithms site.source site.plan ∧
-      ∀ {f : Family (input site.source site.plan)},
-        Matches site.supported f → Compatible p → Exclusions f → FixedBaseAgreement p →
+      Selected.Accepted (input site.source site.plan) ∧ Verification algorithms site.source site.plan ∧
+      ∀ {support : Supported (input site.source site.plan)} {f : Family (input site.source site.plan)},
+        Matches support f → Compatible p → Exclusions f → FixedBaseAgreement p →
         ∃ ws, Extracted (input site.source site.plan) f p ws ∧
           ∀ {T : Type} (transcript : T), ResidualConditions group algorithms site.source site.plan transcript ws →
             ∃ tx bundle, LocalOpened before raw receivedAt site algorithms f p ws tx bundle := by
-  obtain ⟨inventory, returned, all⟩ := finished.fullAction
-  obtain ⟨site, atSite, owner⟩ := inventory.atJob atJob
-  have full := all site (List.mem_of_getElem? atSite)
+  obtain ⟨inventory, returned, ran⟩ := finished.action
+  obtain ⟨coverage, all⟩ := LocalAuthorization.runFor_policy (full := true) ran
+  have indexed : (LocalAuthorization.jobs out.result.checked.scope inventory.fullCoverage)[slot]? = some job := by
+    simpa only [coverage] using atJob
+  obtain ⟨site, atSite, owner⟩ := inventory.atJob indexed
+  have full := all rfl site (List.mem_of_getElem? atSite)
   have fold := finished.fold parent
   refine ⟨site, ?_, owner, site.original finished.preparation finished.prepareBlock fold, site.formal,
     site.localVerification full, fun linked compatible events bases =>
@@ -249,19 +260,29 @@ theorem LocalOpened.lifecycleBalance (opened : LocalOpened before raw receivedAt
   cases pool : site.source.pool <;> simpa [Lifecycle.Installed, same, poolState,
     balanceAtPool, Branch.Edge.after, pool] using installed
 
-theorem LocalOpened.actionAt (opened : LocalOpened before raw receivedAt site algorithms f p ws tx bundle)
+private theorem planActionAt {sha hash projection prepared} (site : LocalAuthorization.Site LocalDecision.check scope)
+    (projected : MixedBlockProjection.Source sha hash ⟨raw, 0, raw.size⟩ projection)
+    (original : site.source.Original prepared projection raw)
+    (inputs : SourcePlan group Blake2b256.hash site.source site.plan)
+    (atTx : projection.block.transactions[site.source.job.txIndex]? = some tx)
+    (present : site.source.pool.projected tx = some bundle)
     (atAction : bundle.actions[index]? = some action) :
-    ∃ use w, LocalActionAt site p algorithms raw ws index bundle action use w := by
-  have original := opened.original
-  have inputs := opened.inputs
-  obtain ⟨projected, tx', planned, selected, projection⟩ :=
-    opened.source.commitments.projection.transaction_at_role original.original
-  have sameTx := Option.some.inj (selected.symm.trans opened.atTx)
+    ∃ use, site.plan.actions[index]? = some use ∧
+      site.source.component.actions[index]? = some use.action ∧
+      site.source.tail.actionSigs[index]? = some use.signature ∧
+      SourceAction site.plan.anchor site.source.tail.flags
+        (site.source.pool.crossAddress site.source.revision site.source.tail.flags) use.action use.signature use ∧
+      decodeBase action.nullifier = some use.inputs.nullifier ∧
+      decodeBase action.commitment = some use.inputs.cmx ∧
+      decodeBase bundle.anchor = some use.inputs.anchor := by
+  obtain ⟨planned, tx', sameView, selected, projection⟩ :=
+    projected.transaction_at_role original.original
+  have sameTx := Option.some.inj (selected.symm.trans atTx)
   subst tx'
   obtain ⟨component, tail, row, atComponent, atTail, atRow, nf, cmx, anchor⟩ :=
-    sourceActionAt projection site.source.pool opened.present atAction
+    sourceActionAt projection site.source.pool present atAction
   have sameComponent := Option.some.inj (atComponent.symm.trans
-    ((component_of_view projected site.source.transaction site.source.pool planned).trans original.selected.region))
+    ((component_of_view planned site.source.transaction site.source.pool sameView).trans original.selected.region))
   subst component
   have sameTail := Option.some.inj (atTail.symm.trans original.selected.tail)
   subst tail
@@ -270,18 +291,26 @@ theorem LocalOpened.actionAt (opened : LocalOpened before raw receivedAt site al
   obtain ⟨physicalRow, span, atPhysical, atSpan, fields, _⟩ := inputs.actionAt atUse
   have sameRow := Option.some.inj (atPhysical.symm.trans atRow)
   subst physicalRow
-  obtain ⟨w, atWitness, relation⟩ := SelectedUse.witnessAt opened.extracted.ordered atUse
-  have spend := opened.signatures.spends _ (List.mem_of_getElem? atUse)
-  refine ⟨_, w, atUse, atWitness, relation, ?_, ?_, ?_, ?_, ?_, ?_, ?_, inputs.message, ?_, ?_⟩
+  refine ⟨_, atUse, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rwa [fields.actionAt]
   · rwa [fields.signatureAt]
-  · simpa only [site.postNu63, fields.actionAt, fields.signatureAt] using fields
-  · rw [fields.signatureAt]; exact (signatureSpan original atSpan).1
+  · simpa only [fields.actionAt, fields.signatureAt] using fields
   · rw [nf]; exact fields.nullifier
   · rw [cmx]; exact fields.cmx
   · rw [anchor, fields.anchor]; exact inputs.anchor
-  · simpa only [original.bytes] using spend
-  · simpa only [Occurrence.bindingSignature, original.bytes] using opened.signatures.binding
+
+theorem LocalOpened.actionAt (opened : LocalOpened before raw receivedAt site algorithms f p ws tx bundle)
+    (atAction : bundle.actions[index]? = some action) :
+    ∃ use w, LocalActionAt site p algorithms raw ws index bundle action use w := by
+  obtain ⟨use, atUse, atAction, atSignature, fields, nf, cmx, anchor⟩ :=
+    planActionAt site opened.source.commitments.projection opened.original opened.inputs opened.atTx opened.present atAction
+  obtain ⟨w, atWitness, relation⟩ := SelectedUse.witnessAt opened.extracted.ordered atUse
+  have spend := opened.signatures.spends _ (List.mem_of_getElem? atUse)
+  refine ⟨use, w, atUse, atWitness, relation, atAction, atSignature, ?_,
+    (signatureSpan opened.original atSignature).1, nf, cmx, anchor, opened.inputs.message, ?_, ?_⟩
+  · simpa only [opened.modern] using fields
+  · simpa only [opened.original.bytes] using spend
+  · simpa only [Occurrence.bindingSignature, opened.original.bytes] using opened.signatures.binding
 
 /-- Public lifecycle on the owning parent, including the exact earlier-candidate
 cut and the installed commitment position. The parent inventory is explicit;
@@ -310,7 +339,7 @@ theorem LocalOpened.lifecycle (opened : LocalOpened before raw receivedAt site a
   have preparedFold : SourcePreparedFold result.prepared.before result.prepared.block result.prepared :=
     bound.symm ▸ projected.symm ▸ opened.fold
   have member : tx ∈ result.prepared.block.transactions := projected.symm ▸ List.mem_of_getElem? opened.atTx
-  have effects := modernEffects site opened.rules
+  have effects := modernEffects site opened.modern opened.rules
   have known : (poolState pool before).anchors.contains bundle.anchor = true := by
     have present : pool.projected tx = some bundle := opened.present
     cases poolEq : pool with
@@ -424,22 +453,28 @@ private theorem localCreatorSite {h : Branch.Interpreters} {mode keys} {creator 
     {prior : Branch.Path} (history : Branch.RetainedProofs h LocalDecision.check mode keys prior)
     (parent : prior.state = creator.edge.before)
     (seen : Branch.LocalProofObserved h LocalDecision.check mode keys creator.edge) (selected : mode ≠ .native)
-    (revision : pool.revision creator.edge.result.prepared.era = some .postNu63) :
+    {revision : Zcash.Pools.Orchard.Historical.CircuitRevision}
+    (policy : pool.revision creator.edge.result.prepared.era = some revision)
+    (applies : mode = .fullLocal ∨ revision = .postNu63) :
     ∃ out : Finished LocalDecision.check, out.result = creator.edge.result ∧
       out.Completed mode keys h.sha h.blake h.sinsemilla h.pedersen creator.edge.before
         ⟨creator.edge.source.raw, 0, creator.edge.source.raw.size⟩ creator.edge.source.receivedAt ∧
       ∃ inventory, out.action = some inventory ∧ ∃ proofSite ∈ inventory.val,
         proofSite.source.pool = pool ∧ proofSite.source.job.txIndex = creator.site.txIndex ∧
-        proofSite.source.Original out.result.prepared out.result.commitments.projection creator.edge.source.raw := by
+        proofSite.source.revision = revision ∧
+        proofSite.source.Original out.result.prepared out.result.commitments.projection creator.edge.source.raw ∧
+        SourcePlan group Blake2b256.hash proofSite.source proofSite.plan := by
   obtain ⟨out, eq, done⟩ := seen
   refine ⟨out, eq, done, ?_⟩
   have valid : StateInvariant creator.edge.before := parent ▸ history.invariant
   have atTx := creator.site.atTx
-  have rev := revision
-  rw [← eq] at atTx rev
+  rw [← eq] at atTx policy
   have source := done.source
   have fold := source.fold valid
-  obtain ⟨inventory, found, _⟩ := source.actionPresent selected
+  obtain ⟨inventory, found, ran⟩ := source.actionPresent selected
+  have covered : inventory.fullCoverage = true ∨ revision = .postNu63 := applies.imp_left fun full => by
+    rw [(LocalAuthorization.runFor_policy ran).1, full]
+    rfl
   have context : ∃ previous, out.result.prepared.scriptContexts[creator.site.txIndex]? = some previous := by
     by_cases ordinary : 0 < creator.site.txIndex
     · obtain ⟨_, _, _, previous, _, _, selected, _⟩ := V5SignatureDigest.preparedContextAt_of_fold fold ordinary atTx
@@ -448,8 +483,10 @@ private theorem localCreatorSite {h : Branch.Interpreters} {mode keys} {creator 
     · have coinbase : creator.site.txIndex = 0 := by omega
       exact ⟨[], coinbase.symm ▸ V5SignatureDigest.sourcePreparedFold_coinbase_context fold⟩
   obtain ⟨previous, hit⟩ := context
-  obtain ⟨own, member, pool, tx, _⟩ := inventory.atBundle source.preparation.binding atTx creator.site.selected rev hit
-  exact ⟨inventory, found, own, member, pool, tx, own.original source.preparation source.prepareBlock fold⟩
+  obtain ⟨own, member, pool, tx, _, rev⟩ :=
+    inventory.atBundle source.preparation.binding atTx creator.site.selected policy covered hit
+  exact ⟨inventory, found, own, member, pool, tx, rev, own.original source.preparation source.prepareBlock fold,
+    own.inputs source.preparation⟩
 
 /-- A proof-only creator carries the original covered site at its own deployment. -/
 theorem localCreatorProof {h : Branch.Interpreters} {keys} {creator : Lifecycle.Creator pool}
@@ -464,9 +501,9 @@ theorem localCreatorProof {h : Branch.Interpreters} {keys} {creator : Lifecycle.
         proofSite.source.pool = pool ∧ proofSite.source.job.txIndex = creator.site.txIndex ∧
         proofSite.source.Original out.result.prepared out.result.commitments.projection creator.edge.source.raw ∧
         (input proofSite.source proofSite.plan).Accepted postNu63 := by
-  obtain ⟨out, same, done, inventory, found, site, member, pool, tx, original⟩ :=
-    localCreatorSite history parent seen (by decide) revision
-  exact ⟨out, same, done, inventory, found, site, member, pool, tx, original, site.formal⟩
+  obtain ⟨out, same, done, inventory, found, site, member, pool, tx, modern, original, _⟩ :=
+    localCreatorSite history parent seen (by decide) revision (.inr rfl)
+  exact ⟨out, same, done, inventory, found, site, member, pool, tx, original, site.formalPostNu63 modern⟩
 
 /-- A full-local creator retains its own source-bound proof and signatures.
 An inherited native creator still uses its original native provenance. -/
@@ -474,20 +511,63 @@ theorem localCreatorAuthorization {h : Branch.Interpreters} {keys} {creator : Li
     {prior : Branch.Path} (history : Branch.RetainedProofs h LocalDecision.check .fullLocal keys prior)
     (parent : prior.state = creator.edge.before)
     (seen : Branch.LocalProofObserved h LocalDecision.check .fullLocal keys creator.edge)
-    (revision : pool.revision creator.edge.result.prepared.era = some .postNu63) :
+    {revision : Zcash.Pools.Orchard.Historical.CircuitRevision}
+    (policy : pool.revision creator.edge.result.prepared.era = some revision) :
     ∃ out : Finished LocalDecision.check, out.result = creator.edge.result ∧
       out.Completed .fullLocal keys h.sha h.blake h.sinsemilla h.pedersen creator.edge.before
         ⟨creator.edge.source.raw, 0, creator.edge.source.raw.size⟩ creator.edge.source.receivedAt ∧
       ∃ inventory, out.action = some inventory ∧ ∃ site ∈ inventory.val,
         site.source.pool = pool ∧ site.source.job.txIndex = creator.site.txIndex ∧
+        site.source.revision = revision ∧
         site.source.Original out.result.prepared out.result.commitments.projection creator.edge.source.raw ∧
-        site.Full := by
-  obtain ⟨out, same, done, inventory, found, site, member, pool, tx, original⟩ :=
-    localCreatorSite history parent seen (by decide) revision
+        SourcePlan group Blake2b256.hash site.source site.plan ∧
+        Selected.Accepted (input site.source site.plan) ∧
+        Verification (RedPallas.algorithms LocalDecision.aggregate) site.source site.plan := by
+  obtain ⟨out, same, done, inventory, found, site, member, pool, tx, rev, original, inputs⟩ :=
+    localCreatorSite history parent seen (by decide) policy (.inl rfl)
   obtain ⟨checked, eq, full⟩ := done.source.fullAction
   have sameInventory := Option.some.inj (eq.symm.trans found)
   subst checked
-  exact ⟨out, same, done, inventory, found, site, member, pool, tx, original, full site member⟩
+  exact ⟨out, same, done, inventory, found, site, member, pool, tx, rev, original, inputs,
+    site.formal, site.localVerification (full site member)⟩
+
+/-- Link the originating output's own installed authorization to a later
+spend, without changing either revision. The earlier finite extraction
+remains explicit; in particular this cannot open the original revision.
+A creator inherited at the cut need not be supplied to this theorem. -/
+theorem retainedAuthorizedCreatorOpening {h keys parent pool k} {T : Type} {transcript : T}
+    {creator : Lifecycle.Creator pool} {w : AuxiliaryInputs} {revision inputs}
+    {site : LocalSite creator.edge.result}
+    (earlier : Lifecycle.RetainedEarlier h LocalDecision.check .fullLocal keys parent pool k w creator)
+    (original : site.source.Original creator.edge.result.prepared creator.edge.result.commitments.projection
+      creator.edge.source.raw)
+    (projected : MixedBlockProjection.Source h.sha h.blake
+      ⟨creator.edge.source.raw, 0, creator.edge.source.raw.size⟩ creator.edge.result.commitments.projection)
+    (plan : SourcePlan group Blake2b256.hash site.source site.plan)
+    (verified : Verification (RedPallas.algorithms LocalDecision.aggregate) site.source site.plan)
+    (extraction : FiniteExtraction group p (RedPallas.algorithms LocalDecision.aggregate)
+      site.source site.plan transcript)
+    (owner : site.source.pool = pool) (ordinal : site.source.job.txIndex = creator.site.txIndex)
+    (spender : ActionRelation group p revision inputs w) :
+    ∃ (ws : List AuxiliaryInputs) (use : ActionUse) (aux : AuxiliaryInputs),
+      site.source.tail.balance = totalNet ws ∧
+      site.plan.actions[creator.site.index]? = some use ∧ ws[creator.site.index]? = some aux ∧
+      ActionRelation group p site.source.revision use.inputs aux ∧
+      ((Lifecycle.created use.inputs aux = Lifecycle.old w ∧ w.oldCommitment p = some w.cmOld ∧
+        decodeBase creator.site.action.nullifier = some w.rhoOld) ∨ Lifecycle.OpeningFailure p use.inputs aux w) := by
+  obtain ⟨ws, ordered, balance⟩ := verified.hiddenBalance original plan laws extraction
+  have atTx : creator.edge.result.commitments.projection.block.transactions[site.source.job.txIndex]? =
+      some creator.site.tx := ordinal.symm ▸ creator.site.atTx
+  have present : site.source.pool.projected creator.site.tx = some creator.site.bundle :=
+    owner.symm ▸ creator.site.selected
+  obtain ⟨use, atUse, _, _, _, nf, cmx, _⟩ :=
+    planActionAt site projected original plan atTx present creator.site.atAction
+  obtain ⟨aux, atWitness, relation⟩ := ordered_action_at ordered atUse
+  rw [earlier.location.commitment, decodeBase_encodeBase, Option.some.injEq] at cmx
+  refine ⟨ws, use, aux, balance, atUse, atWitness, relation, ?_⟩
+  rcases Lifecycle.opening_or_failure relation spender cmx.symm with ⟨same, defined, rho⟩ | failure
+  · exact .inl ⟨same, defined, by rw [rho]; exact nf⟩
+  · exact .inr failure
 
 /-- If the retained creator is locally opened, compare that same original
 Action's extracted opening with the spender's old note. A shared commitment

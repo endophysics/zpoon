@@ -2406,6 +2406,7 @@ import all Zcash.Experimental.NU8.Fees.ModernSpec
 import all Zcash.Experimental.NU8.Fees.ReserveExec
 import all Zcash.Experimental.NU8.Fees.ReserveProofs
 import all Zcash.Experimental.NU8.Fees.ReserveSpec
+import all Zcash.Experimental.NU8.Monetary.TransparentValue
 import all Zcash.Experimental.NU8.Parallel.Plan
 import all Zcash.Experimental.NU8.Parallel.PlanProofs
 import all Zcash.Experimental.NU8.Parallel.SpendBatch

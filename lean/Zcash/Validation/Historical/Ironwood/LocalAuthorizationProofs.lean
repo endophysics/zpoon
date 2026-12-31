@@ -172,15 +172,15 @@ theorem Site.original {check sha blake before raw receivedAt scope} (site : Site
   have size : 0 < site.source.component.actions.length ∧ site.source.component.actions.length < 2 ^ 16 := by
     have positive : 0 < bundle.actions.length := List.length_pos_iff.mpr bundleShape.1
     simpa only [readback.length] using And.intro positive bundleShape.2.1
-  have proofSize (_ : site.source.revision ≠ .insecurePreNu62) :
+  have proofSize (canonical : site.source.revision ≠ .insecurePreNu62) :
       SourceProofLength site.source.component.actions.length site.source.tail.proof.length := by
     have exactLength : SourceCanonicalProofLength (some bundle) := by
       cases pool : site.source.pool with
       | orchard =>
-        have revision : Pool.orchard.revision scope.prepared.era = some .postNu63 := by
+        have revision : Pool.orchard.revision scope.prepared.era = some site.source.revision := by
           simpa only [pool] using site.revision
         exact (show tx.orchard = some bundle by simpa [Pool.projected, pool] using present) ▸ proofs.1
-          (orchard_canonical_active source.admission.eraSelected revision (by decide))
+          (orchard_canonical_active source.admission.eraSelected revision canonical)
       | ironwood => exact (show tx.ironwood = some bundle by simpa [Pool.projected, pool] using present) ▸ proofs.2.1
     simpa only [SourceCanonicalProofLength, readback.length, readback.proofLength] using exactLength
   have bound : BoundNativeJob scope.prepared site.source.job := by
@@ -190,62 +190,82 @@ theorem Site.original {check sha blake before raw receivedAt scope} (site : Site
   have exactContext : scope.prepared.scriptContexts[site.source.job.txIndex]? = some site.source.job.previousOutputs := by
     rw [samePrevious]
     simp [verifyJob, semanticBaseJob, ordinal, context]
-  exact ⟨⟨site.kind, bound, exactContext, by rw [site.postNu63]; exact site.revision,
+  exact ⟨⟨site.kind, bound, exactContext, site.revision,
     readback.allowed, readback.branch, site.region, site.tail, size, readback.flags, proofSize⟩,
     source.binding.2.1.symm, site.atTx, readback.bytes, readback.wire,
     tx, bundle, atPrepared, present, readback.balance, readback.length, readback.anchor⟩
 
 /-- Coverage filters the independently generated original verification
 jobs, preserving multiplicity and their exact positional order. -/
-theorem jobs_canonical {scope : MixedBlockValidation.Prepared} (canonical : CanonicalPlan scope.prepared) :
-    jobs scope =
+theorem jobs_canonical {scope : MixedBlockValidation.Prepared} (canonical : CanonicalPlan scope.prepared)
+    (full : Bool) :
+    jobs scope full =
       (sourceVerifyJobs scope.prepared.before scope.prepared.block scope.prepared.scriptContexts 0
-        scope.prepared.block.transactions).filter (covered scope.prepared.era) := by
+        scope.prepared.block.transactions).filter (if full then covered scope.prepared.era
+          else MixedBlockValidation.coveredActionProof scope.prepared.era) := by
   rw [← canonical_verify_jobs canonical, List.filter_filter]
   apply List.filter_congr
   intro job _
-  cases kind : job.kind <;>
-    simp [covered, MixedBlockValidation.coveredActionJob, isActionVerify, kind]
+  cases full <;> cases kind : job.kind <;>
+    simp [jobs, covered, MixedBlockValidation.coveredActionJob, MixedBlockValidation.coveredActionProof,
+      isActionVerify, kind]
+
+theorem Site.postNu63_of_active {check scope} (site : Site check scope)
+    (active : scope.prepared.era.hasIronwood = true) : site.source.revision = .postNu63 := by
+  have selected := site.revision
+  cases pool : site.source.pool <;> cases era : scope.prepared.era <;>
+    simp_all [Pool.revision, Era.orchardCircuit, Era.hasIronwood]
+
+theorem Inventory.modern {check scope} (inventory : Inventory check scope)
+    (proofOnly : inventory.fullCoverage = false) {site : Site check scope} (member : site ∈ inventory.val) :
+    site.source.revision = .postNu63 := by
+  have covered := (List.mem_filter.mp (inventory.siteJob member)).2
+  rw [proofOnly] at covered
+  exact site.postNu63_of_active (Bool.and_eq_true_iff.mp covered).1
 
 /-- Each present covered pool at its original transaction ordinal has an
 entry in the returned inventory, even if its proof bytes match another site. -/
 theorem Inventory.atBundle {check before scope} (inventory : Inventory check scope)
     (binding : PreparationBinding before scope.commitments.projection.block scope.prepared)
     {ordinal : Nat} {tx : Transaction} {bundle : Bundle} {pool : Pool} {previous : List Output}
+    {revision : Zcash.Pools.Orchard.Historical.CircuitRevision}
     (atTx : scope.commitments.projection.block.transactions[ordinal]? = some tx)
-    (present : pool.projected tx = some bundle) (policy : pool.revision scope.prepared.era = some .postNu63)
+    (present : pool.projected tx = some bundle) (policy : pool.revision scope.prepared.era = some revision)
+    (applies : inventory.fullCoverage = true ∨ revision = .postNu63)
     (context : scope.prepared.scriptContexts[ordinal]? = some previous) :
     ∃ site ∈ inventory.val, site.source.pool = pool ∧ site.source.job.txIndex = ordinal ∧
-      site.source.job.previousOutputs = previous := by
+      site.source.job.previousOutputs = previous ∧ site.source.revision = revision := by
   let job := verifyJob scope.prepared.before scope.prepared.block pool ordinal previous
   have required : job ∈ scope.prepared.jobs :=
     verify_job_member binding.2.2.2 (binding.2.1.symm ▸ atTx) present context
-  have included : job ∈ jobs scope := by
+  have included : job ∈ jobs scope inventory.fullCoverage := by
     refine List.mem_filter.mpr ⟨required, ?_⟩
-    cases pool <;> cases era : scope.prepared.era <;>
-      simp_all [job, verifyJob, semanticBaseJob, covered, MixedBlockValidation.coveredActionJob, Pool.jobKind,
-        Pool.revision, Era.orchardCircuit, Era.hasIronwood]
+    cases full : inventory.fullCoverage <;> cases pool <;> cases era : scope.prepared.era <;>
+      simp_all [job, verifyJob, semanticBaseJob, covered, MixedBlockValidation.coveredActionJob,
+        MixedBlockValidation.coveredActionProof, Pool.jobKind, Pool.revision, Era.orchardCircuit,
+        Era.hasIronwood, Era.hasOrchard]
   have owned : job ∈ inventory.val.map (·.source.job) := inventory.property.symm ▸ included
   obtain ⟨site, member, same⟩ := List.mem_map.mp owned
   have kind : site.source.pool.jobKind = pool.jobKind := site.kind.symm.trans (congrArg Job.kind same)
   have samePool : site.source.pool = pool := by
     cases p : site.source.pool <;> cases pool <;> simp_all [Pool.jobKind]
-  exact ⟨site, member, samePool, congrArg Job.txIndex same, congrArg Job.previousOutputs same⟩
+  have sameRevision : site.source.revision = revision :=
+    Option.some.inj (site.revision.symm.trans (samePool.symm ▸ policy))
+  exact ⟨site, member, samePool, congrArg Job.txIndex same, congrArg Job.previousOutputs same, sameRevision⟩
 
-theorem Site.residualJob_kind {check scope} (site : Site check scope) :
-    (MixedBlockValidation.residualActionJob scope.prepared.era site.source.job).kind =
+theorem Site.signatureJob_kind {check scope} (site : Site check scope) :
+    (MixedBlockValidation.actionSignatureJob site.source.job).kind =
       match site.source.pool with | .orchard => .orchardSignatures | .ironwood => .ironwoodSignatures := by
-  have revision := site.revision
-  cases pool : site.source.pool <;> cases era : scope.prepared.era <;>
-    simp_all [MixedBlockValidation.residualActionJob, site.kind, Pool.jobKind, Pool.revision,
-      Era.orchardCircuit, Era.hasIronwood]
+  cases pool : site.source.pool <;>
+    simp [MixedBlockValidation.actionSignatureJob, MixedBlockValidation.residualActionJob, site.kind,
+      pool, Pool.jobKind, Era.hasIronwood]
 
 theorem Site.coveredJob {check scope} (site : Site check scope) :
     covered scope.prepared.era site.source.job = true := by
   have revision := site.revision
   cases pool : site.source.pool <;> cases era : scope.prepared.era <;>
-    simp_all [covered, MixedBlockValidation.coveredActionJob, site.kind, Pool.jobKind, Pool.revision,
-      Era.orchardCircuit, Era.hasIronwood]
+      simp_all [covered, MixedBlockValidation.coveredActionJob, site.kind, Pool.jobKind, Pool.revision,
+      Era.orchardCircuit, Era.hasIronwood, Era.hasOrchard]
 
 /-- A covered original occurrence has neither native authorization role,
 including no proof-only rewrite carrying the same source identity. -/
@@ -253,7 +273,7 @@ theorem Site.noNativeAuthorization {check scope} (site : Site check scope) (loca
     (canonical : CanonicalPlan scope.prepared) :
     let dispatched := (MixedBlockValidation.ReceiptMode.actionFull localSapling).jobs scope
     site.source.job ∉ dispatched ∧
-      MixedBlockValidation.residualActionJob scope.prepared.era site.source.job ∉ dispatched := by
+      MixedBlockValidation.actionSignatureJob site.source.job ∉ dispatched := by
   constructor
   · intro member
     have omitted := (MixedBlockValidation.ReceiptMode.mem_jobs_actionFull.mp member).2.2
@@ -262,16 +282,17 @@ theorem Site.noNativeAuthorization {check scope} (site : Site check scope) (loca
     have original := (MixedBlockValidation.ReceiptMode.mem_jobs_actionFull.mp member).1
     have ⟨notOrchard, notIronwood⟩ := RedPallas.canonicalJob_notSignature canonical original
     cases pool : site.source.pool with
-    | orchard => exact notOrchard (by simpa [pool] using site.residualJob_kind)
-    | ironwood => exact notIronwood (by simpa [pool] using site.residualJob_kind)
+    | orchard => exact notOrchard (by simpa [pool] using site.signatureJob_kind)
+    | ironwood => exact notIronwood (by simpa [pool] using site.signatureJob_kind)
 
 theorem Inventory.fullAtJob {check scope} (inventory : Inventory check scope) (full : inventory.Full)
-    {i : Nat} {job : Job} (atJob : (jobs scope)[i]? = some job) :
+    {i : Nat} {job : Job} (atJob : (jobs scope inventory.fullCoverage)[i]? = some job) :
     ∃ site, inventory.val[i]? = some site ∧ site.source.job = job ∧ site.Full := by
   obtain ⟨site, atSite, same⟩ := inventory.atJob atJob
   exact ⟨site, atSite, same, full _ (List.mem_of_getElem? atSite)⟩
 
-theorem Site.residualJob_mem {check scope} (site : Site check scope) (localSapling : Bool) :
+theorem Site.residualJob_mem {check scope} (site : Site check scope) (localSapling : Bool)
+    (modern : site.source.revision = .postNu63) :
     MixedBlockValidation.residualActionJob scope.prepared.era site.source.job ∈
       (MixedBlockValidation.ReceiptMode.actionLocal localSapling).jobs scope := by
   have active : scope.prepared.era.hasIronwood = true := by
@@ -291,11 +312,11 @@ theorem Site.residualJob_mem {check scope} (site : Site check scope) (localSapli
 /-- The selected replacement has its own role and the exact original
 occurrence fields. No success is read from the removed aggregate proof job. -/
 theorem Site.residualReceipt {check scope receipts} (site : Site check scope) (localSapling : Bool)
-    (shapes : ExactNativeReceiptShapes scope.prepared
+    (modern : site.source.revision = .postNu63) (shapes : ExactNativeReceiptShapes scope.prepared
       ((MixedBlockValidation.ReceiptMode.actionLocal localSapling).jobs scope) receipts) :
     let job := MixedBlockValidation.residualActionJob scope.prepared.era site.source.job
     ∃ receipt, (job, receipt) ∈ ((MixedBlockValidation.ReceiptMode.actionLocal localSapling).jobs scope).zip receipts ∧
       SourceReceiptShape scope.prepared job receipt := by
-  exact receipt_shape_for_member shapes (site.residualJob_mem localSapling)
+  exact receipt_shape_for_member shapes (site.residualJob_mem localSapling modern)
 
 end Zcash.Validation.Historical.Ironwood.LocalAuthorization

@@ -8,6 +8,7 @@ public import Zcash.Runtime.Historical.History
 public import Zcash.Runtime.Historical.ScriptTrace
 public import Zcash.Runtime.Historical.SaplingTree
 public import Zcash.Runtime.Historical.Ironwood
+public import Zcash.Validation.Historical.LocalStateMode
 import all Zcash.Runtime.Historical.RedJubjub.Gate
 
 namespace Zcash.Runtime.Historical.BranchProbe
@@ -26,6 +27,7 @@ public structure Providers where
   sequence : IO.Ref Nat
   script : ScriptLocal.Profile := {}
   scriptChallenge : Option String := none
+  state : LocalState.Mode := {}
   joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode := none
   localSapling : Option SaplingGroth16.Keys := none
 
@@ -38,6 +40,15 @@ public structure ActionPolicy where
 private def jobs (p : Providers) (scope : MixedBlockValidation.Prepared)
     (mode : Zcash.Validation.Historical.Ironwood.ProofMode := .native) : List Job :=
   (mode.receiptMode p.localSapling.isSome).jobs scope
+
+/-- Only the residual subsequence crosses the frame boundary. Keep the
+complete internal schedule for the generation and post-finish scope check. -/
+public def externalJobs (state : LocalState.Mode) (jobs : List Job) : List Job :=
+  if state.enabled then jobs.filter (fun j => state.external j.kind) else jobs
+
+public def stateFields (state : LocalState.Mode) : List (String × Json) :=
+  (if state.trees then [("treeOperations", .str "local")] else []) ++
+  (if state.recovery then [("coinbaseRecovery", .str "local")] else [])
 
 public abbrev Transport := ExceptT Failure IO
 
@@ -61,7 +72,7 @@ public def backend (p : Providers)
     | .error _ => return .error .provider
     | .ok replies => return .ok replies
   let authorize : MixedBlockValidation.Prepared → List Receipt → Transport (Exchanges Transport) := fun scope receipts => do
-    let jobs := jobs p scope mode
+    let jobs := externalJobs p.state (jobs p scope mode)
     let receipts ← match p.joinSplitSignatures with
       | none => pure receipts
       | some mode => ExceptT.mk (pure ((MixedBlockValidation.localSignatureReceipts mode scope receipts
@@ -100,7 +111,7 @@ public def backend (p : Providers)
       noteJob, checked, inspect⟩ : Exchanges Transport)
   return ⟨sha, blake, authorize, job⟩
 
-private def reportLocal {c x} (mode : Zcash.Validation.Historical.Ironwood.ProofMode)
+private def reportLocal {c x} (state : LocalState.Mode) (mode : Zcash.Validation.Historical.Ironwood.ProofMode)
     (accepted : Checked c x) : IO Unit := do
   let saplingFields := match accepted.localAuthorization with
     | none => []
@@ -110,11 +121,11 @@ private def reportLocal {c x} (mode : Zcash.Validation.Historical.Ironwood.Proof
     | none => []
     | some ⟨_, inventory⟩ => [("ironwoodProofMode", toJson mode.name),
         ("localAction", Zcash.Runtime.Historical.Ironwood.observation mode inventory)]
-  unless saplingFields.isEmpty && actionFields.isEmpty do
-    let row := Json.mkObj <| saplingFields ++ actionFields ++ [
+  unless saplingFields.isEmpty && actionFields.isEmpty && !state.enabled do
+    let row := Json.mkObj <| stateFields state ++ saplingFields ++ actionFields ++ [
       ("finished", toJson true), ("issued", toJson (c.generation + 1)),
       ("height", toJson accepted.result.after.height),
-      ("receiptJobs", Protocol.encodeJobs (accepted.result.receipts.map (·.job)))]
+      ("receiptJobs", Protocol.encodeJobs (externalJobs state (accepted.result.receipts.map (·.job))))]
     IO.eprintln row.compress
 
 /-- Apply an opt-in checked exchange realization without replacing the live
@@ -136,7 +147,7 @@ public def attemptWith (p : Providers) (limit : Nat)
     | .error e => return .error e
     | .ok result =>
       if let .ok accepted := result then
-        reportLocal mode accepted
+        reportLocal p.state mode accepted
       return result
   catch _ =>
     p.history.stop

@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Runtime.Historical.BranchRuntime
+import Zcash.Runtime.Historical.BranchState
 import Zcash.Runtime.Historical.AuthorizationMode
 import Zcash.Runtime.Historical.BranchReplay
 import Zcash.Runtime.Historical.SelectionProbe
@@ -70,7 +71,8 @@ private def actionSignatureDetail (result : Outcome) (request : Json) : Option J
 private def reply (initial : State) (consensus : Json) (result : Outcome) (full : Bool)
     (plan : Option Pending := none) (starting : Bool := false) (log : Capture := {})
     (joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode := none) (localSapling : Bool := false)
-    (actionMode : Zcash.Validation.Historical.Ironwood.ProofMode := .native) (request : Json := .null) : IO Unit := do
+    (actionMode : Zcash.Validation.Historical.Ironwood.ProofMode := .native) (request : Json := .null)
+    (stateMode : LocalState.Mode := {}) : IO Unit := do
   let c := result.published
   let s := c.active.state
   let status := if starting then "initialized" else if result.failure.isSome then "refused" else "ok"
@@ -85,7 +87,8 @@ private def reply (initial : State) (consensus : Json) (result : Outcome) (full 
       let parent ← observe initial consensus saved.parent
       pure <| Json.mkObj [("owner", toJson saved.generation), ("sourceHex", .str (Protocol.hexOfBytes saved.source.raw)),
         ("current", toJson (current c saved saved.generation saved.source)),
-        ("receivedAt", toJson saved.source.receivedAt), ("parent", parent), ("jobs", Protocol.encodeJobs saved.jobs)]
+        ("receivedAt", toJson saved.source.receivedAt), ("parent", parent),
+        ("jobs", Protocol.encodeJobs (externalJobs stateMode saved.jobs))]
   let signatureFields := match joinSplitSignatures with
     | none => []
     | some mode =>
@@ -110,12 +113,13 @@ private def reply (initial : State) (consensus : Json) (result : Outcome) (full 
     (match result.failure with
      | some (.localAction error) => [("detail", Zcash.Runtime.Historical.Ironwood.detail error)]
      | _ => if actionMode == .localOnly then (actionSignatureDetail result request).toList.map ("detail", ·) else [])
-  let row := Json.mkObj <| signatureFields ++ saplingFields ++ actionFields ++ [
+  let row := Json.mkObj <| stateFields stateMode ++ signatureFields ++ saplingFields ++ actionFields ++ [
     ("status", .str status), ("generation", toJson c.generation), ("height", toJson s.height),
     ("tip", hash s.tip), ("progress", toJson result.progress), ("head", toJson (c.active.records.head?.map Edge.issued)),
     ("code", .str ((result.failure.map code).getD "ok")), ("state", state),
     ("occurrence", occurrence), ("issued", toJson log.issued), ("captured", captured),
-    ("pending", toJson (plan.map Pending.generation)), ("jobs", (plan.map (Protocol.encodeJobs ·.jobs)).getD .null)]
+    ("pending", toJson (plan.map Pending.generation)),
+    ("jobs", (plan.map fun saved => Protocol.encodeJobs (externalJobs stateMode saved.jobs)).getD .null)]
   let out ← IO.getStdout
   out.putStrLn row.compress
   out.flush
@@ -220,9 +224,11 @@ private def serve (p : ProbeProviders) (path : System.FilePath) (original : Opti
   let initial ← genesis line original
   if localSprout && !ConcreteSprout.checkProfile initial.profile then
     throw (IO.userError "initialize: sprout-empty-tree")
-  if checkProfile.any (fun check => !check initial.profile) then
+  if checkProfile.any (fun check => !check initial.profile) ||
+      (p.state.trees && !ConcretePedersen.checkProfile initial.profile) then
     throw (IO.userError "initialize: sapling-empty-tree")
-  let realize := if original.isSome then withEquihash ∘ extend else extend
+  let extended := if original.isSome then withEquihash ∘ extend else extend
+  let realize := withState p.state p.receiptMode ∘ extended
   let consensus ← IO.ofExcept ((Json.parse line).bind (·.getObjVal? "consensus"))
   let mut c : Controller := ⟨⟨initial, []⟩, 0⟩
   let mut plan := none
@@ -230,7 +236,7 @@ private def serve (p : ProbeProviders) (path : System.FilePath) (original : Opti
   let mut publication : Option WitnessProbe.Publication := none
   let capture ← IO.mkRef ({} : Capture)
   reply initial consensus ⟨c, none, 0⟩ true none true (joinSplitSignatures := p.joinSplitSignatures)
-    (localSapling := p.localSapling.isSome) (actionMode := p.action.mode)
+    (localSapling := p.localSapling.isSome) (actionMode := p.action.mode) (stateMode := p.state)
   let reader ← Frames.Reader.ofStream (← IO.getStdin) Protocol.maxFrameBytes
   for _ in [:4096] do
     let incoming ← reader.readFrame
@@ -274,7 +280,7 @@ private def serve (p : ProbeProviders) (path : System.FilePath) (original : Opti
     plan := next
     let log ← if trial then capture.get else pure {}
     reply initial consensus result ((json.bind (·.getObjValAs? Bool "observe")).toOption.getD true)
-      plan false log p.joinSplitSignatures p.localSapling.isSome p.action.mode (json.toOption.getD .null)
+      plan false log p.joinSplitSignatures p.localSapling.isSome p.action.mode (json.toOption.getD .null) p.state
   throw (IO.userError "branch session request limit")
 
 public def runWith (check : Zcash.Primitives.Ironwood.Input →
@@ -293,10 +299,10 @@ public def runWith (check : Zcash.Primitives.Ironwood.Input →
     | _ => return 2
   let keys ← if auth.sapling == .fullLocal then some <$> RedJubjub.selectedKeys else pure none
   let p : ProbeProviders := { toProviders := ⟨sha, blake, ← History.Backend.create blake, ← NoteTree.Backend.create native,
-    ← NoteTree.Backend.createSapling native, mode == "local", ← IO.mkRef 0, profile, none,
+    ← NoteTree.Backend.createSapling native, mode == "local", ← IO.mkRef 0, profile, none, auth.state,
     joinSplitSignatures, keys⟩, action := ⟨auth.action, check⟩ }
   try
-    serve p init original (extend p.receiptMode) checkProfile localSprout
+    serve p init original (extend p.receiptMode) checkProfile (localSprout || auth.state.trees)
     return 0
   finally
     p.note.stop

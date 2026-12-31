@@ -470,6 +470,7 @@ _NU8_LOCAL_SAPLING_IMPORTS = (
 _PUBLIC_LEGACY_PROOFS = {
     "IronwoodLocalAcceptanceClient": "Zcash.Chain.Historical.Ironwood.LocalAcceptance",
     "IronwoodLocalPublication": "Zcash.Runtime.Historical.LocalPublication",
+    "OrchardHistoricalAuthorization": "Zcash.Runtime.Historical.LocalPublication",
 }
 _NU8_RED_JUBJUB_IMPORT = "Zcash.Experimental.NU8.Acceptance.RedJubjub"
 _NU8_RED_JUBJUB_PUBLICATION = "Zcash.Runtime.NU8RedJubjubPublication"
@@ -489,6 +490,7 @@ _PUBLICATION_IMPORTS = {
         (_NU8_PEDERSEN_PUBLICATION, True),
     ),
     "NU8WorkerPublication": (("Zcash.Runtime.NU8LocalActionExperiment", False),),
+    "NU8MonetaryPublication": (("Zcash.Runtime.NU8MonetaryCharges", False),),
     "NU8LocalPublication": (("Zcash.Runtime.NU8LocalSaplingSelected", False),
                             ("Zcash.Runtime.NU8LocalActionSelected", False)),
 }
@@ -609,10 +611,9 @@ def local_targets(client: Path) -> tuple[str, ...]:
 
 def scan_target(source: Path, package: Path, target: str) -> dict:
     module, boundary = _PUBLIC_TARGETS.get(target, (target, ()))
-    if target == "IronwoodLocalPublication":
-        bridges = frozenset((_PUBLIC_LEGACY_PROOFS[target],))
-    elif target == "V7Lifecycle":
-        bridges = frozenset((LEGACY_PROOF_CLIENTS[target],))
+    legacy = _PUBLIC_LEGACY_PROOFS.get(target, LEGACY_PROOF_CLIENTS.get(target))
+    if legacy and legacy.startswith("Zcash.Runtime."):
+        bridges = frozenset((legacy,))
     else:
         bridges = frozenset(name for name, _ in _PUBLICATION_IMPORTS.get(target, ())
                             if name.startswith("Zcash.Runtime."))

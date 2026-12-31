@@ -22,22 +22,23 @@ theorem SourcePlan.bindingResidual {group hash primitives source plan witnesses}
   rw [inputs.bindingKey, bindingKey_residual laws openings]
 
 /-- The residual/count premises come from the original occurrence and signed
-wire field. A positive compatibility receipt does not provide `supported`
-or any of the extraction resources. -/
-theorem AcceptedUse.hiddenBalance {group decoder hash algorithms source prepared projection raw receipts plan}
+wire field. Neither local verification nor a positive compatibility receipt
+provides the secure revision or any extraction resources. -/
+theorem Verification.hiddenBalance {group hash algorithms source prepared projection raw plan}
     {primitives : Primitives} {transcript : Transcript}
-    (accepted : AcceptedUse group decoder hash algorithms source prepared projection raw receipts plan)
+    (verified : Verification algorithms source plan)
+    (original : source.Original prepared projection raw) (inputs : SourcePlan group hash source plan)
     (laws : GroupLaws group) (extraction : FiniteExtraction group primitives algorithms source plan transcript) :
     ∃ witnesses, OrderedActions (ActionRelation group primitives source.revision)
       (plan.actions.map (·.inputs)) witnesses ∧ source.tail.balance = totalNet witnesses := by
-  obtain ⟨witnesses, actionReturned, ordered⟩ := extraction.actionProof accepted.verifies.aggregate
-  obtain ⟨zero, bindingReturned⟩ := extraction.bindingSignature accepted.verifies.binding
+  obtain ⟨witnesses, actionReturned, ordered⟩ := extraction.actionProof verified.aggregate
+  obtain ⟨zero, bindingReturned⟩ := extraction.bindingSignature verified.binding
   have associated := extraction.associate witnesses zero actionReturned bindingReturned
   have security := extraction.commitmentSecurity
   have openings : BundleOpenings group plan.commitments witnesses := by
     simpa [Plan.commitments, List.map_map, Function.comp_def] using BundleOpenings.of_actionRelations ordered
   have count : plan.commitments.length < 2 ^ 16 := by
-    simpa [Plan.commitments, accepted.inputs.actionCount] using accepted.original.selected.size.2
+    simpa [Plan.commitments, inputs.actionCount] using original.selected.size.2
   refine ⟨witnesses, ordered, ?_⟩
   let message := Hash32.ofWireBytes32 plan.message.val plan.message.property
   have reduction (key : Point) (derived : key = group.bindingKey plan.commitments source.tail.balance)
@@ -46,9 +47,17 @@ theorem AcceptedUse.hiddenBalance {group decoder hash algorithms source prepared
       (secure : TranscriptNoEquivocation group extraction.paired transcript key message) :
       source.tail.balance = totalNet witnesses := by
     subst key
-    exact conditionalBalance laws openings source.tail.balance count accepted.original.signed_and_signatures.1
+    exact conditionalBalance laws openings source.tail.balance count original.signed_and_signatures.1
       opening pair secure
-  exact reduction plan.bindingKey accepted.inputs.bindingKey zero associated security
+  exact reduction plan.bindingKey inputs.bindingKey zero associated security
+
+theorem AcceptedUse.hiddenBalance {group decoder hash algorithms source prepared projection raw receipts plan}
+    {primitives : Primitives} {transcript : Transcript}
+    (accepted : AcceptedUse group decoder hash algorithms source prepared projection raw receipts plan)
+    (laws : GroupLaws group) (extraction : FiniteExtraction group primitives algorithms source plan transcript) :
+    ∃ witnesses, OrderedActions (ActionRelation group primitives source.revision)
+      (plan.actions.map (·.inputs)) witnesses ∧ source.tail.balance = totalNet witnesses :=
+  accepted.verifies.hiddenBalance accepted.original accepted.inputs laws extraction
 
 /-- Select the exact index in the extracted witness list without allowing an
 Action of the same shape at another index to substitute. -/

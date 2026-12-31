@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Experimental.NU8.Acceptance.BatchEvidence
+public import Zcash.Experimental.NU8.Monetary.TransparentValue
 
 @[expose] public section
 
@@ -59,6 +60,9 @@ structure Ready (q : Scope) where private mk ::
       value; a replacement reruns validation before issuing its own edge. -/
   localSapling : List LocalSaplingCheck.Evidence
   localActions : List MixedShielded.ActionEvidence
+  /-- Physical outputs excluded by the source eligibility rule. This is
+  read at issuance from the checked resolution, not inferred from balances. -/
+  skippedOutputs : Int
 
 def Ready.batch (out : Ready q) := out.assurance.batch
 
@@ -118,7 +122,8 @@ private def issue (q : Scope) (c : Economics.Candidate) (w : Work) (a : Authoriz
   if q.before.sprout.valueBalance = a.ledger.balances.physical.sprout then
     let pools := assemble q.before.asState w.effects trees
     .ok ⟨child q c.prepared.block w.header pools a.ledger mmr,
-      a.resources.charges,assurance,a.localSapling,a.localActions⟩
+      a.resources.charges,assurance,a.localSapling,a.localActions,
+      Monetary.skippedOutputValue c.prepared.proposal.rows⟩
   else .error (.provider "Sprout ledger disagreement")
 
 private def admit (q : Scope) : Except Failure Unit :=

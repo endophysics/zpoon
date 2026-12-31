@@ -53,7 +53,8 @@ private def localSapling (mode : Option Zcash.Runtime.Historical.RecoveryMode)
 
 def main (args : List String) : IO UInt32 := do
   let sha :: blake :: native :: init :: mode :: options := args | return 2
-  let proofFlag := fun s => s == "--local-sapling" || Ironwood.ProofMode.isFlag s
+  let proofFlag := fun s => s == "--local-sapling" || Ironwood.ProofMode.isFlag s ||
+    Zcash.Runtime.Historical.AuthorizationMode.stateFlag s
   let (flags, tail) := options.span fun s =>
     proofFlag s || ScriptLocal.isFlag s || ["--local-recovery-keys", "--local-recovery", "--local-sprout"].contains s
   unless flags.eraseDups.length == flags.length && !tail.any proofFlag do return 2
@@ -64,6 +65,7 @@ def main (args : List String) : IO UInt32 := do
     | ["--local-recovery-keys"] => pure (some Zcash.Runtime.Historical.RecoveryMode.keys)
     | ["--local-recovery"] => pure (some Zcash.Runtime.Historical.RecoveryMode.complete)
     | _ => return 2
+  if recovery.isSome && flags.contains "--local-coinbase-recovery" then return 2
   let proofFlags := flags.filter proofFlag
   Zcash.Runtime.Historical.BranchProbe.runWith Ironwood.LocalDecision.check (localSapling recovery profile localSprout)
     (some ConcretePedersen.checkProfile) (sha :: blake :: native :: init :: mode :: (proofFlags ++ tail)) profile localSprout

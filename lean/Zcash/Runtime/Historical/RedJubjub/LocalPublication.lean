@@ -9,13 +9,13 @@ open Zcash.Primitives Zcash.Primitives.Historical
 open Zcash.Runtime.Historical.BranchProbe (Returned returned_then)
 
 /-- The selected historical actor returns the original proof inventory for
-its installed child. Every local Action strategy executes the same fixed
-proof checker; comparison also installs only after its native schedule and
+its installed child. Proof-only and comparison select the same modern
+coverage; comparison also installs only after its native schedule and
 staged/pure comparison passed. This does not assign meanings to externally
 supplied receipt rows. -/
 theorem historicalLocalIronwood_published {mode keys before frame step out sha hash raw}
     (ran : Returned (historicalStep LocalDecision.check mode keys before frame) step)
-    (success : step.finished = some out) (selected : mode ≠ .native)
+    (success : step.finished = some out) (selected : mode = .localOnly ∨ mode = .compare)
     (original : frame.original raw)
     (prepare : ∀ scope, frame.admits scope → frame.prepared sha hash before scope)
     (parent : StateInvariant before) :
@@ -27,16 +27,14 @@ theorem historicalLocalIronwood_published {mode keys before frame step out sha h
           site.source.Original out.result.prepared out.result.commitments.projection raw ∧
           (input site.source site.plan).Accepted Zcash.Primitives.Ironwood.postNu63 := by
   obtain ⟨installed,⟨scope,admitted,staged⟩,direct,replayed,agrees,_⟩ := historicalStep_completed ran success
-  have action : ∃ inventory, out.action = some inventory := by
-    cases mode with
-    | native => exact False.elim (selected rfl)
-    | localOnly | fullLocal | compare =>
-      obtain ⟨inventory, present, _⟩ := staged.action
-      exact ⟨inventory, present⟩
-  obtain ⟨inventory,present⟩ := action
+  have action : ∃ inventory, out.action = some inventory ∧
+      LocalAuthorization.run LocalDecision.check out.result.checked.scope = .ok inventory := by
+    rcases selected with rfl | rfl <;> exact staged.action
+  obtain ⟨inventory, present, checked⟩ := action
+  have proofOnly := (LocalAuthorization.runFor_policy (full := false) checked).1
   have owned := historicalStep_original ran success original prepare parent inventory present
   exact ⟨installed,⟨direct,replayed,agrees⟩,⟨scope,admitted,staged⟩,inventory,present,
-    fun site mem => ⟨owned site mem, site.formal⟩⟩
+    fun site mem => ⟨owned site mem, site.formalPostNu63 (inventory.modern proofOnly mem)⟩⟩
 
 /-- The fresh frame runs on the prior refusal's actual returned state.
 The failed frame does not owe a truthful preparation or any native meaning
@@ -46,7 +44,8 @@ theorem historicalLocalIronwood_retry {mode keys before frame retry stopped next
       let stopped ← historicalStep LocalDecision.check mode keys before frame
       let next ← historicalStep LocalDecision.check mode keys stopped.installed retry
       pure (stopped,next)) (stopped,next))
-    (refused : stopped.finished = none) (success : next.finished = some out) (selected : mode ≠ .native)
+    (refused : stopped.finished = none) (success : next.finished = some out)
+    (selected : mode = .localOnly ∨ mode = .compare)
     (original : retry.original raw)
     (prepare : ∀ scope, retry.admits scope → retry.prepared sha hash before scope)
     (parent : StateInvariant before) :

@@ -19,9 +19,10 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import nu8_acceptance_projection as projection
 import nu8_local_sapling_cases as sapling
+import nu8_local_recovery_cases as recovery
 import nu8_local_sapling_fixtures as fixtures
 import nu8_local_sapling_supplement as crossing
-from nu8_local_sapling_provider import ACTION_SIGNATURE_KINDS, covered_historical, covered_shielded, original_action
+from nu8_local_sapling_provider import ACTION_AUTHORIZATION_KINDS, covered_historical, covered_shielded, original_action
 from nu8_parallel_batch_publication import (ACTOR_NAMES, CAP, Group, H601_ACTIONS, LOCK, Lane, Pipe, STATE_SEALS,
                                             batch_report, seal)
 import nu8_sapling_lifecycle_issue as lifecycle
@@ -62,6 +63,94 @@ def actions(raw):
                 p = old[pool]
                 if p['actions']:
                     yield ordinal, version, pool, len(p['actions']), p['valueBalance']['value'], p
+
+
+def skipped_template(legacy):
+    """Keep the real creator spend and replace only the H603 coinbase output script."""
+    raw, parent = (block(legacy, n) for n in ('h603-v7', 'h602'))
+    cb, *payments = fixtures.transactions(raw)
+    out, = projection.v6_reference.parse_v6(cb, 0, len(cb))['transparent']['outputs']
+    start, stop = out['scriptPubKey']['location']
+    same(cb[start:stop], b'Q', 'distinguishing one-byte spendable legacy output')
+    need(int(out['value']['value']) > 0, 'zero skipped payment')
+    history = fixtures.load(legacy / 'retained-h602.json')['mmr']['root']
+    cut = lifecycle.cut(sha((legacy / 'profile.json').read_bytes()), parent, 603, 600)
+    same(fixtures.block_template(raw, [cb, *payments], history, cut), raw, 'original H603 commitments')
+    return fixtures.block_template(raw, [cb[:start] + b'\x6a' + cb[stop:], *payments], history, cut)
+
+
+def balances(state):
+    s = sapling.meta(state)
+    return dict(height=s['height'], tip=s['tip'], profile=s['profileSha256'],
+                typedCoinValue=sum(e['payload']['value'] for e in state['entries']),
+                transparent=s['transparentValueBalance'], frozenSprout=s['sproutValueBalance'],
+                sapling=s['saplingValueBalance'], orchard=s['orchardValueBalance'], ironwood=s['ironwoodValueBalance'],
+                deferred=s['deferredValueBalance'], fdldf=state['fdldf'], storedReserve=state['historical']['nsmRaw'])
+
+
+def assets(m):
+    # Public pool coordinates, not purported knowledge of private openings.
+    return sum(m[k] for k in ('typedCoinValue', 'frozenSprout', 'sapling', 'orchard', 'ironwood',
+                              'deferred', 'fdldf', 'storedReserve'))
+
+
+def monetary(state, report, predecessor, modern, historical=()):
+    """Rebuild the *selected* typed table and settlement from original physical rows."""
+    before, after = balances(predecessor), balances(state)
+    same((report['activationPredecessor'], report['selected']), (before, after), 'actual installed asset coordinates')
+    same((report['historicalTip'], report['historicalHeight'], before['fdldf'], report['storedSeedCredit']),
+         (before['tip'], before['height'], 0, 0), 'historical predecessor and no duplicate reserve seed')
+    same(report['historicalSources'], [sha(r) for r in historical], 'selected historical source occurrences')
+    same(report['historicalSkippedOutputValue'], 0, 'captured historical suffix has only eligible outputs')
+    if not historical:
+        same(report['historicalClaimLoss'], 0, 'empty historical suffix')
+    consensus = predecessor['historical']['profile']['consensus']
+    entries, reserve = predecessor['entries'], before['storedReserve']
+    skipped = issuance = 0
+    deferred, fdldf = before['deferred'], before['fdldf']
+    for i, (raw, edge) in enumerate(zip(modern, report['modernEdges'], strict=True), before['height'] + 1):
+        same((edge['height'], edge['parent'], edge['block'], edge['fingerprint']),
+             (i, reverse(raw[4:36].hex()), sapling.tip(raw), sha(raw)), 'installed edge owner, not a displaced source')
+        parsed = projection._parsed(raw)
+        entries, frames, _, _ = projection._project_transactions(entries, parsed, i)
+        loss = sum(int(o['value']) for row in frames for o in row[2] if not projection.coins._eligible(o))
+        scheduled, extra, locks = projection.subsidy_terms(consensus, i, reserve)
+        gross = sum(row[4] for row in frames)
+        delta = 6 * gross // 10 + sum(row[5] for row in frames) - extra
+        projection.check_coinbase(consensus, i, parsed['occurrences'][0], frames[0], scheduled + extra, locks, gross)
+        same((edge['scheduledIssuance'], edge['publicLedgerDelta'], edge['skippedOutputValue'],
+              edge['reserveDelta'], edge['deferredDelta'], edge['fdldfDelta']),
+             (scheduled, scheduled, loss, delta, *locks), 'settled original payouts, skips, lockboxes and reserve')
+        reserve += delta
+        deferred += locks[0]
+        fdldf += locks[1]
+        skipped += loss
+        issuance += scheduled
+    same(projection._table(state['entries']), projection._table(entries), 'selected typed legacy and PQ outpoints')
+    same((report['modernSkippedOutputValue'], after['storedReserve'], after['deferred'], after['fdldf']),
+         (skipped, reserve, deferred, fdldf), 'installed physical losses, reserve and distinct lockboxes')
+    same(assets(after) + skipped, assets(before) + issuance, 'typed assets plus pool ledgers and actual skipped outputs')
+    same(after['transparent'] - after['typedCoinValue'], before['transparent'] - before['typedCoinValue'] + skipped,
+         'preserved historical discrepancy, not an inferred balancing loss')
+
+
+def local_recovery(attempt, raw, invalid=False):
+    _, (start, stop), spans, request = recovery.source(raw, attempt['height'])
+    result, = attempt['recovery']
+    same((result['implementation'], result['generation'], result['revision'], result['coinbaseStart'],
+          result['coinbaseStop'], result['request']),
+         ('lean-ironwood-v3', attempt['generation'], attempt['revision'], start, stop, request),
+         'independent local execution at original coinbase intervals')
+    response = result['response']
+    if invalid:
+        same((response['ok'], response['outputs'], response['actionIndex'], response['stage'], response['operation'],
+              [c['role'] for c in response['calls']], attempt['action'], attempt['sapling']),
+             (False, [], 0, 'authenticationFailure', 'out', ['ock'], [], []), 'first failed decryption before tree work')
+    else:
+        same(response['ok'], True, 'local recovery accepted')
+        for i, ((a, b), note) in enumerate(zip(spans, response['outputs'], strict=True)):
+            same((note['actionIndex'], note['actionStart'], note['actionStop'], len(bytes.fromhex(note['plaintext']))),
+                 (i, a, b, 564), 'full plaintext and action order')
 
 
 def control_templates(legacy):
@@ -113,12 +202,12 @@ def control_templates(legacy):
 def prepare_controls(legacy, out, miner):
     out.mkdir()
     args = argparse.Namespace(out=out, miner=miner)
-    fixtures.siblings(args, list(control_templates(legacy)))
+    fixtures.siblings(args, [*control_templates(legacy), ('h603-skipped-legacy.raw', skipped_template(legacy))])
 
 
 def control_blocks(legacy, controls):
     result = {}
-    for name, template in control_templates(legacy):
+    for name, template in [*control_templates(legacy), ('h603-skipped-legacy.raw', skipped_template(legacy))]:
         raw = (controls / name).read_bytes()
         same((raw[:108], raw[1487:]), (template[:108], template[1487:]), f'{name}: exact control sibling')
         target = fixtures.decode(int.from_bytes(raw[104:108], 'little'))
@@ -128,15 +217,15 @@ def control_blocks(legacy, controls):
     return result
 
 
-def residual(candidate, activation):
+def residual(candidate):
     finalized = candidate['finalize']
     previous = finalized['receipts']
-    receipts = [row for row in previous if not covered_historical(row['job'], True, activation)]
+    receipts = [row for row in previous if not covered_historical(row['job'], True, True)]
     return candidate | {'finalize': finalized | {'receipts': receipts}}
 
 
 def prefix(root, tape, out, height):
-    activation = fixtures.load(root / 'profile.json')['consensus']['activations']['nu6_3']
+    deployment = fixtures.load(root / 'profile.json')['consensus']['activations']
     covered = []
     position = 0
     creator_found = False
@@ -156,14 +245,14 @@ def prefix(root, tape, out, height):
                              (CREATOR_SHA, 6, CREATOR[3], CREATOR_COMMITMENT), 'original indexed Orchard creator')
                         creator_found = True
                     position += count
-            covered.extend(job for job in original_jobs if original_action(job, activation))
-            stream.write(wire(row | {'blocks': [residual(candidate, activation)]}))
+            covered.extend(job for job in original_jobs if original_action(job))
+            stream.write(wire(row | {'blocks': [residual(candidate)]}))
     same(i, height, 'prefix height')
     need(covered, 'prefix has no original covered authorization jobs')
     if height == 599:
         need(creator_found and any(j['kind'] == 11 and (j['height'], j['txIndex']) == CREATOR[:2] for j in covered),
              'covered creator was not an original historical verification job')
-    return activation, covered
+    return deployment, covered
 
 
 def action_rows(attempt, raw, mode):
@@ -226,9 +315,11 @@ def acceptance(legacy, controls, exchange):
          ('initialized', 599, 'historical', []), 'original activation predecessor')
     same(sapling.state_pin(current['observed']), STATE_SEALS[('legacy', 'root')], 'original whole prefix state')
     session = current['session']
+    predecessor, selected = current['observed'], []
+    monetary(predecessor, current['monetary'], predecessor, [])
 
     def retained(row):
-        return [row[k] for k in ('observed', 'issued', 'height', 'phase', 'assurance')]
+        return [row[k] for k in ('observed', 'issued', 'height', 'phase', 'assurance', 'monetary')]
 
     def mode(name):
         nonlocal current
@@ -261,6 +352,13 @@ def acceptance(legacy, controls, exchange):
             sapling.state_fields(current['observed'], raw, height, None if replace else before['observed'])
             if not replace:
                 installed_actions(before['observed'], current['observed'], raw)
+            if replace:
+                selected.pop()
+            selected.append(raw)
+            monetary(current['observed'], current['monetary'], predecessor, selected)
+            same([(e['generation'], e['attemptTickets']) for e in current['monetary']['modernEdges']],
+                 [(e['generation'], e['tickets']) for e in reversed(current['assurance'])],
+                 'same selected owners and conditional charges')
             edge = current['assurance'][0]
             same((edge['generation'], edge['parent'], edge['mode'], len(edge['tickets'])),
                  (before['generation'], attempt['parent'], spend, int(spend == 'conditional')), 'installed assurance')
@@ -294,11 +392,17 @@ def acceptance(legacy, controls, exchange):
     step(h602, 602)
     parent = current['observed']
     raw = block(legacy, 'h603-v7')
-    step(raw, 603)
+    skipped = controls['h603-skipped-legacy']
+    step(skipped, 603)
+    activation_spend(parent, skipped)
+    loss = current['monetary']['modernSkippedOutputValue']
+    need(loss > 0, 'skipped legacy occurrence not charged')
+    step(raw, 603, replace=True)
+    same(current['monetary']['modernSkippedOutputValue'], 0, 'displaced skip leaked into replacement')
     anchor = activation_spend(parent, raw)
     same((current['batch']['attempts'], current['batch']['individualCalls']), (4, 4), 'lifetime charges survived failures and policy changes')
     return {'tip': sapling.tip(raw), 'orchardAnchor': anchor, 'historicalCreator': CREATOR,
-            'nullifier': SPENDER_NF, 'chargedAttempts': 4}
+            'nullifier': SPENDER_NF, 'chargedAttempts': 4, 'skippedLegacyValue': loss}
 
 
 class Selector:
@@ -312,6 +416,8 @@ class Selector:
         self.session = self.current['owner'][0]
         self.common_work = int(self.current['work'])
         self.candidates = {}
+        self.monetary = self.current['monetary']
+        monetary(self.current['state'], self.monetary, self.current['state'], [])
 
     def send(self, op, status='checked', *, observe=False, **fields):
         before = self.current
@@ -321,6 +427,10 @@ class Selector:
         if status != 'published':
             same([row[k] for k in ('tip', 'height', 'work', 'phase')],
                  [before[k] for k in ('tip', 'height', 'work', 'phase')], 'private selector changed installed cut')
+        if status == 'published':
+            self.monetary = row['monetary']
+        elif observe:
+            same(row['monetary'], self.monetary, 'unpublished attempt changed monetary installation')
         self.current = row
         return row
 
@@ -359,6 +469,12 @@ class Selector:
         same(int(row['work']), self.common_work + sum(sapling.work(self.candidates[r][0]) for r in path),
              'original accumulated work')
         sapling.state_fields(row['state'], *self.candidates[path[-1]][:2])
+        observed = row['monetary']
+        checked = next(t for t in row['checked'] if t['rank'] == path[-1])['monetary']
+        same(checked['selected'], observed['selected'], 'checked tip and publication assets')
+        edges = observed['modernEdges']
+        same([(e['generation'], e['receivedAt']) for e in edges],
+             [(g, at) for _, _, g, at in row['issued'][-len(edges):]], 'fresh monetary replay owners')
         return row
 
 
@@ -368,7 +484,7 @@ def selected_attempt(tr, raw, height, generation, session, spend):
     sapling.attempt(tr, raw, height, generation, 'local')
 
 
-def selection(root, activation, exchange):
+def selection(root, exchange, invalid=None):
     winner = block(root, crossing.WINNER)
     base = fixtures.load(root / 'baseline-states.json')
 
@@ -380,6 +496,8 @@ def selection(root, activation, exchange):
                  'historical replacement used a different source or mode')
         else:
             selected_attempt(tr, raw, height, generation, session, 'individual')
+            if invalid is not None:
+                local_recovery(tr, raw)
             if raw == winner:
                 same([(s['transaction'], s['version'], s['spends'], s['outputs']) for s in tr['localSapling']],
                      [(1, 7, 1, 2), (2, 5, 0, 2), (3, 6, 0, 2)], 'mixed activation Sapling authorization')
@@ -392,25 +510,47 @@ def selection(root, activation, exchange):
         for height, row in enumerate(fixtures.lines(root / f'{family}.jsonl'), 506):
             candidate, = row['blocks']
             raw = bytes.fromhex(candidate['request']['sourceHex'])
-            path.append(selector.admit(raw, height, path[-1], residual(candidate, activation)))
+            path.append(selector.admit(raw, height, path[-1], residual(candidate)))
         same(height, 599, 'original historic fork interval')
+        predecessor = send('inspect', rank=path[-1])['detail']
+        history = [selector.candidates[r][0] for r in path[1:]]
         for height, raw in enumerate(modern, 600):
+            if height == 602 and invalid is not None:
+                bad = frame(invalid)
+                rank = send('receive', 'pending', parent=path[-1], notice=bad)['rank']
+                rejected = send('check', 'rejected', rank=rank, block=bad, budget=1, observe=True)
+                failure, = rejected['attempts']
+                same((failure['status'], failure['reason']), ('rejected', 'invalid-note'), 'serial rejection')
+                local_recovery(failure, invalid, True)
             path.append(selector.admit(raw, height, path[-1], frame(raw)))
-        return path[1:]
+            if family == 'light' and height == 601:
+                created = send('inspect', rank=path[-1])['detail']
+                same({c['payload']['kind'] for c in created['entries']}, {'legacy', 'pq'}, 'both physical asset kinds')
+        return path[1:], (predecessor, modern, history)
 
     send('policy', limits=dict(anchor='research', retainedFrom=505, maxUndo=None))
-    light = branch('light', [block(root, f'live-h{h}') for h in range(600, 603)])
+    light, light_sources = branch('light', [block(root, f'live-h{h}') for h in range(600, 603)])
     first = selector.publish(light)
+    monetary(first['state'], first['monetary'], *light_sources)
+    same({c['payload']['kind'] for c in first['state']['entries']}, {'legacy'}, 'original PQ coin was consumed')
+    settled = first['monetary']['selected']
+    need(settled['storedReserve'] != balances(light_sources[0])['storedReserve'] and
+         settled['deferred'] != settled['fdldf'] > 0, 'undistinguished reserve or lockbox values')
     same(first['state'], base[first['tip']], 'original funded light branch state')
-    heavy = branch('heavy', [winner, block(root, crossing.NEXT)])
+    heavy, heavy_sources = branch('heavy', [winner, block(root, crossing.NEXT)])
     h600 = send('inspect', rank=heavy[-2])['detail']
-    h601 = send('inspect', rank=heavy[-1])['detail']
+    candidate = send('inspect', rank=heavy[-1])
+    h601 = candidate['detail']
+    monetary(h601, candidate['detailMonetary'], *heavy_sources)
     stopped, stale = selector.publish(heavy, interrupt=True)
     same((stopped['state'], stopped['issued']), (first['state'], first['issued']), 'partial replacement installed consensus state')
     stale = send('publish', 'stale', observe=True, ticket=stale['owner'], budget=len(heavy))
     same((stale['attempts'], stale['progress'], stale['state'], stale['issued']), ([], 0, first['state'], first['issued']),
          'retired ticket reentered validation')
     installed = selector.publish(heavy)
+    monetary(installed['state'], installed['monetary'], *heavy_sources)
+    need(first['monetary']['selected']['typedCoinValue'] != installed['monetary']['selected']['typedCoinValue'],
+         'competing installed asset inventories were not distinguished')
     same(installed['state'], h601, 'fresh publication differs from checked contender')
     need(first['height'] > installed['height'] and int(first['work']) < int(installed['work']),
          'replacement did not select greater cumulative work over height')
@@ -479,6 +619,9 @@ def selection_action(legacy, exchange):
     need(issued[2] > admission_owner, 'selected Orchard spend reused the contender owner')
 
     state = installed['state']
+    monetary(state, installed['monetary'], start['state'], blocks)
+    same([e['attemptTickets'] for e in installed['monetary']['modernEdges']], [a['tickets'] for a in assurance],
+         'conditional publication charged the actual fresh inventory')
     same(state, contender, 'fresh Action publication differs from checked contender')
     sapling.state_fields(state, raw, 603, parent)
     installed_actions(parent, state, raw)
@@ -492,26 +635,24 @@ def selection_action(legacy, exchange):
             'issued': issued, 'conditionalTickets': [r['sequence'] for r in rows[len(previous):]]}
 
 
-def guarded_launch(out, role, paths, activation):
+def guarded_launch(out, role, paths):
     executable = paths['native' if role == 'historical' else role]
     wrapper = out / ('relay-' + role)
     command = [sys.executable, '-I', '-S', '-B', str(ROOT / 'tools/nu8_local_sapling_provider.py'),
-               role, str(executable), str(out / 'providers.jsonl'), '--refuse', '--action-activation', str(activation)]
+               role, str(executable), str(out / 'providers.jsonl'), '--refuse', '--refuse-action']
     wrapper.write_text('#!/bin/sh\nexec ' + shlex.join(command) + ' "$@"\n')
     wrapper.chmod(0o755)
     return wrapper
 
 
-def provider_checks(out, activation, covered):
+def provider_checks(out, deployment, covered, local_recovery=False):
     residual_calls = set()
     for row in fixtures.lines(out / 'providers.jsonl'):
         need(not row.get('blocked'), 'covered authorization reached guarded provider')
         if row['provider'] == 'historical':
-            # Earlier revisions retain combined jobs. Only proof-only mode
-            # can emit signature residuals, never this full-local route.
             if row.get('command') == 'execute':
-                need(not any(k in ACTION_SIGNATURE_KINDS for k in row['kinds']),
-                     'native signature-only request in historical provider log')
+                need(not any(k in ACTION_AUTHORIZATION_KINDS for k in row['kinds']),
+                     'native Action request in historical provider log')
             residual_calls.add(row.get('mode'))
         else:
             same(row['exit'], 0, 'unrelated shielded provider failed')
@@ -519,7 +660,7 @@ def provider_checks(out, activation, covered):
                 need(not covered_shielded(q, True, True), 'native authorization left the local worker')
                 residual_calls.add(q.get('recovery'))
     need({'--sapling-tree-lines', '--note-tree-lines'} <= residual_calls, 'independent tree providers were not exercised')
-    need('ironwood-v3' in residual_calls, 'independent Ironwood recovery was not exercised')
+    same('ironwood-v3' in residual_calls, not local_recovery, 'wrong recovery provider selection')
     # Historical execution can consume a replay receipt rather than spawn a
     # primitive process. Verify the actual installed trace at covered sites too.
     expected = {wire(job) for job in covered}
@@ -529,12 +670,19 @@ def provider_checks(out, activation, covered):
             continue
         same(row['finished'], True, 'historical local gate did not finish')
         for job in row['receiptJobs']:
-            need(not covered_historical(job, True, activation),
+            need(not covered_historical(job, True, True),
                  'historical authorization reappeared as a native verdict')
         for site in row['localAction']:
             job = site['job']
-            same((site['revision'], site['signaturePolicy']), ('PostNu6_3', 'local-redpallas'),
-                 'historical Action evidence was not full local')
+            height = job['height']
+            if height < deployment['nu6_2']:
+                expected_site = 'InsecurePreNu6_2', 9, 'excluded'
+            elif height < deployment['nu6_3']:
+                expected_site = 'FixedPostNu6_2', 9, 'requires-separate-premises'
+            else:
+                expected_site = 'PostNu6_3', 10, 'requires-separate-premises'
+            same((site['revision'], site['instanceArity'], site['extractionPolicy'], site['signaturePolicy']),
+                 (*expected_site, 'local-redpallas'), 'historical Action evidence was not full local for its era')
             reached.add(wire(job))
     same(reached, expected, 'startup/retained historical authorization evidence')
 
@@ -570,15 +718,49 @@ def authorization_options(role, worker, profile, log):
                  'correct authorization slot must preserve the deployment decision')
 
 
-def run_worker(out, role, paths, fixture, tape, timeout, schedule, *, legacy_h600=False, height=505, conditional=False):
+def parallel_recovery(root, invalid, exchange):
+    """Native authorization and local recovery on the same funded V6 failure as serial selection."""
+    row = exchange()
+    same((row['status'], row['height']), ('initialized', 599), 'funded replay cut')
+    predecessor, sources = row['observed'], []
+    for h, raw in [(600, block(root, 'live-h600')), (601, block(root, 'live-h601')),
+                   (602, invalid), (602, block(root, 'live-h602'))]:
+        before = row
+        row = exchange(dict(op='switch', session=row['session'], generation=row['generation'], detach=[], blocks=[frame(raw)]))
+        attempt, = row['attempts']
+        need('parallel' in attempt, 'parallel recovery lane was not selected')
+        failed = raw == invalid
+        same((attempt['height'], row['status'], row['reason']),
+             (h, 'rejected', 'invalid-note') if failed else (h, 'ok', ''), 'parallel disposition')
+        local_recovery(attempt, raw, failed)
+        if failed:
+            same((row['observed'], row['monetary'], row['issued']),
+                 (before['observed'], before['monetary'], before['issued']), 'parallel refusal changed installation')
+        else:
+            sources.append(raw)
+            monetary(row['observed'], row['monetary'], predecessor, sources)
+    return {'tip': sapling.meta(row['observed'])['tip']}
+
+
+def run_worker(out, role, paths, fixture, tape, timeout, schedule, *, legacy_h600=False, height=505,
+               conditional=False, local_recovery=False, native_auth=False):
     out.mkdir()
     accept = role == 'acceptance'
-    activation, covered = prefix(fixture, tape, out / 'prefix.jsonl', height)
-    native = guarded_launch(out, 'historical', paths, activation)
-    shielded = guarded_launch(out, 'shielded', paths, activation)
+    if native_auth:
+        with (out / 'prefix.jsonl').open('xb') as f:
+            for source in ('replay.jsonl', 'light.jsonl'):
+                f.write((fixture / source).read_bytes())
+        native, shielded = paths['native'], paths['shielded']
+    else:
+        deployment, covered = prefix(fixture, tape, out / 'prefix.jsonl', height)
+        native = guarded_launch(out, 'historical', paths)
+        shielded = guarded_launch(out, 'shielded', paths)
     options = (['--parallel', '2', '--spend-batch', 'audit', '4', '2', '2'] if accept else
                ['--spend-batch', 'conditional', '4', '2', '2'] if conditional else [])
-    argv = [str(paths[role]), *options, *MODES, *(['--legacy-h600'] if legacy_h600 else []),
+    if native_auth:
+        options = ['--parallel', '2']
+    argv = [str(paths[role]), *options, *(() if native_auth else MODES), *(['--local-recovery'] if local_recovery else []),
+            *(['--legacy-h600'] if legacy_h600 else []),
             str(fixture / 'profile.json'), str(fixture / 'initialize.jsonl'), str(out / 'prefix.jsonl'),
             str(paths['sha']), str(paths['blake']), str(native), str(paths['pq']), seal(paths['pq'])['sha256'],
             seal(ROOT / LOCK)['sha256'], str(shielded), *([] if accept else [str(height)])]
@@ -601,7 +783,7 @@ def run_worker(out, role, paths, fixture, tape, timeout, schedule, *, legacy_h60
                     process.stdin.flush()
                 return pipe.read()
 
-            result = schedule(activation, exchange)
+            result = schedule(exchange)
             same(pipe.finish(), 0, f'{role} worker exit')
         finally:
             if process.poll() is None:
@@ -616,8 +798,9 @@ def run_worker(out, role, paths, fixture, tape, timeout, schedule, *, legacy_h60
     if not accept and not legacy_h600:
         covered.extend(entry['job'] for family in ('light', 'heavy')
                        for row in fixtures.lines(fixture / f'{family}.jsonl') for b in row['blocks']
-                       for entry in b['finalize']['receipts'] if original_action(entry['job'], activation))
-    provider_checks(out, activation, covered)
+                       for entry in b['finalize']['receipts'] if original_action(entry['job']))
+    if not native_auth:
+        provider_checks(out, deployment, covered, local_recovery)
     return result
 
 
@@ -630,6 +813,7 @@ def main():
     source.add_argument('--miner', type=lambda s: Path(s).resolve(), help='existing nu8-suffix-miner executable')
     schedules = ('acceptance', 'selection', 'selection-action')
     parser.add_argument('--role', choices=schedules, help='run only this worker schedule (default: all three)')
+    parser.add_argument('--recovery-negative', type=Path, help='funded live-h602-invalid-note.raw for both schedules')
     parser.add_argument('--prepare-only', action='store_true')
     parser.add_argument('--timeout', type=float, default=1200)
     args = parser.parse_args()
@@ -642,10 +826,13 @@ def main():
     else:
         if args.role:
             schedules = (args.role,)
+        recovery_run = 'selection' in schedules and args.recovery_negative is not None
         roles = tuple(dict.fromkeys(name.partition('-')[0] for name in schedules))
+        if recovery_run and 'acceptance' not in roles:
+            roles += ('acceptance',)
         if 'selection' in schedules and args.crossing is None:
             parser.error('selection requires --crossing')
-        if 'acceptance' in roles and args.controls is None and args.miner is None:
+        if 'acceptance' in schedules and args.controls is None and args.miner is None:
             parser.error('acceptance requires --controls or --miner')
         paths = {role: getattr(args, role) or (args.bins / exe if args.bins else None)
                  for role, exe in ACTOR_NAMES.items() if role in roles or role not in ('acceptance', 'selection')}
@@ -656,22 +843,31 @@ def main():
         for role in roles:
             authorization_options(role, paths[role], legacy / 'profile.json', args.output / f'{role}-options.log')
         result = {}
-        if 'acceptance' in roles:
+        if 'acceptance' in schedules:
             controls = args.controls
             if controls is None:
                 controls = args.output / 'controls'
                 prepare_controls(legacy, controls, args.miner)
             siblings = control_blocks(legacy, controls)
             result['acceptance'] = run_worker(args.output / 'acceptance', 'acceptance', paths, legacy, 'advance.jsonl',
-                                              args.timeout, lambda _, exchange: acceptance(legacy, siblings, exchange),
+                                              args.timeout, lambda exchange: acceptance(legacy, siblings, exchange),
                                               legacy_h600=True, height=599)
         if 'selection' in schedules:
+            invalid = args.recovery_negative.read_bytes() if args.recovery_negative else None
+            if invalid is not None:
+                same(sha(invalid), recovery.FUNDED['live-h602-invalid-note'], 'original funded invalid note')
             result['selection'] = run_worker(args.output / 'selection', 'selection', paths, args.crossing, 'replay.jsonl',
-                                             args.timeout, lambda activation, exchange: selection(args.crossing, activation, exchange))
+                                             args.timeout, lambda exchange: selection(args.crossing, exchange, invalid),
+                                             local_recovery=invalid is not None)
+            if invalid is not None:
+                result['parallel-recovery'] = run_worker(
+                    args.output / 'parallel-recovery', 'acceptance', paths, args.crossing, None, args.timeout,
+                    lambda exchange: parallel_recovery(args.crossing, invalid, exchange),
+                    native_auth=True, local_recovery=True)
         if 'selection-action' in schedules:
             result['selection-action'] = run_worker(
                 args.output / 'selection-action', 'selection', paths, legacy, 'advance.jsonl',
-                args.timeout, lambda _, exchange: selection_action(legacy, exchange),
+                args.timeout, lambda exchange: selection_action(legacy, exchange),
                 legacy_h600=True, height=599, conditional=True)
         fixtures.save(args.output / 'result.json', result)
     sys.stdout.buffer.write(wire(result))

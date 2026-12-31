@@ -2155,6 +2155,8 @@ import all Zcash.Chain.Historical.BranchSpec
 import all Zcash.Chain.Historical.CutProofs
 import all Zcash.Chain.Historical.Domain
 import all Zcash.Chain.Historical.LedgerProofs
+import all Zcash.Chain.Historical.Monetary.Ledger
+import all Zcash.Chain.Historical.Monetary.Transparent
 import all Zcash.Chain.Historical.NoteTreeActionProofs
 import all Zcash.Chain.Historical.NoteTreeProofs
 import all Zcash.Chain.Historical.NoteTreeSpec
@@ -2375,6 +2377,7 @@ import all Zcash.Experimental.NU8.Fees.ModernSpec
 import all Zcash.Experimental.NU8.Fees.ReserveExec
 import all Zcash.Experimental.NU8.Fees.ReserveProofs
 import all Zcash.Experimental.NU8.Fees.ReserveSpec
+import all Zcash.Experimental.NU8.Monetary.TransparentValue
 import all Zcash.Experimental.NU8.Parallel.Plan
 import all Zcash.Experimental.NU8.Parallel.PlanProofs
 import all Zcash.Experimental.NU8.Parallel.SpendBatch
@@ -2511,6 +2514,9 @@ import all Zcash.Pools.Orchard.Recovery.ConcreteProofs
 import all Zcash.Pools.Orchard.Recovery.KeyAgreement
 import all Zcash.Pools.Orchard.Recovery.Keys
 import all Zcash.Pools.Orchard.Recovery.KeysProofs
+import all Zcash.Pools.Orchard.Recovery.Local
+import all Zcash.Pools.Orchard.Recovery.LocalExec
+import all Zcash.Pools.Orchard.Recovery.LocalExecProofs
 import all Zcash.Pools.Orchard.Recovery.LocalProofs
 import all Zcash.Pools.Orchard.Recovery.Proofs
 import all Zcash.Pools.Orchard.Recovery.ReplayProofs
@@ -2523,6 +2529,7 @@ import all Zcash.Pools.Sapling.Recovery.Concrete
 import all Zcash.Pools.Sapling.Recovery.ConcreteProofs
 import all Zcash.Pools.Sapling.Recovery.KeyAgreement
 import all Zcash.Pools.Sapling.Recovery.Keys
+import all Zcash.Pools.Sapling.Recovery.Local
 import all Zcash.Pools.Sapling.Recovery.Pedersen
 import all Zcash.Pools.Sapling.Recovery.PedersenProofs
 import all Zcash.Pools.Sapling.Recovery.Proofs
@@ -2692,6 +2699,7 @@ import all Zcash.Runtime.Historical.SaplingTreePureReplay
 import all Zcash.Runtime.Historical.ScriptBackend
 import all Zcash.Runtime.Historical.ScriptProbe
 import all Zcash.Runtime.Historical.ScriptTrace
+import all Zcash.Runtime.Historical.StateOperations
 import all Zcash.Runtime.LegacyIdentity.Sha256
 import all Zcash.Runtime.NU8Acceptance
 import all Zcash.Runtime.NU8BatchOwner
@@ -2711,6 +2719,7 @@ import all Zcash.Runtime.NU8LocalRecoveryIO
 import all Zcash.Runtime.NU8LocalRecoveryPublication
 import all Zcash.Runtime.NU8LocalSapling
 import all Zcash.Runtime.NU8MixedShieldedWire
+import all Zcash.Runtime.NU8MonetaryReadback
 import all Zcash.Runtime.NU8OldScript
 import all Zcash.Runtime.NU8PQDiagnosis
 import all Zcash.Runtime.NU8PQDrive
@@ -2834,7 +2843,12 @@ import all Zcash.Validation.Historical.Ironwood.Selected
 import all Zcash.Validation.Historical.JoinSplitMeaning
 import all Zcash.Validation.Historical.JoinSplitPlan.Ed25519
 import all Zcash.Validation.Historical.JoinSplitPlan.LocalAuthorization
+import all Zcash.Validation.Historical.LocalIronwoodRecovery
 import all Zcash.Validation.Historical.LocalJoinSplit
+import all Zcash.Validation.Historical.LocalSaplingRecovery
+import all Zcash.Validation.Historical.LocalStateExec
+import all Zcash.Validation.Historical.LocalStateMode
+import all Zcash.Validation.Historical.LocalTrees
 import all Zcash.Validation.Historical.NoteTreeCompleteness
 import all Zcash.Validation.Historical.NoteTreeNativeSpec
 import all Zcash.Validation.Historical.NoteTreeOccurrenceProofs
@@ -2847,8 +2861,6 @@ import all Zcash.Validation.Historical.PoolEffectsProofs
 import all Zcash.Validation.Historical.PoolEffectsSpec
 import all Zcash.Validation.Historical.PoolReceiptOwnership
 import all Zcash.Validation.Historical.PoolStateEffectsProofs
-import all Zcash.Validation.Historical.RecoveryKeys
-import all Zcash.Validation.Historical.RecoveryLocal
 import all Zcash.Validation.Historical.RedJubjub.Route
 import all Zcash.Validation.Historical.RedPallas.Bundle
 import all Zcash.Validation.Historical.RedPallas.ConfiguredCoverage
@@ -2881,6 +2893,7 @@ import all Zcash.Validation.Historical.ScriptShaExec
 import all Zcash.Validation.Historical.ShieldedEvents
 import all Zcash.Validation.Historical.ShieldedInventory
 import all Zcash.Validation.Historical.SinsemillaExchange
+import all Zcash.Validation.Historical.TransparentValueProofs
 import all Zcash.Validation.Historical.TreeRoundBounds
 import all Zcash.Validation.Historical.V5PreparedContextProofs
 -- END generated private audit imports
@@ -2894,10 +2907,10 @@ open Zcash.Experimental.NU8 Zcash.Runtime Zcash.Pools.Orchard
 run_cmd do
   let env ← getEnv
   let checks := [
-    (``Economics.LocalRecovery.answer_eval, [``Recovery.localAnswer_eval, ``Recovery.owned_eval]),
-    (``Economics.LocalRecovery.owned_failure, [``Recovery.selectedAnswer]),
-    (``Economics.LocalRecovery.recover_iff, [``Recovery.plan]),
-    (``Economics.LocalRecovery.trace_independent, [``Recovery.local_independent]),
+    (``Recovery.LocalExec.answer_eval, [``Recovery.localAnswer_eval, ``Recovery.owned_eval]),
+    (``Recovery.LocalExec.owned_failure, [``Recovery.selectedAnswer]),
+    (``Recovery.LocalExec.recover_iff, [``Recovery.plan]),
+    (``Recovery.LocalExec.trace_independent, [``Recovery.local_independent]),
     (``Economics.LocalRecovery.collected_source, [``Economics.LocalRecovery.collected]),
     (``Economics.LocalRecovery.collected_settlement, [``Economics.LocalRecovery.collected]),
     (``Acceptance.LocalRecovery.validate_installed, [``Economics.LocalRecovery.collected]),
@@ -2937,8 +2950,8 @@ run_cmd do
       unless [``Classical.choice, ``propext, ``Quot.sound].contains name do
         throwError "unreviewed axiom {name}: {root}"
     IO.println s!"NU8_RECOVERY_THEOREM {root} {info.type.hash} {axioms}"
-  let localNodes := [``Economics.LocalRecovery.runRows, ``Economics.LocalRecovery.recover,
-    ``Economics.LocalRecovery.execute, ``Economics.LocalRecovery.answer, ``Recovery.plan,
+  let localNodes := [``Economics.LocalRecovery.runRows, ``Recovery.LocalExec.recover,
+    ``Recovery.LocalExec.execute, ``Recovery.LocalExec.answer, ``Recovery.plan,
     ``Recovery.selectedAnswer, ``Recovery.localAnswer, ``Recovery.concreteAnswer]
   let dispatch := [``NU8Recovery.selected, ``NU8Recovery.compare, ``NU8ParallelWire.recoverySelected,
     ``NU8Acceptance.checkBeforeRecovery, ``NU8Acceptance.shieldedCheck, ``NU8Acceptance.gateBeforeRecovery,

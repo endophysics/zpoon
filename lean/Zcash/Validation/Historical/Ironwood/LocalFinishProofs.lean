@@ -311,10 +311,13 @@ theorem fullActionAt {raw : ByteArray}
       site.Full ∧ site.source.Original out.result.prepared out.result.commitments.projection raw ∧
       ActionAuthorization.SourcePlan Zcash.Primitives.Pallas.group Blake2b256.hash site.source site.plan ∧
       job ∉ (ReceiptMode.actionFull keys.isSome).jobs out.result.checked.scope ∧
-      MixedBlockValidation.residualActionJob out.result.prepared.era job ∉
+      MixedBlockValidation.actionSignatureJob job ∉
         (ReceiptMode.actionFull keys.isSome).jobs out.result.checked.scope := by
-  obtain ⟨inventory, returned, full⟩ := source.fullAction
-  obtain ⟨site, atSite, rfl, signed⟩ := inventory.fullAtJob full atJob
+  obtain ⟨inventory, returned, checked⟩ := source.action
+  obtain ⟨coverage, full⟩ := LocalAuthorization.runFor_policy (full := true) checked
+  have indexed : (LocalAuthorization.jobs out.result.checked.scope inventory.fullCoverage)[i]? = some job := by
+    simpa only [coverage] using atJob
+  obtain ⟨site, atSite, rfl, signed⟩ := inventory.fullAtJob (full rfl) indexed
   have preparation := source.preparation
   obtain ⟨proofOmitted, signaturesOmitted⟩ :=
     site.noNativeAuthorization keys.isSome preparation.binding.2.2.2

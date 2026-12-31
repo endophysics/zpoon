@@ -30,12 +30,13 @@ inductive Error where
   | disagreement (job : Job)
   deriving DecidableEq
 
-/-- In a covered era each aggregate authorization job contributes exactly one
-local proof; in earlier eras the original native jobs are unchanged. -/
 abbrev covered := MixedBlockValidation.coveredActionJob
 
-def jobs (scope : MixedBlockValidation.Prepared) : List Job :=
-  scope.prepared.jobs.filter (covered scope.prepared.era)
+/-- Full-local authorization covers all admitted revisions; proof-only and
+comparison keep the post-NU6.3 policy. Both use the original job order. -/
+def jobs (scope : MixedBlockValidation.Prepared) (full : Bool := true) : List Job :=
+  scope.prepared.jobs.filter (if full then covered scope.prepared.era
+    else MixedBlockValidation.coveredActionProof scope.prepared.era)
 
 inductive SignaturePolicy where
   | proofOnly | bindingOnly | full
@@ -109,8 +110,7 @@ structure Site (check : Input → Verdict) (scope : MixedBlockValidation.Prepare
   atTx : scope.commitments.projection.view.transactions[source.job.txIndex]? = some source.transaction.supported
   region : source.transaction.region source.pool = some source.component
   tail : source.component.tail = some source.tail
-  revision : source.pool.revision scope.prepared.era = some .postNu63
-  postNu63 : source.revision = .postNu63
+  revision : source.pool.revision scope.prepared.era = some source.revision
   constructed : ∃ checked, buildPlan Zcash.Primitives.Pallas.group Zcash.Validation.Historical.Pallas.decoder
     Zcash.Primitives.Blake2b256.hash source = .ok checked ∧ checked.val = plan
   ran : check (input source plan) = .accepted
@@ -162,14 +162,15 @@ def checkSite (check : Input → Verdict) (full : Bool) (scope : MixedBlockValid
       match tail : component.tail with
       | none => throw (.source job)
       | some auth =>
-        if policy : pool.val.revision scope.prepared.era = some .postNu63 then
-          let source : Occurrence := ⟨job, pool.val, .postNu63, tx.val, component, auth⟩
+        match policy : pool.val.revision scope.prepared.era with
+        | none => throw (.unsupported job)
+        | some revision =>
+          let source : Occurrence := ⟨job, pool.val, revision, tx.val, component, auth⟩
           let checked ← checkOccurrence check full source
           let sigs := if enabled : full = true then some (PLift.up (checked.signed enabled)) else none
           pure ⟨⟨source, checked.plan, pool.property, scheduled, atView.trans (congrArg some tx.property.symm),
-            region, tail, policy, rfl, checked.constructed, checked.ran, sigs⟩,
+            region, tail, policy, checked.constructed, checked.ran, sigs⟩,
             rfl, fun enabled => by simp [Site.Full, sigs, enabled]⟩
-        else throw (.unsupported job)
 
 private def collect (check : Input → Verdict) (full : Bool) (scope : MixedBlockValidation.Prepared) :
     (planned : List Job) → (∀ job ∈ planned, job ∈ scope.prepared.jobs) →
@@ -185,9 +186,12 @@ private def collect (check : Input → Verdict) (full : Bool) (scope : MixedBloc
       · exact first.property.2 enabled
       · exact later.property.2 enabled site inLater⟩
 
-/-- Ordered and exhaustive; no receipt or serialized claim is an input. -/
-abbrev Inventory (check : Input → Verdict) (scope : MixedBlockValidation.Prepared) :=
-  {sites : List (Site check scope) // sites.map (·.source.job) = jobs scope}
+/-- Ordered and exhaustive for the selected coverage; no receipt or
+serialized claim is an input. -/
+structure Inventory (check : Input → Verdict) (scope : MixedBlockValidation.Prepared) where
+  val : List (Site check scope)
+  fullCoverage : Bool
+  property : val.map (·.source.job) = jobs scope fullCoverage
 
 def Inventory.Full {check scope} (inventory : Inventory check scope) : Prop :=
   ∀ site ∈ inventory.val, site.Full
@@ -197,8 +201,8 @@ for full-local execution. The check and the returned evidence share one plan. -/
 @[no_expose]
 def runFor (full : Bool) (check : Input → Verdict) (scope : MixedBlockValidation.Prepared) :
     Except Error (Inventory check scope) :=
-  (collect check full scope (jobs scope) (fun _ mem => (List.mem_filter.mp mem).1)).map
-    (fun checked => ⟨checked.val, checked.property.1⟩)
+  (collect check full scope (jobs scope full) (fun _ mem => (List.mem_filter.mp mem).1)).map
+    (fun checked => ⟨checked.val, full, checked.property.1⟩)
 
 @[inline]
 def run (check : Input → Verdict) (scope : MixedBlockValidation.Prepared) : Except Error (Inventory check scope) :=
@@ -207,26 +211,29 @@ def run (check : Input → Verdict) (scope : MixedBlockValidation.Prepared) : Ex
 theorem runFor_proofOnly (check : Input → Verdict) (scope : MixedBlockValidation.Prepared) :
     runFor false check scope = run check scope := rfl
 
-theorem runFor_full {check scope inventory} (done : runFor true check scope = .ok inventory) :
-    inventory.Full := by
+theorem runFor_policy {full check scope inventory} (done : runFor full check scope = .ok inventory) :
+    inventory.fullCoverage = full ∧ (full = true → inventory.Full) := by
   unfold runFor at done
-  cases h : collect check true scope (jobs scope) (fun _ mem => (List.mem_filter.mp mem).1) with
+  cases h : collect check full scope (jobs scope full) (fun _ mem => (List.mem_filter.mp mem).1) with
   | error error => simp [h, Except.map] at done
   | ok checked =>
     simp [h, Except.map] at done
     subst inventory
-    exact checked.property.2 rfl
+    exact ⟨rfl, checked.property.2⟩
+
+theorem runFor_full {check scope inventory} (done : runFor true check scope = .ok inventory) :
+    inventory.Full := (runFor_policy done).2 rfl
 
 def compareError : Error → Error
   | .invalid job => .disagreement job
   | error => error
 
 theorem Inventory.siteJob {check scope} (inventory : Inventory check scope) {site : Site check scope}
-    (atSite : site ∈ inventory.val) : site.source.job ∈ jobs scope :=
+    (atSite : site ∈ inventory.val) : site.source.job ∈ jobs scope inventory.fullCoverage :=
   inventory.property ▸ List.mem_map_of_mem atSite
 
 theorem Inventory.atJob {check scope} (inventory : Inventory check scope) {i : Nat} {job : Job}
-    (atJob : (jobs scope)[i]? = some job) :
+    (atJob : (jobs scope inventory.fullCoverage)[i]? = some job) :
     ∃ site, inventory.val[i]? = some site ∧ site.source.job = job := by
   rw [← inventory.property, List.getElem?_map] at atJob
   cases h : inventory.val[i]? with

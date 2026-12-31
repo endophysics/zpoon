@@ -3,6 +3,7 @@ module
 public import Zcash.Experimental.NU8.Acceptance.Retained
 public import Zcash.Experimental.NU8.Acceptance.ProtocolEquihash
 public import Zcash.Runtime.NU8Prefix
+import Zcash.Runtime.NU8MonetaryReadback
 public import Zcash.Runtime.NU8Recovery
 public import Zcash.Runtime.NU8MixedShieldedWire
 public import Zcash.Runtime.NU8Transparent
@@ -725,7 +726,8 @@ private def assuranceFields (batch : Option NU8BatchOwner.Handle) (edges : List 
   | some h => do
     return [("batch",← NU8BatchOwner.report h),("assurance",toJson (edges.map describeAssurance))]
 
-private def reply (basis : String) (r : NU8Prefix.Replay) (outcome : Retained.Outcome) (status : String)
+private def reply (basis : String) (r : NU8Prefix.Replay) (past : Zcash.Chain.Historical.Branch.Path)
+    (outcome : Retained.Outcome) (status : String)
     (attempts : Array Json) (announced : Option Json) (batch : Option NU8BatchOwner.Handle) : IO Unit := do
   let c := outcome.published
   let mode := match c.active.state with | .historical _ => "historical" | .modern _ => "modern"
@@ -735,7 +737,8 @@ private def reply (basis : String) (r : NU8Prefix.Replay) (outcome : Retained.Ou
   let response := Json.mkObj ([("basis",.str basis),("status",.str kind),("reason",.str detail),("session",toJson c.session),
     ("generation",toJson c.generation),("phase",.str mode),("height",toJson state.height),
     ("issued",toJson (c.active.records.map (·.issued))),("progress",toJson outcome.progress),
-    ("observed",← NU8Prefix.observe r state),("attempts",.arr attempts),("announced",toJson announced)] ++ assurance)
+    ("observed",← NU8Prefix.observe r state),("attempts",.arr attempts),("announced",toJson announced),
+    ("monetary",NU8MonetaryReadback.report past past c.active.state c.active.records)] ++ assurance)
   let stdout ← IO.getStdout
   stdout.putStr (response.compress ++ "\n")
   stdout.flush
@@ -800,8 +803,9 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
     (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,
     headerCommand,deadline,limits,oldLimit,workers,authorization.redpallas,localSinsemilla,
     authorization.sapling == .compareSignatures,localPedersen,headerMode,recoveryMode,batch,localSapling⟩
+  let past := { replay.controller.active with state := before }
   try
-    reply label replay ⟨c,none,0⟩ "initialized" #[] none batch
+    reply label replay past ⟨c,none,0⟩ "initialized" #[] none batch
     let stdin ← IO.getStdin
     repeat
       let line ← stdin.getLine
@@ -810,7 +814,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
       let (outcome,next,job) ← operate (attemptAuthorized p authorization.action session traces exchange) c pending batch line
       c := outcome.published
       pending := next
-      reply label replay outcome "ok" (← traces.get) job batch
+      reply label replay past outcome "ok" (← traces.get) job batch
   finally close p
 
 def runWith (args : List String) (exchange : ExchangeMap) (basis : Basis)

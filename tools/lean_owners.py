@@ -32,6 +32,8 @@ IRONWOOD_LEGACY = frozenset({
     'Zcash.Primitives.Ironwood.Invocation', 'Zcash.Primitives.Ironwood.Wire',
     'Zcash.Primitives.Ironwood.Transport', 'Zcash.Primitives.Ironwood.PostNu63',
     'Zcash.Primitives.Ironwood.Deployment', 'Zcash.Primitives.Ironwood.Deployment.Knowledge',
+    'Zcash.Primitives.Ironwood.Deployment.Earlier', 'Zcash.Primitives.Ironwood.Deployment.EarlierCapture',
+    'Zcash.Primitives.Ironwood.Selected',
     'Zcash.Validation.Historical.Ironwood', 'Zcash.Validation.Historical.Ironwood.Formal',
     'Zcash.Validation.Historical.Ironwood.Acceptance', 'Zcash.Validation.Historical.Ironwood.Observed',
     'Zcash.Validation.Historical.Ironwood.Replay',
@@ -46,6 +48,8 @@ IRONWOOD_LEGACY = frozenset({
     'Zcash.Pools.Orchard.Statement.Ironwood.Poseidon', 'Zcash.Chain.Historical.Ironwood.Poseidon',
     'Zcash.Runtime.Historical.RedJubjub.LocalPublication',
     'Zcash.Runtime.Historical.LocalPublication',
+    'Zcash.Runtime.Historical.StatePublication',
+    'Zcash.Chain.Historical.Monetary.ActionLocal', 'Zcash.Runtime.Historical.MonetaryPublication',
     'Zcash.Runtime.Ironwood.Transport', 'Zcash.Runtime.Ironwood.Work', 'Zcash.Runtime.Ironwood.Main',
 })
 # These exact entrypoints import the legacy concrete decision to specialize a
@@ -61,12 +65,15 @@ NU8_IRONWOOD_LEGACY = frozenset({
     'Zcash.Experimental.NU8.Authorization.Shielded.Ironwood.Formal',
     'Zcash.Experimental.NU8.Authorization.Shielded.Ironwood.Knowledge',
     'Zcash.Experimental.NU8.Acceptance.Lifecycle',
+    'Zcash.Experimental.NU8.Monetary.ActionLocal',
     'Zcash.Experimental.NU8.Acceptance.LocalActionCheckFormal',
     'Zcash.Runtime.NU8LocalActionLifecycle',
     'Zcash.Experimental.NU8.Acceptance.Ironwood',
 })
 LEGACY_PROOF_CLIENTS = {
+    'LocalStatePublication': 'Zcash.Runtime.Historical.StatePublication',
     'HistoricalPoseidon': 'Zcash.Chain.Historical.Ironwood.Poseidon',
+    'MonetaryPublication': 'Zcash.Runtime.Historical.MonetaryPublication',
     'V7Lifecycle': 'Zcash.Runtime.NU8LocalActionLifecycle',
 }
 
@@ -88,6 +95,7 @@ LEGACY_PUBLIC_CLIENTS = {
     ),
     'IronwoodLocalAcceptanceClient': ('Zcash.Chain.Historical.Ironwood.LocalAcceptance',),
     'IronwoodLocalPublication': ('Zcash.Runtime.Historical.LocalPublication',),
+    'OrchardHistoricalAuthorization': ('Zcash.Runtime.Historical.LocalPublication',),
 }
 
 
@@ -157,7 +165,7 @@ def permitted_legacy_modules(package: Path, vendor: dict[str, str]) -> set[str]:
     if vendor:
         legacy.update(IRONWOOD_LEGACY | IRONWOOD_LEGACY_WORKERS)
         legacy.add(IRONWOOD_META)
-        legacy.update({'Tests.PoseidonProbe', 'Tests.IronwoodLocalRetained'})
+        legacy.update({'Tests.PoseidonProbe', 'Tests.IronwoodLocalRetained', 'Tests.OrchardHistoricalAuthorization'})
         if (package / 'Zcash/Experimental/NU8.lean').is_file():
             legacy.update(NU8_IRONWOOD_LEGACY)
             legacy.add('Tests.NU8V7Lifecycle')
