@@ -378,8 +378,23 @@ checks, which **still consume** supplied recovery evidence on these workers.
 On the separate NU8 workers `--local-recovery` means independent Ironwood
 recovery. None of these options supplies a Sprout proof or a private opening.
 
+For Sapling V1, the [protocol's outgoing recovery rule][sapling-ovk-rule]
+checks the published ephemeral key against the recovered outgoing `esk`
+and the diversified generator. V1 uses the plaintext's canonical `rcm`;
+it does not derive `esk` from a seed. The pinned
+[SDK's generic note recovery][sapling-sdk-recovery] skips the ephemeral-key
+check when no seed-derived `esk` exists, so native V1 recovery can agree on
+the decrypted bytes yet report success where the protocol-based local
+route refuses. The native and comparison routes keep their existing behavior.
+
+[sapling-ovk-rule]: https://github.com/zcash/zips/blob/1c3631b99d521c45e5fac7eb2c9acb8621d2b525/protocol/protocol.tex#L9044-L9053
+[sapling-sdk-recovery]: https://docs.rs/zcash_note_encryption/0.5.1/src/zcash_note_encryption/lib.rs.html#663-687
+
 Send only the ordered residuals after *all* selected modes. `preparedJobs`
 identifies the unfiltered work; `receiptJobs` is the external schedule.
+On the full-local Action route an invalid proof or signature releases no
+schedule or pending owner. Standalone JoinSplit signatures have no wire
+slot, including on pending or replayed blocks; comparison retains that row.
 `localStateJobs` and `localCoinbaseNotes` identify locally computed results,
 not SDK observations. A residual reply cannot substitute for them. Replay
 selects a fresh parent and recomputes them; a failed check leaves the

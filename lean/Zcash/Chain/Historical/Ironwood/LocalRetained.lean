@@ -52,7 +52,7 @@ theorem validateLocalProofsM_completed {p backend check mode keys script localSp
       ok.localAction = same ▸ (out.action.map (⟨check, ·⟩)) ∧
       out.Completed mode keys p.sha p.blake p.sinsemilla p.pedersen
         c.active.state ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt := by
-  obtain ⟨scope, sprout, out, prepared, finished, same, localSapling, localAction⟩ :=
+  obtain ⟨scope, sprout, _, out, prepared, _, finished, same, localSapling, localAction⟩ :=
     validateLocalProofsM_steps success
   obtain ⟨plan, planned, count, bound⟩ := contracts.bounds c x scope prepared
   obtain ⟨bt, ht, nt, st⟩ := contracts.completion c x scope prepared

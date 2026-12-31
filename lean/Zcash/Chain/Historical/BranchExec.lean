@@ -6,6 +6,8 @@ public import Zcash.Validation.Historical.ConcreteEquihash
 public import Zcash.Validation.Historical.SaplingGroth16.LocalFinish
 public import Zcash.Validation.Historical.ScriptLocal
 public import Zcash.Validation.Historical.Ironwood.LocalFinish
+public import Zcash.Pools.Sapling.Recovery.Local
+public import Zcash.Pools.Orchard.Recovery.LocalExec
 
 @[expose] public section
 
@@ -22,12 +24,24 @@ inductive SaplingFailure where
   | proof (circuit : Zcash.Pools.Sapling.SaplingCircuitKind) (ordinal : Nat) (error : String)
   deriving DecidableEq
 
+/-- Preserve the actual locally reached prefix at the original recovery slot. -/
+inductive RecoveryFailure where
+  | sapling (job : Job) (index : Nat) (stop : Zcash.Pools.Sapling.Recovery.Local.Stop)
+  | ironwood (job : Job) (index : Nat) (stop : Zcash.Pools.Orchard.Recovery.LocalExec.Stop)
+  deriving DecidableEq
+
+def RecoveryFailure.contractFailure : RecoveryFailure → Bool
+  | .sapling _ _ stop => stop.contractFailure
+  | .ironwood _ _ stop => decide (stop.stage = .transcript ∨ stop.stage = .actionWidth)
+
 inductive Failure where
   | stale | record | unavailable | resource | provider
   | prepare (reason : MixedBlockValidation.Error)
   | finish (reason : MixedBlockValidation.Error)
   | localSapling (job : Job) (reason : SaplingFailure)
   | localAction (reason : Ironwood.LocalAuthorization.Error)
+  | localRecovery (reason : RecoveryFailure)
+  | nativeActionSignature (job : Job)
   deriving DecidableEq
 
 def localSaplingFailure : SaplingGroth16.LocalFinishError → Failure
@@ -268,6 +282,21 @@ def validateLocalM [Monad m] (keys : SaplingGroth16.Keys) (backend : Backend m)
         calls.inspect (.ok accepted.result)
         return .ok (Checked.ofLocal accepted)
 
+/-- Only the terminal negative of the actual checked schedule can carry a
+native signature diagnosis. In particular this is not inferred from wire JSON
+or from an earlier local or header refusal. -/
+private def actionFinishFailure (mode : Ironwood.ProofMode) (localSapling : Bool)
+    (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) (error : MixedBlockValidation.Error) : Failure :=
+  match mode, error, receipts.getLast? with
+  | .localOnly, .completion .nativeInvalid, some receipt =>
+    match receipt.job.kind with
+    | .orchardSignatures | .ironwoodSignatures =>
+      if exactFailedPrefix scope.prepared ((mode.receiptMode localSapling).jobs scope) receipts then
+        .nativeActionSignature receipt.job
+      else .finish error
+    | _ => .finish error
+  | _, _, _ => .finish error
+
 /-- Finish the original preparation with the selected proof route. Staged
 checks and recovery still use the same parent-dependent exchanges. -/
 @[no_expose]
@@ -283,26 +312,29 @@ def validateLocalProofsM [Monad m]
     match ready with
     | .error e => return .error (.finish e)
     | .ok sprout =>
-      let calls ← backend.authorize scope candidate.receipts
-      unless script.check calls.receipts do return .error (.finish (.scriptExecution .association))
-      let result ← Ironwood.finishLocalProofsM check mode keys calls.blake calls.history calls.note calls.sapling
-        backend.job calls.noteJob scope calls.receipts sprout
-      match result with
-      | .error (.sapling e) => return .error (localSaplingFailure (.authorization e))
-      | .error (.action e) => return .error (.localAction e)
-      | .error (.validation e) =>
-        calls.inspect (.error e)
-        return .error (.finish e)
-      | .ok accepted =>
-        calls.inspect (.ok accepted.result)
-        return .ok (Checked.ofLocalProofs accepted)
+      match Ironwood.preauthorize check mode scope with
+      | .error e => return .error (.localAction e)
+      | .ok token =>
+        let calls ← backend.authorize scope candidate.receipts
+        unless script.check calls.receipts do return .error (.finish (.scriptExecution .association))
+        let result ← Ironwood.finishPreauthorizedM check mode keys calls.blake calls.history calls.note calls.sapling
+          backend.job calls.noteJob scope token calls.receipts sprout
+        match result with
+        | .error (.sapling e) => return .error (localSaplingFailure (.authorization e))
+        | .error (.action e) => return .error (.localAction e)
+        | .error (.validation e) =>
+          calls.inspect (.error e)
+          return .error (actionFinishFailure mode keys.isSome scope calls.receipts e)
+        | .ok accepted =>
+          calls.inspect (.ok accepted.result)
+          return .ok (Checked.ofLocalProofs accepted)
 
 theorem validateLocalProofsM_steps {check mode keys} {backend : Backend Id} {script localSprout c candidate}
     {ok : Checked c candidate}
     (success : validateLocalProofsM check mode keys backend script localSprout c candidate = .ok ok) :
     ∃ (scope : MixedBlockValidation.Prepared) (sprout : Option (MixedBlockValidation.SproutReady scope))
-      (accepted : Ironwood.Finished check),
-      prepareM backend c candidate.source = .ok scope ∧
+      (token : Ironwood.Preauthorized check mode scope) (accepted : Ironwood.Finished check),
+      prepareM backend c candidate.source = .ok scope ∧ Ironwood.preauthorize check mode scope = .ok token ∧
       (let calls := backend.authorize scope candidate.receipts
        Ironwood.finishLocalProofsM (m := Id) check mode keys calls.blake calls.history calls.note
          calls.sapling backend.job calls.noteJob scope calls.receipts sprout = .ok accepted) ∧
@@ -317,14 +349,18 @@ theorem validateLocalProofsM_steps {check mode keys} {backend : Backend Id} {scr
     · contradiction
     · rename_i sprout sproutReady
       split at success
-      · split at success
-        · contradiction
-        · contradiction
-        · contradiction
-        · rename_i accepted finished
-          cases Except.ok.inj success
-          exact ⟨scope, sprout, accepted, ready, finished, rfl, rfl, rfl⟩
       · contradiction
+      · rename_i token authorized
+        split at success
+        · split at success
+          · contradiction
+          · contradiction
+          · contradiction
+          · rename_i accepted finished
+            rw [Ironwood.finishPreauthorizedM_eq token] at finished
+            cases Except.ok.inj success
+            exact ⟨scope, sprout, token, accepted, ready, authorized, finished, rfl, rfl, rfl⟩
+        · contradiction
 
 theorem validateLocal_steps {keys p c candidate} {ok : Checked c candidate}
     (success : validateLocal keys p c candidate = .ok ok) :
@@ -424,6 +460,27 @@ structure Pending where
 def pending (c : Controller) (source : Input) (scope : MixedBlockValidation.Prepared)
     (mode : MixedBlockValidation.ReceiptMode := .native) : Pending :=
   ⟨c.generation, c.active.state, source, mode.jobs scope⟩
+
+/-- Gate the pending job list at the same scope as live authorization. The
+token is intentionally not retained: a later resume freshly prepares and
+authorizes its original bytes against the checked parent. -/
+@[no_expose]
+def pendingWithLocalActions (check : Zcash.Primitives.Ironwood.Input → Ironwood.LocalAuthorization.Verdict)
+    (mode : Ironwood.ProofMode) (localSapling : Bool) (c : Controller) (source : Input)
+    (scope : MixedBlockValidation.Prepared) : Except Failure Pending :=
+  match Ironwood.preauthorize check mode scope with
+  | .error error => .error (.localAction error)
+  | .ok _ => .ok (pending c source scope (mode.receiptMode localSapling))
+
+theorem pendingWithLocalActions_success {check mode localSapling c source scope plan}
+    (returned : pendingWithLocalActions check mode localSapling c source scope = .ok plan) :
+    ∃ token, Ironwood.preauthorize check mode scope = .ok token ∧
+      plan = pending c source scope (mode.receiptMode localSapling) := by
+  unfold pendingWithLocalActions at returned
+  split at returned
+  · contradiction
+  · rename_i token authorized
+    exact ⟨token, authorized, (Except.ok.inj returned).symm⟩
 
 def current (c : Controller) (plan : Pending) (token : Nat) (source : Input) : Bool :=
   plan.generation == c.generation && token == plan.generation && decide (source = plan.source) &&

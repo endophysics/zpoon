@@ -147,12 +147,16 @@ private def useLocal (check : Zcash.Primitives.Ironwood.Input → Ironwood.Local
   mode := mode.receiptMode keys.isSome
   actionMode := match mode with | .native => none | _ => some mode.name
   Evidence := Ironwood.Finished check
+  Ready := Ironwood.Preauthorized check mode
+  prepare := fun scope => (Ironwood.preauthorize check mode scope).mapError fun error =>
+    let (kind, code, detail) := Zcash.Runtime.Historical.Ironwood.failure error
+    { failure := (kind, code), detail := some detail }
   accepted := Ironwood.Finished.result
   observe := fun accepted => {
     sapling := (accepted.sapling.map fun item => localObservation item.snd).getD (.arr #[])
     action := (accepted.action.map (Zcash.Runtime.Historical.Ironwood.observation mode)).getD (.arr #[]) }
-  staged := fun blake history notes sapling job noteJob scope receipts sprout => do
-    match ← Ironwood.finishLocalProofsM check mode keys blake history notes sapling job noteJob scope receipts sprout with
+  staged := fun blake history notes sapling job noteJob scope token receipts sprout => do
+    match ← Ironwood.finishPreauthorizedM check mode keys blake history notes sapling job noteJob scope token receipts sprout with
     | .ok accepted => return .ok accepted
     | .error (.validation e) => return .error e
     | .error (.sapling (.association job)) => throw (atJob "association" "local-sapling" job)

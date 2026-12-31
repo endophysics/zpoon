@@ -8,6 +8,7 @@ public import Zcash.Runtime.Historical.History
 public import Zcash.Runtime.Historical.ScriptTrace
 public import Zcash.Runtime.Historical.SaplingTree
 public import Zcash.Runtime.Historical.Ironwood
+import Zcash.Runtime.Historical.BranchDiagnostics
 public import Zcash.Validation.Historical.LocalStateMode
 import all Zcash.Runtime.Historical.RedJubjub.Gate
 
@@ -37,8 +38,8 @@ public structure Providers where
 public def Providers.receiptMode (p : Providers) : MixedBlockValidation.ReceiptMode :=
   p.actionMode.receiptMode p.localSapling.isSome
 
-/-- Only the residual subsequence crosses the frame boundary. Keep the
-complete internal schedule for the generation and post-finish scope check. -/
+/-- Residual after state production, before projecting standalone signatures.
+The full internal schedule remains with the pending owner for the scope check. -/
 public def externalJobs (state : LocalState.Mode) (jobs : List Job) : List Job :=
   if state.enabled then jobs.filter (fun j => state.external j.kind) else jobs
 
@@ -133,7 +134,8 @@ public def attemptWith (p : Providers) (limit : Nat)
           let row := Json.mkObj <| stateFields p.state ++ saplingFields ++ actionFields ++ [
             ("finished", toJson true), ("issued", toJson (c.generation + 1)),
             ("height", toJson accepted.result.after.height),
-            ("receiptJobs", Protocol.encodeJobs (externalJobs p.state (accepted.result.receipts.map (·.job))))]
+            ("receiptJobs", Protocol.encodeJobs (JoinSplitSignatures.wireJobs p.joinSplitSignatures
+                (externalJobs p.state (accepted.result.receipts.map (·.job)))))]
           IO.eprintln row.compress
       return result
   catch _ =>
@@ -243,6 +245,8 @@ public def code : Failure → String
   | .localSapling _ (.inventory ..) => "local-sapling-inventory"
   | .localSapling _ (.proof ..) => "local-sapling-proof"
   | .localAction error => Zcash.Runtime.Historical.Ironwood.branchCode error
+  | .localRecovery _ => BranchDiagnostics.recoveryCode
+  | .nativeActionSignature _ => "finish"
 
 public def localSaplingDetail (job : Job) (error : SaplingFailure) : Json :=
   Json.mkObj <| ("txIndex", toJson job.txIndex) :: match error with
@@ -257,7 +261,8 @@ public def prepare (p : Providers) (c : Controller) (source : Input) : IO (Excep
     match ← (prepareM (← backend p) c source).run with
     | .error e => return .error e
     | .ok (.error e) => return .error (.prepare e)
-    | .ok (.ok scope) => return .ok (pending c source scope p.receiptMode)
+    | .ok (.ok scope) =>
+      return pendingWithLocalActions p.checkAction p.actionMode p.localSapling.isSome c source scope
   catch _ => return .error .provider
 
 end Zcash.Runtime.Historical.BranchProbe

@@ -74,9 +74,9 @@ theorem Installed.rules {p packet result} (done : Installed p packet result) :
     SourceCompletionRules result.prepared result.completion result.after := by
   simpa only [Accepted.prepared, done.scope_eq] using acceptPrepared_success_completion_rules _ _ _ done.accepted
 
-/-- Only associated residual slots carry a provider premise. Every local
-writer is outside this premise, even though its compatibility row was
-consumed by the same completion as the external rows. -/
+/-- The state finisher associates its intermediate residual schedule. For a
+standalone JoinSplit selection use `Installed.standaloneWire_enriched`: that
+further excludes locally verified signature slots from the provider premise. -/
 theorem Installed.residualMeanings {p packet result} (done : Installed p packet result)
     (primitives : HistoricalPrimitives) (raw : ByteArray)
     (provider : ∀ job row, (job, row) ∈ p.residualJobs.zip packet.residual →

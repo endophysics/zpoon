@@ -142,13 +142,14 @@ def exercise(folder, cli=None, *, env=None, timeout=None):
                 'installed child must change Sprout nullifiers')
 
     completed = [row for row in records(folder / 'branch/stderr') if row.get('height') == PREFIX + 1]
+    wire_jobs = [r['job'] for r in rows(residual)]
     equal([(r['issued'], r['finished'], r['ironwoodProofMode'], r['receiptJobs']) for r in completed],
-          [(issued, True, 'local-ironwood', wanted_jobs) for issued in (generation, generation + 1)],
-          'JoinSplit signature row reconstructed on both successful checks, in full job order')
+          [(issued, True, 'local-ironwood', wire_jobs) for issued in (generation, generation + 1)],
+          'only wire jobs requested on both checks, in source order')
     return dict(prefixHeight=PREFIX, height=PREFIX + 1, tip=child, work=str(child_work),
                 activeBefore=state_digest(opened['state']), published=state_digest(state),
                 externalSurplus=refused['failure'], issued=[generation, generation + 1],
-                signatureJob=signature, receiptKinds=[j['kind'] for j in wanted_jobs])
+                signatureJob=signature, receiptKinds=[j['kind'] for j in wire_jobs])
 
 
 def _selected_actors(actual, selected):

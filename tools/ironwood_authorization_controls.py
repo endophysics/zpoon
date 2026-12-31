@@ -15,10 +15,11 @@ import sys
 if sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from historical_difficulty_vectors import decode_compact
 from ironwood_comparison_controls import (FLAGS, PURE_OK, SNAPSHOT, STATES, Wire, bind_mutation,
                                           causal_context, installed, negative_template, route, select, supply)
 from ironwood_local_controls import (BOUNDARY, FIXTURES, FULL, GATE, GUARD, INDEX_SHA, NEW, PROFILE,
-                                    SIGNATURE_CONTROLS, body, check_action_sites, check_mined_signature,
+                                    SIGNATURE_CONTROLS, body, check_action_sites, check_signature_source,
                                     digest, equal, frame_with, header, load_prefix, local_sites, mined_signature_controls, mutation,
                                     observe_original_state, only, raw, records, require, rows, sapling_sites,
                                     source, tip, wire)
@@ -114,6 +115,7 @@ def prepare_full(run, originals, proof, controls, miner):
               (parent['parentHash'], expected.time + delay, expected.bits), label + ': parent and target')
         require(body(mined) == body(data), label + ': original transaction extent')
         require(block.block_hash != tip(original), label + ': distinct sibling')
+        require(int(block.block_hash, 16) <= decode_compact(expected.bits), label + ': sibling meets target')
         return replace_source(original | {'request': original['request'] | {'id': label}}, mined)
 
     incumbent = sibling('incumbent407', START, raw(originals['h407']), 1)
@@ -186,13 +188,15 @@ def native_residual(channel, init, originals, negatives, incumbent, reference):
                      ('binding-auth', 420), ('foreign', 420), ('proof', 421), ('spend-auth', 424)]:
         original, candidate = originals[f'h{h}'], negatives[label]
         plans = bound_jobs(original, candidate)
-        checked = deliver(candidate, plans)
+        # No residual RPC for an Action refusal. Only the outgoing-ciphertext
+        # case succeeds at Action authorization and reaches local state production.
+        checked = deliver(candidate, plans) if label == 'outgoing' else frame_with(candidate, [])
         if label == 'original-signature':
-            check_mined_signature(original, checked, only(rows(original), 11)['job'] | {'kind': 18})
+            check_signature_source(original, checked, only(rows(original), 11)['job'] | {'kind': 18})
         if label in SIGNATURE_CONTROLS:
             _, tx, kind, _ = SIGNATURE_CONTROLS[label]
             combined = next(j for j in plans if j['txIndex'] == tx and FULL.get(j['kind'], (None, None))[1] == kind)
-            check_mined_signature(original, checked, combined | {'kind': kind})
+            check_signature_source(original, checked, combined | {'kind': kind})
         bad[label] = checked
     equal(ask('close')['outcome'], 'closed', 'remaining provider closed')
     return healthy, alternative, bad
@@ -295,7 +299,8 @@ def historical(channel, init, originals, healthy, bad):
                 reply = submit(frame)
                 equal([reply['status'], reply['kind'], reply['code'], reply['detail'], reply['retained'], reply['localAction']],
                       ['refused', kind, code, detail, True, []], label + ': exact local refusal')
-                equal(reply['receiptJobs'], original_jobs(frame), label + ': refusal on the residual schedule')
+                equal(reply['receiptJobs'], original_jobs(frame) if label == 'outgoing' else None,
+                      label + ': jobs released only after Action authorization')
                 equal(channel.ask(SNAPSHOT), before, label + ': complete installed state unchanged')
         frame = healthy[h] if h >= START else frame_with(original, [r for r in rows(original) if not removed(r['job'])])
         trace = h >= START or any(j['kind'] in (*FULL, 8, 10, 17) for j in original_jobs(original))
@@ -445,7 +450,13 @@ def retained(channel, init, originals, healthy, alternative, bad):
         equal([state['status'], state['height'], state['tip']], ['ok', h, tip(f)], f'retained original bootstrap H{h}')
         trace[state['generation']] = f, frame, original_jobs(f)
 
-    state = state | {'revision': 0}
+    # Even preparation must refuse an invalid original. It cannot issue an
+    # owner, request residual work, or interfere with the next healthy sibling.
+    refused = channel.ask(dict(op='prepare', generation=state['generation'], observe=False,
+                               blocks=[bad['original-signature']]))
+    equal([refused[k] for k in ('status', 'code', 'progress', 'tip', 'pending', 'jobs', 'captured')],
+          ['refused', SIGNATURE_INVALID, 0, state['tip'], None, None, None], 'no premature residual issuance')
+    state = refused | {'revision': 0}
 
     def issue(op, status, *, observe=False, **fields):
         nonlocal state

@@ -1,55 +1,8 @@
 import Zcash.Runtime.Historical.BranchProbe
-import Zcash.Runtime.Historical.Pedersen
-import Zcash.Runtime.Historical.RecoveryLocal
-import Zcash.Validation.Historical.ScriptLocal
+import Zcash.Runtime.Historical.PedersenChecks
 import Zcash.Validation.Historical.Ironwood.LocalDecision
 
-open Lean Zcash.Chain.Historical.Branch Zcash.Runtime.Historical.BranchProbe
-open Zcash.Validation.Historical
-
-/-- Check the authorized receipts before the ordinary finisher can consume
-a supplied recovery answer. The Pedersen-only route retains its postflight. -/
-private def localSapling (mode : Option Zcash.Runtime.Historical.RecoveryMode)
-    (profile : ScriptLocal.Profile) (localSprout : Bool) (receipts : MixedBlockValidation.ReceiptMode)
-    (base : Backend Transport) : Backend Transport :=
-  { base with authorize := fun scope rows => do
-      let calls ← base.authorize scope rows
-      let (gate, pedersenRows, keyRows) :=
-        match mode with
-        | some selected => selected.recover scope calls.receipts receipts
-        | none => (.ok (), #[], #[])
-      let rounds ← liftM (IO.mkRef (#[] : Array Json))
-      let inspect : Except MixedBlockValidation.Error MixedBlockValidation.Accepted → Transport Unit := fun result => do
-        calls.inspect result
-        let (decision, reached) := match mode, result with
-          | none, .ok accepted => Zcash.Runtime.Historical.Pedersen.recover scope accepted.receipts
-          | _, _ => (.ok (), pedersenRows)
-        let recovered := result.toOption.map (·.completion)
-        let fields := if let some selected := mode then [("recoveryKeyMode", toJson selected.name), ("recoveryKeysLocal", .arr keyRows),
-          ("saplingRecovered", .arr (((recovered.map (·.recovered)).getD []).toArray.map
-            Zcash.Runtime.Historical.Protocol.recoveredJson)),
-          ("ironwoodRecovered", .arr (((recovered.map (·.ironwoodRecovered)).getD []).toArray.map
-            Zcash.Runtime.Historical.Protocol.recoveredJson))] else []
-        let fields := if profile.enabled then
-          ("scriptMode", toJson profile.name) ::
-          ("scriptTrace", Zcash.Runtime.Historical.ScriptTrace.traceJson calls.receipts) :: fields
-          else fields
-        let fields := if localSprout then
-          ("sproutMode", toJson "local") ::
-            (recovered.toList.map (fun completed => ("sproutCompletion",
-              Zcash.Runtime.Historical.Protocol.sproutCompletionJson completed))) ++ fields
-          else fields
-        let observed := Json.mkObj (fields ++ [
-          ("job", toJson calls.noteJob), ("finished", toJson result.isOk),
-          ("saplingTreeTrace", .arr (← (rounds.get : IO (Array Json)))), ("saplingRecoveryLocal", .arr reached)])
-        liftM (IO.eprintln observed.compress)
-        if let .error e := decision then throw (Failure.finish e)
-      if let .error e := gate then
-        inspect (.error e)
-        throw (Failure.finish e)
-      return { calls with
-        sapling := fun req => liftM (Zcash.Runtime.Historical.Pedersen.exchange rounds req)
-        inspect := inspect } }
+open Zcash.Runtime.Historical.BranchProbe Zcash.Validation.Historical
 
 def main (args : List String) : IO UInt32 := do
   let sha :: blake :: native :: init :: mode :: options := args | return 2
@@ -67,5 +20,6 @@ def main (args : List String) : IO UInt32 := do
     | _ => return 2
   if recovery.isSome && flags.contains "--local-coinbase-recovery" then return 2
   let proofFlags := flags.filter proofFlag
-  Zcash.Runtime.Historical.BranchProbe.runWith Ironwood.LocalDecision.check (localSapling recovery profile localSprout)
+  runWith Ironwood.LocalDecision.check (fun _ => id)
     (some ConcretePedersen.checkProfile) (sha :: blake :: native :: init :: mode :: (proofFlags ++ tail)) profile localSprout
+    (afterState := withPedersenChecks recovery profile localSprout)

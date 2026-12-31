@@ -381,6 +381,12 @@ def header(data):
 
 
 def check_mined_signature(original, poisoned, failure):
+    commitment = check_signature_source(original, poisoned, failure)
+    equal([only(rows(poisoned), 0)['ok'], only(rows(poisoned), 13)['blockCommitment']],
+          [True, commitment], poisoned['request']['id'] + ': native PoW, Equihash, Merkle and authorization commitment')
+
+
+def check_signature_source(original, poisoned, failure):
     label = poisoned['request']['id']
     history = only(rows(original), 13)['job']['history']
     # Independent byte reference: use the accepted parent's history, not a
@@ -393,8 +399,6 @@ def check_mined_signature(original, poisoned, failure):
                if left['authorizationLeaf'] != right['authorizationLeaf']]
     equal(changed, [failure['txIndex']], label + ': exact authorization occurrence')
     require(bad['authorizationRoot'] != good['authorizationRoot'], label + ': nontrivial authorization root')
-    equal([only(rows(poisoned), 0)['ok'], only(rows(poisoned), 13)['blockCommitment']],
-          [True, bad['combinedCommitment']], label + ': native PoW, Equihash, Merkle and authorization commitment')
     equal(bad['block']['commitment'], bad['combinedCommitment'], label + ': header commits to poisoned authorization')
 
     # The pinned originals have an independent successful native aggregate
@@ -410,6 +414,7 @@ def check_mined_signature(original, poisoned, failure):
     equal([full['ok'], full['proofs'], proof['pool'], proof['revision'], proof['proof']],
           [True, 1, pool, revision, view['proof']['wireHex']], label + ': native acceptance of the same original proof')
     equal(failure['previousOutputs'], full['job']['previousOutputs'], label + ': original signature-digest UTXO context')
+    return bad['combinedCommitment']
 
 
 def body(data):

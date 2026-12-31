@@ -140,7 +140,7 @@ theorem attemptWithLocalIronwood_completed {p providers realize mode limit c x} 
         LocalIONativeMeanings primitives mode providers.localSapling (recorded ok) := by
   obtain ⟨b,issued,checked⟩ := attemptWith_local_returned (laws.localMode.symm ▸ laws.checksAction) ran
   rw [laws.verifier, laws.localMode] at checked
-  obtain ⟨scope,e,sprout,out,ready,authorized,_,finished,_,same,sapling,action⟩ :=
+  obtain ⟨scope,e,sprout,_,out,ready,_,_,authorized,_,finished,_,same,sapling,action⟩ :=
     validateLocalProofsM_returned checked
   obtain ⟨sha,blake⟩ := laws.preparation b issued
   obtain ⟨hash,history,note,tree⟩ := laws.completion b issued scope x.receipts e authorized

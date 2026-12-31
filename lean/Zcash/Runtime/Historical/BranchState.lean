@@ -11,6 +11,11 @@ namespace Zcash.Runtime.Historical.BranchProbe
 
 open Zcash.Chain.Historical.Branch Zcash.Validation.Historical
 
+def produceFailure : LocalState.Error → Failure
+  | .sapling job (.note index stop) => .localRecovery (.sapling job index stop)
+  | .ironwood job (.note index stop) => .localRecovery (.ironwood job index stop)
+  | error => .finish error.validation
+
 /-- Local producers run before the residual authorizer. Script enrichment
 and local JoinSplit signatures see only residual slots; they cannot supply or
 alter any of the results later woven into the compatibility fold. -/
@@ -19,7 +24,7 @@ def withState (mode : LocalState.Mode) (authorization : MixedBlockValidation.Rec
   if !mode.enabled then base else
   { base with authorize := fun scope rows => do
       let plan : LocalState.Plan := ⟨mode, authorization, scope⟩
-      let produced ← ExceptT.mk (pure (plan.produce.mapError (Failure.finish ∘ LocalState.Error.validation)))
+      let produced ← ExceptT.mk (pure (plan.produce.mapError produceFailure))
       let calls ← base.authorize scope rows
       let packet ← ExceptT.mk (pure ((plan.materialize produced calls.receipts).mapError
         (Failure.finish ∘ LocalState.Error.validation)))

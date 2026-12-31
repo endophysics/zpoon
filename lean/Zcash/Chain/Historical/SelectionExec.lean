@@ -66,6 +66,8 @@ def classify : Failure → Status
   | .finish (.scriptExecution (.script ..)) => .rejected
   | .localAction (.invalid _) | .localAction (.invalidSignature ..) => .rejected
   | .localAction (.unsupported _) => .unsupported
+  | .localRecovery stop => if stop.contractFailure then .blocked else .rejected
+  | .nativeActionSignature _ => .rejected
   | .finish (.completion .receipt) => .blocked
   | .finish (.completion _) => .rejected
   | _ => .blocked

@@ -882,7 +882,7 @@ theorem finishLocalProofs {send history note sapling hash sinsemilla tree}
     Success (Ironwood.finishLocalProofsM check mode keys send history note sapling j n scope rows sprout)
       (Ironwood.finishLocalProofsM (m := Id) check mode keys (Blake2b256.Batch.ideal hash) (historyExchange hash)
         (NoteTreeStaged.idealExchange sinsemilla) (SaplingTreeStaged.idealExchange tree) j n scope rows sprout) := by
-  unfold Ironwood.finishLocalProofsM
+  unfold Ironwood.finishLocalProofsM Ironwood.finishWithActionM
   cases s : Ironwood.checkSapling keys scope with
   | error => exact success_pure _
   | ok sapling =>
