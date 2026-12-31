@@ -128,31 +128,23 @@ theorem CheckedJoinSplit.source {blake accepted tx row}
   obtain ⟨inventory, ok, selected⟩ := checked.inventory
   exact JoinSplitPlan.proof_source (JoinSplitPlan.check_success ok).1 selected checked.row
 
-private theorem completion_pair {prepared : Zcash.Validation.Historical.Prepared} {jobs receipts sigops completed}
-    (fold : SourceReceiptCompletion prepared jobs receipts sigops completed)
-    {r : Receipt} (member : r ∈ receipts) : (r.job, r) ∈ jobs.zip receipts := by
-  induction jobs generalizing receipts sigops completed with
-  | nil =>
-    cases receipts with
-    | nil => simp at member
-    | cons => exact False.elim fold
-  | cons job jobs ih =>
-    cases receipts with
-    | nil => simp at member
-    | cons first receipts =>
-      rcases List.mem_cons.mp member with rfl | rest
-      · exact List.mem_cons.mpr (Or.inl (congrArg (·, _) fold.1.1.1))
-      · exact List.mem_cons_of_mem _ (ih fold.2.choose_spec.1 rest)
-
 /-- Only meanings for aligned proof and signature jobs of this invocation.
 Neither an aggregate old JoinSplit-valid predicate, unobserved verifier call,
 nor tree-provider correctness appears as a premise. -/
 def JoinSplitProvider (native : HistoricalPrimitives) (before : State) (raw : ByteArray)
     (accepted : Accepted) : Prop :=
-  ∀ job receipt, (job, receipt) ∈ accepted.prepared.jobs.zip accepted.receipts →
-    (job.kind = .joinSplitSignature ∨ job.kind = .phgr ∨ job.kind = .sproutGroth16) →
+  ∀ receipt ∈ accepted.receipts,
+    (receipt.job.kind = .joinSplitSignature ∨ receipt.job.kind = .phgr ∨ receipt.job.kind = .sproutGroth16) →
     SourceNativeJob native
-      (nextNativeContext raw before accepted.prepared.block accepted.prepared.era) job receipt
+      (nextNativeContext raw before accepted.prepared.block accepted.prepared.era) receipt.job receipt
+
+/-- Only the independently selected signature has native meaning here. This
+premise is usable when the Groth16 proof slot was produced locally. -/
+def JoinSplitSignatureProvider (native : HistoricalPrimitives) (before : State) (raw : ByteArray)
+    (accepted : Accepted) : Prop :=
+  ∀ receipt ∈ accepted.receipts, receipt.job.kind = .joinSplitSignature →
+    SourceNativeJob native
+      (nextNativeContext raw before accepted.prepared.block accepted.prepared.era) receipt.job receipt
 
 theorem SproutAcceptedSource.checkedJoinSplit {sha blake before cursor time accepted site}
     (source : SproutAcceptedSource sha blake before cursor time accepted)
@@ -163,57 +155,49 @@ theorem SproutAcceptedSource.checkedJoinSplit {sha blake before cursor time acce
     JoinSplitPlan.select_source source.prepared.commitments.projection (JoinSplitPlan.check_success check).1 original
   exact ⟨tx, row, same, ⟨⟨inventory, check, inInventory⟩, inTx⟩⟩
 
-/-- Installs no extraction assumption. The exact finisher guard aligns the
-two independent receipts with the actual scheduled calls. -/
-theorem CheckedJoinSplit.native {sha blake before cursor time accepted tx row native}
+theorem CheckedJoinSplit.nativeSignature {blake before raw accepted tx row native}
     (checked : CheckedJoinSplit blake accepted tx row)
-    (source : SproutAcceptedSource sha blake before cursor time accepted)
-    (provider : JoinSplitProvider native before (cursor.bytes.extract cursor.position cursor.limit) accepted) :
-    native.joinSplitAuthorization tx.authorization.observation ∧ row.Accepted native := by
+    (provider : JoinSplitSignatureProvider native before raw accepted) :
+    native.joinSplitAuthorization tx.authorization.observation := by
   obtain ⟨inventory, ok, selected⟩ := checked.inventory
   obtain ⟨planned, matched⟩ := JoinSplitPlan.check_success ok
   obtain ⟨sig, sigMem, sigMatched⟩ := JoinSplitPlan.signature_receipt matched selected
-  obtain ⟨proof, proofMem, proofMatched⟩ := JoinSplitPlan.proof_receipt matched selected checked.row
   obtain ⟨_, _, _, _, auth, _⟩ := JoinSplitPlan.transaction_source planned selected
   have authKind : tx.authorization.job.kind = .joinSplitSignature := by rw [auth]; rfl
-  have proofKind := (checked.source).2.2.1
-  obtain ⟨_, _, installed⟩ := source.construction
-  obtain ⟨_, folded, _, _, _⟩ := installed.compared
-  let context := nextNativeContext (cursor.bytes.extract cursor.position cursor.limit) before
-    accepted.prepared.block accepted.prepared.era
-  refine ⟨AuthorizationCall.accepted_of_receipt (context := context) authKind sigMatched ?_,
-    ProofCall.accepted_of_receipt (context := context) proofKind proofMatched ?_⟩
-  · apply provider _ _ (completion_pair folded sigMem)
-    rw [sigMatched.2.2.1, authKind]
-    exact Or.inl rfl
-  · apply provider _ _ (completion_pair folded proofMem)
-    rw [proofMatched.2.2.1, proofKind]
-    cases row.input.revision <;> simp [JoinSplitPlan.proofKind]
+  exact AuthorizationCall.accepted_of_receipt authKind sigMatched
+    (provider sig sigMem (sigMatched.2.2.1 ▸ authKind))
 
 /-- The meaning of the selected proof is independent of the signature
 operation, even if both belong to the same original transaction. -/
 def JoinSplitProofProvider (native : HistoricalPrimitives) (before : State) (raw : ByteArray)
     (accepted : Accepted) : Prop :=
-  ∀ job receipt, (job, receipt) ∈ accepted.prepared.jobs.zip accepted.receipts →
-    (job.kind = .phgr ∨ job.kind = .sproutGroth16) →
+  ∀ receipt ∈ accepted.receipts, (receipt.job.kind = .phgr ∨ receipt.job.kind = .sproutGroth16) →
     SourceNativeJob native
-      (nextNativeContext raw before accepted.prepared.block accepted.prepared.era) job receipt
+      (nextNativeContext raw before accepted.prepared.block accepted.prepared.era) receipt.job receipt
 
 theorem CheckedJoinSplit.nativeProof {sha blake before cursor time accepted tx row native}
     (checked : CheckedJoinSplit blake accepted tx row)
-    (source : SproutAcceptedSource sha blake before cursor time accepted)
+    (_source : SproutAcceptedSource sha blake before cursor time accepted)
     (provider : JoinSplitProofProvider native before (cursor.bytes.extract cursor.position cursor.limit) accepted) :
     row.Accepted native := by
   obtain ⟨inventory, ok, selected⟩ := checked.inventory
   obtain ⟨proof, proofMem, proofMatched⟩ :=
     JoinSplitPlan.proof_receipt (JoinSplitPlan.check_success ok).2 selected checked.row
   have proofKind := checked.source.2.2.1
-  obtain ⟨_, _, installed⟩ := source.construction
-  obtain ⟨_, folded, _, _, _⟩ := installed.compared
   apply ProofCall.accepted_of_receipt proofKind proofMatched
-  apply provider _ _ (completion_pair folded proofMem)
+  apply provider _ proofMem
   rw [proofMatched.2.2.1, proofKind]
   cases row.input.revision <;> simp [JoinSplitPlan.proofKind]
+
+/-- Installs no extraction assumption. The exact finisher guard aligns the
+two independent receipts with the actual scheduled calls. -/
+theorem CheckedJoinSplit.native {sha blake before cursor time accepted tx row native}
+    (checked : CheckedJoinSplit blake accepted tx row)
+    (source : SproutAcceptedSource sha blake before cursor time accepted)
+    (provider : JoinSplitProvider native before (cursor.bytes.extract cursor.position cursor.limit) accepted) :
+    native.joinSplitAuthorization tx.authorization.observation ∧ row.Accepted native :=
+  ⟨checked.nativeSignature (fun r mem sig => provider r mem (.inl sig)),
+    checked.nativeProof source (fun r mem proof => provider r mem (.inr proof))⟩
 
 theorem CheckedJoinSplit.proofStatement {sha blake before cursor time accepted tx row native circuit}
     (checked : CheckedJoinSplit blake accepted tx row)

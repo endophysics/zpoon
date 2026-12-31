@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Validation.Historical.JoinSplitPlan.Exec
+public import Zcash.Validation.Historical.JoinSplitPlan.LocalGroth16
 public import Zcash.Pools.Sprout.Statement.Relation
 public import Zcash.Pools.Sprout.Statement.Ed25519
 
@@ -88,6 +88,17 @@ known soundness caveat; strict verifier compatibility is not an extractor. -/
 def ProofCall.Extracts (call : ProofCall) (native : HistoricalPrimitives) (circuit : CircuitModel) : Prop :=
   call.Accepted native → ∃ a : circuit.Assignment, circuit.Satisfies call.input a
 
+/-- An assignment can remember which verifier actually accepted its proof.
+The local alternative is an exact decoded equation, not an interpretation
+of the native Groth16 predicate. -/
+def ProofCall.AcceptedOrLocal (call : ProofCall) (native : HistoricalPrimitives) : Prop :=
+  call.Accepted native ∨ call.LocalGroth16
+
+/-- Conditional extraction for the original proof and concretely selected
+Sprout Groth16 key. No native verdict is needed or implied. -/
+def ProofCall.LocalExtracts (call : ProofCall) (circuit : CircuitModel) : Prop :=
+  call.LocalGroth16 → ∃ a : circuit.Assignment, circuit.Satisfies call.input a
+
 /-- Separate assumed circuit/setup correspondence: a satisfying assignment
 for this key and packed vector projects to a witness for this exact logical
 tuple. An accepted historical proof does not establish this premise either. -/
@@ -95,12 +106,24 @@ def ProofCall.CircuitCorrespondence (call : ProofCall) (circuit : CircuitModel) 
   ∀ a : circuit.Assignment, circuit.Satisfies call.input a →
     ∃ w, circuit.witness a = some w ∧ Holds call.input.inputs w
 
+private theorem statement_of_assignment {call : ProofCall} {circuit : CircuitModel}
+    (assignment : ∃ a, circuit.Satisfies call.input a) (correct : call.CircuitCorrespondence circuit) :
+    ∃ a w, circuit.Satisfies call.input a ∧ circuit.witness a = some w ∧
+      Holds call.input.inputs w ∧ w.hiddenDelta = publicDelta call.input.inputs := by
+  obtain ⟨a, aSat⟩ := assignment
+  obtain ⟨w, decoded, holds⟩ := correct a aSat
+  exact ⟨a, w, aSat, decoded, holds, holds.balance.hiddenDelta⟩
+
 theorem ProofCall.statement {call : ProofCall} {native circuit} (accepted : call.Accepted native)
     (extracts : call.Extracts native circuit) (correct : call.CircuitCorrespondence circuit) :
     ∃ a w, circuit.Satisfies call.input a ∧ circuit.witness a = some w ∧
-      Holds call.input.inputs w ∧ w.hiddenDelta = publicDelta call.input.inputs := by
-  obtain ⟨a, aSat⟩ := extracts accepted
-  obtain ⟨w, decoded, holds⟩ := correct a aSat
-  exact ⟨a, w, aSat, decoded, holds, holds.balance.hiddenDelta⟩
+      Holds call.input.inputs w ∧ w.hiddenDelta = publicDelta call.input.inputs :=
+  statement_of_assignment (extracts accepted) correct
+
+theorem ProofCall.localStatement {call : ProofCall} {circuit} (accepted : call.LocalGroth16)
+    (extracts : call.LocalExtracts circuit) (correct : call.CircuitCorrespondence circuit) :
+    ∃ a w, circuit.Satisfies call.input a ∧ circuit.witness a = some w ∧
+      Holds call.input.inputs w ∧ w.hiddenDelta = publicDelta call.input.inputs :=
+  statement_of_assignment (extracts accepted) correct
 
 end Zcash.Validation.Historical.JoinSplitPlan

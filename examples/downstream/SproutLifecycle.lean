@@ -55,6 +55,27 @@ theorem localOldSlot {p script native circuit deployment path i j}
   obtain ⟨lineage, origin, _, _, effects⟩ := selected.consume history slot
   exact ⟨selected, exactCall, profile, lineage, origin, effects⟩
 
+/-- Use the checked original proof, not a native positive. Neither the
+verifying key nor the endpoint supplies an opening or circuit theorem. -/
+theorem localGroth16Slot {p script native circuit deployment path i j}
+    (history : SproutHistory p script path) (call : SproutProofAt p.blake path i j)
+    (key : Zcash.Primitives.Groth16.SelectedSproutKey)
+    (ok : call.row.checkGroth16 key = .ok ())
+    (signature : LocalJoinSplitAuthorization deployment p.blake call.edge.result)
+    (extraction : call.row.LocalExtracts circuit) (correct : call.row.CircuitCorrespondence circuit)
+    (slot : Slot) :
+    ∃ selected : SproutAssignment native circuit Ed25519.concreteSha512 p.blake path i j,
+      selected.call = call ∧
+      call.row.proofSpan = JoinSplitPlan.Description.proofSpan call.row.site.description ∧
+      ∃ lineage : SelectedLineage path i selected.call.edge j selected.call.row.site,
+        (SproutOrigin lineage (selected.witness.old slot) ∨ SproutPathWaiver (selected.witness.old slot)) ∧
+        SproutAssignmentEffects selected := by
+  have verified := JoinSplitPlan.ProofCall.localGroth16_of_check ok
+  have original := call.originalGroth16 history verified
+  obtain ⟨selected, same, _⟩ := call.assignFromLocalGroth16 verified signature extraction correct
+  obtain ⟨lineage, origin, _, _, effects⟩ := selected.consume history slot
+  exact ⟨selected, same, original.proofSpan, lineage, origin, effects⟩
+
 /-- On the successful origin branch of an enforced path through an owning
 parent anchor, use the older proof's own hidden assignment, without treating
 an accepted spender as a proof of historical creator extraction. -/
