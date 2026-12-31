@@ -79,10 +79,11 @@ def EdgeSupply (e : Endpoint) (limit : Nat) (m : Meaning) (deterministic : Prop)
       ModernConfirmation live p e.action c.session q s supervisor) ∧
     SelectedServices deterministic refs p e.action m q i.block (i.fill trees mmr) s c.session job plan r extra
 
-/-- A checked historical predecessor is supplied by the retained book. From
-that cut the original occurrences, actual issued worlds and budget determine
-all activation/modern calls. The result is the CLI's actual commit readout
-and the same selected source/charge theorem used by monetary consumers. -/
+/-- The rewind restores the checked common ancestor from the retained book.
+From there the original occurrences, actual issued worlds and budget
+determine the historical and activation/modern calls. The result is the
+CLI's actual commit readout and the selected source and charge evidence used
+by monetary consumers. -/
 theorem publish_recorded_source {m root paid tip ss line budget full s live supervisor demand} {host : Vector}
     {deterministic : Prop}
     (e : Endpoint) (replay : NU8Prefix.Replay)
@@ -95,18 +96,19 @@ theorem publish_recorded_source {m root paid tip ss line budget full s live supe
     (noConflict : (e.providers.localRedJubjub && e.providers.localSapling.isSome) = false)
     (actionMode : NU8AttemptCapacity.ActionMode e.providers e.action)
     (effects : NU8AttemptCapacity.Effects e.providers live)
+    (historical : HistoricalEdgeSupply)
+    (historicalDelivery : HistoricalDelivery m (e.validators (ss.book.current.generation + budget))
+      (ss.book.current.generation + budget) historical live host)
+    (settlement : RetainedSettlement m root ss.book tip)
     (sources : ∀ base, rewind ss.book.current.session ss.book.current.generation ss.book.current.active
         (handles ss.book.current.active tip.path) = .ok base →
-      Itinerary (e.validators (ss.book.current.generation + budget))
-        (EdgeSupply e (ss.book.current.generation + budget) m deterministic effects.refs (host .attemptSpoolBytes)) tip.path
+      Itinerary (e.validators (ss.book.current.generation + budget)) historical
+        (EdgeSupply e (ss.book.current.generation + budget) m deterministic effects.refs (host .attemptSpoolBytes))
         ⟨base,ss.book.current.generation,ss.book.current.session⟩
         (replacement ss.book.current.active tip.path) s demand)
     (retained : ∀ base, rewind ss.book.current.session ss.book.current.generation ss.book.current.active
         (handles ss.book.current.active tip.path) = .ok base →
       deterministic → base.image.batchEntries = [])
-    (laws : let v := e.validators (ss.book.current.generation + budget)
-            ∀ result t, publishM v ss.book (ticket ss.book tip) s = .ok result t →
-              ∀ call a w, LiveBook.PublishCall v ss.book (ticket ss.book tip) s t call a w → call.Facts m paid)
     (initial : live s) :
     let v := e.validators (ss.book.current.generation + budget)
     line.utf8ByteSize + 1 ≤ host .inputFrameBytes ∧
@@ -117,11 +119,11 @@ theorem publish_recorded_source {m root paid tip ss line budget full s live supe
       result.progress = (replacement ss.book.current.active tip.path).length ∧
       (∀ axis, administrationAt ss.book tip result.progress axis + demand (.work axis) ≤ host (.work axis)) ∧
       (deterministic → result.book.current.active.image.batchEntries = []) ∧
-      LiveBook.Sound m root paid result.book ∧
-      (∀ a ∈ LiveBook.entries ss.book result, paid a) ∧
-      (¬ Parallel.SpendBatch.TranscriptBad ((LiveBook.entries ss.book result).map Parallel.SpendBatch.OwnedEntry.observation) →
-        LiveBook.Authorized m root ss.book (ticket ss.book tip) result)) := by
+      SourceSpine m root result.book.current.active ∧
+      RegisteredInputs result.book 0 (Zcash.Experimental.NU8.Selection.sequence result.book.current.active) ∧
+      result.book.tips = ss.book.tips ∧ result.book.journal = ss.book.journal) := by
   obtain ⟨base,cut⟩ := selected_rewind ss.book tip domain.live
+  obtain ⟨prior,common⟩ := settlement.rewind domain.history domain.nominated cut
   have routeRoom : Covers host (schedule [selectionStorage ss.book, selectionReplay ss.book tip, demand]) :=
     cover.trans (schedule_member (by simp))
   have room : (ticket ss.book tip).withinCapacity (ss.capacityFor (ticket ss.book tip)) = true := by
@@ -131,10 +133,13 @@ theorem publish_recorded_source {m root paid tip ss line budget full s live supe
   have rebuild := (sources base cut).rebuild (n := 0) (budget := ss.book.current.generation + budget)
     (deterministic := deterministic)
     (live := live) (host := host) (routeRoom.trans (schedule_member (by simp)))
-    (Nat.add_le_add_left budgetRoom _) (by
+    (Nat.add_le_add_left budgetRoom _) historicalDelivery (by
       intro c x t price after edge active enough funded
-      obtain ⟨i,trees,mmr,plan,r,rows,job,cut,width,extra,d,valid,_canon,admitted,shape,coordinates,profile,sessionWidth,
+      obtain ⟨i,trees,mmr,plan,r,rows,job,cut,width,extra,d,valid,canon,admitted,shape,coordinates,profile,sessionWidth,
         rfl,rfl,spool,confirm,services⟩ := edge
+      have step : SourceStep m c.active.image.phase c.generation x.block.source
+          (.modern ((i.fill trees mmr).after c.active.image.phase.view)) :=
+        .modern d.original.facts canon
       have paidRow := spool.modern
         (host := host) (funded.trans ((right _ _).trans (left _ _)))
       cases services with
@@ -146,7 +151,7 @@ theorem publish_recorded_source {m root paid tip ss line budget full s live supe
             fun h u start => WorkerInputs.delivered selected sessionWidth d.generationABI (inputs host h u start).2,
             confirm⟩ active
         exact checked.weaken fun _ _ ⟨alive,out,result,after,source,individual⟩ =>
-          ⟨alive,out,result,⟨after,source⟩,fun _ => individual⟩
+          ⟨alive,out,result,⟨after,source⟩,after.symm ▸ step,fun _ => individual⟩
       | @batch h mode extra lock audit rounds inputs capacity lifetime =>
         have checked := reached_batch_source_at (m := m) (old := e.historical) (action := e.action) (session := c.session)
           (attempts := e.attempts) (memo := e.memo) (job := job) (host := host) (lock := lock) (mode := mode)
@@ -156,18 +161,19 @@ theorem publish_recorded_source {m root paid tip ss line budget full s live supe
             fun u start => (capacity u start).weaken (funded.trans ((right _ _).trans (right _ _))),
             lifetime,confirm⟩ active
         exact checked.weaken fun _ _ ⟨alive,out,result,after,source,strict,_⟩ =>
-          ⟨alive,out,result,⟨after,source⟩,fun yes => strict (audit yes)⟩
-    ) initial (retained base cut)
-  have published := settle_complete (post := fun path => deterministic → path.image.batchEntries = [])
-    domain.nominated rfl cut rebuild
+          ⟨alive,out,result,⟨after,source⟩,after.symm ▸ step,fun yes => strict (audit yes)⟩
+    ) initial prior (retained base cut)
+  have published := settle_complete
+    (post := fun path => SourceSpine m root path ∧ (deterministic → path.image.batchEntries = []))
+    domain.nominated rfl cut (rebuild.weaken fun _ _ ⟨alive,out,ran,history,originals,clean⟩ =>
+      ⟨alive,out,ran,settlement.matches common originals history,history,clean⟩)
   have ok := published.weaken fun _ _ h => And.intro h.1 h.2.1
   have observed := operate_publish_covered (r := replay) (old := e.historical) (p := e.providers)
     (attempts := e.attempts) (action := e.action) (memo := e.memo) command room ok
-  have certified := published_source domain.history (published.weaken fun _ _ h => h.2.1) laws
-  refine ⟨?_,observed,?_⟩
-  · exact publication_command_covered cover
-  · exact (At.unique published certified).weaken (fun _ _ ⟨⟨alive,ok,matched,progress,_,_,clean⟩,readback⟩ =>
-      ⟨alive,ok,matched,progress,publication_admin_covered cover progress.le,clean,readback⟩)
+  refine ⟨publication_command_covered cover,observed,?_⟩
+  exact published.weaken (fun _ _ ⟨alive,ok,matched,progress,tips,journal,history,clean⟩ =>
+    ⟨alive,ok,matched,progress,publication_admin_covered cover progress.le,clean,history,
+      RegisteredInputs.installed domain.history domain.nominated matched journal tips,tips,journal⟩)
 
 /-- The CLI operation, install and report sequence, with its private response
 projected away only after the terminal frame. The standard owner-bound

@@ -5,6 +5,7 @@ import all Init.System.ST
 public import Zcash.Runtime.NU8CapacityIO
 public import Zcash.Experimental.NU8.Resources.RouteCapacity
 public import Zcash.Experimental.NU8.Selection.ReplayIO
+public import Zcash.Runtime.NU8CapacityOrigins
 import all Zcash.Experimental.NU8.Selection.Path
 
 @[expose] public section
@@ -169,16 +170,18 @@ theorem selected_rewind (book : Book) (tip : Tip)
 /-- A historical occurrence runs its original historical checker. An
 activation or modern occurrence runs the maintained NU8 checker with its
 own original scope and no historical receipt injection. -/
-theorem historical_step {v : Validators IO} {c x s} {p : _ → World → Prop}
+theorem historical_step {v : Validators IO} {c x s}
+    {p : Zcash.Chain.Historical.Branch.Checked (historicalParent c) x.block → World → Prop}
     (lane : route c.active.image = .ok .historical)
     (prior : At (v.historical c.session (historicalParent c) x.block) s
-      (fun r t => ∃ ok, r = .ok ok ∧ p (Zcash.Chain.Historical.Branch.install ok).active t)) :
-    At (checkM v c x) s (fun r t => ∃ ok, r = .ok ok ∧ p ok.image.past t) := by
+      (fun r t => ∃ ok, r = .ok ok ∧ p ok t)) :
+    At (checkM v c x) s (fun r t => ∃ ok ready, r = .ok ok ∧
+      ok.image = ⟨(Zcash.Chain.Historical.Branch.install ready).active,[]⟩ ∧ p ready t) := by
   simp only [checkM,lane]
   apply prior.bind
   intro result t h
   obtain ⟨ok,rfl,paid⟩ := h
-  exact At.pure ⟨_,rfl,paid⟩
+  exact At.pure ⟨_,ok,rfl,rfl,paid⟩
 
 theorem modern_step {v : Validators IO} {c x s} {p : Ready (modernScope c x) → World → Prop}
     (lane : route c.active.image = .ok .activation ∨ route c.active.image = .ok .modern)
@@ -192,14 +195,33 @@ theorem modern_step {v : Validators IO} {c x s} {p : Ready (modernScope c x) →
     obtain ⟨ok,rfl,paid⟩ := h
     exact At.pure ⟨_,ok,rfl,rfl,paid⟩
 
-/-- A replacement starting at or after the last historical predecessor. The
-lane check includes the activation edge. The next provider/world obligation
-is created only for an actually issued child, never by starting a second
-allocation at the same provider round. -/
-inductive Itinerary (v : Validators IO)
-    (supply : Controller → Request → World → Vector → (State → Prop) → Prop) (winner : Path) :
+/-- Capacity and service evidence for a historical occurrence at its reached
+branch and world, including the independent source successor it promises. -/
+abbrev HistoricalEdgeSupply :=
+  Controller → Request → World → Vector → (Zcash.Chain.Historical.Branch.Path → Prop) → Prop
+
+def HistoricalDelivery (m : Meaning) (v : Validators IO) (budget : Nat)
+    (supply : HistoricalEdgeSupply) (live : World → Prop) (host : Vector) : Prop :=
+  ∀ c x s price after, supply c x s price after → live s → c.generation < budget → Covers host price →
+    At (v.historical c.session (historicalParent c) x.block) s (fun r t => live t ∧
+      ∃ ok, r = .ok ok ∧ after (Zcash.Chain.Historical.Branch.install ok).active ∧
+        HistoricalSource m (Zcash.Chain.Historical.Branch.recorded ok))
+
+/-- The selected replacement may start before activation. A continuation
+uses only the checked child and returned world of the reached occurrence,
+not a second allocation at the same provider round. -/
+inductive Itinerary (v : Validators IO) (past : HistoricalEdgeSupply)
+    (supply : Controller → Request → World → Vector → (State → Prop) → Prop) :
     Controller → List Request → World → Vector → Prop where
-  | done {c s} : Matches c.active winner → Itinerary v supply winner c [] s zero
+  | done {c s} : Itinerary v past supply c [] s zero
+  | historical {c x xs s price envelope after}
+      (lane : route c.active.image = .ok .historical)
+      (source : past c x s price after)
+      (cost : Checked c x → World → Vector)
+      (bound : ∀ ok t, Covers envelope (cost ok t))
+      (tail : ∀ (ok : Checked c x) t, checkM v c x s = .ok (.ok ok) t → after ok.image.past →
+        Itinerary v past supply (install ok) xs t (cost ok t)) :
+      Itinerary v past supply c (x :: xs) s (serial price envelope)
   | step {c x xs s price envelope after}
       (lane : route c.active.image = .ok .activation ∨ route c.active.image = .ok .modern)
       (empty : x.block.receipts.isEmpty = true)
@@ -207,42 +229,89 @@ inductive Itinerary (v : Validators IO)
       (cost : Checked c x → World → Vector)
       (bound : ∀ ok t, Covers envelope (cost ok t))
       (tail : ∀ (ok : Checked c x) t, checkM v c x s = .ok (.ok ok) t → after ok.image.phase.view →
-        Itinerary v supply winner (install ok) xs t (cost ok t)) :
-      Itinerary v supply winner c (x :: xs) s (serial price envelope)
+        Itinerary v past supply (install ok) xs t (cost ok t)) :
+      Itinerary v past supply c (x :: xs) s (serial price envelope)
 
-theorem Itinerary.rebuild {v supply winner c xs s demand} {host : Vector} {live : World → Prop}
-    {n budget : Nat} {deterministic : Prop} (path : Itinerary v supply winner c xs s demand)
+/-- A single replacement pays for exactly its reached edge. Its empty tail
+does not require a separate terminal fact or a second validator reserve. -/
+theorem Itinerary.single {v past supply c x s price after}
+    (lane : route c.active.image = .ok .activation ∨ route c.active.image = .ok .modern)
+    (empty : x.block.receipts.isEmpty = true) (source : supply c x s price after) :
+    Itinerary v past supply c [x] s price := by
+  have one : Itinerary v past supply c [x] s (serial price zero) :=
+    .step lane empty source (fun _ _ => zero) (fun _ _ => Covers.refl zero) (fun _ _ _ _ => .done)
+  have cost : serial price zero = price := by
+    funext axis
+    cases peak : axis.peak <;> simp [serial,zero,peak]
+  exact cost ▸ one
+
+theorem Itinerary.rebuild {m root v past supply c xs s demand} {host : Vector} {live : World → Prop}
+    {n budget : Nat} {deterministic : Prop} (path : Itinerary v past supply c xs s demand)
     (cover : Covers host demand) (room : c.generation + xs.length ≤ budget)
+    (applyPast : HistoricalDelivery m v budget past live host)
     (applySource : ∀ c x t price after, supply c x t price after → live t → c.generation < budget →
       Covers host price → At (v.modern c.session (modernScope c x)) t
         (fun r u => live u ∧ ∃ ok, r = .ok ok ∧ after ok.after ∧
+          SourceStep m c.active.image.phase c.generation x.block.source (.modern ok.after) ∧
           (deterministic → ok.assurance.entries = [])))
-    (initial : live s) (retained : deterministic → c.active.image.batchEntries = []) :
-    At (rebuildM v c n xs) s (fun r t => live t ∧ ∃ out, r = .ok out ∧ Matches out.active winner ∧
+    (initial : live s) (history : SourceSpine m root c.active)
+    (retained : deterministic → c.active.image.batchEntries = []) :
+    At (rebuildM v c n xs) s (fun r t => live t ∧ ∃ out, r = .ok out ∧
+      SourceSpine m root out.active ∧
+      Zcash.Experimental.NU8.Selection.sequence out.active =
+        Zcash.Experimental.NU8.Selection.sequence c.active ++ xs.map requestOriginal ∧
       (deterministic → out.active.image.batchEntries = [])) := by
   induction path generalizing n with
-  | done finish => exact At.pure ⟨initial,_,rfl,finish,retained⟩
+  | done => exact At.pure ⟨initial,_,rfl,history,by simp,retained⟩
+  | @historical c x xs s price envelope after lane source cost bound tail ih =>
+    simp only [List.length_cons] at room
+    have old := applyPast c x s price after source initial (by omega) (cover.trans (left _ _))
+    have checked := historical_step (v := v) (p := fun ready u => live u ∧
+        after (Zcash.Chain.Historical.Branch.install ready).active ∧
+        HistoricalSource m (Zcash.Chain.Historical.Branch.recorded ready)) lane
+      (old.weaken fun _ _ ⟨hl,ok,eq,valid,seen⟩ => ⟨ok,eq,hl,valid,seen⟩)
+    obtain ⟨_,u,ran,ok,ready,rfl,image,next,valid,seen⟩ := checked
+    have enough : (install ok).generation + xs.length ≤ budget := by simp only [install]; omega
+    have validImage : after ok.image.past := by rw [image]; exact valid
+    have reached : SourceSpine m root (install ok).active := by
+      change SourceSpine m root ⟨ok.image,before c x :: c.active.frames⟩
+      rw [image]
+      exact history.historical lane ready seen
+    have clean : deterministic → (install ok).active.image.batchEntries = [] := by
+      intro _
+      change ok.image.batchEntries = []
+      simp [image,Image.batchEntries]
+    obtain ⟨result,z,ranTail,liveOut,out,rfl,certified,originals,cleanOut⟩ := ih ok u ran validImage (n := n+1)
+      (cover.trans ((right _ _).trans (bound ok u))) enough next reached clean
+    refine ⟨.ok out,z,?_,liveOut,out,rfl,certified,?_,cleanOut⟩
+    · simp only [rebuildM, Zcash.Chain.Retained.rebuildM]
+      exact bind_run ran ranTail
+    · simpa only [sequence_install,List.map_cons,List.append_assoc,List.singleton_append] using originals
   | @step c x xs s price envelope after lane empty source cost bound tail ih =>
     simp only [List.length_cons] at room
     have modern := applySource c x s price after source initial (by omega) (cover.trans (left _ _))
     have checked := modern_step (v := v)
-      (p := fun ready u => live u ∧ after ready.after ∧ (deterministic → ready.assurance.entries = [])) lane empty
-      (modern.weaken fun _ _ ⟨hl,ok,eq,valid,individual⟩ => ⟨ok,eq,hl,valid,individual⟩)
-    obtain ⟨_,u,ran,ok,ready,rfl,image,next,valid,individual⟩ := checked
+      (p := fun ready u => live u ∧ after ready.after ∧
+        SourceStep m c.active.image.phase c.generation x.block.source (.modern ready.after) ∧
+        (deterministic → ready.assurance.entries = [])) lane empty
+      (modern.weaken fun _ _ ⟨hl,ok,eq,valid,successor,individual⟩ => ⟨ok,eq,hl,valid,successor,individual⟩)
+    obtain ⟨_,u,ran,ok,ready,rfl,image,next,valid,successor,individual⟩ := checked
     have enough : (install ok).generation + xs.length ≤ budget := by simp only [install]; omega
     have validImage : after ok.image.phase.view := by rw [image]; exact valid
+    have reached : SourceSpine m root (install ok).active :=
+      .next history rfl (by rw [image]; exact successor)
     have clean : deterministic → (install ok).active.image.batchEntries = [] := by
       intro strict
       change ok.image.batchEntries = []
       rw [image]
       change ready.assurance.entries ++ c.active.image.batchEntries = []
       simp only [individual strict,retained strict,List.nil_append]
-    obtain ⟨result,z,ranTail,final⟩ := ih ok u ran validImage (n := n+1)
-      (cover.trans ((right _ _).trans (bound ok u))) enough next clean
-    refine ⟨result,z,?_,final⟩
-    simp only [rebuildM, Zcash.Chain.Retained.rebuildM]
-    apply bind_run ran
-    exact ranTail
+    obtain ⟨result,z,ranTail,liveOut,out,rfl,certified,originals,cleanOut⟩ := ih ok u ran validImage (n := n+1)
+      (cover.trans ((right _ _).trans (bound ok u))) enough next reached clean
+    refine ⟨.ok out,z,?_,liveOut,out,rfl,certified,?_,cleanOut⟩
+    · simp only [rebuildM, Zcash.Chain.Retained.rebuildM]
+      exact bind_run ran ranTail
+    · simpa only [sequence_install,List.map_cons,List.append_assoc,List.singleton_append] using originals
 
 /-- The selected publication boundary shared by preplanned contracts and
 world-indexed service delivery. No new call is made during settlement. -/
@@ -268,10 +337,69 @@ theorem settle_complete {v : Validators IO} {book tip key base s} {live : World 
   · intro out t ⟨nextLive,success,matched,progress,proved⟩
     exact At.pure (by simp [finish,success,matched,progress,nextLive,proved])
 
-/-- The selected winner's consensus image and original requests are the
-source endpoint, not an equality supplied for the returned publication.
-The theorem derives a real `publishM` return from the same checker and
-`rebuildM` schedule used for a failed or successful replacement. -/
+/-- An empty suffix restores only the retained ancestor and retires the
+owner. Nomination and settlement still run, but no worker world is used. -/
+theorem publish_empty_replacement {m root paid book tip base s} {v : Validators IO}
+    (sound : LiveBook.Sound m root paid book)
+    (settlement : RetainedSettlement m root book tip)
+    (nominated : nominate book = .ok tip)
+    (cut : rewind book.current.session book.current.generation book.current.active
+      (handles book.current.active tip.path) = .ok base)
+    (empty : replacement book.current.active tip.path = []) :
+    publishM v book (ticket book tip) s =
+      .ok ⟨{book with current := retire ⟨base,book.current.generation,book.current.session⟩},.published,0⟩ s := by
+  obtain ⟨prior,common⟩ := settlement.rewind sound nominated cut
+  have matched : Matches base tip.path :=
+    settlement.matches common (by rw [empty]; simp) prior
+  simp only [publishM,nominated,↓reduceIte,switchM,Zcash.Chain.Retained.switchM,cut,empty,rebuildM,
+    Zcash.Chain.Retained.rebuildM]
+  apply bind_run
+  · apply bind_run
+    · rfl
+    · rfl
+  · simp [finish,settle,Zcash.Chain.Retained.settle,retire,matched]
+    rfl
+
+/-- At activation, the one-edge replacement installs the fresh certificate
+issued from the actual historical cut. Its one worker return determines
+both the published image and the charged progress. -/
+theorem publish_activation_replacement {m root paid book tip base x s} {v : Validators IO}
+    {post : Ready (modernScope ⟨base,book.current.generation,book.current.session⟩ x) → World → Prop}
+    (sound : LiveBook.Sound m root paid book)
+    (settlement : RetainedSettlement m root book tip)
+    (nominated : nominate book = .ok tip)
+    (cut : rewind book.current.session book.current.generation book.current.active
+      (handles book.current.active tip.path) = .ok base)
+    (one : replacement book.current.active tip.path = [x])
+    (lane : route base.image = .ok .activation) (empty : x.block.receipts.isEmpty = true)
+    (worker : At (v.modern book.current.session (modernScope ⟨base,book.current.generation,book.current.session⟩ x)) s
+      (fun r t => ∃ ready, r = .ok ready ∧ post ready t ∧
+        SourceStep m base.image.phase book.current.generation x.block.source (.modern ready.after))) :
+    At (publishM v book (ticket book tip)) s (fun r t => r.status = .published ∧ r.progress = 1 ∧
+      Matches r.book.current.active tip.path ∧
+      ∃ (ok : Checked ⟨base,book.current.generation,book.current.session⟩ x)
+        (ready : Ready (modernScope ⟨base,book.current.generation,book.current.session⟩ x)),
+        r.book.current = install ok ∧ ok.image = extend base.image book.current.generation x.block.source ready ∧
+        post ready t) := by
+  obtain ⟨prior,common⟩ := settlement.rewind sound nominated cut
+  obtain ⟨_,t,ran,ok,ready,rfl,image,fact,successor⟩ :=
+    modern_step (v := v) (Or.inl lane) empty worker
+  have installed : SourceSpine m root (install ok).active :=
+    .next prior rfl (by rw [image]; exact successor)
+  have matched := settlement.matches common (by rw [one]; exact sequence_install ok) installed
+  refine ⟨⟨{book with current := install ok},.published,1⟩,t,?_,rfl,rfl,matched,ok,ready,rfl,image,fact⟩
+  simp only [publishM,nominated,↓reduceIte,switchM,Zcash.Chain.Retained.switchM,cut,one,rebuildM,
+    Zcash.Chain.Retained.rebuildM]
+  apply bind_run
+  · apply bind_run
+    · exact bind_run ran rfl
+    · rfl
+  · simp [finish,settle,Zcash.Chain.Retained.settle,matched]
+    rfl
+
+/-- A generic controller contract with an explicit terminal condition. The
+recorded worker instead derives that condition from its source itinerary
+and the retained winner before invoking `settle_complete`. -/
 theorem publish_complete {v : Validators IO} {book tip key base} {D : Type}
     {need : D → Vector} {permits : Controller → Request → D → Prop}
     {follows : ∀ c x, D → Checked c x → Prop}
