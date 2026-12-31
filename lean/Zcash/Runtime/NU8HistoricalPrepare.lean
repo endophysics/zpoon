@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Runtime.NU8HistoricalAttemptTrees
+public import Zcash.Runtime.NU8HistoricalPrepareInputs
 public import Zcash.Experimental.NU8.Acceptance.SourceHistory
 public import Zcash.Chain.Historical.BranchProofs
 public import Zcash.Validation.Historical.MixedBlockCommitmentsStagedProofs
@@ -198,10 +199,16 @@ ordinary preflight limits on the original plan are independent of delivery. -/
 structure HistoricalPrepareService (m : Meaning) (b : Branch.Backend BranchProbe.Transport)
     (c : Branch.Controller) (x : Branch.Candidate) (s : World) (live : World → Prop)
     (scope : MixedBlockValidation.Prepared) : Prop where
-  source : MixedBlockValidation.prepare m.sha Blake2b256.Model.hash c.active.state
-    ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt = .ok scope
+  inputs : HistoricalPrepare.Inputs m.sha c.active.state
+    ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt scope
   bounds : ∀ plan, MixedBlockProjection.planExact ⟨x.source.raw,0,x.source.raw.size⟩ = .ok plan → ResourceBound plan
   turns : live s → (decodeExactM (sha m b) (blake b) b.job ⟨x.source.raw,0,x.source.raw.size⟩).needs s live
+
+theorem HistoricalPrepareService.source {m b c x s live scope}
+    (h : HistoricalPrepareService m b c x s live scope) :
+    MixedBlockValidation.prepare m.sha Blake2b256.Model.hash c.active.state
+      ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt = .ok scope :=
+  h.inputs.prepare
 
 theorem HistoricalPrepareService.run {m b c x s live scope}
     (h : HistoricalPrepareService m b c x s live scope) (hs : live s) :
