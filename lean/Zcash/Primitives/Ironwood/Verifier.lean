@@ -13,16 +13,34 @@ local instance : Inhabited VestaG := ⟨0⟩
 key. The count varies per invocation; the circuit, URS and description do not. -/
 structure Parameters where
   circuit : Snark.CircuitShape
+  numPointSets : Nat
   urs : URS VestaG
   domain : circuit.k = urs.k
   vk : VerifyingKey circuit Fp VestaG
   description : String
   commit : List Fp → VestaG
 
+/-- Policy for the unread part of an already framed proof payload.
+The outer transaction parser and its length rule are separate. -/
+inductive ProofSpanReader where
+  | exact
+  | prefix
+  deriving DecidableEq
+
+def ProofSpanReader.Allows (reader : ProofSpanReader) (rest : List UInt8) : Prop :=
+  match reader with
+  | .exact => rest = []
+  | .prefix => True
+
+instance (reader : ProofSpanReader) (rest : List UInt8) : Decidable (reader.Allows rest) := by
+  cases reader <;> unfold ProofSpanReader.Allows <;> infer_instance
+
 namespace Parameters
 
 abbrev shape (k : Parameters) (n : Nat) : Shape :=
-  { toCircuitShape := k.circuit, numProofs := n, numPointSets := 5 }
+  { toCircuitShape := k.circuit, numProofs := n, numPointSets := k.numPointSets }
+
+theorem shape_circuit (k : Parameters) (n : Nat) : (k.shape n).toCircuitShape = k.circuit := rfl
 
 def Accepts (k : Parameters) (n : Nat) (rows : RawInstances (k.shape n) Fp)
     (proof : List UInt8) : Prop :=
@@ -52,10 +70,28 @@ private theorem typed_iff (k : Parameters) (n : Nat) (commitments : Fin n → Na
     simp only [decide_eq_true_eq]
     exact iff_of_eq (congrArg (· = 0) (Msm.evalNat_eq_eval k.urs _))
 
-/-- Validate precisely the columns we will commit and consume the entire payload.
-The description check is structural; hashing the supplied text is not enough. -/
-def check (k : Parameters) (n : Nat) (rows : RawInstances (k.shape n) Fp)
-    (proof : List UInt8) : Bool :=
+/-- Acceptance with an explicit remainder policy. The transcript is derived
+from the parsed elements and commitments, never from the unread suffix. -/
+def AcceptsWith (k : Parameters) (reader : ProofSpanReader) (n : Nat)
+    (rows : RawInstances (k.shape n) Fp) (proof : List UInt8) : Prop :=
+  ∃ valid : ValidatedInstances (shape := k.shape n) k.vk,
+    validateInstances? k.vk rows = some valid ∧
+    Describes k.description k.vk k.vk ∧
+    (∀ p (c : Fin k.circuit.numInstanceColumns), valid.commitments k.commit p c ≠ 0) ∧
+    ∃ ps rest, (readProof? (k.shape n)).run proof = some (ps, rest) ∧ reader.Allows rest ∧
+      DeployedAccepts (k.shape n) k.urs k.domain k.vk (valid.commitments k.commit) ps
+        (deriveChallengesForStatement halo2Transcript (keyDigest k.description)
+          (valid.commitments k.commit) ps)
+
+theorem acceptsWith_exact (k : Parameters) (n : Nat) (rows : RawInstances (k.shape n) Fp)
+    (proof : List UInt8) : k.AcceptsWith .exact n rows proof ↔ k.Accepts n rows proof := by
+  simp [AcceptsWith, Accepts, DeployedAcceptsRawBytes, DeployedAcceptsBytes,
+    ProofSpanReader.Allows]
+
+/-- Match the same reader and algebraic verifier in both eras; only the outer
+remainder test changes. Structural agreement is not a digest comparison. -/
+def checkWith (k : Parameters) (reader : ProofSpanReader) (n : Nat)
+    (rows : RawInstances (k.shape n) Fp) (proof : List UInt8) : Bool :=
   match validateInstances? k.vk rows with
   | none => false
   | some valid =>
@@ -63,24 +99,42 @@ def check (k : Parameters) (n : Nat) (rows : RawInstances (k.shape n) Fp)
     decide (Describes k.description k.vk k.vk) &&
       decide (∀ p (c : Fin k.circuit.numInstanceColumns), commitments p c ≠ 0) &&
       match (readProof? (k.shape n)).run proof with
-      | some (ps, []) => k.typed n commitments ps
-      | _ => false
+      | some (ps, rest) => decide (reader.Allows rest) && k.typed n commitments ps
+      | none => false
 
-/-- Both directions matter: a rejected or truncated proof cannot be upgraded,
-and a complete upstream success cannot be lost in the wrapper. -/
-theorem check_iff (k : Parameters) (n : Nat) (rows : RawInstances (k.shape n) Fp)
-    (proof : List UInt8) : k.check n rows proof = true ↔ k.Accepts n rows proof := by
-  unfold check Accepts DeployedAcceptsRawBytes
+theorem checkWith_iff (k : Parameters) (reader : ProofSpanReader) (n : Nat)
+    (rows : RawInstances (k.shape n) Fp) (proof : List UInt8) :
+    k.checkWith reader n rows proof = true ↔ k.AcceptsWith reader n rows proof := by
+  unfold checkWith AcceptsWith
   cases valid : validateInstances? k.vk rows with
   | none => simp
   | some v =>
-    simp only [Option.some.injEq, DeployedAcceptsBytes,
-      Bool.and_eq_true, decide_eq_true_eq, and_assoc]
+    simp only [Option.some.injEq, Bool.and_eq_true, decide_eq_true_eq, and_assoc]
     cases h : (readProof? (k.shape n)).run proof with
     | none => simp
     | some pair =>
-      rcases pair with ⟨ps, _ | ⟨b, tail⟩⟩ <;> simp
-      exact fun _ _ => typed_iff k n _ ps
+      rcases pair with ⟨ps, rest⟩
+      simp [typed_iff]
+
+/-- The selected reader binds both the canonical parsed prefix and the exact
+unread suffix to the original, unmodified payload. -/
+theorem AcceptsWith.span {k : Parameters} {reader : ProofSpanReader} {n : Nat}
+    {rows : RawInstances (k.shape n) Fp} {proof : List UInt8}
+    (ok : k.AcceptsWith reader n rows proof) :
+    ∃ ps rest, (readProof? (k.shape n)).run proof = some (ps, rest) ∧
+      reader.Allows rest ∧ proof = serializeProof ps ++ rest ∧
+      proof.length = proofLength (k.shape n) + rest.length := by
+  obtain ⟨_, _, _, _, ps, rest, run, allowed, _⟩ := ok
+  exact ⟨ps, rest, run, allowed, readProof?_eq_some_serialize run, readProof?_length run⟩
+
+/-- The original canonical-only interface is the exact reader. -/
+def check (k : Parameters) (n : Nat) (rows : RawInstances (k.shape n) Fp)
+    (proof : List UInt8) : Bool :=
+  k.checkWith .exact n rows proof
+
+theorem check_iff (k : Parameters) (n : Nat) (rows : RawInstances (k.shape n) Fp)
+    (proof : List UInt8) : k.check n rows proof = true ↔ k.Accepts n rows proof :=
+  (k.checkWith_iff .exact n rows proof).trans (k.acceptsWith_exact n rows proof)
 
 end Parameters
 end Zcash.Primitives.Ironwood

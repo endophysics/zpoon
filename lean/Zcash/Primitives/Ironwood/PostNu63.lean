@@ -15,6 +15,7 @@ open Zcash Zcash.Snark Zcash.Pools.Orchard.Statement
 covers exactly the ten rows the post-NU6.3 source adapter supplies. -/
 def postNu63 : Parameters where
   circuit := Fixture.shape.toCircuitShape
+  numPointSets := Fixture.shape.numPointSets
   urs := Fixture.capturedURS
   domain := rfl
   vk := Fixture.vk

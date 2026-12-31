@@ -8,10 +8,11 @@ open Zcash.Primitives.Pallas (toField)
 /-- The used key must be precisely the canonical one transported along the
 circuit-shape equality. No reliance on equality of transcript digests. -/
 theorem Parameters.eq_of_fields {a b : Parameters} (circuit : a.circuit = b.circuit)
+    (pointSets : a.numPointSets = b.numPointSets)
     (urs : a.urs = b.urs) (vk : (circuit ▸ a.vk) = b.vk)
     (text : a.description = b.description) (commit : a.commit = b.commit) : a = b := by
   cases a; cases b
-  cases circuit; cases urs; cases vk; cases text; cases commit
+  cases circuit; cases pointSets; cases urs; cases vk; cases text; cases commit
   rfl
 
 /-- Different total committers may agree only on legal instance columns.
