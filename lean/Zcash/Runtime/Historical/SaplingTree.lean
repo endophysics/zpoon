@@ -3,13 +3,14 @@ module
 public import Zcash.Runtime.Historical.NoteTree
 public import Zcash.Pools.Sapling.NoteTree.Compression
 public import Zcash.Validation.Historical.SaplingTreeStagedSpec
+import Zcash.Encoding.Fields.Proofs
 
 public section
 
 namespace Zcash.Runtime.Historical.SaplingTree
 
 open Lean Zcash.Encoding.Fields
-open Zcash.Runtime.LegacyIdentity (encodeHex decodeHex)
+open Zcash.Runtime.LegacyIdentity (decodeHex)
 open Zcash.Validation.Historical.SaplingTreeStaged
 open Zcash.Pools.Sapling.NoteTree
 
@@ -22,28 +23,32 @@ private def transportError : Zcash.Validation.Historical.NoteTreeStaged.Error �
   | .transportFailure => .transportFailure
   | .nativeRefusal => .nativeRefusal
 
-private def requestJson (request : Request) : Except Error Json := do
+def requestWire (request : Request) : Except Error NoteTree.Wire.Query :=
   let ctx := request.context
   let call := request.call
-  let (phase, position) := match call.role with
-    | .empty => ("empty", 0)
-    | .parent pos => ("parent", pos)
-    | .append pos => ("append", pos)
-    | .next pos => ("next", pos)
-  if ctx.job ≥ 2 ^ 64 || position ≥ 2 ^ 32 then throw .requestLimit
-  if request.round ≥ 2 ^ 32 then throw .roundLimit
-  return Json.mkObj [
-    ("job", toJson ctx.job), ("round", toJson request.round),
-    ("candidate", .str ctx.candidate.displayHex), ("parent", .str ctx.parent.displayHex),
-    ("rawSha256", .str ctx.rawSha256.displayHex), ("pool", .str "sapling"),
-    ("phase", .str phase), ("position", toJson position), ("level", toJson call.level.val),
-    ("left", .str (encodeHex (nodeBytes call.left))), ("right", .str (encodeHex (nodeBytes call.right))),
-    ("domain", .str domain), ("message", .str (encodeHex (packedMessage call.level call.left call.right)))]
+  let phase : NoteTree.Wire.Phase := match call.role with
+    | .empty => .empty
+    | .parent _ => .parent
+    | .append _ => .append
+    | .next _ => .next
+  if fits : ctx.job < NoteTree.Wire.jobBound ∧ call.role.position < NoteTree.Wire.wordBound then
+    if round : request.round < NoteTree.Wire.wordBound then
+      .ok {
+        job := ⟨ctx.job, fits.1⟩, round := ⟨request.round, round⟩
+        candidate := ctx.candidate, parent := ctx.parent, rawSha256 := ctx.rawSha256
+        pool := .sapling, phase, position := ⟨call.role.position, fits.2⟩, level := call.level
+        left := ⟨nodeBytes call.left, by simp [nodeBytes, appendLE_size]⟩
+        right := ⟨nodeBytes call.right, by simp [nodeBytes, appendLE_size]⟩
+        message := ⟨packedMessage call.level call.left call.right, by simp [packedMessage, appendLE_size]⟩ }
+    else .error .roundLimit
+  else .error .requestLimit
 
-private def parseResult (rows : Array Json) : Except Error Node := do
-  let value ← rows[0]!.getObjVal? "result" |>.mapError fun _ => Error.malformedReply
+def requestJson (request : Request) : Except Error Json :=
+  (requestWire request).map NoteTree.Wire.Query.json
+
+def parseResult (value : Json) : Except Error Node := do
   let text ← value.getStr?.mapError fun _ => Error.malformedReply
-  if text.utf8ByteSize != 64 || !text.toList.all (fun c => ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')) then
+  if text.utf8ByteSize != 64 || !text.all NoteTree.Wire.lowerHex then
     throw .malformedReply
   let bytes ← decodeHex value |>.mapError fun _ => Error.malformedReply
   let (word, _) ← (readLE 32 ⟨bytes, 0, bytes.size⟩).mapError fun _ => Error.malformedReply
@@ -53,14 +58,17 @@ private def parseResult (rows : Array Json) : Except Error Node := do
 /-- The shared framing and association check do not assert Pedersen truth. -/
 def exchange (backend : NoteTree.Backend) (trace : Option (IO.Ref (Array Json)))
     (request : Request) : IO (Except Error (List Reply)) := do
-  let action : ExceptT Error IO (List Reply) := do
-    let expected ← ExceptT.mk (pure (requestJson request))
-    let rows ← ExceptT.mk ((backend.exchangeJson request.context.job expected).map (·.mapError transportError))
-    let result ← ExceptT.mk (pure (parseResult rows))
-    if let some trace := trace then
-      trace.modify (·.push (Json.mkObj [("request", expected), ("replies", .arr rows)]))
-    return [⟨request, result⟩]
-  let result ← action.run
+  let result ← match requestWire request with
+    | .error error => pure (.error error)
+    | .ok query => do
+      match ← backend.exchangeJson query with
+      | .error error => pure (.error (transportError error))
+      | .ok rows =>
+        match ((NoteTree.replyValue rows).mapError transportError).bind parseResult with
+        | .error error => pure (.error error)
+        | .ok node =>
+          NoteTree.recordTrace trace rows
+          pure (.ok [⟨request, node⟩])
   if let .error _ := result then backend.retire
   return result
 

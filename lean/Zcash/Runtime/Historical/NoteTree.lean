@@ -2,6 +2,8 @@ module
 
 public import Zcash.Encoding.Fields.Exec
 public import Zcash.Runtime.Historical.Frames
+public import Zcash.Runtime.Historical.NoteTreeWire
+import Zcash.Encoding.Fields.Proofs
 public import Zcash.Runtime.LegacyIdentity.Sha256
 public import Zcash.Pools.Orchard.NoteTree.Compression
 public import Zcash.Validation.Historical.NoteTreeStaged
@@ -11,15 +13,15 @@ public section
 namespace Zcash.Runtime.Historical.NoteTree
 
 open Lean Zcash.Types Zcash.Encoding.Fields
-open Zcash.Runtime.LegacyIdentity (encodeHex decodeHex)
+open Zcash.Runtime.LegacyIdentity (decodeHex)
 open Zcash.Validation.Historical.NoteTreeStaged (Error Request Reply)
-open Zcash.Pools.Orchard.NoteTree (Node nodeBytes packedMessage domain)
+open Zcash.Pools.Orchard.NoteTree (Node nodeBytes packedMessage)
 open Zcash.Pools.Orchard.Statement (pallasQ)
 
 def childConfig : IO.Process.StdioConfig := ⟨.piped, .piped, .inherit⟩
-private def maxFrameBytes : Nat := 16 * 1024
-private def jobBound : Nat := 2 ^ 64
-private def wordBound : Nat := 2 ^ 32
+abbrev maxFrameBytes : Nat := Wire.maxFrameBytes
+private abbrev jobBound : Nat := Wire.jobBound
+private abbrev wordBound : Nat := Wire.wordBound
 
 structure Session where private mk ::
   child : IO.Process.Child childConfig
@@ -65,27 +67,33 @@ def Backend.allocateJob (backend : Backend) : IO (Except Error Nat) := do
   backend.activeJob.set (some job)
   return .ok job
 
-private def requestJson (request : Request) : Except Error Json := do
+private def wirePool : Validation.Historical.NoteTreeOccurrences.Pool → Wire.Pool
+  | .orchard => .orchard
+  | .ironwood => .ironwood
+
+def requestWire (request : Request) : Except Error Wire.Query :=
   let ctx := request.context
   let call := request.call
-  let (owner, phase, position) := match call.role with
-    | .empty => (none, "empty", 0)
-    | .parent pool pos => (some pool, "parent", pos)
-    | .append pool pos => (some pool, "append", pos)
-    | .next pool pos => (some pool, "next", pos)
-  let pool := match owner with
-    | none => "shared"
-    | some .orchard => "orchard"
-    | some .ironwood => "ironwood"
-  if ctx.job ≥ jobBound || position ≥ wordBound then throw .requestLimit
-  if request.round ≥ wordBound then throw .roundLimit
-  return Json.mkObj [
-    ("job", toJson ctx.job), ("round", toJson request.round),
-    ("candidate", .str ctx.candidate.displayHex), ("parent", .str ctx.parent.displayHex),
-    ("rawSha256", .str ctx.rawSha256.displayHex), ("pool", .str pool), ("phase", .str phase),
-    ("position", toJson position), ("level", toJson call.level.val),
-    ("left", .str (encodeHex (nodeBytes call.left))), ("right", .str (encodeHex (nodeBytes call.right))),
-    ("domain", .str domain), ("message", .str (encodeHex (packedMessage call.level call.left call.right)))]
+  let (pool, phase) : Wire.Pool × Wire.Phase := match call.role with
+    | .empty => (.shared, .empty)
+    | .parent pool _ => (wirePool pool, .parent)
+    | .append pool _ => (wirePool pool, .append)
+    | .next pool _ => (wirePool pool, .next)
+  if fits : ctx.job < jobBound ∧ call.role.position < wordBound then
+    if round : request.round < wordBound then
+      .ok {
+        job := ⟨ctx.job, fits.1⟩, round := ⟨request.round, round⟩
+        candidate := ctx.candidate, parent := ctx.parent, rawSha256 := ctx.rawSha256
+        pool, phase, position := ⟨call.role.position, fits.2⟩, level := call.level
+        left := ⟨nodeBytes call.left, by simp [nodeBytes, appendLE_size]⟩
+        right := ⟨nodeBytes call.right, by simp [nodeBytes, appendLE_size]⟩
+        message := ⟨packedMessage call.level call.left call.right, by simp [packedMessage, appendLE_size]⟩ }
+    else .error .roundLimit
+  else .error .requestLimit
+
+/-- Canonical trace of a checked request, shared by native and local channels. -/
+def requestJson (request : Request) : Except Error Json :=
+  (requestWire request).map Wire.Query.json
 
 open Std.Internal.Parsec Std.Internal.Parsec.String in
 private def token (c : Char) : Parser Unit := pchar c *> ws
@@ -140,7 +148,7 @@ open Std.Internal.Parsec Std.Internal.Parsec.String in
 private def readReplyArray (line : String) : Except Validation.Historical.NoteTreeStaged.Error (Array Json) :=
   (Parser.run (ws *> wireJson 3 <* eof) line >>= Json.getArr?).mapError fun _ => .malformedReply
 
-private def parseResult : Json → Except Error (Option Node)
+def parseResult : Json → Except Error (Option Node)
   | .null => .ok none
   | value => do
     let text ← value.getStr?.mapError fun _ => Error.malformedReply
@@ -149,15 +157,13 @@ private def parseResult : Json → Except Error (Option Node)
     let (word, _) ← (readLE 32 ⟨bytes, 0, bytes.size⟩).mapError fun _ => Error.malformedReply
     if h : word < pallasQ then return some ⟨word, h⟩ else throw .malformedReply
 
-private def parseReply (request : Request) (expected : Json) (rows : Array Json) : Except Error Reply := do
-  if rows.size != 1 then throw .cardinality
-  let row := rows[0]!
-  let object ← row.getObj?.mapError fun _ => Error.malformedReply
-  if object.size != 2 then throw .malformedReply
-  let echo ← row.getObjVal? "request" |>.mapError fun _ => Error.malformedReply
-  let value ← row.getObjVal? "result" |>.mapError fun _ => Error.malformedReply
-  if echo != expected then throw .association
-  return ⟨request, ← parseResult value⟩
+/-- The frame layer has already checked cardinality, shape and association. -/
+def replyValue (rows : Array Json) : Except Error Json :=
+  rows[0]!.getObjVal? "result" |>.mapError fun _ => Error.malformedReply
+
+def recordTrace (trace : Option (IO.Ref (Array Json))) (rows : Array Json) : IO Unit := do
+  if let some trace := trace then
+    trace.modify (·.push (Json.mkObj [("request", rows[0]!.getObjValD "request"), ("replies", .arr rows)]))
 
 /-- EOF or an I/O failure is not mathematical null. Only an observed exit 2
 identifies a native refusal; don't block on a child that merely closed stdout. -/
@@ -168,7 +174,7 @@ private def noReply (backend : Backend) : IO Error := do
     catch _ => pure ()
   return .transportFailure
 
-private def transact (backend : Backend) (line : String) : IO (Except Error (Array Json)) := do
+private def transact (backend : Backend) (line : String) : IO (Except Error String) := do
   try
     let session ← openSession backend
     session.child.stdin.putStr line
@@ -176,49 +182,63 @@ private def transact (backend : Backend) (line : String) : IO (Except Error (Arr
     match ← session.replies.readFrame with
     | .error _ => return .error .malformedReply
     | .ok none => return .error (← noReply backend)
-    | .ok (some body) => return readReplyArray body
+    | .ok (some body) => return .ok body
   catch _ => return .error (← noReply backend)
-
-/-- Shared framed session and strict JSON parser for both compression channels. -/
-def Backend.exchangeJson (backend : Backend) (job : Nat) (expected : Json) :
-    IO (Except Error (Array Json)) := do
-  let exchange : ExceptT Error IO (Array Json) := do
-    unless (← backend.activeJob.get) == some job do throw .association
-    let line := (Json.arr #[expected]).compress ++ "\n"
-    if line.utf8ByteSize > maxFrameBytes then throw .requestLimit
-    let rows ← ExceptT.mk (transact backend line)
-    if rows.size != 1 then throw .cardinality
-    let row := rows[0]!
-    let object ← row.getObj?.mapError (fun _ => Error.malformedReply) |> ExceptT.mk ∘ pure
-    if object.size != 2 then throw .malformedReply
-    let echo ← row.getObjVal? "request" |>.mapError (fun _ => Error.malformedReply) |> ExceptT.mk ∘ pure
-    unless echo == expected do throw .association
-    unless (row.getObjVal? "result").isOk do throw .malformedReply
-    return rows
-  let result ← exchange.run
-  if let .error _ := result then
-    try backend.stop catch _ => pure ()
-  return result
 
 /-- Retire a stream after an invalid algorithm-specific result. -/
 def Backend.retire (backend : Backend) : IO Unit := do
   try backend.stop catch _ => pure ()
+
+private def associate (expected : Json) (body : String) : Except Error (Array Json) := do
+  let rows ← readReplyArray body
+  if rows.size != 1 then throw .cardinality
+  let row := rows[0]!
+  let object ← row.getObj?.mapError (fun _ => Error.malformedReply)
+  if object.size != 2 then throw .malformedReply
+  let echo ← row.getObjVal? "request" |>.mapError (fun _ => Error.malformedReply)
+  unless echo == expected do throw .association
+  unless (row.getObjVal? "result").isOk do throw .malformedReply
+  return rows
+
+/-- Shared request guard and reply acceptance of both runtime channels.
+The transport supplies the LF-terminated message's body or a typed failure. -/
+def exchangeCore [Monad m] (active : m (Option Nat))
+    (transact : String → m (Except Error String)) (query : Wire.Query) :
+    m (Except Error (Array Json)) := do
+  if (← active) != some query.job.val then return .error .association
+  let encoded := query.encoded
+  let line := "[" ++ encoded.1 ++ "]\n"
+  if line.utf8ByteSize > maxFrameBytes then return .error .requestLimit
+  let received ← transact line
+  return received.bind fun body =>
+    match Wire.canonicalResult encoded.1 body with
+    | some value => .ok #[Wire.replyObject encoded.2 value]
+    | none => associate encoded.2 body
+
+/-- Shared framed session and strict association for both compression channels. -/
+def Backend.exchangeJson (backend : Backend) (query : Wire.Query) :
+    IO (Except Error (Array Json)) := do
+  let result ← exchangeCore backend.activeJob.get (transact backend) query
+  if let .error _ := result then backend.retire
+  return result
 
 /-- One dependent compression per round. Optional trace rows retain the sent
 request object and returned reply array after association and format checks;
 they are not evidence of the provider's mathematical truthfulness. -/
 def Backend.exchange (backend : Backend) (trace : Option (IO.Ref (Array Json)))
     (request : Request) : IO (Except Error (List Reply)) := do
-  let exchange : ExceptT Error IO (List Reply) := do
-    let expected ← ExceptT.mk (pure (requestJson request))
-    let rows ← ExceptT.mk (backend.exchangeJson request.context.job expected)
-    let reply ← ExceptT.mk (pure (parseReply request expected rows))
-    if let some trace := trace then
-      trace.modify (·.push (Json.mkObj [("request", expected), ("replies", .arr rows)]))
-    return [reply]
-  let result ← exchange.run
-  if let .error _ := result then
-    try backend.stop catch _ => pure ()
+  let result ← match requestWire request with
+    | .error error => pure (.error error)
+    | .ok query => do
+      match ← backend.exchangeJson query with
+      | .error error => pure (.error error)
+      | .ok rows =>
+        match (replyValue rows).bind parseResult with
+        | .error error => pure (.error error)
+        | .ok node =>
+          recordTrace trace rows
+          pure (.ok [⟨request, node⟩])
+  if let .error _ := result then backend.retire
   return result
 
 end Zcash.Runtime.Historical.NoteTree
