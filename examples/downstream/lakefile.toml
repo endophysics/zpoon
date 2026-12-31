@@ -70,6 +70,10 @@ name = "UtxoProvenance"
 name = "CrossPoolComposition"
 
 [[lean_lib]]
+name = "LocalStatePublication"
+allowNonModules = true
+
+[[lean_lib]]
 name = "MonetaryPublication"
 allowNonModules = true
 
