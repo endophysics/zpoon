@@ -33,3 +33,17 @@ zcashd [2.0.7](https://github.com/zcash/zcash/tree/0512e9eb00f97172346e0fac85462
 * SHA256d signs LE32 original version, CompactSize counted inputs (ACP keeps only the selected ordinal), each original outpoint, CompactSize scriptCode for the selected input or empty for others, original sequence except zero other sequences for NONE/SINGLE. Counted outputs are all, none, or through the original SINGLE ordinal with earlier slots encoded as −1 and empty script. Then LE32 lock time; effective V2 adds counted original JoinSplits and, if nonempty, their public key and **64 zero bytes** replacing joinSplitSig. Append LE32 type. No amount or branch.
 * ZIP 143/243 use the original header/group, conditional components and branch-personalized BLAKE2b-256; a transparent target adds original outpoint, sized scriptCode, LE64 resolved amount and sequence. A no-input target omits this tail. Missing SINGLE leaves hashOutputs zero. ZIP 243 retains its Sapling components. No new proof/signature verification follows from including shielded bytes.
 * Locked `libzcash_script` 0.2.0 `interpreter.cpp:833–895,967–994` passes the whole program and suffix to Zebra. Its V4 `sighash_v4_raw` takes raw bits through `zebra-chain/src/primitives/zcash_primitives.rs:444–523` to `zcash_primitives` 0.31.0 `sighash_v4.rs:189–270`. For V5+ invalid modes/missing SINGLE the Zebra callback substitutes a random digest rather than propagating failure; do not identify that workaround with the VM's explicit failure, or extend it to V4. A callback failure is not an authoritative negative ECDSA result.
+
+## Native transport limits
+
+The historical Script worker counts LF within each 40 MiB frame and
+accepts at most 1,024 requests per batch. A reply echoes each raw request
+plus its result. The caller budgets both directions before rendering.
+The ordinary BLAKE path splits batches in order. A **single** larger-than-16-MiB
+ZIP-244 preimage (for example, resolved scripts from many earlier outputs)
+uses consecutive 1 MiB pieces under one personalized BLAKE state. Only the
+last reply carries the digest. The provider checks identity and offset;
+a missing, refused or mismatched piece is a transport or provider failure,
+not a failed signature or an invitation to fall back to another verifier.
+The local hash route does not serialize these messages. A block-size bound
+alone would not justify a bound on the aggregate of resolved scripts.
