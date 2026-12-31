@@ -144,6 +144,60 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
             integrity.merge_selected_environment(library, [("Zcash.Worker", worker)])
 
+    def test_load_order_only_accepts_identical_private_match_equations(self):
+        def loaded(owner, suffix="f.match_1.eq_3"):
+            data = export()
+            data["axiom_modules"] = {}
+            name = f"_private.{owner}.0.{suffix}"
+            data["declarations"][1].update(proof_dependencies=[name], proof_term_hash=owner)
+            helper = declaration(name, "thm", constant("True"))
+            helper.update(home_module=owner, visibility="private", proof_dependencies=["True.intro"], proof_term_hash="123")
+            data["declarations"].append(helper)
+            return data
+
+        library, worker = loaded("Zcash.One"), loaded("Zcash.Two")
+        merged = integrity.merge_selected_environment(library, [("Zcash.Worker", worker)])
+        occurrence = merged["worker_proof_occurrences"]["Zcash.Worker"]["Zcash.Proofs.acceptance"]
+        self.assertEqual(occurrence["proof_dependencies"], worker["declarations"][1]["proof_dependencies"])
+        self.assertEqual(occurrence["proof_term_hash"], worker["declarations"][1]["proof_term_hash"])
+
+        for field, unequal in (("proof_term_hash", "456"), ("type", constant("False")), ("axioms", ["otherAxiom"])):
+            with self.subTest(field=field):
+                other = loaded("Zcash.Two")
+                other["declarations"][-1][field] = unequal
+                with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
+                    integrity.merge_selected_environment(library, [("Zcash.Worker", other)])
+
+        library, worker = loaded("Zcash.One", "f.unrelated"), loaded("Zcash.Two", "f.unrelated")
+        with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
+            integrity.merge_selected_environment(library, [("Zcash.Worker", worker)])
+
+    def test_generated_splitter_requires_matching_nested_sparse_matchers(self):
+        def loaded(owner):
+            data = export()
+            data["axiom_modules"] = {}
+            splitter = f"_private.{owner}.0.f.match_4.splitter"
+            sparse = splitter + "._sparseCasesOn_5"
+            data["declarations"][1].update(proof_dependencies=[splitter], proof_term_hash=owner)
+            leaf = declaration(sparse, "defn", constant("Prop"), body=constant("True"))
+            match = declaration(splitter, "defn", constant("Prop"), body={"const": leaf["name"]}, dependencies=(sparse,))
+            for helper in (leaf, match):
+                helper.update(home_module=owner, visibility="private")
+                data["declarations"].append(helper)
+            return data
+
+        library, worker = loaded("Zcash.One"), loaded("Zcash.Two")
+        merged = integrity.merge_selected_environment(library, [("Zcash.Worker", worker)])
+        occurrence = merged["worker_proof_occurrences"]["Zcash.Worker"]["Zcash.Proofs.acceptance"]
+        self.assertEqual(occurrence["proof_dependencies"], worker["declarations"][1]["proof_dependencies"])
+
+        for index in (-2, -1):
+            with self.subTest(index=index):
+                other = loaded("Zcash.Two")
+                other["declarations"][index]["body"] = constant("False")
+                with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
+                    integrity.merge_selected_environment(library, [("Zcash.Worker", other)])
+
     def test_unexplained_same_owner_proof_substitution_is_not_load_order(self):
         first, second = export(), export()
         for data, proof in ((first, "1"), (second, "2")):

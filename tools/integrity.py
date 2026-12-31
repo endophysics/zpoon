@@ -485,7 +485,8 @@ def _normalise_import_policy(catalog: Mapping[str, Any]) -> dict[str, Any]:
 
 # These concrete APIs package computation with correctness proofs. Only paths
 # through the indicated pure entry points may carry proofs into their workers.
-_HISTORY_RECOVERY_APIS = {
+_HISTORY_LOCAL_STATE = frozenset({"Zcash.Validation.Historical.LocalStateExec"})
+_HISTORY_RECOVERY_APIS = _HISTORY_LOCAL_STATE | {
     "Zcash.Validation.Historical.ConcretePedersen",
     "Zcash.Validation.Historical.RecoveryKeys",
     "Zcash.Validation.Historical.RecoveryLocal",
@@ -503,7 +504,7 @@ _SAPLING_SIGNATURE = frozenset({"Zcash.Primitives.RedJubjub"})
 # neither SDK readback nor historical correspondence proofs are admitted.
 _ACTION_CODEC = frozenset({"Zcash.Validation.Historical.Pallas.Realization", "Zcash.Primitives.RedPallas.Exec"})
 _SAPLING_SIGNATURE_USERS = {
-    "Zcash.Exec", "Zcash.Runtime.Historical.BranchMain",
+    "Zcash.Exec",
     "Zcash.Chain.Historical.BranchExec", "Zcash.Chain.Historical.SelectionExec",
     "Zcash.Chain.Historical.SproutExec", "Zcash.Chain.Historical.ScriptLocalExec",
     "Zcash.Chain.Historical.Witness.ObserverExec",
@@ -516,7 +517,22 @@ _SIGNATURE_CODEC_PROOFS = {
 }
 _PALLAS_PROOF_CONSUMERS = {
     **dict.fromkeys(_SAPLING_SIGNATURE_USERS, _SAPLING_SIGNATURE | _ACTION_CODEC),
-    "Zcash.Runtime.Historical.PedersenBranch": _HISTORY_RECOVERY_APIS | _SAPLING_SIGNATURE | _ACTION_CODEC,
+    # The receipt-free dispatcher may cross into a concrete producer, but
+    # neither workers nor the dispatcher may otherwise import its proofs.
+    "Zcash.Validation.Historical.LocalStateExec": {
+        "Zcash.Validation.Historical.LocalTrees",
+        "Zcash.Validation.Historical.LocalSaplingRecovery",
+        "Zcash.Validation.Historical.LocalIronwoodRecovery",
+    },
+    "Zcash.Pools.Orchard.Recovery.LocalExec": {"Zcash.Pools.Orchard.Recovery.Local"},
+    "Zcash.Runtime.Historical.MixedBlockMain": _HISTORY_LOCAL_STATE,
+    "Zcash.Runtime.Historical.BranchMain": _HISTORY_LOCAL_STATE | _SAPLING_SIGNATURE | _ACTION_CODEC | {
+        "Zcash.Validation.Historical.ConcretePedersen",
+        "Zcash.Validation.Historical.SinsemillaExchange",
+    },
+    "Zcash.Runtime.Historical.PedersenBranch": _HISTORY_RECOVERY_APIS | _SAPLING_SIGNATURE | _ACTION_CODEC | {
+        "Zcash.Validation.Historical.SinsemillaExchange",
+    },
     # The canonical point codec carries its word and field readback proofs.
     "Zcash.Primitives.RedPallas.Exec": {"Zcash.Primitives.Pallas.Concrete"},
     # Replay decodes compressed points via the proved Pallas wire codec.
@@ -1438,9 +1454,9 @@ def _proof_occurrence(first, other, declarations, worker):
     """Keep distinct generated equation proofs, never conflate private helpers.
 
     Lean may synthesize the same equation in independent imports. The kernel
-    can select different private splitters in the two load orders, even when
-    getModuleIdxFor? reports the same home. Check the actual helper bodies,
-    not just their suffixes, and retain the exact proof per worker.
+    can select different private match equations or splitters in the two
+    load orders, even when getModuleIdxFor? reports the same home. Check
+    their exact compiled records and retain the exact proof per worker.
     """
     def reject():
         raise IntegrityError(f"contradictory duplicate declaration: {other['home_module']}::{other['name_text']}")
@@ -1458,13 +1474,44 @@ def _proof_occurrence(first, other, declarations, worker):
             result = {}
             for name in names:
                 helper = index.get(name)
-                if helper is None or helper["kind"] != "defn" or helper["body"] is None:
+                if helper is None or helper["visibility"] != "private":
                     reject()
                 local = name.removeprefix("_private." + helper["home_module"] + ".0.")
-                if (local == name or local in result
-                        or not re.search(r"\.(?:splitter|_sparseCasesOn_\d+)$", local)):
+                if local == name or local in result:
                     reject()
-                result[local] = {k: v for k, v in helper.items() if k not in ("home_module", "name", "name_text")}
+                if helper["kind"] == "thm":
+                    if (not re.search(r"\.match_\d+\.eq_\d+$", local)
+                            or not helper.get("proof_term_hash") or "proof_dependencies" not in helper):
+                        reject()
+                elif (helper["kind"] != "defn" or helper["body"] is None
+                      or not re.search(r"\.(?:splitter|_sparseCasesOn_\d+)$", local)):
+                    reject()
+                fields = {k: v for k, v in helper.items() if k not in ("home_module", "name", "name_text")}
+                if local.endswith(".splitter"):
+                    # Splitters can call their own private sparse matchers. Bind
+                    # each such constant to its entire declaration before
+                    # comparing the expressions modulo those names alone.
+                    nested = [dep for dep in helper["dependencies"]["body"]
+                              if dep.startswith(name + "._sparseCasesOn_")]
+                    if nested:
+                        fields["sparse"] = helpers(nested, index)
+                        aliases = {dep: dep.removeprefix(name) for dep in nested}
+                        fields["dependencies"] = {
+                            key: [aliases.get(dep, dep) for dep in names]
+                            for key, names in helper["dependencies"].items()
+                        }
+                        def scoped(value):
+                            if isinstance(value, dict):
+                                if "str" in value:
+                                    for dep, alias in aliases.items():
+                                        if value == index[dep]["name"]:
+                                            return ("sparse", alias)
+                                return {k: scoped(v) for k, v in value.items()}
+                            if isinstance(value, list):
+                                return [scoped(v) for v in value]
+                            return value
+                        fields["body"] = scoped(helper["body"])
+                result[local] = fields
             return result
         if helpers(left - right, declarations) != helpers(right - left, worker):
             reject()
