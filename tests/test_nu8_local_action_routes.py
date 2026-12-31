@@ -47,9 +47,14 @@ class HistoricalActionRoutes(unittest.TestCase):
                         routes.provider_checks(out, 420, covered)
 
             trace.write_bytes(b''.join(map(routes.wire, rows)))
+
+            def check_forwarded(kinds):
+                forwarded = dict(provider='historical', command='execute', kinds=kinds, blocked=False)
+                (out / 'providers.jsonl').write_bytes(b''.join(map(routes.wire, [*providers, forwarded])))
+                routes.provider_checks(out, 420, covered)
+
+            check_forwarded([12])  # Orchard tree append remains native.
             for kind in (18, 19):
                 with self.subTest(unblocked=kind):
-                    forwarded = dict(provider='historical', command='execute', kinds=[12, kind], blocked=False)
-                    (out / 'providers.jsonl').write_bytes(b''.join(map(routes.wire, [*providers, forwarded])))
                     with self.assertRaisesRegex(ValueError, 'native signature-only request'):
-                        routes.provider_checks(out, 420, covered)
+                        check_forwarded([12, kind])
