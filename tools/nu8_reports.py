@@ -37,24 +37,37 @@ class ProtocolError(ValueError):
     """Operational failure, never a worker's semantic rejection."""
 
 
+def _commitment(outcome):
+    if outcome is None:
+        return None
+    # Old selector `checked` frames could be successful detachments whose
+    # producer reported false. Without the operation, don't infer rollback.
+    if len(outcome['owner']) == 3 and outcome['status'] == 'checked' and 'operation' not in outcome:
+        return None
+    return outcome['committed']
+
+
+def _disposition(committed):
+    return {True: 'publication committed; do not resubmit',
+            False: 'no publication committed',
+            None: 'publication unknown; do not blindly resubmit'}[committed]
+
+
 class IncompleteReport(ProtocolError):
     def __init__(self, invocation, outcome, error):
         self.invocation = invocation
         self.owner = tuple(outcome['owner']) if outcome else None
-        self.committed = outcome['committed'] if outcome else None
-        boundary = {True: 'publication committed; do not resubmit',
-                    False: 'no publication committed',
-                    None: 'publication unknown; do not blindly resubmit'}[self.committed]
-        super().__init__(f'incomplete NU8 report {invocation}, owner={self.owner}: {boundary}: {error}')
+        self.committed = _commitment(outcome)
+        super().__init__(f'incomplete NU8 report {invocation}, owner={self.owner}: '
+                         f'{_disposition(self.committed)}: {error}')
 
 
 class WorkerExit(ProtocolError):
     def __init__(self, outcome, error):
         self.invocation, self.owner = outcome['invocation'], tuple(outcome['owner'])
-        self.committed = outcome['committed']
-        disposition = 'publication committed; do not resubmit' if self.committed else 'no publication committed'
+        self.committed = _commitment(outcome)
         super().__init__(f'worker shut down after complete NU8 report {self.invocation}, '
-                         f'owner={self.owner}: {disposition}: {error}')
+                         f'owner={self.owner}: {_disposition(self.committed)}: {error}')
 
 
 def require(condition, message):
@@ -340,12 +353,29 @@ class ReportReader:
                         and nat(value['invocation']) and value['invocation'] == self.invocation
                         and size <= self.frame_bytes, f'invalid NU8 {event} frame or invocation')
 
-            check(row, volume, 'outcome', ('owner', 'status', 'progress', 'committed'))
+            operation_fields = ('operation',) if 'operation' in row else ()
+            check(row, volume, 'outcome', ('owner', 'status', 'progress', 'committed', *operation_fields))
             require(type(row['owner']) is list and len(row['owner']) in (2, 3) and all(map(nat, row['owner']))
                     and type(row['status']) is str and nat(row['progress']) and type(row['committed']) is bool,
                     'invalid NU8 outcome')
             owner = row['owner']
             require(self.session is None or self.session == (owner[0], len(owner)), 'changed NU8 session owner')
+            # Retain the checked owner even if the outcome contradicts itself,
+            # but withhold publication advice until the outcome is consistent.
+            outcome = dict(row, committed=None)
+            operation = row.get('operation')
+            status = row['status']
+            if operation_fields:
+                require(len(owner) == 3 and operation in ('detach', 'publish'),
+                        'unknown selector publication operation')
+            if len(owner) == 3:
+                published = status == 'published'
+                if operation == 'detach':
+                    require(not published and row['progress'] == 0, 'invalid selector detach outcome')
+                elif operation == 'publish':
+                    require(status != 'checked', 'invalid selector publish outcome')
+                require(row['committed'] == (published or (operation == 'detach' and status == 'checked')),
+                        'contradictory selector publication outcome')
             outcome = row
             offset = payload_peak = 0
             frame_peak = volume
@@ -379,8 +409,11 @@ class ReportReader:
                 body = cursor.value()
                 require(isinstance(body, dict) and not cursor.token(), 'expected one complete NU8 report object')
                 logical_owner = body.get('owner') if len(owner) == 3 else [body.get('session'), body.get('generation')]
-                require(identical(logical_owner, owner) and body.get('status') == outcome['status']
-                        and identical(body.get('progress'), outcome['progress']), 'NU8 report outcome/body mismatch')
+                if not (identical(logical_owner, owner) and body.get('status') == outcome['status']
+                        and identical(body.get('progress'), outcome['progress'])
+                        and ('operation' in body) == bool(operation_fields) and body.get('operation') == operation):
+                    outcome = dict(outcome, committed=None)
+                    raise ProtocolError('NU8 report outcome/body mismatch')
                 if 'diagnostics' in body:
                     diag = body['diagnostics']
                     require(isinstance(diag, dict) and set(diag) == {'retained', 'dropped', 'retainedBytes', 'spoolBytes'}

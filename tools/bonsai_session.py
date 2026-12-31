@@ -2,6 +2,7 @@
 import math
 import os
 from pathlib import Path
+import re
 import selectors
 import signal
 import subprocess
@@ -19,6 +20,45 @@ MAX_FRAME = LEGACY_FRAME_BYTES
 MAX_STDOUT = LEGACY_TOTAL_BYTES
 MAX_STDERR = 16 * 1024 * 1024
 READ_BYTES = 65536
+DEFAULT_INPUT_FRAME_BYTES = 32 * 1024 * 1024
+HEX = re.compile(r'[0-9a-f]*')
+
+
+def _worker_frame_bytes(argv, configured):
+    # The worker counts the JSON body, not the final LF. A launcher that hides
+    # the worker's argv can supply its effective input quota explicitly.
+    option = next((str(argv[i + 1]) for i in range(len(argv) - 1) if str(argv[i]) == '--frame-bytes'), '')
+    reported = int(option) if option.isascii() and option.isdecimal() else None
+    if configured is not None:
+        if type(configured) is not int or configured <= 0:
+            raise ValueError('input frame byte quota must be a positive integer')
+        if reported is not None and configured != reported:
+            raise ValueError('input frame byte quota disagrees with --frame-bytes')
+        return configured
+    return reported if reported is not None else DEFAULT_INPUT_FRAME_BYTES
+
+
+def _nat(value):
+    return type(value) is int and value >= 0
+
+
+def _stageable_switch(request):
+    # Never turn a malformed legacy command into a different staged command
+    # (iterating a dict/string is not decoding a JSON array). In particular a
+    # malformed request from a stale owner must still fail parsing first.
+    if (set(request) != {'session', 'generation', 'op', 'detach', 'blocks'}
+            or request['op'] != 'switch' or not _nat(request['session']) or not _nat(request['generation'])
+            or not isinstance(request['detach'], (list, tuple)) or not isinstance(request['blocks'], (list, tuple))
+            or not all(map(_nat, request['detach']))):
+        return False
+    for block in request['blocks']:
+        if not isinstance(block, dict) or set(block) != {'sourceHex', 'receivedAt'}:
+            return False
+        source, received = block['sourceHex'], block['receivedAt']
+        if (not _nat(received) or received >= 2**64 or not isinstance(source, str)
+                or len(source) % 2 or HEX.fullmatch(source) is None):
+            return False
+    return True
 
 
 def _cancel(signum, frame):
@@ -29,7 +69,7 @@ def _cancel(signum, frame):
 class Session:
     def __init__(self, argv, *, cwd=ROOT, timeout=1800, step_timeout=300, env=None,
                  stdout_path=None, stderr_path=None, stdin_path=None, report_frame_bytes=FRAME_BYTES,
-                 streaming_start=None):
+                 streaming_start=None, input_frame_bytes=None):
         for t in (step_timeout,) if timeout is None else (timeout, step_timeout):
             if not math.isfinite(t) or t <= 0:
                 raise ValueError('timeouts must be finite and positive')
@@ -38,6 +78,7 @@ class Session:
         self.streaming_start = (any(prefix in name for prefix in ('nu8_acceptance', 'nu8_selection', 'nu8_report_worker'))
                                 if streaming_start is None else streaming_start)
         self.timeout, self.step_timeout = timeout, step_timeout
+        self.input_frame_bytes = _worker_frame_bytes(argv, input_frame_bytes)
         self.paths = (stdout_path, stderr_path, stdin_path)
         self.proc = None
         self.selector = None
@@ -202,26 +243,31 @@ class Session:
             except (ValueError, RecursionError):
                 request = None
             if isinstance(request, dict) and request.get('op') == 'switch' and encoded(request) == wire:
-                return self._send_json(request, deadline)
+                return self._send_json(request, deadline, original=wire)
         self._write(wire, deadline)
 
     def send(self, wire):
         self._send(wire, self._limit())
 
-    def _send_json(self, request, deadline):
-        staged = (self.reports.streamed and self.reports.session[1] == 2
-                  and request['op'] == 'switch'
-                  and set(request) == {'session', 'generation', 'op', 'detach', 'blocks'})
-        if not staged:
-            self._write(encoded(request), deadline)
-            return
-        owner = {'session': request['session'], 'generation': request['generation']}
-        self._write(encoded(dict(owner, op='switchBegin')), deadline)
-        for handle in request['detach']:
-            self._write(encoded(dict(owner, op='switchDetach', handle=handle)), deadline)
-        for block in request['blocks']:
-            self._write(encoded(dict(owner, op='switchBlock', block=block)), deadline)
-        self._write(encoded(dict(owner, op='switchEnd')), deadline)
+    def _send_json(self, request, deadline, *, original=None):
+        if (self.reports.streamed and self.reports.session[1] == 2 and isinstance(request, dict)
+                and _stageable_switch(request)):
+            owner = {'session': request['session'], 'generation': request['generation']}
+            begin = encoded(dict(owner, op='switchBegin'))
+            end = encoded(dict(owner, op='switchEnd'))
+            # Only a recognized begin/end can enclose a single invocation.
+            # Oversized data frames inside it are drained by the worker as
+            # one staged refusal. Otherwise send exactly one legacy record,
+            # which is either accepted or refused once under the same quota.
+            if max(len(begin), len(end)) - 1 <= self.input_frame_bytes:
+                self._write(begin, deadline)
+                for handle in request['detach']:
+                    self._write(encoded(dict(owner, op='switchDetach', handle=handle)), deadline)
+                for block in request['blocks']:
+                    self._write(encoded(dict(owner, op='switchBlock', block=block)), deadline)
+                self._write(end, deadline)
+                return
+        self._write(encoded(request) if original is None else original, deadline)
 
     def exchange_json(self, request, *, capture=None):
         """Submit one logical command and optionally record its canonical legacy evidence form."""

@@ -19,12 +19,15 @@ from v7_digest_json import encoded
 def physical(body, *, invocation=0, width=4096, committed=False, pieces=None):
     owner = body.get('owner', [body.get('session'), body.get('generation')])
     header = dict(protocol=PROTOCOL, invocation=invocation)
-    yield encoded(dict(header, event='outcome', owner=owner, status=body['status'],
-                       progress=body['progress'], committed=committed))
+    outcome = dict(header, event='outcome', owner=owner, status=body['status'],
+                   progress=body['progress'], committed=committed)
+    if 'operation' in body:
+        outcome['operation'] = body['operation']
+    first = encoded(outcome)
+    yield first
     contents = json.dumps(body, ensure_ascii=False, separators=(',', ':'), sort_keys=True).encode()
     offset = 0
-    frame = len(encoded(dict(header, event='outcome', owner=owner, status=body['status'],
-                             progress=body['progress'], committed=committed)))
+    frame = len(first)
     peak = 0
     for data in (pieces if pieces is not None else (contents[i:i+width] for i in range(0, len(contents), width))):
         wire = encoded(dict(header, event='chunk', offset=offset, hex=data.hex()))
@@ -61,6 +64,54 @@ class Reports(unittest.TestCase):
                 self.assertIs(err.exception.committed, committed)
                 self.assertEqual(err.exception.owner, (7, 2))
                 self.assertIn('do not resubmit' if committed else 'no publication committed', str(err.exception))
+
+    def test_detach_outcome_survives_interrupted_observation(self):
+        for status, committed, owner in (('checked', True, [7, 4, 9]), ('wrongContext', False, [7, 3, 9])):
+            with self.subTest(status=status):
+                body = dict(owner=owner, status=status, operation='detach', progress=0)
+                frames = list(physical(body, committed=committed))
+                report, = captured(BytesIO(b''.join(frames)))
+                self.assertEqual(report.outcome['operation'], 'detach')
+                self.assertIs(report.outcome['committed'], committed)
+                with self.assertRaises(IncompleteReport) as err:
+                    list(captured(BytesIO(frames[0])))
+                self.assertEqual(err.exception.owner, tuple(owner))
+                self.assertIs(err.exception.committed, committed)
+
+    def test_selector_commit_contradiction_is_not_rollback_advice(self):
+        for operation, status, committed, progress in (
+                ('publish', 'published', False, 1), ('detach', 'checked', False, 0),
+                ('detach', 'wrongContext', True, 0), ('detach', 'published', True, 0),
+                ('detach', 'checked', True, 1), ('publish', 'checked', False, 0),
+                (None, 'published', False, 1)):
+            with self.subTest(operation=operation, status=status, committed=committed, progress=progress):
+                body = dict(owner=[7, 4, 9], status=status, progress=progress)
+                if operation is not None:
+                    body['operation'] = operation
+                frames = list(physical(body, committed=committed))
+                for wire in (frames[0], b''.join(frames)):
+                    with self.assertRaisesRegex(IncompleteReport, 'publication unknown') as err:
+                        list(captured(BytesIO(wire)))
+                    self.assertIsNone(err.exception.committed)
+                    self.assertEqual(err.exception.owner, (7, 4, 9))
+
+    def test_outcome_and_body_cannot_disagree_on_detach(self):
+        body = dict(owner=[7, 4, 9], status='checked', operation='detach', progress=0)
+        changed = dict(body)
+        del changed['operation']
+        frames = physical(body, committed=True, pieces=[encoded(changed).rstrip(b'\n')])
+        with self.assertRaisesRegex(IncompleteReport, 'outcome/body mismatch') as err:
+            list(captured(BytesIO(b''.join(frames))))
+        self.assertIsNone(err.exception.committed)
+
+    def test_old_selector_checked_capture_is_readable_but_has_no_safe_retry_claim(self):
+        body = dict(owner=[7, 4, 9], status='checked', progress=0)
+        frames = list(physical(body))
+        report, = captured(BytesIO(b''.join(frames)))
+        self.assertTrue(identical(report.body, body))
+        with self.assertRaisesRegex(IncompleteReport, 'publication unknown') as err:
+            list(captured(BytesIO(frames[0])))
+        self.assertIsNone(err.exception.committed)
 
     def test_nonzero_shutdown_keeps_completed_commit(self):
         blob = b''.join(physical(self.body, committed=True))
@@ -198,7 +249,7 @@ sys.stdin.buffer.readline()
                 boot = worker.receive()
                 self.assertEqual(boot['generation'], 0)
                 self.assertEqual(worker.exchange_json(dict(op='switch', session=7, generation=0,
-                                                            detach=[4, 3], blocks=[{'sourceHex': '00'}]))['generation'], 2)
+                                                            detach=[4, 3], blocks=[{'sourceHex': '00', 'receivedAt': 0}]))['generation'], 2)
                 self.assertEqual(worker.outcome['invocation'], 1)
                 worker.finish()
             rows = [json.loads(row) for row in transcript.read_bytes().splitlines()]
