@@ -21,6 +21,7 @@ public import Zcash.Runtime.NU8ParallelScriptIO
 public import Zcash.Runtime.NU8OldScript
 public import Zcash.Runtime.NU8ScriptSourceCapacity
 public import Zcash.Experimental.NU8.Resources.ScriptCoordinates
+public import Zcash.Experimental.NU8.Resources.PQFrames
 public import Zcash.Runtime.V7PQDriver
 public import Zcash.Experimental.NU8.Acceptance.AuthorizationProgress
 public import Zcash.Experimental.NU8.Acceptance.Ready
@@ -242,11 +243,8 @@ structure Turns (live : World → Prop) (b : NU8PolicyProviders.Backends) (id : 
   clearFailure : ∀ s, live s → At b.legacy.takeFailure s (fun _ t => live t)
   legacyTurn : ∀ row ∈ r.scripts.legacy.records, ∀ i e, row.events[i]? = some e →
     FramedPrimitive live b.legacy (V7LegacyProbe.eventContext id prepared.request.parameters.job row.input i) e
-  pqTurn : ∀ row ∈ r.scripts.pq.records, ∀ opened count,
-    PQ.VM.parse row.input.script row.input.commitment = .ok opened →
-    PQ.VM.Runs (PQ.program row.input opened) row.events (.ok count) →
-    ∀ event ∈ row.events,
-      PQReply live b.pq id (PQ.header r.scripts.pq.session row.input opened.body.data) event
+  pqTurn : ∀ row ∈ r.scripts.pq.records, ∀ call ∈ row.calls,
+    Resources.PQFrames.Fields call → PQReply live b.pq id call.header call.event
   oldTurn : ∀ jobs, OldScript.plan prepared = .ok jobs → ∀ j ∈ jobs, ∀ row ∈ r.old.records,
     OldScript.InputSource Zcash.Primitives.Blake2b256.Model.hash primitives j row →
     ∀ i e, row.events[i]? = some e →
@@ -626,8 +624,16 @@ private theorem Turns.pqService (h : Turns live b id origin prepared r)
   have build := congrArg PQ.Session.build h.modern.pqScope
   have calls : row.events.map (V7PQ.receipt (PQ.header r.scripts.pq.session row.input opened.body.data)) =
       row.calls := calls_header header
+  have replies : ∀ event ∈ row.events,
+      PQReply live b.pq id (PQ.header r.scripts.pq.session row.input opened.body.data) event := by
+    intro event hit
+    let call := V7PQ.receipt (PQ.header r.scripts.pq.session row.input opened.body.data) event
+    have member : call ∈ row.calls := by
+      rw [← calls]
+      exact List.mem_map_of_mem hit
+    exact h.pqTurn row mem call member (Resources.PQFrames.receipt_payload (h.modern.pqRun row mem) member)
   simpa only [NU8ParallelVM.drivePQ,Array.toList_empty,List.nil_append,calls] using
-    pq_drive run build (h.pqTurn row mem opened count parsed run) #[]
+    pq_drive run build replies #[]
 
 private theorem Turns.guard (h : Turns live b id origin prepared r) (ctx : Contexts id origin prepared r)
     {entry} (hs : live entry) :
@@ -743,7 +749,8 @@ structure Waves (live : World → Prop) (pool : NU8ParallelPool.Pool) (b : NU8Po
     Tasks live pool "legacy" (Legacy.jobs prepared.proposal) legacyPosition
     (fun j => NU8ParallelVM.legacySample b.legacy.path id prepared.request.parameters.job j b.legacy.script)
     V7LegacyProbe.maxBytes r.scripts.legacy.records legacyObservation
-  pq : Tasks live pool "pq" (PQ.jobs prepared.proposal) pqPosition
+  pq : (∀ row ∈ r.scripts.pq.records, ∀ call ∈ row.calls, Resources.PQFrames.Fields call) →
+    Tasks live pool "pq" (PQ.jobs prepared.proposal) pqPosition
     (NU8ParallelVM.pqSample b.pq id (NU8ParallelScriptIO.session b prepared))
     V7PQ.maxBytes r.scripts.pq.records pqObservation
   old : ∀ jobs, OldScript.plan prepared = .ok jobs →
@@ -879,7 +886,9 @@ private theorem Waves.call {pool cap} (h : Waves live pool b id origin prepared 
     (.operational "script resource: legacy transcript limit")
     (fun p => (⟨p.records.toList,p.observations,p.failure⟩ : V7LegacyProbe.Attempt))
     (.inl rfl) s hs
-  obtain ⟨_,v,pq,pqEq,hv⟩ := h.pq.family_ready h.handles width (NU8ParallelVM.pqError "limit")
+  have fields : ∀ row ∈ r.scripts.pq.records, ∀ call ∈ row.calls, Resources.PQFrames.Fields call :=
+    fun row mem _ hit => Resources.PQFrames.receipt_payload (source.modern.pqRun row mem) hit
+  obtain ⟨_,v,pq,pqEq,hv⟩ := (h.pq fields).family_ready h.handles width (NU8ParallelVM.pqError "limit")
     (fun p => (⟨p.records.toList,p.observations,p.failure⟩ : V7PQ.Attempt)) (.inl rfl) u hu
   obtain ⟨scope,jobs,rows,covered⟩ := source.historical.coverage
   have planned : OldScript.plan prepared = .ok jobs := rows_complete rows
