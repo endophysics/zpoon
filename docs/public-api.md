@@ -116,7 +116,7 @@ combined H424 mixed-pool route. These results belong to the named revisions.
 | [`--local-action-authorization`](historical-validation.md#local-action-authorization-on-historical-and-retained-paths) | Historical and retained workers; all deployed V5/V6 Orchard revisions and Ironwood, with optional local Sapling. | Original proof, ordered SpendAuth and Binding equations on the installed edge. Residual exchanges, ledger-cut and conditional opening premises stay explicit. | `IronwoodLocalAcceptanceClient` and `IronwoodLocalPublication` are opt-in legacy-format proof consumers. |
 | `Zcash.Runtime.Historical.StatePublication` | `--local-state-trees` and `--local-coinbase-recovery` on historical and retained workers. | Source-bound local append, anchor and complete note recovery results; external meanings only for residual jobs. | `LocalStatePublication` |
 | `Zcash.Primitives.Ironwood.Selected` | Original, fixed and post-NU6.3 Orchard proofs at the selected occurrence. | The original insecure circuit provides no knowledge result. Proof-only and comparison modes remain post-NU6.3. | `OrchardHistoricalAuthorization` |
-| `Zcash.Chain.Historical.Monetary` and `Zcash.Runtime.Historical.MonetaryPublication` | Main publication: NU6.3 without JoinSplits, or NU7 with its source-derived freeze. Count actual coins, opened Sapling and Action notes, the unopened frozen Sprout reservoir, deferred funds and the stored reserve. | `History.secureCut`, `History.noAdditionalInflation`, `publishNative` and `publishFullLocal` preserve the explicit cut and its deficits. Requires original witness families, security and exchange premises. Seed credit is external, not proof of funding. `sproutOpenedDelta` is a separate conditional signed flow, not an opened Sprout inventory. | `CrossPoolComposition` and `MonetaryPublication`; only the latter needs a legacy header. No claim about earlier issuance, unconditional extraction or NU8 accounting. |
+| `Zcash.Chain.Historical.Monetary` and `Zcash.Runtime.Historical.MonetaryPublication` | NU6.3 active Sprout and NU7 freeze, actual coins, opened notes, deferred funds and reserve. | `publishNativeOpened` and `publishFullLocalGroth16Opened` keep selected assignments and signed cut discrepancies. Requires extraction, binding, creator consistency and deployment assumptions. Seed credit is external. | `CrossPoolComposition` and `MonetaryPublication`; only the latter needs a legacy header. |
 | Post-activation local Action compression | Experimental track only. | Not a mainline runtime route. | Select the experimental branch and its own acceptance and evidence. |
 | `Jubjub.decode`; `Zcash.Primitives.RedJubjub.verify` | Canonical encodings, full-group signed scaling, role-specific BLAKE2b-512 challenge, cofactored equation with literal bases. | `Jubjub.laws`, `verify_iff`, `challenge_eq`. Raw decoding is not Sapling input admission. No signing or unforgeability claim. | `redjubjub_client` checks the H429 V6 SpendAuth and Binding inputs and rejects a different message or role. This is not a block transition. |
 | `Zcash.Primitives.Jubjub.GroupHash`; `Zcash.Primitives.RedJubjub.Protocol` | Exact personalization, 64 ASCII beacon bytes, cofactor clearing, bounded counter search, named generators and six segment bases. | `Generator.derived`, `Role.base_derived`, `verifyPoint_protocol_iff`, `Use.protocolDerived`. The fixed identities require no external base agreement. No independence, random-oracle or universal success claim. | `sapling_grouphash_client` and the comparisons at `4ea2c8109bd2` cover the protocol specializations. |
@@ -376,6 +376,17 @@ local success. `finishLocalSignatures_statement` still requires the separate
 proof provider, indexed extraction and circuit correspondence. See the
 [worker modes](historical-validation.md#local-joinsplit-authorization) and
 `Sha512` and `SproutJoinSplit` downstream clients.
+
+## Local Sprout Groth16
+
+Import `Zcash.Chain.Historical.SproutLifecycle`. `SproutProofAt.originalGroth16`
+links the checked equation to the original proof span, scheduled transaction
+and exact row. `SproutProofAt.assignFromLocalGroth16` uses that local
+proof and the transaction's local signature. It still needs extraction and
+correspondence for the selected statement; it does not mint a native
+verdict. The [SproutLifecycle client](../examples/downstream/SproutLifecycle.lean)
+uses the resulting assignment for the selected old slot. See the
+[worker modes](historical-validation.md#historical-sprout-proof-ownership).
 
 ## Conditional Sprout lifecycle
 
@@ -826,7 +837,7 @@ to eligible retained contenders.
 
 `assetValue` includes immature and encumbered UTXOs and outstanding opened
 notes, not evidence that anyone can spend them. It also includes deferred
-funds, the stored NSM reserve and the frozen, unopened Sprout balance.
+funds, the stored NSM reserve and the public Sprout balance.
 Skipped transparent outputs are counted from original scripts separately
 from claim loss. Fees transfer value internally. The stored seed is an
 explicit credit, not a second subsidy or a proof of prior funding.
@@ -834,6 +845,30 @@ explicit credit, not a second subsidy or a proof of prior funding.
 `History.absoluteBound` additionally requires a nonnegative initial deficit.
 [CrossPoolComposition](../examples/downstream/CrossPoolComposition.lean)
 distinguishes supplied arithmetic from authenticated worker executions.
+
+### Opened Sprout assets
+
+`SproutInventory.History` keeps the exact row/slot and original creator of
+each holding, not an amount indexed by commitment bytes. Both old slots
+are processed before the outputs. Zero-value waivers do not waive nullifier
+insertion. An interstitial spend must use the earlier visible origin in the
+same transaction or its valid parent lineage. Rewind restricts the incumbent
+family; the replacement cannot reopen a retained creation differently.
+
+`publishNativeOpened` and `publishFullLocalGroth16Opened` specialize the
+returned publication to an active NU6.3 suffix and the NU7 freeze. The
+full-local route takes the checked Groth16 result, not a kind-5 provider
+premise. `publishOpenedRefused` keeps the incumbent. Supply the certified
+cut, opening coverage, extraction, circuit and setup assumptions, creator
+and nullifier consistency and the remaining exchange laws. This does not
+establish knowledge for PHGR or original Orchard, nor repair an earlier
+deficit or establish an unconditional genesis bound.
+
+The opened measure **replaces** the public Sprout coordinate. Write
+`d = public Sprout − opened Sprout` at the cut. At the tip, opened assets
+plus `d` equal reported assets; opened deficit equals reported deficit plus
+`d`. The sign is unrestricted. A freeze preserves the actual inventory,
+not just its value. No worker report discloses the private notes.
 
 ## Retained Orchard and Ironwood witnesses
 
