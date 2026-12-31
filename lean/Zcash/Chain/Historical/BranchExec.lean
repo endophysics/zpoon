@@ -486,11 +486,6 @@ def current (c : Controller) (plan : Pending) (token : Nat) (source : Input) : B
   plan.generation == c.generation && token == plan.generation && decide (source = plan.source) &&
     sameState plan.parent c.active.state
 
-def retryCoverage (c : Controller) (answer : Outcome) : Outcome :=
-  match answer.failure with
-  | some (.finish (.completion .receipt)) => { answer with published := c }
-  | _ => answer
-
 /-- The issued owner travels with the response, independently of the CAS
 on the outer command. Only the retained pending scope supplies its context. -/
 structure LiveCompletion where
@@ -512,13 +507,19 @@ def releaseLive (c : Controller) (plan : Pending) (answer : Outcome)
     | some edge =>
       if mode.jobs edge.result.checked.scope == plan.jobs then answer else ⟨retire c, some .stale, 0⟩
     | none => ⟨retire c, some .stale, 0⟩
-  else retryCoverage c answer
+  else answer
 
+/-- Compare only externally requested rows for a live retry. The full internal
+schedule remains bound to the freshly prepared result by `releaseLive`.
+A finisher error after complete coverage never reopens a spent owner. -/
 def resumeM [Monad m] (check : Checker m) (c : Controller) (plan : Pending)
-    (live : LiveCompletion) (mode : MixedBlockValidation.ReceiptMode := .native) : m Outcome := do
+    (live : LiveCompletion) (mode : MixedBlockValidation.ReceiptMode := .native)
+    (wire : List Job → List Job := id) : m Outcome := do
   unless current c plan live.owner live.response.source do return ⟨retire c, some .stale, 0⟩
-  unless covered (live.response.receipts.map (·.job)) plan.jobs do
-    return ⟨retire c, some (.finish (.completion .receipt)), 0⟩
+  let supplied := live.response.receipts.map (·.job)
+  let requested := wire plan.jobs
+  unless supplied == requested do
+    return ⟨if covered supplied requested then c else retire c, some (.finish (.completion .receipt)), 0⟩
   return releaseLive c plan (← switchM check c [] [live.response]) mode
 
 end Zcash.Chain.Historical.Branch

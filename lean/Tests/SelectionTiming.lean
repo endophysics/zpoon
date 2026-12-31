@@ -15,6 +15,11 @@ example : SourceLocalFuture 1795780402 1795773202 7200 := by unfold SourceLocalF
 example : classify (.prepare (.prepare .localFuture)) = .timeDeferred := rfl
 example : classify (.prepare (.prepare (.rejected .prepare .headerTime))) = .rejected := rfl
 
+-- Absence from the eligible anchor set rejects the submitted JoinSplit;
+-- unreadable local evidence about a present anchor does not.
+example : classify (.finish (.sproutConstruction (.unknownAnchor 1 0))) = .rejected := rfl
+example : classify (.finish (.sproutConstruction (.anchorCache 1 0))) = .blocked := rfl
+
 example (n : Notice) (later : Nat) (after : n.source.receivedAt ≤ later) (fits : later < 2^64) :
     AttemptFor n ⟨n.source.raw, later⟩ := ⟨rfl, after, fits⟩
 example (n : Notice) : ¬ AttemptFor n ⟨n.source.raw, 2^64⟩ := by simp [AttemptFor]

@@ -437,6 +437,35 @@ def comparison(channel, init, originals, reference, full):
                            nativeComparison='matched-postnu63-action-proof')
 
 
+def pending_coverage(channel, state, original, frame):
+    """Only a strict ordered subset of the advertised residuals can be retried."""
+    residual = rows(frame)
+    equal([r['job']['kind'] for r in residual], [0, 1], 'H1 residual schedule')
+    local_tree = next(r for r in rows(original) if r['job']['kind'] == 4)
+
+    def prepare():
+        plan = channel.ask(dict(op='prepare', generation=state['generation'], observe=False,
+                                blocks=[frame_with(original, [])]))
+        equal([plan['status'], plan['pending'], plan['jobs']],
+              ['ok', state['generation'], [r['job'] for r in residual]], 'live residual owner')
+        return plan['pending']
+
+    def resume(owner, supplied):
+        return channel.ask(dict(op='resume', generation=state['generation'], observe=False, blocks=[],
+                                completion=dict(owner=owner, response=frame_with(original, supplied))))
+
+    for supplied in (residual + [local_tree], residual[::-1], residual + residual[:1], [residual[0], local_tree]):
+        owner = prepare()
+        state = resume(owner, supplied)
+        equal([state['code'], state['generation'], state['pending'], state['height']],
+              ['receipt', owner + 1, None, 0], 'unexpected row retires the owner')
+    owner = prepare()
+    state = resume(owner, residual[:1])
+    equal([state['code'], state['generation'], state['pending'], state['height']],
+          ['receipt', owner, owner, 0], 'missing external row keeps the owner')
+    return resume(owner, residual)
+
+
 def retained(channel, init, originals, healthy, alternative, bad):
     state = channel.ask()
     equal([state['status'], state['height'], state['tip']], ['initialized', 0, init['block']['hash']], 'branch genesis')
@@ -444,7 +473,10 @@ def retained(channel, init, originals, healthy, alternative, bad):
     for h in range(1, START):
         f = originals[f'h{h}']
         frame = frame_with(f, [r for r in rows(f) if not removed(r['job'])])
-        state = channel.ask(dict(op='advance', generation=state['generation'], observe=False, blocks=[frame]), retain=False)
+        if h == 1:
+            state = pending_coverage(channel, state, f, frame)
+        else:
+            state = channel.ask(dict(op='advance', generation=state['generation'], observe=False, blocks=[frame]), retain=False)
         equal([state['status'], state['height'], state['tip']], ['ok', h, tip(f)], f'retained original bootstrap H{h}')
         trace[state['generation']] = f, frame, original_jobs(f)
 
