@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Pools.Orchard.Recovery.Local
+public import Zcash.Pools.Orchard.Recovery.Stop
 
 @[expose] public section
 
@@ -12,12 +13,6 @@ def answer (op : Recovery.Operation) : Option ByteArray :=
   match Recovery.selectedAnswer Recovery.localAnswer op with
   | some owned => owned
   | none => Recovery.concreteAnswer op
-
-structure Stop where
-  stage : Recovery.Error
-  operation : Option String := none
-  calls : List Recovery.Call := []
-  deriving DecidableEq
 
 /-- Execute the existing dependent plan once while retaining the reached
 conversation, including the prefix of a failed execution. -/

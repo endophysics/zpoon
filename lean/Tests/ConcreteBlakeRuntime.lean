@@ -2198,6 +2198,7 @@ import all Zcash.Pools.Orchard.Recovery.Local
 import all Zcash.Pools.Orchard.Recovery.LocalExec
 import all Zcash.Pools.Orchard.Recovery.Replay
 import all Zcash.Pools.Orchard.Recovery.Spec
+import all Zcash.Pools.Orchard.Recovery.Stop
 import all Zcash.Pools.Orchard.Recovery.Types
 import all Zcash.Pools.Orchard.Statement.Balance
 import all Zcash.Pools.Orchard.Statement.Spec
@@ -2219,6 +2220,7 @@ import all Zcash.Pools.Sapling.Recovery.Local
 import all Zcash.Pools.Sapling.Recovery.Pedersen
 import all Zcash.Pools.Sapling.Recovery.Replay
 import all Zcash.Pools.Sapling.Recovery.Spec
+import all Zcash.Pools.Sapling.Recovery.Stop
 import all Zcash.Pools.Sapling.Recovery.Types
 import all Zcash.Pools.Sapling.Statement.Balance
 import all Zcash.Pools.Sapling.Statement.Coordinates
