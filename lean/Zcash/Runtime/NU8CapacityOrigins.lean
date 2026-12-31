@@ -3,6 +3,7 @@ module
 public import Zcash.Experimental.NU8.Acceptance.SourceHistory
 public import Zcash.Experimental.NU8.Selection.LiveBook
 public import Zcash.Runtime.NU8HistoricalFinishModel
+public import Zcash.Validation.Historical.MixedBlockValidationProofs
 import Zcash.Experimental.NU8.Selection.Atomic
 import all Zcash.Experimental.NU8.Selection.Exec
 import all Zcash.Experimental.NU8.Selection.Path
@@ -17,93 +18,136 @@ open Zcash.Chain.Historical.Selection (Notice)
 
 local notation "selectedSequence" => Zcash.Experimental.NU8.Selection.sequence
 
-/-- A historical occurrence runs its selected receipt schedule with the
-fixed tree and history meanings. Receipt association alone does not determine
-its tree roots. The selected case records the result of the deterministic
-primitive interpretation, not a second IO validation or an admitted status. -/
-inductive HistoricalSource (m : Meaning) (edge : Branch.Edge) : Prop where
-  | native (seen : Branch.Observed m.sha Zcash.Primitives.Blake2b256.Model.hash m.sinsemilla m.pedersen edge)
-  | selected (mode : Zcash.Validation.Historical.MixedBlockValidation.ReceiptMode) {job noteJob}
+open Zcash.Validation.Historical.MixedBlockValidation (Prepared ReceiptMode Accepted)
+open Zcash.Primitives.Historical (Receipt)
+
+/-- The selected schedule matters: local Sapling and Action checks consume
+only the residual jobs. A native observation is not substituted for them. -/
+inductive HistoricalSource (mode : ReceiptMode) (m : Meaning) (edge : Branch.Edge) : Prop where
+  | selected {job noteJob}
       (source : Zcash.Validation.Historical.MixedBlockValidation.SourceWith mode m.sha
         Zcash.Primitives.Blake2b256.Model.hash edge.before ⟨edge.source.raw,0,edge.source.raw.size⟩
         edge.source.receivedAt edge.result)
       (computed : HistoricalFinish.model m mode job noteJob edge.result.checked.scope edge.result.receipts =
         .ok edge.result)
 
-/-- The state-writing part of an original occurrence. In particular the modern
-case is usable for retained conditional certificates: it needs canonical
-construction, not a claim that the conditional authorization was true. -/
-inductive SourceStep (m : Meaning) : RetainedCore.Phase → Nat → Branch.Input → RetainedCore.Phase → Prop where
-  | historical {parent g x result} (source : HistoricalSource m ⟨g+1,x,parent,result⟩) :
-      SourceStep m (.historical parent) g x (.historical result.after)
+/-- Coordinates that must be held fixed on reissuance, not an expected
+child or the response to a validator. In particular historical append
+receipts are not determined by the block's bytes or timestamp. -/
+inductive Recipe where
+  | historical (mode : ReceiptMode) (scope : Prepared) (rows : List Receipt)
+  | modern (input : SourceHistory.Input)
+
+abbrev SourcePlan := Nat → Recipe
+
+/-- A rank designates the original source coordinates, not an issue number.
+The operational source supplies the same coordinates on each fresh attempt. -/
+inductive SourceStep (m : Meaning) : Recipe → RetainedCore.Phase → Nat → Branch.Input → RetainedCore.Phase → Prop where
+  | historical {parent g x result mode} (source : HistoricalSource mode m ⟨g+1,x,parent,result⟩) :
+      SourceStep m (.historical mode result.checked.scope result.receipts)
+        (.historical parent) g x (.historical result.after)
   | modern {parent g x i trees mmr}
       (source : SourceHistory.Facts m parent.view g x i)
-      (canonical : SourceHistory.Canonical m parent.view g x i trees mmr) :
-      SourceStep m parent g x (.modern ((i.fill trees mmr).after parent.view))
+      (canonical : SourceHistory.Canonical m parent.view g x i trees mmr)
+      (construction : ConstructibleState m (scope parent.view g x) (i.fill trees mmr)) :
+      SourceStep m (.modern i) parent g x (.modern ((i.fill trees mmr).after parent.view))
 
-/-- The semantic uniqueness law need only relate single source transitions.
-It compares complete consensus coordinates, independently of issuance and
-balanced-map representation. It neither names a winner nor runs a checker. -/
-def SourceStep.Unique (m : Meaning) : Prop :=
-  ∀ {parent other : RetainedCore.Phase} {g h x child next}, parent.ConsensusEq other →
-    SourceStep m parent g x child → SourceStep m other h x next → child.ConsensusEq next
+open Zcash.Validation.Historical Zcash.Primitives in
+private theorem HistoricalSource.finish {mode m edge} (source : HistoricalSource mode m edge) :
+    MixedBlockValidation.finishFor mode Blake2b256.Model.hash m.sinsemilla m.pedersen
+      edge.result.checked.scope edge.result.receipts none = .ok edge.result := by
+  cases source with
+  | selected source computed =>
+    have note : NoteTreeStaged.Truthful m.sinsemilla (NoteTreeStaged.idealExchange m.sinsemilla) := by
+      intro request replies same row mem echo
+      cases Except.ok.inj same
+      simp only [List.mem_singleton] at mem
+      cases mem
+      rfl
+    have sapling : SaplingTreeStaged.Truthful m.pedersen (SaplingTreeStaged.idealExchange m.pedersen) := by
+      intro request replies same row mem echo
+      cases Except.ok.inj same
+      simp only [List.mem_singleton] at mem
+      cases mem
+      rfl
+    exact MixedBlockValidation.finishForM_success_truthful mode Blake2b256.Model.hash
+      ConcreteBlake.exchange ConcreteBlake.exchange_truth ConcreteBlake.historyExchange ConcreteBlake.history_truth
+      _ note _ sapling _ _ _ _ _ computed
+
+/-- Fresh transport jobs need not agree. The rank fixes the actual ordered
+receipt vector in the old phase. In the new phase, the prescription is
+an input only: derive tree and history equality at the common parent. -/
+theorem SourceStep.determined {m parent g h x a b left right}
+    (first : SourceStep m left parent g x a) (second : SourceStep m right parent h x b)
+    (same : left = right) : a = b := by
+  cases first with
+  | @historical _ _ _ result mode old =>
+    cases second with
+    | historical other =>
+      obtain ⟨rfl,scopeEq,rows⟩ := Recipe.historical.inj same
+      have check := old.finish
+      dsimp only at scopeEq rows check
+      rw [scopeEq,rows] at check
+      exact congrArg (fun r : Accepted => RetainedCore.Phase.historical r.after)
+        (Except.ok.inj (check.symm.trans other.finish))
+    | modern => cases same
+  | @modern parent _ _ i trees mmr source canonical constructed =>
+    cases second with
+    | historical => cases same
+    | @modern _ _ _ j otherTrees otherMmr source' canonical' constructed' =>
+      cases Recipe.modern.inj same
+      obtain ⟨leaves,inputs,represented,bound,post⟩ := canonical.1
+      have treesEq : trees = otherTrees := constructed'.trees leaves inputs trees represented bound post
+      subst otherTrees
+      obtain ⟨_,_,cache,_⟩ := constructed.history.complete_source represented.mmr
+      obtain ⟨_,_,otherCache,_⟩ := constructed'.history.complete_source represented.mmr
+      have mmrEq : mmr = otherMmr := Except.ok.inj (cache.symm.trans otherCache)
+      subst otherMmr
+      rfl
+
+/-- Changing only a frontier changes the ranked source even when the
+original raw block and both receipt job lists are identical. -/
+theorem Recipe.frontier_separates {mode mode' scope scope'} {rows rows' : List Receipt} {i : Nat}
+    (different : (rows[i]? : Option Receipt).bind (·.sproutFrontier) ≠
+      (rows'[i]? : Option Receipt).bind (·.sproutFrontier)) :
+    Recipe.historical mode scope rows ≠ .historical mode' scope' rows' := by
+  intro eq
+  exact different (congrArg (fun rs : List Receipt => rs[i]?.bind (·.sproutFrontier))
+    (Recipe.historical.inj eq).2.2)
 
 /-- Source annotations on the retained stack, not a replay or an authorization
 certificate. Each frame links the input and the actual before-image. -/
-inductive SourceSpine (m : Meaning) (root : Branch.Path) : Path → Prop where
-  | start : SourceSpine m root ⟨⟨root,[]⟩,[]⟩
-  | next {p f image} (prior : SourceSpine m root p) (before : f.before = p.image)
-      (source : SourceStep m p.image.phase f.generation f.request.block.source image.phase) :
-      SourceSpine m root ⟨image,f :: p.frames⟩
+inductive SourceSpine (m : Meaning) (recipes : SourcePlan) (root : Branch.Path) : Path → Prop where
+  | start : SourceSpine m recipes root ⟨⟨root,[]⟩,[]⟩
+  | next {p f image} (prior : SourceSpine m recipes root p) (before : f.before = p.image)
+      (source : SourceStep m (recipes f.request.rank) p.image.phase f.generation f.request.block.source image.phase) :
+      SourceSpine m recipes root ⟨image,f :: p.frames⟩
 
 /-- A historical frame's source action follows from the observation for the
 actual indexed check, with the old phase preserved by historical dispatch. -/
-theorem SourceSpine.historical {m root c x}
-    (prior : SourceSpine m root c.active) (lane : route c.active.image = .ok .historical)
+theorem SourceSpine.historical {m recipes root c x mode}
+    (prior : SourceSpine m recipes root c.active) (lane : route c.active.image = .ok .historical)
     (ok : Branch.Checked (historicalParent c) x.block)
-    (seen : HistoricalSource m (Branch.recorded ok)) :
-    SourceSpine m root ⟨⟨(Branch.install ok).active,[]⟩,before c x :: c.active.frames⟩ := by
+    (seen : HistoricalSource mode m (Branch.recorded ok))
+    (indexed : recipes x.rank = .historical mode ok.result.checked.scope ok.result.receipts) :
+    SourceSpine m recipes root ⟨⟨(Branch.install ok).active,[]⟩,before c x :: c.active.frames⟩ := by
   apply SourceSpine.next prior rfl
-  change SourceStep m c.active.image.phase c.generation x.block.source (.historical ok.result.after)
+  change SourceStep m (recipes x.rank) c.active.image.phase c.generation x.block.source (.historical ok.result.after)
   have old := (route_old lane).1
-  rw [Image.phase,old]
+  rw [Image.phase,old,indexed]
   exact .historical seen
 
-/-- The existing retained history already contains historical source actions.
-Only the canonical state construction proof for each retained modern edge
-needs supplementing; it does not depend on a batch good-event claim. -/
-theorem SourceSpine.ofHistory {m root paid session p}
-    (history : LiveBook.PathHistory m root paid session p)
-    (modern : ∀ e ∈ p.image.recent, SourceStep m e.before e.issued e.source e.after) :
-    SourceSpine m root p := by
-  induction history with
-  | start => exact .start
-  | @next p g x _ ok checked ih =>
-    change (∀ e ∈ ok.image.recent, SourceStep m e.before e.issued e.source e.after) at modern
-    change SourceSpine m root ⟨ok.image,before ⟨p,g,session⟩ x :: p.frames⟩
-    generalize ok.image = image at checked modern ⊢
-    cases checked with
-    | historical old lane seen =>
-      have noModern : ∀ e ∈ p.image.recent, SourceStep m e.before e.issued e.source e.after := by
-        intro e mem
-        exact (List.not_mem_nil ((route_old lane).1 ▸ mem)).elim
-      have prior := ih noModern
-      exact prior.historical lane old (.native seen)
-    | modern ready lane empty seen =>
-      have prior : SourceSpine m root p := ih (fun e mem => modern e (List.mem_cons_of_mem _ mem))
-      exact .next prior rfl (modern _ List.mem_cons_self)
-
-theorem SourceSpine.rewind {m root session generation p base keys} (source : SourceSpine m root p)
-    (cut : rewind session generation p keys = .ok base) : SourceSpine m root base := by
+theorem SourceSpine.rewind {m recipes root session generation p base keys} (source : SourceSpine m recipes root p)
+    (cut : rewind session generation p keys = .ok base) : SourceSpine m recipes root base ∧ base.frames = p.frames.drop keys.length := by
   induction keys generalizing p with
-  | nil => cases cut; exact source
+  | nil => cases cut; exact ⟨source,rfl⟩
   | cons key keys ih =>
     cases source with
     | start => simp [Selection.rewind, Zcash.Chain.Retained.rewind, pop] at cut
     | @next p f image prior before step =>
       by_cases good : f.session = session ∧ f.generation < generation ∧ f.request.rank = key
-      · apply ih prior
-        simpa [Selection.rewind, Zcash.Chain.Retained.rewind, pop, good, before] using cut
+      · have step := ih prior (by simpa [Selection.rewind, Zcash.Chain.Retained.rewind, pop, good, before] using cut)
+        exact step
       · simp [Selection.rewind, Zcash.Chain.Retained.rewind, pop, good] at cut
 
 def requestOriginal (x : Request) : Nat × Branch.Input := (x.rank,x.block.source)
@@ -116,13 +160,13 @@ private theorem sequence_next (p : Path) (f : Frame) (image : Image) :
     selectedSequence ⟨image,f :: p.frames⟩ = selectedSequence p ++ [requestOriginal f.request] := by
   simp [Selection.sequence,requestOriginal]
 
-theorem SourceSpine.consensus {m root a b} (left : SourceSpine m root a)
-    (right : SourceSpine m root b) (unique : SourceStep.Unique m)
-    (same : selectedSequence a = selectedSequence b) : a.image.phase.ConsensusEq b.image.phase := by
+theorem SourceSpine.consensus {m recipes root a b} (left : SourceSpine m recipes root a)
+    (right : SourceSpine m recipes root b)
+    (same : selectedSequence a = selectedSequence b) : a.image.phase = b.image.phase := by
   induction left generalizing b with
   | start =>
     cases right with
-    | start => exact .refl _
+    | start => rfl
     | next _ _ _ => simp [Selection.sequence] at same
   | @next p f image prior before step ih =>
     cases right with
@@ -131,7 +175,68 @@ theorem SourceSpine.consensus {m root a b} (left : SourceSpine m root a)
       have eq := congrArg List.reverse same
       simp only [sequence_next,List.reverse_append,List.reverse_singleton,List.singleton_append,
         List.cons.injEq,requestOriginal,Prod.mk.injEq] at eq
-      exact unique (ih earlier (List.reverse_inj.mp eq.2)) step (eq.1.2.symm ▸ step')
+      have parent := ih earlier (List.reverse_inj.mp eq.2)
+      rw [← parent, ← eq.1.2] at step'
+      exact step.determined step' (congrArg recipes eq.1.1)
+
+open Zcash.Experimental.NU8.Parallel.SpendBatch (OwnedEntry)
+
+/-- The retained occurrence is checked at its own schedule. Neither the
+native full job list nor any future replay is required of prior local tips. -/
+inductive RetainedPath (m : Meaning) (recipes : SourcePlan) (root : Branch.Path) (paid : OwnedEntry → Prop)
+    (session : Nat) : Path → Prop where
+  | start : RetainedPath m recipes root paid session ⟨⟨root,[]⟩,[]⟩
+  | historical {p g x mode} (prior : RetainedPath m recipes root paid session p)
+      (ok : Checked ⟨p,g,session⟩ x) (old : Branch.Checked (historicalParent ⟨p,g,session⟩) x.block)
+      (lane : route p.image = .ok .historical) (image : ok.image = ⟨(Branch.install old).active,[]⟩)
+      (seen : HistoricalSource mode m (Branch.recorded old))
+      (indexed : recipes x.rank = .historical mode old.result.checked.scope old.result.receipts) :
+      RetainedPath m recipes root paid session (install ok).active
+  | modern {p g x} (prior : RetainedPath m recipes root paid session p)
+      (ok : Checked ⟨p,g,session⟩ x) (next : Ready (modernScope ⟨p,g,session⟩ x))
+      (lane : route p.image = .ok .activation ∨ route p.image = .ok .modern)
+      (empty : x.block.receipts.isEmpty = true) (image : ok.image = extend p.image g x.block.source next)
+      (charge : ∀ entry ∈ next.assurance.entries, paid entry)
+      (source : SourceStep m (recipes x.rank) p.image.phase g x.block.source (.modern next.after)) :
+      RetainedPath m recipes root paid session (install ok).active
+
+theorem RetainedPath.spine {m recipes root paid session p} (h : RetainedPath m recipes root paid session p) :
+    SourceSpine m recipes root p := by
+  induction h with
+  | start => exact .start
+  | historical _ ok old lane image seen indexed ih =>
+    change SourceSpine m recipes root ⟨ok.image,_⟩
+    rw [image]
+    exact ih.historical lane old seen indexed
+  | modern _ ok next lane empty image charge source ih =>
+    exact .next ih rfl (by change SourceStep m _ _ _ _ ok.image.phase; rw [image]; exact source)
+
+theorem RetainedPath.paid {m recipes root paid session p} (h : RetainedPath m recipes root paid session p) :
+    ∀ entry ∈ p.image.batchEntries, paid entry := by
+  induction h with
+  | start => simp [Image.batchEntries]
+  | historical _ ok old lane image seen indexed ih =>
+    change ∀ entry ∈ ok.image.batchEntries, paid entry
+    simp [image,Image.batchEntries]
+  | modern _ ok next lane empty image charge source ih =>
+    change ∀ entry ∈ ok.image.batchEntries, paid entry
+    rw [image]
+    intro entry mem
+    exact (List.mem_append.mp mem).elim (charge entry) (ih entry)
+
+/-- Eligibility retains the rank/notice registry but checks receipt provenance
+at the actual issued mode, including omitted local-only jobs. -/
+structure RetainedBook (m : Meaning) (recipes : SourcePlan) (root : Branch.Path) (paid : OwnedEntry → Prop)
+    (book : Book) : Prop where
+  journal : Zcash.Chain.Historical.Selection.Registry (primitives m) root book.journal
+  current : RetainedPath m recipes root paid book.current.session book.current.active
+  rootMember : (⟨0,⟨⟨root,[]⟩,[]⟩⟩ : Tip) ∈ book.tips
+  valid : ∀ tip ∈ book.tips, RetainedPath m recipes root paid book.current.session tip.path
+  unique : ∀ a ∈ book.tips, ∀ b ∈ book.tips, a.rank = b.rank → a = b
+  origin : ∀ tip ∈ book.tips, tip.rank ≠ 0 → ∃ n parent,
+    (tip.rank,n) ∈ book.journal.notices ∧ parent ∈ book.tips ∧ parent.rank = n.parent ∧
+    ∃ (g : Nat) (x : Request) (ok : Checked ⟨parent.path,g,book.current.session⟩ x),
+      x.rank = tip.rank ∧ Zcash.Chain.Historical.Selection.AttemptFor n x.block.source ∧ tip.path = (install ok).active
 
 /-- A position names the immutable notice and the original check of the
 retained ordinal. Its replay may have a different generation, never a
@@ -166,7 +271,7 @@ private theorem RegisteredInputs.take {book parent xs} (used : RegisteredInputs 
     | zero => exact .nil
     | succ n => exact .cons found (ih n)
 
-private theorem RegisteredInput.unique {m root paid book parent a b} (sound : LiveBook.Sound m root paid book)
+private theorem RegisteredInput.unique {m recipes root paid book parent a b} (sound : RetainedBook m recipes root paid book)
     (left : RegisteredInput book parent a) (right : RegisteredInput book parent b)
     (raw : a.2.raw = b.2.raw) : a = b := by
   obtain ⟨notice,tip,top,seen,atParent,bytes,mem,rank,head,source⟩ := left
@@ -181,7 +286,7 @@ private theorem RegisteredInput.unique {m root paid book parent a b} (sound : Li
 
 private def erased (item : Nat × Branch.Input) : Branch.Input := ⟨item.2.raw,0⟩
 
-private theorem RegisteredInputs.unique {m root paid book parent a b} (sound : LiveBook.Sound m root paid book)
+private theorem RegisteredInputs.unique {m recipes root paid book parent a b} (sound : RetainedBook m recipes root paid book)
     (left : RegisteredInputs book parent a) (right : RegisteredInputs book parent b)
     (raws : a.map erased = b.map erased) : a = b := by
   induction left generalizing b with
@@ -196,20 +301,20 @@ private theorem RegisteredInputs.unique {m root paid book parent a b} (sound : L
       subst other
       rw [ih after raws.2]
 
-private theorem winner_registered {m root paid book} (sound : LiveBook.Sound m root paid book)
+private theorem winner_registered {m recipes root paid book} (sound : RetainedBook m recipes root paid book)
     (tip : Tip) (mem : tip ∈ book.tips) : RegisteredInputs book 0 (selectedSequence tip.path) := by
   by_cases zero : tip.rank = 0
   · have eq := sound.unique tip mem ⟨0,⟨⟨root,[]⟩,[]⟩⟩ sound.rootMember zero
     rw [eq]
     exact .nil
-  · obtain ⟨notice,parent,observed,known,rank,g,x,ok,xRank,attempt,_,installed⟩ := sound.origin tip mem zero
+  · obtain ⟨notice,parent,observed,known,rank,g,x,ok,xRank,attempt,installed⟩ := sound.origin tip mem zero
     rw [installed,sequence_install]
     apply (winner_registered sound parent known).snoc
     have last : ((selectedSequence parent.path).getLast?.map Prod.fst).getD 0 = parent.rank := by
       by_cases parentRoot : parent.rank = 0
       · have eq := sound.unique parent known ⟨0,⟨⟨root,[]⟩,[]⟩⟩ sound.rootMember parentRoot
         rw [eq]; rfl
-      · obtain ⟨_,_,_,_,_,_,y,r,yRank,_,_,child⟩ := sound.origin parent known parentRoot
+      · obtain ⟨_,_,_,_,_,_,y,r,yRank,_,child⟩ := sound.origin parent known parentRoot
         rw [child,sequence_install,List.getLast?_append]
         simpa [requestOriginal] using yRank
     rw [last,rank]
@@ -222,26 +327,22 @@ decreasing_by rw [installed]; simp [install]
 /-- Prior book and source conditions, independent of any replay run. The
 active registration witness preserves rank and check-time identity across
 replays; the selected tip's registration follows from the actual book. -/
-structure RetainedSettlement (m : Meaning) (root : Branch.Path) (book : Book) (tip : Tip) : Prop where
-  current : SourceSpine m root book.current.active
-  selected : SourceSpine m root tip.path
+structure RetainedSettlement (m : Meaning) (recipes : SourcePlan) (root : Branch.Path) (book : Book) (tip : Tip) : Prop where
+  current : SourceSpine m recipes root book.current.active
+  selected : SourceSpine m recipes root tip.path
   registered : RegisteredInputs book 0 (selectedSequence book.current.active)
-  unique : SourceStep.Unique m
 
 private theorem nominee_in_tips {book tip} (nominated : nominate book = .ok tip) : tip ∈ book.tips :=
   (Registry.eligible_iff.mp (Zcash.Chain.Historical.Selection.choose_best
     (work := score) (rank := Tip.rank) (xs := eligible book) (Registry.nomination nominated).1).1).1
 
-/-- Only the modern suffix of each retained path needs extra canonical
-construction evidence beyond the existing live-book model. -/
-theorem RetainedSettlement.ofHistory {m root paid book tip}
-    (sound : LiveBook.Sound m root paid book) (nominated : nominate book = .ok tip)
-    (current : ∀ e ∈ book.current.active.image.recent, SourceStep m e.before e.issued e.source e.after)
-    (selected : ∀ e ∈ tip.path.image.recent, SourceStep m e.before e.issued e.source e.after)
-    (registered : RegisteredInputs book 0 (selectedSequence book.current.active))
-    (unique : SourceStep.Unique m) : RetainedSettlement m root book tip :=
-  ⟨SourceSpine.ofHistory sound.current current,
-    SourceSpine.ofHistory (sound.valid tip (nominee_in_tips nominated)) selected,registered,unique⟩
+/-- The selected and current spines follow the retained registry without
+assuming global determinism of any historical receipt provider. -/
+theorem RetainedSettlement.ofHistory {m recipes root paid book tip}
+    (sound : RetainedBook m recipes root paid book) (nominated : nominate book = .ok tip)
+    (registered : RegisteredInputs book 0 (selectedSequence book.current.active)) :
+    RetainedSettlement m recipes root book tip :=
+  ⟨sound.current.spine, (sound.valid tip (nominee_in_tips nominated)).spine, registered⟩
 
 private theorem RegisteredInputs.rebook {book next parent inputs} (history : RegisteredInputs book parent inputs)
     (journal : next.journal = book.journal) (tips : next.tips = book.tips) :
@@ -254,14 +355,14 @@ private theorem RegisteredInputs.rebook {book next parent inputs} (history : Reg
 
 /-- Another publication can reuse the newly installed sequence's registration.
 No replay writes or replaces a notice, a first-check clock or a retained tip. -/
-theorem RegisteredInputs.installed {m root paid book tip next}
-    (sound : LiveBook.Sound m root paid book) (nominated : nominate book = .ok tip)
+theorem RegisteredInputs.installed {m recipes root paid book tip next}
+    (sound : RetainedBook m recipes root paid book) (nominated : nominate book = .ok tip)
     (agrees : Matches next.current.active tip.path)
     (journal : next.journal = book.journal) (tips : next.tips = book.tips) :
     RegisteredInputs next 0 (selectedSequence next.current.active) :=
   agrees.1.symm ▸ (winner_registered sound tip (nominee_in_tips nominated)).rebook journal tips
 
-private theorem take_sequence_eq {m root paid book tip} (sound : LiveBook.Sound m root paid book)
+private theorem take_sequence_eq {m recipes root paid book tip} (sound : RetainedBook m recipes root paid book)
     (nominated : nominate book = .ok tip) (current : RegisteredInputs book 0 (selectedSequence book.current.active)) :
     (selectedSequence book.current.active).take (cut book.current.active tip.path) =
       (selectedSequence tip.path).take (cut book.current.active tip.path) := by
@@ -273,14 +374,14 @@ private theorem take_sequence_eq {m root paid book tip} (sound : LiveBook.Sound 
 /-- Successful rewind takes the exact common original sequence. The key list
 contains only ranks; the result follows from the retained frames and the
 journal identifying the original occurrence and clock at every shared byte. -/
-theorem RetainedSettlement.rewind {m root paid book tip base}
-    (source : RetainedSettlement m root book tip) (sound : LiveBook.Sound m root paid book)
+theorem RetainedSettlement.rewind {m recipes root paid book tip base}
+    (source : RetainedSettlement m recipes root book tip) (sound : RetainedBook m recipes root paid book)
     (nominated : nominate book = .ok tip)
     (rewound : rewind book.current.session book.current.generation book.current.active
       (handles book.current.active tip.path) = .ok base) :
-    SourceSpine m root base ∧ selectedSequence base = (selectedSequence tip.path).take (cut book.current.active tip.path) := by
-  refine ⟨source.current.rewind rewound,?_⟩
-  have frames := (sound.current.rewind rewound).2
+    SourceSpine m recipes root base ∧ selectedSequence base = (selectedSequence tip.path).take (cut book.current.active tip.path) := by
+  obtain ⟨prior,frames⟩ := source.current.rewind rewound
+  refine ⟨prior,?_⟩
   have bound := (Atomic.cut_bounds book.current.active tip.path).1
   have common : selectedSequence base = (selectedSequence book.current.active).take (cut book.current.active tip.path) := by
     simp [Selection.sequence,frames,handles,List.reverse_drop,Nat.sub_sub_self bound]
@@ -289,17 +390,19 @@ theorem RetainedSettlement.rewind {m root paid book tip base}
 /-- The replay's fresh chronological requests complete the retained original
 sequence, while the two independently source-indexed spines determine the
 same consensus image. -/
-theorem RetainedSettlement.matches {m root book tip base result}
-    (source : RetainedSettlement m root book tip)
+theorem RetainedSettlement.matches {m recipes root book tip base result}
+    (source : RetainedSettlement m recipes root book tip)
     (common : selectedSequence base = (selectedSequence tip.path).take (cut book.current.active tip.path))
     (replayed : selectedSequence result = selectedSequence base ++
       (replacement book.current.active tip.path).map requestOriginal)
-    (actual : SourceSpine m root result) : Matches result tip.path := by
+    (actual : SourceSpine m recipes root result) : Matches result tip.path := by
   have suffix : (replacement book.current.active tip.path).map requestOriginal =
       (selectedSequence tip.path).drop (cut book.current.active tip.path) := by
     simp [replacement,Selection.sequence,requestOriginal,List.map_drop,List.map_map,Function.comp_def]
   have same : selectedSequence result = selectedSequence tip.path := by
     rw [replayed,common,suffix,List.take_append_drop]
-  exact ⟨same,actual.consensus source.selected source.unique same⟩
+  refine ⟨same,?_⟩
+  rw [actual.consensus source.selected same]
+  exact .refl _
 
 end Zcash.Runtime.NU8Capacity.Selection
