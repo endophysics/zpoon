@@ -11,17 +11,17 @@ import argparse
 from contextlib import ExitStack
 from dataclasses import dataclass
 from hashlib import file_digest, sha256
-from itertools import chain
+from itertools import chain, zip_longest
 import json
 import os
 from pathlib import Path
-import select
 import shlex
 import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from time import monotonic
+from bonsai_session import Session
+from nu8_reports import canonical_sha, captured, iter_wire
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +36,7 @@ SOURCE_FILES = (CHECKER, SUFFIX, PROFILE, LOCK, 'lean/lean-toolchain', 'lean/lak
                 'lean/Zcash/Runtime/NU8BatchOwner.lean', 'lean/Zcash/Runtime/NU8BatchWire.lean',
                 'tools/nu8_header_provider.py', 'tools/nu8_recovery_exchange.py',
                 'tools/nu8_transport_exchange.py')
+STREAM_FILES = ('tools/bonsai_session.py', 'tools/nu8_reports.py', 'lean/Zcash/Runtime/NU8Report.lean')
 PINNED_ACTORS = {
     'sha': 'd99c805afda044758e3eaf5ccc985c2488145f516a22a91dc1776b16833994ea',
     'blake': '6f12f96cdcb2010d27f041f8ce4f8ef789332e7def2ba29f80651137ac8e8bdf',
@@ -115,7 +116,7 @@ def wire(value):
 
 
 def equal(actual, expected, label):
-    require(wire(actual) == wire(expected), label)
+    require(all(a == b for a, b in zip_longest(iter_wire(actual), iter_wire(expected))), label)
 
 
 def unique(items):
@@ -625,35 +626,6 @@ def request(step, lane, blocks, previous, history):
     return wire(dict(fields, op=step.op, session=previous['session'], generation=previous['generation']))
 
 
-class Pipe:
-    def __init__(self, process, capture, timeout):
-        self.process, self.capture, self.timeout = process, capture, timeout
-        self.buffer = bytearray()
-
-    def read(self):
-        deadline = monotonic() + self.timeout
-        fd = self.process.stdout.fileno()
-        while (end := self.buffer.find(b'\n')) < 0:
-            require(len(self.buffer) < 32 * 1024 * 1024, 'worker response exceeds frame limit')
-            require(select.select([fd], [], [], max(0, deadline - monotonic()))[0], 'worker output deadline')
-            chunk = os.read(fd, 65536)
-            require(chunk, 'worker closed before the expected reply; see stderr')
-            self.buffer.extend(chunk)
-        line = bytes(self.buffer[:end + 1])
-        del self.buffer[:end + 1]
-        self.capture.write(line)
-        self.capture.flush()
-        return decode(line)
-
-    def finish(self):
-        self.process.stdin.close()
-        fd = self.process.stdout.fileno()
-        require(not self.buffer and select.select([fd], [], [], 10)[0],
-                'worker did not close its output')
-        require(not os.read(fd, 1), 'unassociated worker response')
-        return self.process.wait(timeout=10)
-
-
 def run_recovery_control(actor, receipt):
     """Pass through the real native exchange; control only the first H602 reply."""
     sent = sys.stdin.buffer.read()
@@ -690,41 +662,24 @@ def run_lane(out, name, source, paths, argv, inputs, timeout):
         launch = [str(paths[a[1:]]) if a.startswith('@') else str(out.parent.parent / a) if a.startswith('inputs/') else a
                   for a in argv]
         sent = stack.enter_context((out / 'requests.jsonl').open('xb'))
-        replied = stack.enter_context((out / 'replies.jsonl').open('xb'))
-        errors = stack.enter_context((out / 'stderr.log').open('xb'))
-        process = stack.enter_context(subprocess.Popen(
-            launch, cwd=source, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=errors, start_new_session=True, env={**os.environ, 'LEAN_NUM_THREADS': '1'}))
-        try:
-            pipe = Pipe(process, replied, timeout)
-            latest = first = pipe.read()
-            check_start(first, lane, inputs)
-            history = {}
-            for step in steps(name):
-                encoded = request(step, lane, blocks, latest, history)
-                sent.write(encoded)
-                sent.flush()
-                process.stdin.write(encoded)
-                process.stdin.flush()
-                latest = pipe.read()
-                require(latest.get('status') == step.status,
-                        f'{name}/{step.label}: expected {step.status}, got {latest.get("status")}: '
-                        f'{latest.get("reason", "")}; see {out}')
-                # Only small owner/ticket data are needed to build later inputs.
-                history[step.label] = {k: latest.get(k) for k in ('owner', 'ticket')}
-            code = pipe.finish()
-        finally:
-            if process.poll() is None:
-                import signal
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                except PermissionError:
-                    if process.poll() is None:
-                        process.kill()
-    equal(code, 0, name + ' process exit')
-    return {'argv': argv, 'exit': code, 'files': lane_files(out, lane)}
+        worker = stack.enter_context(Session(
+            launch, cwd=source, timeout=None, step_timeout=timeout, env={**os.environ, 'LEAN_NUM_THREADS': '1'},
+            stdout_path=out / 'replies.jsonl', stderr_path=out / 'stderr.log'))
+        latest = worker.receive()
+        check_start(latest, lane, inputs)
+        history = {}
+        for step in steps(name):
+            encoded = request(step, lane, blocks, latest, history)
+            sent.write(encoded)
+            sent.flush()
+            latest = worker.exchange(encoded)
+            require(latest.get('status') == step.status,
+                    f'{name}/{step.label}: expected {step.status}, got {latest.get("status")}: '
+                    f'{latest.get("reason", "")}; see {out}')
+            # Only small owner/ticket data are needed to build later inputs.
+            history[step.label] = {k: latest.get(k) for k in ('owner', 'ticket')}
+        worker.finish()
+    return {'argv': argv, 'exit': 0, 'files': lane_files(out, lane)}
 
 
 def keys(obj, names, label):
@@ -836,8 +791,7 @@ def state_check(state, lane, inputs, name, image_cache):
               name + ' NU8 history reset')
     else:
         equal(state['fdldf'], 0, 'pre-activation second lockbox')
-    payload = wire(state)
-    stamp = hx(payload)
+    stamp = canonical_sha(state)
     expected = STATE_SEALS.get((lane.domain, name))
     if expected is None and lane.domain == 'fork':
         expected = FORK_STATE_SEALS.get(name)
@@ -1265,7 +1219,8 @@ class Replay:
                 equal([row['rank'], row['ticket'], row['detail']],
                       [wanted, dict(owner=row['owner'], rank=wanted, cut=self.root + cut, length=cut,
                                     modern=self.inputs[4][winner][0] >= 600),
-                       dict(capacity=1024, required=required, withinCapacity=True)],
+                       dict(capacity=required if 'diagnostics' in row else 1024,
+                            required=required, withinCapacity=True)],
                       label + ' greatest work, tie and cutoff selection')
                 if label in ('shorter-more-work', 'replan-shorter-more-work'):
                     end_light, work_light, *_ = self.inputs[4]['live-h602']
@@ -1324,10 +1279,10 @@ def lane_files(root, lane):
     return {f: seal(root / f) for f in files}
 
 
-def read_line(stream):
-    line = stream.readline(32 * 1024 * 1024 + 1)
-    require(line.endswith(b'\n'), 'missing, truncated or overlong worker response')
-    return decode(line)
+def read_report(reports):
+    report = next(reports, None)
+    require(report is not None, 'missing worker report')
+    return report.body
 
 
 def check_publication_ticket(step, row, history):
@@ -1345,7 +1300,8 @@ def check_publication_ticket(step, row, history):
 def check_lane(out, name, inputs, images):
     lane = LANES[name]
     with (out / 'requests.jsonl').open('rb') as sent, (out / 'replies.jsonl').open('rb') as received:
-        last = read_line(received)
+        reports = captured(received)
+        last = read_report(reports)
         check_start(last, lane, inputs)
         replay = Replay(lane, inputs, last, images)
         history = {}
@@ -1354,7 +1310,7 @@ def check_lane(out, name, inputs, images):
             equal_line = request(step, lane, inputs[0], last, history)
             require(sent.readline() == equal_line, name + '/' + step.label + ': missing or changed worker request')
             saved = last.get('ticket')
-            last = read_line(received)
+            last = read_report(reports)
             try:
                 replay.consume(step, last)
                 if step.label == 'conditional-recovery-refusal':
@@ -1378,7 +1334,7 @@ def check_lane(out, name, inputs, images):
             except (ValueError, KeyError, TypeError) as err:
                 raise ValueError(f'{name}/{step.label}: {err}') from err
             history[step.label] = {k: last.get(k) for k in ('owner', 'ticket')}
-        require(not sent.read(1) and not received.read(1), name + ': extraneous exchanges')
+        require(not sent.read(1) and next(reports, None) is None, name + ': extraneous exchanges')
     return dict(session=replay.session, installed=last['height'], publications=replay.publications,
                 cap=lane.cap, attempts=len(replay.rows),
                 individualCalls=sum(len(r['individual'] or []) for r in replay.rows),
@@ -1386,7 +1342,8 @@ def check_lane(out, name, inputs, images):
 
 
 def provenance(source):
-    return {name: seal(source / name) for name in SOURCE_FILES}
+    names = SOURCE_FILES + (STREAM_FILES if (source / STREAM_FILES[-1]).is_file() else ())
+    return {name: seal(source / name) for name in names}
 
 
 def checked_inputs(out):

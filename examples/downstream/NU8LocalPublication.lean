@@ -35,7 +35,7 @@ example {p book result h q} {later : Ready q}
     (next : BatchReadback p book.current.session h q later) (positive : later.batch ≠ []) :
     ¬ TranscriptBad ((Selection.LiveBook.entries book result).map OwnedEntry.observation) ∧
     ¬ StrictReturn p book.current.session later ∧ p.batch = some h ∧
-    Returned (batchAttempt p book.current.session next.traceLog h q) (.ok later) := by
+    Returned (batchAttemptWithRecord p book.current.session next.traceLog h next.record q) (.ok later) := by
   exact ⟨issued.safe,fun strict => positive strict.empty,owner,⟨_,_,next.attempt_returned⟩⟩
 
 /-- All public rows are unchanged. Replacing only the proposal inside the
@@ -70,15 +70,16 @@ example {session records xs} {i j : Nat} {x : SuffixOccurrence} {job : MixedShie
 section ActionPublication
 open Zcash.Runtime.NU8LocalAction
 
-/-- Read both inventories on one actual published edge. The events being
-excluded include losing eligible paths. Both owner sessions come from the
-live selector. The Sapling lookup cannot return a native verdict. -/
-example {old p check m memo root traces limit book key result keys}
+/-- Read both inventories on one edge published by the live record-spooling
+selector. The excluded events include losing eligible paths. Both owner
+sessions come from the selector, and the Sapling lookup cannot return a
+native verdict. -/
+example {old p check m memo root attempts limit book key result keys}
     (laws : Zcash.Runtime.NU8LocalAction.PublicationLaws old p check m memo)
     (initial : HistoryRoot p check m root)
     (current : Issued old p check memo root book.current.session book.current.active)
     (candidates : ∀ t ∈ Selection.eligible book, Issued old p check memo root book.current.session t.path)
-    (ran : Returned (Selection.publishM (validators old p check memo traces limit) book key) result)
+    (ran : Returned (Selection.publishM (recordedValidators old p check memo attempts limit) book key) result)
     (success : result.status = .published)
     (safe : ¬ TranscriptBad ((Selection.LiveBook.entries book result).map OwnedEntry.observation))
     (localKeys : p.localSapling = some keys)
@@ -92,7 +93,7 @@ example {old p check m memo root traces limit book key result keys}
         ∃ a : LocalSaplingCheck.Evidence, replies.shielded[i]? = some (.localSapling a) ∧
           a ∈ edge.checked.localSapling ∧ a.owner.session = book.current.session := by
   obtain ⟨tip,best,_,matchesTip,image,_⟩ :=
-    Zcash.Runtime.NU8LocalAction.selected_publication laws initial current candidates ran success safe
+    Zcash.Runtime.NU8LocalAction.recorded_publication laws initial current candidates ran success safe
   obtain ⟨_,_,_,actual⟩ := image.edge hit
   obtain ⟨_,_,_,_,_,_,_,step,actions,_,sapling,_⟩ := actual
   obtain ⟨usedSapling,sessions⟩ := sapling keys localKeys

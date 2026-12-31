@@ -93,6 +93,12 @@ theorem attempt_checked {p session traces q out s t} (sapling : p.localPedersen 
     (ran : productionAttempt p session traces q s = .ok (.ok out) t) : Checked p session q out :=
   ⟨sapling,action,NU8RedJubjub.attempt_modes jubjub ran⟩
 
+theorem attempt_record_checked {p session traces record q out s t} (sapling : p.localPedersen = true)
+    (action : p.localSinsemilla = true) (jubjub : p.localRedJubjub = true)
+    (ran : NU8RedJubjub.productionAttemptRecord p session traces record q s = .ok (.ok out) t) :
+    Checked p session q out :=
+  ⟨sapling,action,NU8RedJubjub.attempt_modes_record jubjub ran⟩
+
 /-- Retained success is exactly the private replay actually executed from the
 rewound occurrence; the published controller is not supplied as a premise. -/
 theorem retained_checked {p session traces c keys xs out s t}

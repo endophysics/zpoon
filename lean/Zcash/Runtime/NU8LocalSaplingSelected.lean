@@ -92,6 +92,31 @@ theorem selected_installed {m p session keys traces q out}
   · exact ⟨a.installedLocal localMode prior (laws.opted h batch session q out a s mode entered) outside,
       batch_owners a localMode⟩
 
+/-- The live attempt recorder preserves the same installed local Sapling
+evidence in individual and owner-claimed batch modes. -/
+theorem recorded_installed {m p session keys traces emit q out}
+    (localMode : p.localSapling = some keys) (laws : SelectedExchanges m p keys)
+    (prior : Fidelity (SaplingLocal.meaning keys m) q.before)
+    (ran : Returned (NU8BatchPublication.recordedAttempt p session traces emit none q) (.ok out))
+    (outside : ¬ TranscriptBad out.batch) :
+    SaplingLocal.Installed keys m q out ∧ ∀ e ∈ out.localSapling, e.owner.session = session := by
+  obtain ⟨s,t,ran⟩ := ran
+  rcases NU8BatchPublication.recorded_worker_readback_at ran with ⟨u,ordinary⟩ | ⟨h,mode,a,batch,entered,_,_,_⟩
+  · obtain ⟨a⟩ := attempt_entered_record (session := session) (traces := traces)
+      (record := some emit) localMode ordinary
+    exact ⟨a.installed prior laws.ordinary, ordinary_owners a⟩
+  · exact ⟨a.installedLocal localMode prior (laws.opted h batch session q out a s mode entered) outside,
+      batch_owners a localMode⟩
+
+theorem recorded_acceptance_installed {m p session keys attempts q out}
+    (localMode : p.localSapling = some keys) (laws : SelectedExchanges m p keys)
+    (prior : Fidelity (SaplingLocal.meaning keys m) q.before)
+    (ran : Returned (NU8BatchPublication.recordedAcceptanceCheck p none session attempts q) (.ok out))
+    (outside : ¬ TranscriptBad out.batch) :
+    SaplingLocal.Installed keys m q out ∧ ∀ e ∈ out.localSapling, e.owner.session = session := by
+  obtain ⟨_,_,returned⟩ := NU8BatchPublication.recorded_acceptance_returned ran
+  exact recorded_installed localMode laws prior returned outside
+
 /-- The caller supplies the initial roots and configured exchanges, not the
 fidelity of a later frontier. The historical replay derives that frontier. -/
 structure PublicationLaws (m : Meaning) (old : BranchProbe.Providers) (p : NU8Acceptance.Providers)

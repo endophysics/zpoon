@@ -13,7 +13,9 @@ import shutil
 import subprocess
 import tempfile
 
+from bonsai_session import Session
 from mutation_module_closure import Closure
+from nu8_reports import iter_wire, logical_file
 from nu8_acceptance_exact import exact
 import nu8_acceptance_projection as projection
 from nu8_deployment_driver import ROOT, encoded, sha, state
@@ -62,7 +64,7 @@ def cases(root, initial):
 def check(root, transcript, mutant):
     before = transcript['initial']
     profile = (root / 'a642-compatible.json').read_bytes()
-    control = json.loads((root / 'a642/transcript.json').read_bytes())
+    control = logical_file(root / 'a642/transcript.json')
     exact(before['observed'], control['initial']['observed'], 'different replay predecessor')
     exact([before['status'], before['generation'], before['height'], before['issued']],
           ['initialized', 0, 641, []], 'wrong activation cut')
@@ -111,25 +113,17 @@ def execute(root, paths, output):
     command = [paths['worker'], profile, prefix / 'initialize.jsonl', prefix / 'advance.jsonl',
                paths['sha'], paths['blake'], paths['native'], paths['pq'], hashes['pq'],
                sha(lock.read_bytes()), paths['shielded']]
-    with output.with_suffix('.stderr').open('xb') as err, subprocess.Popen(
-            command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err) as child:
-        def receive():
-            line = child.stdout.readline()
-            if not line.endswith(b'\n'):
-                raise ValueError('worker stopped or returned an incomplete record')
-            return json.loads(line)
-        initial = receive()
+    with Session(command, cwd=ROOT, stderr_path=output.with_suffix('.stderr'),
+                 stdout_path=output.with_suffix('.jsonl')) as child:
+        initial = child.receive()
         rows = []
         for g, (tag, raw, when, _) in enumerate(cases(root, initial)):
             req = dict(op='switch', session=initial['session'], generation=g, detach=[],
                        blocks=[dict(sourceHex=raw.hex(), receivedAt=when)])
-            child.stdin.write(encoded(req))
-            child.stdin.flush()
-            rows.append(dict(case=tag, request=req, response=receive()))
-        child.stdin.close()
-        if child.stdout.read() or child.wait():
-            raise ValueError('unexpected worker exit')
-    output.write_bytes(encoded(dict(programs=hashes, initial=initial, records=rows)))
+            rows.append(dict(case=tag, request=req, response=child.exchange_json(req)))
+        child.finish()
+    with output.open('xb') as stream:
+        stream.writelines(iter_wire(dict(programs=hashes, initial=initial, records=rows)))
 
 
 def mutation():
@@ -180,7 +174,7 @@ def main():
         out.mkdir()
         paths = {k: getattr(a, k).resolve(strict=True) for k in roles}
         execute(root, paths, out / 'positive.json')
-        check(root, json.loads((out / 'positive.json').read_bytes()), False)
+        check(root, logical_file(out / 'positive.json'), False)
         with tempfile.TemporaryDirectory() as work:
             mutant = build_mutant(out, Path(work) / 'lean')
             execute(root, dict(paths, worker=mutant), out / 'mutant.json')
@@ -190,8 +184,8 @@ def main():
                 with mutant.open('rb') as src, a.retain_mutant.open('xb') as dst:
                     shutil.copyfileobj(src, dst)
     exact(json.loads((out / 'mutation.json').read_bytes()), mutation()[2], 'runtime mutant source closure')
-    positive, mutant = [json.loads((out / name).read_bytes()) for name in ('positive.json','mutant.json')]
-    control = json.loads((root / 'a642/transcript.json').read_bytes())
+    positive, mutant = [logical_file(out / name) for name in ('positive.json','mutant.json')]
+    control = logical_file(root / 'a642/transcript.json')
     exact(positive['programs'], control['programs'], 'positive producer')
     if mutant['programs']['worker'] == positive['programs']['worker']:
         raise ValueError('unchanged worker')

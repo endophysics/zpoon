@@ -50,7 +50,7 @@ def localMode (binarySha256 lockSha256 : String) : IO VerifyMode := do
 
 abbrev Driver := ExceptT String IO
 
-def maxBytes := 16 * 1024 * 1024
+def maxBytes : Nat := 0
 
 private def hex (b : ByteArray) : Json := .str (encodeHex b)
 
@@ -87,20 +87,23 @@ Only qualification requests the exact consumed request/reply on stderr. -/
 private def supervisor : String := include_str "../../../tools/nu8_transport_exchange.py"
 
 private def exchange (backend : Backend) (request : Json) (field : String) : Driver Json := do
-  let data := request.compress ++ "\n"
-  if data.utf8ByteSize > 32 * 1024 * 1024 then throw "limit"
-  let process ← liftM (IO.Process.output {cmd := "python3", args := #["-I", "-S", "-c", supervisor,
-    "--pq", backend.native, backend.build.binarySha256, backend.build.lockSha256, backend.lockFile]} (some data)).toBaseIO
-  let .ok run := process | throw "capability"
-  if run.exitCode != 0 then
-    throw (match run.exitCode.toNat with
-      | 10 => "identity" | 11 => "capability" | 12 => "timeout" | 14 => "limit"
-      | 15 => "cancelled" | 16 => "malformed" | _ => "provider")
-  if !run.stderr.isEmpty then throw "provider"
-  let .ok reply := Json.parse run.stdout | throw "malformed"
+  let opened : Except IO.Error (Except String String) ← liftM <| (IO.FS.withTempFile fun file input =>
+    IO.FS.withTempFile fun _ output => do
+      file.putStr (NU8Framing.line request)
+      file.flush
+      -- Exact full-request echo, one boolean or one 32-byte result, and LF.
+      let bound := NU8Framing.extent request + 128
+      match ← NU8Framing.supervise #["-I","-S","-c",supervisor,
+          "--pq-spool",toString bound,input.toString,output.toString,
+          backend.native,backend.build.binarySha256,backend.build.lockSha256,backend.lockFile] with
+      | .error e => return (Except.error e : Except String String)
+      | .ok () => return Except.ok (← IO.FS.readFile output)).toBaseIO
+  let .ok packet := opened | throw "limit"
+  let data ← ExceptT.mk (pure packet)
+  let .ok reply := Json.parse data | throw "malformed"
   let .ok value := reply.getObjVal? field | throw "malformed"
   unless reply == Json.mkObj [("request", request), (field, value)] do throw "association"
-  if backend.trace then (← IO.getStderr).putStr run.stdout
+  if backend.trace then (← IO.getStderr).putStr data
   return value
 
 def receipt (h : Header) (e : VM.Event) : Receipt := ⟨h, e⟩
@@ -261,9 +264,9 @@ def collect (backend : Backend) (id : String) (s : Session) (out : Coins.Proposa
     let r : Record := ⟨input, body, calls⟩
     let observation := render r detail
     let some next := NU8Framing.retain maxBytes size observation | throw "limit"
+    observations := NU8Framing.observe size next observations observation
     size := next
     records := records.push r
-    observations := observations.push observation
     if let .error e := result then
       failure := some (input.occurrence, input.index, e)
       break

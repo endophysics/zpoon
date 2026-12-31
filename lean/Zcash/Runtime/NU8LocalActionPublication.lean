@@ -55,14 +55,42 @@ def selectedActionAttempt (p : NU8Acceptance.Providers) (check : NU8Acceptance.A
     (session : Nat) (traces : IO.Ref (Array Json)) : Retained.Checker IO :=
   NU8Acceptance.attemptAuthorized p (some check) session traces id
 
-private theorem individual_returned {p check session traces q out s t}
-    (ran : NU8Acceptance.attemptWithAction p session traces id none (some (check,none)) q s = .ok (.ok out) t) :
+/-- The selected Action attempt with the production observation sink. -/
+def selectedActionRecordAttempt (p : NU8Acceptance.Providers) (check : NU8Acceptance.ActionCheck)
+    (session : Nat) (traces : IO.Ref (Array Json)) (emit : NU8Report.AttemptRecord → IO Unit) : Retained.Checker IO :=
+  recordedAttempt p session traces emit (some check)
+
+private theorem individual_returned {p check session traces record q out s t}
+    (ran : NU8Acceptance.attemptWithAction p session traces id none (some (check,none)) q record s =
+      .ok (.ok out) t) :
     SelectedReturn p check session q out := by
   obtain ⟨r,job,sLog,aLog,stages,log,observe,trace,backend⟩ := action_individual_read ran
   have collected := r.stages.collected
   rw [backend,actionOrdinary_collect] at collected
   obtain ⟨selected,origin,sapling⟩ := collect_action_gate collected
   exact .individual ⟨r,⟨job,sLog,aLog,stages,log,observe,trace,backend⟩,selected,origin,sapling⟩
+
+private theorem selected_returned {p : NU8Acceptance.Providers} {check session traces record q out s t}
+    (ran : (do
+      let mode ← match p.batch with
+        | none => pure none
+        | some h => NU8BatchOwner.mode h
+      NU8Acceptance.attemptWithAction p session traces id (if mode.isSome then p.batch else none)
+        (some (check,mode)) q record : IO _) s = .ok (.ok out) t) :
+    SelectedReturn p check session q out := by
+  cases owned : p.batch with
+  | none =>
+    simp only [owned] at ran
+    exact individual_returned (NU8RedJubjub.skipPure ran)
+  | some h =>
+    simp only [owned] at ran
+    obtain ⟨mode,u,_,next⟩ := returned_bind ran
+    cases mode with
+    | none => exact individual_returned next
+    | some mode =>
+      obtain ⟨a,_⟩ := action_batch_record_returned_at (p := p) (h := h) next
+      obtain ⟨r⟩ := a.reached
+      exact .opted h mode owned a r
 
 /-- This conclusion is obtained from the successful returned `Ready`, not a
 trace log, request count, or second invocation of the selected checker. -/
@@ -72,23 +100,22 @@ theorem selected_readback {p check session traces q out}
   obtain ⟨s,t,ran⟩ := returned
   unfold selectedActionAttempt NU8Acceptance.attemptAuthorized at ran
   dsimp only at ran
-  by_cases conflict : p.redpallas.isSome = true
-  · simp only [conflict,↓reduceIte] at ran
-    cases ran
-  · simp only [conflict] at ran
-    cases owned : p.batch with
-    | none =>
-      simp only [owned] at ran
-      exact individual_returned (NU8RedJubjub.skipPure ran)
-    | some h =>
-      simp only [owned] at ran
-      obtain ⟨mode,u,_,next⟩ := returned_bind ran
-      cases mode with
-      | none => exact individual_returned next
-      | some mode =>
-        obtain ⟨a,_,_,_⟩ := action_batch_returned_at (p := p) (h := h) next
-        obtain ⟨r⟩ := a.reached
-        exact .opted h mode owned a r
+  by_cases conflict : p.redpallas.isSome = true <;> simp only [conflict,↓reduceIte] at ran
+  · cases ran
+  · exact selected_returned (record := none) (traces := traces) ran
+
+/-- Streaming the attempt record does not change the reached action authority
+or the live owner's claim for the selected return. -/
+theorem selected_record_readback {p check session traces emit q out}
+    (returned : Returned (selectedActionRecordAttempt p check session traces emit q) (.ok out)) :
+    SelectedReturn p check session q out := by
+  obtain ⟨s,t,ran⟩ := returned
+  unfold selectedActionRecordAttempt recordedAttempt NU8Acceptance.attemptRecordAuthorized at ran
+  dsimp only at ran
+  by_cases conflict : p.redpallas.isSome = true <;>
+    simp only [Option.isSome_some,Bool.true_and,Option.map_some,conflict,↓reduceIte] at ran
+  · cases ran
+  · exact selected_returned ran
 
 structure ResidualExchanges (keys : Option Zcash.Validation.Historical.SaplingGroth16.Keys)
     (m : Meaning) (build : Authorization.PQ.Build) (jobs : List MixedShielded.Job) (r : Answers) : Prop where
@@ -227,15 +254,33 @@ theorem audit_installed {p check m session h q out} (owned : p.batch = some h)
   exact ⟨Reached.installedActions owned r laws prior
     (by rw [empty]; rintro ⟨_,mem,_⟩; exact List.not_mem_nil mem),empty⟩
 
+private theorem SelectedReturn.installed {p check m session q out} (reached : SelectedReturn p check session q out)
+    (laws : Exchanges p check m) (prior : Fidelity (ActionLocal.meaning check p.localSapling m) q.before)
+    (outside : ¬ TranscriptBad out.batch) : Installed p check m session out := by
+  cases reached with
+  | individual a => exact a.installed laws prior
+  | opted _ _ owned _ r => exact Reached.installedActions owned r laws prior outside
+
 /-- The conditional consequence is only under the exclusion for the exact
 retained observations of this `Ready`. No positive aggregate is relabelled
 as an individual signature check. -/
 theorem selected_installed {p check m session traces q out}
     (ran : Returned (selectedActionAttempt p check session traces q) (.ok out))
     (laws : Exchanges p check m) (prior : Fidelity (ActionLocal.meaning check p.localSapling m) q.before)
+    (outside : ¬ TranscriptBad out.batch) : Installed p check m session out :=
+  (selected_readback ran).installed laws prior outside
+
+theorem selected_record_installed {p check m session traces emit q out}
+    (ran : Returned (selectedActionRecordAttempt p check session traces emit q) (.ok out))
+    (laws : Exchanges p check m) (prior : Fidelity (ActionLocal.meaning check p.localSapling m) q.before)
+    (outside : ¬ TranscriptBad out.batch) : Installed p check m session out :=
+  (selected_record_readback ran).installed laws prior outside
+
+theorem recorded_acceptance_installed {p check m session attempts q out}
+    (ran : Returned (recordedAcceptanceCheck p (some check) session attempts q) (.ok out))
+    (laws : Exchanges p check m) (prior : Fidelity (ActionLocal.meaning check p.localSapling m) q.before)
     (outside : ¬ TranscriptBad out.batch) : Installed p check m session out := by
-  cases selected_readback ran with
-  | individual a => exact a.installed laws prior
-  | opted _ _ owned _ r => exact Reached.installedActions owned r laws prior outside
+  obtain ⟨cell,traces,returned⟩ := recorded_acceptance_returned ran
+  exact selected_record_installed (traces := traces) (emit := cell.set ∘ some) returned laws prior outside
 
 end Zcash.Runtime.NU8LocalAction

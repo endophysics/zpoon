@@ -1,7 +1,6 @@
 """Replay frozen retained acceptance requests with native and local PQ providers."""
 import argparse
 import hashlib
-import json
 from pathlib import Path
 import time
 
@@ -9,7 +8,8 @@ import bonsai_programs
 from bonsai_session import Session
 from bonsai_state import compare, diagnostics, events, frames, integer, require, same, seconds
 from observations import canonical_hash, sha256
-from v7_digest_json import encoded, load
+from nu8_reports import array, iter_wire, logical_file
+from v7_digest_json import load
 from nu8_selection_campaign import LEGACY_PINS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +17,7 @@ CASES = ('isolates-00-h600', 'isolates-01-h601-forward-reference', 'isolates-02-
          'isolates-03-h602-bad-pq-signature', 'isolates-04-h602')
 FIELDS = {'announced', 'attempts', 'basis', 'generation', 'height', 'issued',
           'observed', 'phase', 'progress', 'reason', 'session', 'status'}
+ADDITIONAL = {'diagnostics', 'monetary'}
 
 
 def inputs(campaign):
@@ -51,7 +52,7 @@ def genesis_check(observed, prefix):
     same(historical['profile'], profile, 'genesis historical profile')
     entries = observed['entries']
     utxos = source['maps']['utxos']
-    require(isinstance(entries, list) and len(entries) == len(utxos), 'genesis entries')
+    require(array(entries) and len(entries) == len(utxos), 'genesis entries')
     for entry, (key, value) in zip(entries, utxos, strict=True):
         expected = {'coinbase': value['coinbase'], 'created': value['originHeight'], 'creator': None,
                     'hash': value['hash'], 'index': value['index'], 'version': value['originVersion'],
@@ -61,7 +62,7 @@ def genesis_check(observed, prefix):
 
 
 def initial_check(initial):
-    require(isinstance(initial, dict) and initial.keys() == FIELDS, 'acceptance initial fields')
+    require(isinstance(initial, dict) and initial.keys() - ADDITIONAL == FIELDS, 'acceptance initial fields')
     integer(initial['session'], 'acceptance session')
     for key, value in {'announced': None, 'attempts': [], 'basis': 'historical', 'generation': 0,
                        'height': 599, 'issued': [], 'phase': 'historical', 'progress': 0,
@@ -73,20 +74,23 @@ def initial_check(initial):
 def validate(initial, rows, stale, expected):
     initial_check(initial)
     nonce = initial['session']
-    require(isinstance(rows, list) and len(rows) == len(CASES), 'acceptance row count')
+    require(array(rows) and len(rows) == len(CASES), 'acceptance row count')
     for ordinal, (name, old, actual) in enumerate(zip(CASES, expected, rows, strict=True), 1):
-        require(isinstance(actual, dict) and actual.keys() == FIELDS, name + ': acceptance fields')
+        require(isinstance(actual, dict) and actual.keys() - ADDITIONAL == FIELDS, name + ': acceptance fields')
         integer(actual['session'], 'acceptance session')
         integer(old['session'], 'source acceptance session')
         same(actual['generation'], ordinal, name + ': generation')
         for field in ('height', 'progress'):
             integer(actual[field], name + ': ' + field)
-        compare(actual, old, nonce, old['session'])
-        list(events(actual['attempts']))
+        compare({k: actual[k] for k in FIELDS}, old, nonce, old['session'])
+        for _ in events(actual['attempts']):
+            pass
     require(any(e['accepted'] is False for e in events(rows[3]['attempts'])), 'missing invalid signature')
     require(any(e['accepted'] is True for e in events(rows[4]['attempts'])), 'missing valid signature')
     same(rows[3]['observed'], rows[2]['observed'], 'invalid signature changed state')
-    require(isinstance(stale, dict) and stale.keys() == FIELDS, 'stale acceptance fields')
+    require(isinstance(stale, dict) and stale.keys() - ADDITIONAL == FIELDS, 'stale acceptance fields')
+    if 'monetary' in stale:
+        same(stale['monetary'], rows[-1]['monetary'], 'stale changed monetary state')
     for key in FIELDS - {'status', 'reason', 'attempts', 'progress'}:
         same(stale[key], rows[-1][key], 'stale changed ' + key)
     for key, value in {'status': 'stale', 'reason': 'session/generation', 'attempts': [], 'progress': 0}.items():
@@ -96,7 +100,7 @@ def validate(initial, rows, stale, expected):
 def verify_retained(root: Path, ids: dict, *, legacy: bool):
     try:
         bonsai_programs.check_prefix(root / 'worker/Prefix-complete')
-        report = load(root / 'acceptance.json')
+        report = logical_file(root / 'acceptance.json')
         require(isinstance(report, dict) and report.keys() == {'workerSha256', 'requestNames', 'requests', 'results'}, 'acceptance report fields')
         same(report['workerSha256'], ids['worker']['sha256'], 'acceptance worker identity')
         same(report['requestNames'], list(CASES), 'acceptance request names')
@@ -149,10 +153,10 @@ def main(argv=None):
             previous = initial
             rows = []
             for request in requests:
-                previous = session.exchange(encoded(dict(request, session=previous['session'], generation=previous['generation'])))
+                previous = session.exchange_json(dict(request, session=previous['session'], generation=previous['generation']))
                 rows.append(previous)
             stale = dict(requests[-1], session=previous['session'] + 1, generation=previous['generation'])
-            stale_reply = session.exchange(encoded(stale))
+            stale_reply = session.exchange_json(stale)
             diagnostic = session.finish()
         validate(initial, rows, stale_reply, expected)
         diagnostics(diagnostic, mode, initial['session'], sha256(args.pq))
@@ -162,7 +166,8 @@ def main(argv=None):
     compare(initials[0], initials[1], initials[0]['session'], initials[1]['session'])
     report = {'workerSha256': hashlib.sha256(args.worker.read_bytes()).hexdigest(),
               'requestNames': CASES, 'requests': requests, 'results': results}
-    (args.output / 'acceptance.json').write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
+    with (args.output / 'acceptance.json').open('xb') as output:
+        output.writelines(iter_wire(report))
     print('passed native/local invalid and valid PQ acceptance with post-state')
 
 

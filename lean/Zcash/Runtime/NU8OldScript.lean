@@ -16,8 +16,9 @@ open Zcash.Experimental.NU8.Acceptance.OldScript
 open Zcash.Runtime.Historical
 open Zcash.Pools.Transparent.Script
 
-/-- The limit concerns transcript transport, not consensus validity. -/
-def maxTranscriptBytes : Nat := 16 * 1024 * 1024
+/-- Zero selects the retained typed inventory; a supplied nonzero limit
+remains an operational quota, not consensus validity. -/
+def maxTranscriptBytes : Nat := 0
 
 def answer (backend : ScriptBackend.Backend) (identity : Json) (job : Nat)
     (j : Job) (ordinal : Nat) (event : VM.Event) : IO VM.Event := do
@@ -29,8 +30,8 @@ def answer (backend : ScriptBackend.Backend) (identity : Json) (job : Nat)
   | .attempt _ => throw (IO.userError "old-script protocol: unexpected local attempt")
   | .hash .. => NU8ScriptBackend.call backend context event
   | .verify trial .. =>
-    match ← Zcash.Validation.Historical.ScriptDigest.messageM backend.localBlakeFor
-        job j.occurrence j.signing j.previous j.input ordinal trial with
+    match ← Zcash.Validation.Historical.ScriptDigest.messageM ScriptBackend.Backend.localBlake
+        job j.occurrence j.signing j.previous j.input ordinal trial (derivedWorkspace := true) with
     | .error (.schedule (.batch .inputLimit)) | .error (.zip (.batch .inputLimit)) =>
       backend.refuse .resource "old-script digest input limit"
     | .error e => throw (IO.userError s!"old-script digest: {reprStr e}")

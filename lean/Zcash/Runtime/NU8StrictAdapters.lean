@@ -88,13 +88,12 @@ def scriptRequest (session : Nat) (c : Economics.Candidate) : Json :=
   Json.mkObj [("session",toJson session),("generation",toJson c.original.input.job),
     ("block",.str c.prepared.block.headerId.displayHex),("fingerprint",.str c.prepared.block.fingerprint.displayHex)]
 
-def exchangeScope (log : NU8StrictCollector.Log) (session : Nat) (c : Economics.Candidate) (coins : Json) : IO Unit :=
-  log.modify ([("resolution",coins),("scope",scriptRequest session c),("deferred",toJson c.schedule.deferred),
-    ("fdldf",toJson c.schedule.fdldf),("revision",.str c.schedule.revision)] ++ ·)
+def exchangeScope (log : NU8StrictCollector.Log) (session : Nat) (c : Economics.Candidate)
+    (coins : NU8Report.Document) : IO Unit :=
+  logScope log (scriptRequest session c) c coins
 
 def logScripts (log : NU8StrictCollector.Log) (t : NU8Transparent.Collected) : IO Unit :=
-  log.modify ([("transparent",NU8PolicyProviders.report t.observations),
-    ("old",.arr (t.old.records.toArray.map oldRecord))] ++ ·)
+  logTransparent log t
 
 def resetScripts (p : Providers) (scripts : NU8Transparent.Collected) : IO Unit :=
   unless scripts.old.records.isEmpty do p.oldTranscriptLimit.set NU8OldScript.maxTranscriptBytes
@@ -109,8 +108,9 @@ structure OrdinaryScripts (p : Providers) (session : Nat) (log : NU8StrictCollec
   pool : Option NU8ParallelPool.Pool
   bodyAt : World
   poolOpened : poolPrefix p session c plan start = .ok pool bodyAt
-  coins : Json
-  scopeReady : TypedCoinReport.report (requestId session c) c.prepared.request.parent c.prepared.proposal = .ok coins
+  coins : NU8Report.Document
+  scopeReady : TypedCoinReport.reportDocument (requestId session c) c.prepared.request.parent c.prepared.proposal =
+    .ok coins
   scopeWorld : World
   scopeLogged : exchangeScope log session c coins bodyAt = .ok () scopeWorld
   cap : Nat
@@ -225,14 +225,14 @@ private theorem ordinary_reached {p session log observe c plan s t out}
   obtain ⟨pool,body,done,opened,ran⟩ := base_reached ran
   unfold collectWith collectWithGate withTransparent at ran
   dsimp only at ran
-  cases scopeWorld : TypedCoinReport.report (requestId session c) c.prepared.request.parent c.prepared.proposal with
+  cases scopeWorld : TypedCoinReport.reportDocument (requestId session c) c.prepared.request.parent c.prepared.proposal with
   | error e =>
-    change TypedCoinReport.report s!"{session}:{c.original.input.job}" c.prepared.request.parent c.prepared.proposal = _ at scopeWorld
+    simp only [requestId] at scopeWorld
     simp only [scopeWorld] at ran
     exact .inl ⟨_,by simp [Refusal],(EST.Out.ok.inj ran).1.symm⟩
   | ok coins =>
     have scopeReady := scopeWorld
-    change TypedCoinReport.report s!"{session}:{c.original.input.job}" c.prepared.request.parent c.prepared.proposal = _ at scopeWorld
+    simp only [requestId] at scopeWorld
     simp only [scopeWorld] at ran
     obtain ⟨⟨⟩,scopeAt,scopeLogged,ran⟩ := returned_bind ran
     obtain ⟨cap,entered,limitRead,ran⟩ := returned_bind ran
@@ -371,19 +371,21 @@ def DecodePrefix (packets : List Json) (k : Nat) : Prop :=
   ∀ i (earlier : i < k) n, packets[i]? = some n → ∃ e, decodeEvidence n = .ok e
 
 /-- Authenticated native evidence packets at reached physical positions.
-Frame and wave failures do not require invented packet correspondences. -/
+The serial inventory is a proof projection of the spool reader, not the
+capped diagnostic log. Frame and wave failures require no correspondence. -/
 inductive PacketAt {p session log observe c plan s}
     (a : OrdinaryShielded p session log observe c plan s) : Nat → Json → Prop
   | serial (noLocal : p.localRedJubjub = false) (noPool : a.scripts.pool = none)
-      (encoded : NU8MixedShieldedWire.encode a.limits plan = .ok requests)
-      (received : NU8MixedShieldedWire.collectWithTrace a.limits p.shielded requests a.trace a.entered =
-        .ok (.ok packets) t) (slot : packets[k]? = some packet) (earlier : DecodePrefix packets k) : PacketAt a k packet
+      (received : NU8MixedShieldedWire.collectChecked a.limits p.shielded (MixedShielded.jobs plan)
+        (NU8MixedShieldedWire.requestFor a.limits plan) Except.ok a.trace (fun _ => pure ()) a.entered =
+          .ok (.ok (.ok packets)) t)
+      (slot : packets[k]? = some packet) (earlier : DecodePrefix packets k) : PacketAt a k packet
   | parallel (noLocal : p.localRedJubjub = false) (selected : a.scripts.pool = some pool)
       (marked : shieldedBarrier pool a.entered = .ok () u)
       (encoded : NU8MixedShieldedWire.encode a.limits plan = .ok requests)
       (admitted : NU8ParallelWire.admit a.limits.requestBytes 0 requests = true)
       (wave : shieldedWave pool a.limits p.shielded ((MixedShielded.jobs plan).zip requests) u = .ok (.ok raw) t)
-      (frames : (NU8MixedShieldedWire.frames requests
+      (frames : (NU8MixedShieldedWire.framesParts requests
         (NU8ParallelWire.stream a.limits.outputBytes 0 [] raw)).result = .ok packets)
       (slot : packets[k]? = some packet) (earlier : DecodePrefix packets k) : PacketAt a k packet
   | localJoin (localMode : p.localRedJubjub = true)
@@ -415,7 +417,7 @@ private theorem decoder_rows {observe start jobs site received rows out}
     ShieldedRows localMode observe start jobs site out := by
   cases received with
   | error f =>
-    simp only [NU8MixedShieldedWire.evidence,Except.mapError,bind,Except.bind] at ran
+    simp only [NU8MixedShieldedWire.evidence,NU8MixedShieldedWire.frameStatus,Except.mapError,bind,Except.bind] at ran
     split at ran
     · rename_i selected
       obtain ⟨rfl⟩ := ran
@@ -423,7 +425,7 @@ private theorem decoder_rows {observe start jobs site received rows out}
     · cases ran; exact .stopped (by decide)
   | ok packets =>
     obtain ⟨count,sites⟩ := observed packets rfl
-    simp only [NU8MixedShieldedWire.evidence,Except.mapError,bind,Except.bind] at ran
+    simp only [NU8MixedShieldedWire.evidence,NU8MixedShieldedWire.decodeStatus,Except.mapError,bind,Except.bind] at ran
     cases decoded : packets.mapM decodeEvidence with
     | ok es =>
       simp only [decoded,Except.map] at ran
@@ -447,6 +449,26 @@ private theorem decoder_rows {observe start jobs site received rows out}
         · exact .stopped invalid
       · cases ran; exact .stopped (by decide)
 
+private theorem frames_length {jobs : List Json} {response : Packet} {packets}
+    (ran : (NU8MixedShieldedWire.frames jobs response).result = .ok packets) : packets.length = jobs.length := by
+  cases response with
+  | error => cases ran
+  | ok text =>
+    unfold NU8MixedShieldedWire.frames at ran
+    dsimp only at ran
+    split at ran
+    · rename_i empty
+      cases ran
+      simp [List.isEmpty_iff.mp empty]
+    · split at ran
+      · cases ran
+      · rename_i size
+        simp only [Bool.or_eq_true,bne_iff_ne,not_or,Classical.not_not] at size
+        rw [EthLib.Base.bind_ok_iff] at ran
+        obtain ⟨_,_,endOf⟩ := ran
+        cases endOf
+        simp [size.2]
+
 private theorem frame_one {q raw rows}
     (h : (localFrame q raw rows).2 = .error "invalid" ∨ ∃ e, (localFrame q raw rows).2 = .ok e) :
     ∃ n, (NU8MixedShieldedWire.frames [q] raw).result = .ok [n] ∧
@@ -456,7 +478,7 @@ private theorem frame_one {q raw rows}
   generalize eq : (NU8MixedShieldedWire.frames [q] raw).result = reply at h ⊢
   cases reply with
   | error f =>
-    simp only [NU8MixedShieldedWire.evidence,Except.mapError,bind,Except.bind] at h
+    simp only [NU8MixedShieldedWire.evidence,NU8MixedShieldedWire.frameStatus,Except.mapError,bind,Except.bind] at h
     split at h
     · rename_i selected
       rcases h with bad | ⟨_,bad⟩
@@ -468,7 +490,7 @@ private theorem frame_one {q raw rows}
       · split at bad <;> cases bad
     · simp at h
   | ok packets =>
-    have count := NU8BatchWire.frames_length eq
+    have count := frames_length eq
     cases packets with
     | nil => simp at count
     | cons n rest =>
@@ -476,8 +498,8 @@ private theorem frame_one {q raw rows}
       | cons => simp at count
       | nil =>
         refine ⟨n,rfl,?_⟩
-        simp only [NU8MixedShieldedWire.evidence,Except.mapError,bind,Except.bind,List.mapM_cons,
-          List.mapM_nil,pure,Except.pure] at h ⊢
+        simp only [NU8MixedShieldedWire.evidence,NU8MixedShieldedWire.decodeStatus,Except.mapError,
+          bind,Except.bind,List.mapM_cons,List.mapM_nil,pure,Except.pure] at h ⊢
         cases decoded : decodeEvidence n with
         | ok e => simp [decoded]
         | error f =>
@@ -602,31 +624,37 @@ private theorem shielded_rows {p session log observe c plan s}
     cases pool : a.scripts.pool with
     | none =>
       simp only [shieldedEngine,localMode,Bool.false_eq_true,↓reduceIte,pool,NU8MixedShieldedWire.runWithTrace] at ran
-      cases encoded : NU8MixedShieldedWire.encode a.limits plan with
-      | error f =>
-        simp only [encoded] at ran
-        exact (EST.Out.ok.inj ran).1 ▸ ShieldedRows.stopped (encode_noninvalid encoded)
-      | ok requests =>
-        simp only [encoded] at ran
-        obtain ⟨received,t,exchanged,ran⟩ := returned_bind ran
-        cases decoded : NU8MixedShieldedWire.evidence received with
-        | error f =>
+      rw [NU8MixedShieldedWire.collectChecked_map] at ran
+      obtain ⟨received,t,mapped,ran⟩ := returned_bind ran
+      obtain ⟨raw,u,exchanged,mapped⟩ := returned_bind mapped
+      obtain ⟨same,rfl⟩ := EST.Out.ok.inj mapped
+      subst received
+      rcases NU8MixedShieldedWire.collectChecked_identity exchanged with ⟨refusal,rfl⟩ | ⟨packets,rfl,count⟩
+      · simp only [NU8MixedShieldedWire.mapDecoded,Except.map] at ran
+        refine (EST.Out.ok.inj ran).1 ▸ ShieldedRows.stopped ?_
+        unfold NU8MixedShieldedWire.frameStatus
+        split
+        · exact refusal.notInvalid
+        · decide
+      · simp only [NU8MixedShieldedWire.mapDecoded,Except.map,Except.bind] at ran
+        have sites : ∀ rs, (.ok packets : Except String (List Json)) = .ok rs →
+            rs.length = (MixedShielded.jobs plan).length ∧
+              ∀ i n, rs[i]? = some n → DecodePrefix rs i → PacketAt a i n := by
+          intro rs eq
+          cases eq
+          exact ⟨count, fun _ _ => .serial localMode pool exchanged⟩
+        cases decoded : packets.mapM decodeEvidence with
+        | error e =>
           simp only [decoded] at ran
-          apply decoder_rows (received := received) (rows := [])
-          · simpa only [decoded,Except.map] using (EST.Out.ok.inj ran).1
-          · intro packets eq
-            subst received
-            exact ⟨(NU8BatchWire.packets_length exchanged).trans (encoded_count encoded),
-              fun i n => .serial localMode pool encoded exchanged⟩
+          refine decoder_rows (received := .ok packets) (rows := []) ?_ sites
+          simpa only [NU8MixedShieldedWire.evidence,Except.mapError,bind,Except.bind,decoded,Except.map]
+            using (EST.Out.ok.inj ran).1
         | ok es =>
           simp only [decoded] at ran
           obtain ⟨rows,_,_,ran⟩ := returned_bind ran
-          apply decoder_rows (received := received) (rows := rows)
-          · simpa only [decoded,Except.map] using (EST.Out.ok.inj ran).1
-          · intro packets eq
-            subst received
-            exact ⟨(NU8BatchWire.packets_length exchanged).trans (encoded_count encoded),
-              fun i n => .serial localMode pool encoded exchanged⟩
+          refine decoder_rows (received := .ok packets) (rows := rows) ?_ sites
+          simpa only [NU8MixedShieldedWire.evidence,Except.mapError,bind,Except.bind,decoded,Except.map]
+            using (EST.Out.ok.inj ran).1
     | some worker =>
       simp only [shieldedEngine,localMode,Bool.false_eq_true,↓reduceIte,pool,NU8ParallelWire.shielded] at ran
       obtain ⟨⟨⟩,u,marked,ran⟩ := returned_bind ran
@@ -649,7 +677,7 @@ private theorem shielded_rows {p session log observe c plan s}
             obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
             apply decoder_rows (EST.Out.ok.inj ran).1
             intro packets frames
-            exact ⟨(NU8BatchWire.frames_length frames).trans (encoded_count encoded),
+            exact ⟨(NU8MixedShieldedWire.framesParts_length frames).trans (encoded_count encoded),
               fun i n => .parallel localMode pool marked encoded admitted wave frames⟩
         · simp only [Bool.not_eq_true',Bool.eq_false_iff.mpr admitted,↓reduceIte] at ran
           exact (EST.Out.ok.inj ran).1 ▸ ShieldedRows.stopped (by decide : "limit" ≠ "invalid")
@@ -875,8 +903,7 @@ structure SelectedPrimitives {p h} (config : BatchCollector p h) (plan : Paralle
   packets : ∀ (a : ActiveBatch config plan s)
     (b : OrdinaryShielded p plan.owner.session log observe plan.owner.candidate plan.mixed o)
     reqs packets next calls, NU8BatchWire.requestsFor plan a.limits = .ok reqs →
-    NU8MixedShieldedWire.collectWithTrace a.limits p.shielded (reqs.filterMap (·.packet)) a.trace a.wireAt =
-      .ok (.ok packets) next →
+    NU8BatchWire.collectNative a.limits p.shielded reqs a.trace a.wireAt = .ok (.ok packets) next →
     Visits h a.live config.full config.residual (reqs.zip packets) next a.wireDone a.wireResult calls →
     ∀ (i : Nat) (r : Request plan) packet n, (reqs.zip packets)[i]? = some (r,packet) →
       VisitPrefix h a.live config.full config.residual (reqs.zip packets) next i → PacketAt b i n →

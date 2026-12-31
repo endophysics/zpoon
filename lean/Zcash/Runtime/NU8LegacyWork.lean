@@ -83,14 +83,14 @@ theorem old_verify {backend : ScriptBackend.Backend} (assoc : Associated backend
     {identity job input n trial world answer nextWorld}
     (reply : oldCall backend identity job input n (.verify trial .empty false) world = .ok answer nextWorld) :
     ∃ digest valid w,
-      Zcash.Validation.Historical.ScriptDigest.messageM backend.localBlakeFor job input.occurrence
-        input.signing input.previous input.input n trial world = .ok (.ok (.ready digest)) w ∧
+      Zcash.Validation.Historical.ScriptDigest.messageM ScriptBackend.Backend.localBlake job input.occurrence
+        input.signing input.previous input.input n trial true world = .ok (.ok (.ready digest)) w ∧
       answer = .verify trial digest.val valid ∧ Authorization.Legacy.scriptEventCheck backend.script answer = true := by
   simp only [oldCall, NU8OldScript.answer] at reply
   change EST.bind _ _ _ = _ at reply
   simp only [EST.bind] at reply
-  cases h : Zcash.Validation.Historical.ScriptDigest.messageM backend.localBlakeFor
-    job input.occurrence input.signing input.previous input.input n trial world with
+  cases h : Zcash.Validation.Historical.ScriptDigest.messageM ScriptBackend.Backend.localBlake
+    job input.occurrence input.signing input.previous input.input n trial true world with
   | error e w => simp only [h] at reply; cases reply
   | ok demand w =>
     simp only [h] at reply
@@ -260,7 +260,7 @@ inductive LegacyLoop (backend : ScriptBackend.Backend) (id : String) (job : Nat)
         (V7LegacyProbe.render ⟨input, es⟩ (.error reason)) = some nextBytes) :
       LegacyLoop backend id job (input :: rest) records observations bytes reported world
         (.ok (some ⟨(records.push ⟨input, es⟩).toList,
-          observations.push (V7LegacyProbe.render ⟨input, es⟩ (.error reason)),
+          NU8Framing.observe bytes nextBytes observations (V7LegacyProbe.render ⟨input, es⟩ (.error reason)),
           some (input.occurrence, input.context.inputIndex, reason)⟩) nextWorld) cost
   | next
       (trace : NU8ScriptDrive.Trace (legacyCall backend id job input)
@@ -269,7 +269,7 @@ inductive LegacyLoop (backend : ScriptBackend.Backend) (id : String) (job : Nat)
       (retain : NU8Framing.retain V7LegacyProbe.maxBytes bytes
         (V7LegacyProbe.render ⟨input, es⟩ (.ok ())) = some nextBytes)
       (tail : LegacyLoop backend id job rest (records.push ⟨input, es⟩)
-        (observations.push (V7LegacyProbe.render ⟨input, es⟩ (.ok ()))) nextBytes
+        (NU8Framing.observe bytes nextBytes observations (V7LegacyProbe.render ⟨input, es⟩ (.ok ()))) nextBytes
         reported nextWorld result other) :
       LegacyLoop backend id job (input :: rest) records observations bytes reported world
         result (Collector.add cost other)
@@ -288,8 +288,8 @@ private def legacyFor (backend : ScriptBackend.Backend) (id : String) (job : Nat
     let record : Authorization.Legacy.Record := ⟨input, events⟩
     let observation := V7LegacyProbe.render record result
     let some next := NU8Framing.retain V7LegacyProbe.maxBytes bytes observation | return none
+    observations := NU8Framing.observe bytes next observations observation
     bytes := next
-    observations := observations.push observation
     records := records.push record
     if let .error reason := result then
       reported := some (input.occurrence, input.context.inputIndex, reason)
@@ -319,7 +319,7 @@ def legacyExec (backend : ScriptBackend.Backend) (id : String) (job : Nat) :
         | none => .ok none nextWorld
         | some nextBytes =>
           let records := records.push record
-          let observations := observations.push observation
+          let observations := NU8Framing.observe bytes nextBytes observations observation
           match verdict with
           | .error reason =>
             .ok (some ⟨records.toList, observations,
@@ -389,7 +389,7 @@ theorem legacyLoop_exists (prim : VM.Primitives) (backend : ScriptBackend.Backen
         | ok value =>
           cases value
           obtain ⟨_, _, tail⟩ := ih (records.push ⟨input, es⟩)
-            (observations.push (V7LegacyProbe.render ⟨input, es⟩ (.ok ())))
+            (NU8Framing.observe bytes nextBytes observations (V7LegacyProbe.render ⟨input, es⟩ (.ok ())))
             nextBytes reported nextWorld
           exact ⟨_, _, .next trace visit keep tail⟩
 

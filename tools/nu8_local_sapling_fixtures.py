@@ -15,6 +15,7 @@ import shutil
 
 import nu8_acceptance_projection as projection
 from nu8_funded_prefix_mine import decode
+from nu8_reports import report_file
 from nu8_parallel_batch_publication import PINS as PUBLICATION_PINS, seal, wire
 import nu8_sapling_lifecycle_issue as lifecycle
 from nu8_sapling_lifecycle_read import PINS as LIFECYCLE_PINS
@@ -43,8 +44,8 @@ DONOR = '6dc67eeba8347f95dadb5983dbe1ce8519c545bb68e96231eaa1b82eeca8c341'
 
 
 def lines(path):
-    with path.open('rb') as f:
-        yield from map(json.loads, f)
+    for report in report_file(path):
+        yield report.body
 
 
 def load(path):

@@ -22,12 +22,12 @@ namespace Zcash.Runtime.NU8LocalSapling
 
 open Lean Zcash.Experimental.NU8 Acceptance Selection
 open Zcash.Validation.Historical Zcash.Runtime.Historical ShieldedState
-open NU8RedJubjub (productionAttempt productionValidators configuredHeader HeaderLaw)
+open NU8RedJubjub (productionAttempt productionAttemptRecord productionValidators configuredHeader HeaderLaw)
 open Zcash.Transaction.V7.Shielded.Laws (bind_ok map_ok pure_ok)
 
 /-- The selected ordinary collector, whether serial or pooled. The same
     gate serves both and only residual Action packets reach the provider. -/
-def collector (p : NU8Acceptance.Providers) (session : Nat) (log : IO.Ref (List (String × Json)))
+def collector (p : NU8Acceptance.Providers) (session : Nat) (log : NU8Acceptance.Log)
     (observe : NU8RedJubjub.Observers) (trace : Trace) (keys : SaplingGroth16.Keys) :
     Economics.Candidate → MixedShielded.Plan → IO (Except Failure Answers) :=
   match p.workers with
@@ -76,12 +76,12 @@ readback, not execution of another validator or substitution of a backend. -/
 structure Entered (p : NU8Acceptance.Providers) (session : Nat) (keys : SaplingGroth16.Keys)
     (q : Scope) (out : Ready q) where private mk ::
   backend : Backend IO
-  log : IO.Ref (List (String × Json))
+  log : NU8Acceptance.Log
   saplingLog : IO.Ref (Array Json)
   actionLog : IO.Ref (Array Json)
   observe : NU8RedJubjub.Observers
   trace : Trace
-  header : backend.header = configuredHeader p.headerMode p.headerCommand p.headerDeadline session log
+  header : backend.header = configuredHeader p.headerMode p.headerCommand p.headerDeadline session log.fields
   hashes : backend.send = Digest.send Digest.sha
   build : backend.build = p.scripts.pq.identity
   collect : backend.collect = collector p session log observe trace keys
@@ -101,7 +101,7 @@ structure Entered (p : NU8Acceptance.Providers) (session : Nat) (keys : SaplingG
 private theorem enteredResult {p session log observe trace keys aLog sLog} {b : Backend IO} {q out s t}
     (hashes : b.send = Digest.send Digest.sha)
     (build : b.build = p.scripts.pq.identity)
-    (header : b.header = configuredHeader p.headerMode p.headerCommand p.headerDeadline session log)
+    (header : b.header = configuredHeader p.headerMode p.headerCommand p.headerDeadline session log.fields)
     (collects : b.collect = collector p session log observe trace keys)
     (saplingBase : b.sapling = SaplingTree.exchange p.sapling (some sLog))
     (actionBase : b.action = p.action.exchange (some aLog))
@@ -148,10 +148,10 @@ private theorem enteredResult {p session log observe trace keys aLog sLog} {b : 
 
 /-- Successful production attempts in `--local-sapling` mode entry-read
     the validator using the configured in-process checker. -/
-theorem attempt_entered {p session traces q out s t} (localMode : p.localSapling = some keys)
-    (returned : productionAttempt p session traces q s = .ok (.ok out) t) :
+theorem attempt_entered_record {p session traces record q out s t} (localMode : p.localSapling = some keys)
+    (returned : productionAttemptRecord p session traces record q s = .ok (.ok out) t) :
     Nonempty (Entered p session keys q out) := by
-  unfold productionAttempt NU8Acceptance.attempt NU8Acceptance.attemptUsing NU8Acceptance.attemptWithAction at returned
+  unfold productionAttemptRecord NU8Acceptance.attemptWithAction at returned
   have compareOff : p.localRedJubjub = false := by
     cases mode : p.localRedJubjub with
     | false => rfl
@@ -198,16 +198,17 @@ theorem attempt_entered {p session traces q out s t} (localMode : p.localSapling
           obtain ⟨_,_,_,rest⟩ := returned_bind rest
           obtain ⟨_,_,_,rest⟩ := returned_bind rest -- read the local observations
           replace rest := NU8RedJubjub.skipPure rest
-          cases result with
-          | error f =>
-            obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
+          cases result
+          case' error => obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
+          all_goals
             replace rest := NU8RedJubjub.skipPure rest
-            obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
-            cases rest
-          | ok ready =>
-            replace rest := NU8RedJubjub.skipPure rest
-            obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
-            cases rest
+            obtain ⟨_,_,_,rest⟩ := returned_bind rest -- structured observations
+            cases record
+            case' none => obtain ⟨_,_,_,rest⟩ := returned_bind rest
+            all_goals
+              obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
+              cases rest
+          all_goals
             simp only [id_eq] at ran
             refine enteredResult (p := p) (session := session) (log := log) (observe := observe)
               (trace := localTrace) (keys := keys) rfl rfl rfl ?_ rfl rfl allocated
@@ -218,6 +219,11 @@ theorem attempt_entered {p session traces q out s t} (localMode : p.localSapling
       · simp only [pairedOk] at go
         obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go
         cases done
+
+theorem attempt_entered {p session traces q out s t} (localMode : p.localSapling = some keys)
+    (returned : productionAttempt p session traces q s = .ok (.ok out) t) :
+    Nonempty (Entered p session keys q out) :=
+  attempt_entered_record (record := none) (traces := traces) localMode returned
 
 /-- The provider boundary contains only native residual receipt truth,
     never the shape of the native subset and never a Sapling verdict. -/
@@ -371,7 +377,7 @@ private theorem Entered.header_sound {p session keys q out} {m : Acceptance.Mean
     | error => rw [entered] at checked; cases checked
     | ok => simp [entered,positive,Header.complete,foreign] at checked
   subst owner
-  exact law session a.log _ (positive ▸ a.header ▸ a.execution.observedHeader)
+  exact law session a.log.fields _ (positive ▸ a.header ▸ a.execution.observedHeader)
 
 private theorem Entered.residual {p session keys q out m} (a : Entered p session keys q out)
     (boundary : Residual m a.backend.build a.work.plan a.answers) :
@@ -475,14 +481,21 @@ theorem publication_entered {old p traces memo book budget key result s t}
 
 open SaplingLifecycle
 
+theorem attempt_installed_record {m p session keys traces record q out}
+    (mode : p.localSapling = some keys) (laws : Exchanges m p keys)
+    (prior : Fidelity (SaplingLocal.meaning keys m) q.before)
+    (ran : Returned (productionAttemptRecord p session traces record q) (.ok out)) :
+    SaplingLocal.Installed keys m q out := by
+  obtain ⟨_,_,executed⟩ := ran
+  obtain ⟨entered⟩ := attempt_entered_record mode executed
+  exact entered.installed prior laws
+
 theorem attempt_installed {m p session keys traces q out}
     (mode : p.localSapling = some keys) (laws : Exchanges m p keys)
     (prior : Fidelity (SaplingLocal.meaning keys m) q.before)
     (ran : Returned (productionAttempt p session traces q) (.ok out)) :
-    SaplingLocal.Installed keys m q out := by
-  obtain ⟨_,_,executed⟩ := ran
-  obtain ⟨entered⟩ := attempt_entered mode executed
-  exact entered.installed prior laws
+    SaplingLocal.Installed keys m q out :=
+  attempt_installed_record (record := none) (traces := traces) mode laws prior ran
 
 /-- Native tree exchanges, local Sapling authorization. The actual fork
 validator supplies both the historical local receipt inventory and the

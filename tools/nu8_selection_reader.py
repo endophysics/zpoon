@@ -17,6 +17,7 @@ import nu8_selection_observations as observed
 import nu8_selection_reference as reference
 import nu8_selection_scenarios as cases
 from nu8_acceptance_exact import exact
+from nu8_reports import captured
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOYMENT = '740c0985ab6a39595d4a6c329f9274daeaf03d72'
@@ -484,13 +485,14 @@ def challenges(root: Path, source: Path):
     reject('relabel reconsumption as execution', 'execution class', observed.check_receipt,
            dict(receipt, classification='supplied snapshot'), name, receipt['command'], identity)
     with (folder / 'replies.jsonl').open('rb') as stream:
-        first = stream.readline()
-        session = observed.Observation(source, root / 'originals', name, load(first), trees(root, name, identity))
+        reports = captured(stream)
+        first = next(reports)
+        session = observed.Observation(source, root / 'originals', name, first.body, trees(root, name, identity))
         reject('swapped case identity', 'case binding', observed.association, receipt['rows'][0], 'funded-rival', b'', first)
         reject('wrong original request', 'case binding', observed.association, receipt['rows'][0], 'genesis-replay',
                cases.wire(session.script.steps[0].request), first)
-        for step, line in zip(session.script.steps, stream, strict=True):
-            row = load(line)
+        for step, report in zip(session.script.steps, reports, strict=True):
+            row = report.body
             session.step(step, row)
             if step.label == 'funded-tie':
                 def envelope():
@@ -518,10 +520,11 @@ def challenges(root: Path, source: Path):
     # Use a checked initial image, not a second selector, to disrupt the new
     # settled-policy cases and the preflight with the live ticket still saved.
     with (root / 'sessions/legacy/replies.jsonl').open('rb') as stream:
-        legacy = observed.Observation(source, root / 'originals', 'legacy', load(stream.readline()),
+        reports = captured(stream)
+        legacy = observed.Observation(source, root / 'originals', 'legacy', next(reports).body,
                                       trees(root, 'legacy', identity))
         for step in legacy.script.steps:
-            row = load(stream.readline())
+            row = next(reports).body
             legacy.step(step, row)
             if step.label == 'certified-anchor-599':
                 changed_tip = dict(row['checked'][0], status='outsideAnchor')
@@ -535,9 +538,9 @@ def challenges(root: Path, source: Path):
                 break
     with (root / 'sessions/faults/replies.jsonl').open('rb') as stream:
         labels = read(root / 'sessions/faults/receipt.json')['rows']
-        for (label, _, _), line in zip(labels, stream, strict=True):
+        for (label, _, _), report in zip(labels, captured(stream), strict=True):
             if label == 'modern-entered':
-                trace = load(line)['attempts'][-1]
+                trace = report.body['attempts'][-1]
                 event = trace['treeFault']
                 block = (root / 'originals/MixedFixtures' / (cases.L2 + '.raw')).read_bytes()
                 reject('unretired stream', 'deadline or retirement', observed.tree_fault,
@@ -551,9 +554,9 @@ def challenges(root: Path, source: Path):
         reject('omit ' + label, 'idle lifecycle inventory', observed.check_receipt,
                dict(record, rows=missing), 'idle', record['command'], identity)
     with (folder / 'replies.jsonl').open('rb') as stream:
-        for (label, _, _), line in zip(record['rows'], stream, strict=True):
+        for (label, _, _), report in zip(record['rows'], captured(stream), strict=True):
             if label == 'idle-refusal':
-                trace, = load(line)['attempts']
+                trace, = report.body['attempts']
                 event = trace['treeFault']
                 block = (root / 'originals/MixedFixtures' / (cases.L2 + '.raw')).read_bytes()
                 reject('omit idle retirement', 'idle deadline or retirement', observed.tree_fault,

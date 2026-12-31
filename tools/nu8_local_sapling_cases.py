@@ -13,21 +13,21 @@ readback, pass the completed host packet as OUTPUT and use the read command.
 """
 import argparse
 from collections import Counter
-from contextlib import ExitStack
 from copy import deepcopy
 import os
 from pathlib import Path
 import platform
 import shlex
-import signal
 import subprocess
 import sys
 
 # Also support the repository's isolated-reader convention.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bonsai_session import Session
+from nu8_reports import canonical_sha
 import nu8_local_sapling_fixtures as f
 from nu8_parallel_batch_publication import (ACTOR_NAMES, CAP, FINAL_STAGES, Group,
-    LOCK, Pipe, STATE_SEALS, check_group, seal, wire, work)
+    LOCK, STATE_SEALS, STREAM_FILES, check_group, seal, wire, work)
 import nu8_sapling_lifecycle_issue as l
 from nu8_sapling_lifecycle_read import build_history
 from nu8_sapling_lifecycle_reference import frame, header, need, original_rows, same, sha
@@ -65,7 +65,7 @@ def tip(raw):
 
 
 def state_pin(observed):
-    return sha(wire(observed))
+    return canonical_sha(observed)
 
 
 def state_fields(observed, raw, height, before=None):
@@ -540,40 +540,18 @@ def run_lane(inputs, out, source, paths, lane, timeout):
         argv.append('505')
     f.save(out / 'launch.json', dict(platform=platform.system(), arch=platform.machine(), argv=argv, actors=actors,
            sources=source_seals(source), inputs={p.name: seal(p) for p in startup}))
-    with ExitStack() as stack:
-        requests = stack.enter_context((out / 'requests.jsonl').open('xb'))
-        replies = stack.enter_context((out / 'replies.jsonl').open('xb'))
-        err = stack.enter_context((out / 'stderr.log').open('xb'))
-        process = subprocess.Popen(argv, cwd=source, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=err, start_new_session=True, env=dict(os.environ, LEAN_NUM_THREADS='2'))
-        try:
-            pipe = Pipe(process, replies, timeout)
+    with (out / 'requests.jsonl').open('xb') as sent, Session(
+            argv, cwd=source, env=dict(os.environ, LEAN_NUM_THREADS='2'), timeout=None, step_timeout=timeout,
+            stdout_path=out / 'replies.jsonl', stderr_path=out / 'stderr.log') as worker:
+        def exchange(request=None):
+            return worker.receive() if request is None else worker.exchange_json(request, capture=sent)
 
-            def exchange(request=None):
-                if request is not None:
-                    raw = wire(request)
-                    requests.write(raw)
-                    requests.flush()
-                    process.stdin.write(raw)
-                    process.stdin.flush()
-                return pipe.read()
-
-            if role == 'selection':
-                selection(root, exchange)
-            else:
-                acceptance(root, lane, exchange)
-            result = pipe.finish()
-        finally:
-            if process.poll() is None:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except PermissionError:
-                    process.kill()
-                except ProcessLookupError:
-                    pass
-                process.wait()
-        same(result, 0, 'live worker process exit')
-    f.save(out / 'exit.json', {'exit': result})
+        if role == 'selection':
+            selection(root, exchange)
+        else:
+            acceptance(root, lane, exchange)
+        worker.finish()
+    f.save(out / 'exit.json', {'exit': 0})
 
 
 def source_seals(source):
@@ -581,6 +559,8 @@ def source_seals(source):
              'tools/nu8_local_sapling_fixtures.py', 'lean/Zcash/Runtime/NU8Acceptance.lean',
              'lean/Zcash/Runtime/NU8Prefix.lean', 'lean/Zcash/Runtime/NU8Selection.lean',
              'lean/lean-toolchain', 'lean/lake-manifest.json', LOCK)
+    if (source / STREAM_FILES[-1]).is_file():
+        names += STREAM_FILES
     return {n: seal(source / n) for n in names}
 
 

@@ -84,7 +84,7 @@ theorem Completed.physical {pool name jobs work cap leaf out rows}
 when the previous one did not end its logical family. -/
 def serial (cap used : Nat) : List (Entry β) → List β
   | [] => []
-  | e :: es => e.value :: if e.stop || used + e.retainedBytes > cap then []
+  | e :: es => e.value :: if e.stop || decide (cap ≠ 0 ∧ used + e.retainedBytes > cap) then []
       else serial cap (used + e.retainedBytes) es
 
 private theorem fold_serial (cap : Nat) (s : Cut β) (open_ : s.closed = false) (rows : List (Entry β)) :
@@ -93,11 +93,19 @@ private theorem fold_serial (cap : Nat) (s : Cut β) (open_ : s.closed = false) 
   | nil => simp [serial]
   | cons r rs ih =>
     simp only [List.map_cons,List.foldl_cons,serial]
-    by_cases stop : (r.stop || decide (s.bytes + r.retainedBytes > cap)) = true
-    · rw [retired _ _ (by simp [push,open_,stop])]
-      simp [push,open_,stop]
-    · rw [ih _ (by simp [push,open_,stop])]
-      simp [push,open_,stop]
+    by_cases stop : (r.stop || decide (cap ≠ 0 ∧ s.bytes + r.retainedBytes > cap)) = true
+    · have h : (push cap s (.ok r)).closed = true := by
+        simpa only [push,open_,Bool.false_eq_true,↓reduceIte] using stop
+      rw [retired _ _ h]
+      simp only [push,open_,Bool.false_eq_true,↓reduceIte,stop,List.reverse_cons,List.append_nil]
+    · have no : (r.stop || decide (cap ≠ 0 ∧ s.bytes + r.retainedBytes > cap)) = false := by
+        cases h : (r.stop || decide (cap ≠ 0 ∧ s.bytes + r.retainedBytes > cap))
+        · rfl
+        · exact (stop h).elim
+      have h : (push cap s (.ok r)).closed = false := by
+        simpa only [push,open_,Bool.false_eq_true,↓reduceIte] using no
+      rw [ih _ h]
+      simp only [push,open_,Bool.false_eq_true,↓reduceIte,stop,List.reverse_cons,List.append_assoc,List.singleton_append]
 
 private theorem no_raise (cap : Nat) (rows : List (Entry β)) (s : Cut β) :
     ((rows.map Except.ok).foldl (push cap) s).raised = s.raised := by
@@ -148,7 +156,7 @@ theorem vm_prefix (cap : Nat) (failure : NU8Transparent.CollectFailure) (kept : 
       simp only [Marked,h] at mark
       rcases mark with ⟨stop,bytes⟩
       simp only [retain,NU8Framing.debit,stop,bytes]
-      by_cases over : kept.used + row.bytes > cap
+      by_cases over : cap ≠ 0 ∧ kept.used + row.bytes > cap
       · simp [over]
       · cases negative : row.failure.isSome with
         | true => simp [over]

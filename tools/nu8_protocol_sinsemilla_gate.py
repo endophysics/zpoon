@@ -3,6 +3,7 @@
 import argparse
 import copy
 from hashlib import sha256
+from io import BytesIO
 import os
 from pathlib import Path
 import subprocess
@@ -11,6 +12,7 @@ from tempfile import TemporaryDirectory
 
 import nu8_protocol_sinsemilla as acceptance
 import nu8_protocol_sinsemilla_selection as selection
+from nu8_reports import LEGACY_FRAME_BYTES, canonical_sha, captured, report_file
 from nu8_route_compare import receipt_key
 from nu8_route_proxy import packets
 
@@ -35,8 +37,8 @@ SOURCES = (
 
 def route_controls(lane):
     with (lane / 'stdout.jsonl').open('rb') as f:
-        for line in f:
-            parsed = acceptance.json.loads(line)
+        for report in captured(f):
+            parsed = report.body
             active = [a for a in parsed['attempts'] if a.get('action') and a.get('redpallas') and a['status'] == 'ok']
             if active:
                 observed = active[0]
@@ -49,8 +51,7 @@ def route_controls(lane):
         damaged = copy.deepcopy(observed)
         if mode == 'native':
             # Keep all quantities and native-equivalent results unchanged.
-            for row in damaged['action']:
-                del row['source']
+            damaged['action'] = [{k: v for k, v in row.items() if k != 'source'} for row in damaged['action']]
         else:
             damaged['action'] = []
         try:
@@ -110,7 +111,8 @@ def read_faults(base, directory):
     # This serial lane was itself fully checked before invoking read_faults.
     # Its first three installed states are the private prefix of the batch.
     with (base / 'stdout.jsonl').open('rb') as serial:
-        prefix = [acceptance.json.loads(next(serial))['observed'] for _ in range(3)]
+        reports = captured(serial)
+        prefix = [next(reports).body['observed'] for _ in range(3)]
     sequence = (('base',('h600','h601','h602'),'ok',None),
                 ('messages',('mixed',),'provider',None),
                 ('disagreement',('mixed',),'provider','true-to-false'),
@@ -121,7 +123,8 @@ def read_faults(base, directory):
     frontier = acceptance.HistoryFrontier(acceptance.HistoryEpoch(3,acceptance.projection.BRANCH))
     with (directory / 'requests.jsonl').open('rb') as qs, (directory / 'stdout.jsonl').open('rb') as rs, \
          acceptance.Trees(transcript=tree_inputs) as oracle:
-        previous = acceptance.json.loads(next(rs))
+        reports = captured(rs)
+        previous = next(reports).body
         acceptance.active_report(previous)
         session, job, issued = previous['session'], 0, []
         acceptance.exact((previous['status'],previous['generation'],previous['observed'],previous['issued']),
@@ -130,7 +133,7 @@ def read_faults(base, directory):
             request = dict(op='switch',generation=previous['generation'],session=session,detach=[],
                            blocks=[frames[key]['frame'] for key in names])
             acceptance.exact(next(qs),acceptance.wire(request),'native intervention original request')
-            reply = acceptance.json.loads(next(rs))
+            reply = next(reports).body
             acceptance.active_report(reply)
             acceptance.exact((reply['status'],reply['session'],reply['generation'],reply['progress'],len(reply['attempts'])),
                              (status,request['session'],request['generation']+len(names),
@@ -176,11 +179,11 @@ def read_faults(base, directory):
             if status != 'ok':
                 acceptance.exact(reply['observed'],previous['observed'],'native fault changed published state')
             else:
-                acceptance.exact(sha256(acceptance.wire(reply['observed'])).hexdigest(),positive[names[-1]]['state'],
+                acceptance.exact(canonical_sha(reply['observed']),positive[names[-1]]['state'],
                                  'healthy continuation state after provider controls')
             result[label] = {k:reply[k] for k in ('status','generation','height','reason','progress')}
             previous = reply
-        acceptance.require(not qs.read(1) and not rs.read(1),'surplus native fault observations')
+        acceptance.require(not qs.read(1) and next(reports, None) is None,'surplus native fault observations')
     acceptance.exact(result,acceptance.load(directory / 'readback.json'),'native fault summary')
     return result
 
@@ -392,14 +395,20 @@ def semantic_controls(branch, retained, parallel, base, faults, output):
                 edit_frame(name,dest)
             else:
                 edited, retired = False, {}
-                with (lane / 'stdout.jsonl').open('rb') as before, (dest / 'stdout.jsonl').open('xb') as mutated:
-                    for line in before:
+                # These existing controls mutate a single bounded logical fixture,
+                # not the physical capture. The unmutated input was checked above.
+                with (dest / 'stdout.jsonl').open('xb') as mutated:
+                    for report in report_file(lane / 'stdout.jsonl'):
                         if not edited:
-                            row = acceptance.json.loads(line)
+                            acceptance.require(report.logical_bytes < LEGACY_FRAME_BYTES, 'oversize semantic control fixture')
+                            with BytesIO() as data:
+                                report.copy_logical(data)
+                                row = acceptance.json.loads(data.getvalue())
                             if edit_row(name,row,retired):
                                 edited = True
-                                line = acceptance.wire(row)
-                        mutated.write(line)
+                                mutated.write(acceptance.wire(row))
+                                continue
+                        report.copy_logical(mutated)
                 acceptance.require(edited, 'semantic control never reached: ' + name)
             seal = {p.relative_to(dest).as_posix():acceptance.file_info(p) for p in dest.rglob('*') if p.is_file()}
             acceptance.save(dest / 'seal.json',seal)

@@ -18,6 +18,29 @@ private def field [FromJson α] (j : Json) (name : String) : IO α :=
 private def jsonFile (path : System.FilePath) : IO Json := do
   IO.ofExcept (Json.parse (← IO.FS.readFile path))
 
+/-- The sealed pre-wave packet has logical JSONL; newly captured packets
+contain the physical report stream. Reconstruct only the single test row. -/
+private def logicalReport (stream : IO.FS.Handle) : IO Json := do
+  let begin ← IO.ofExcept (Json.parse (← stream.getLine))
+  if (begin.getObjValAs? String "protocol").toOption != some NU8Report.protocol then return begin
+  let invocation : Nat ← field begin "invocation"
+  require ((← field (α := String) begin "event") == "outcome") "missing report outcome"
+  let mut bytes := ByteArray.empty
+  repeat
+    let j ← IO.ofExcept (Json.parse (← stream.getLine))
+    require ((← field (α := String) j "protocol") == NU8Report.protocol &&
+      (← field (α := Nat) j "invocation") == invocation) "foreign report fragment"
+    let event : String ← field j "event"
+    if event == "complete" then
+      require ((← field (α := Nat) j "bytes") == bytes.size) "incomplete logical report"
+      let some body := String.fromUTF8? bytes | throw (IO.userError "report is not UTF-8")
+      return ← IO.ofExcept (Json.parse body)
+    let chunk ← IO.ofExcept (j.getObjVal? "hex" >>= decodeHex)
+    require (event == "chunk" && (← field (α := Nat) j "offset") == bytes.size &&
+      !chunk.isEmpty && chunk.size ≤ NU8Report.payloadBytes) "invalid report interval"
+    bytes := bytes ++ chunk
+  throw (IO.userError "incomplete report")
+
 private def source (raw : ByteArray) (receivedAt : Nat) : Json :=
   .mkObj [("sourceHex", toJson (encodeHex raw)), ("receivedAt", toJson receivedAt)]
 
@@ -31,7 +54,7 @@ private def original (dir : System.FilePath) (cases : List Json) (name : String)
 
 private def command (c : Retained.Controller) (op : String) (extra : List (String × Json)) : String :=
   (Json.mkObj ([("op", toJson op), ("session", toJson c.session),
-    ("generation", toJson c.generation)] ++ extra)).compress ++ "\n"
+    ("generation", toJson c.generation)] ++ extra)).compress
 
 private structure Result where
   outcome : Retained.Outcome
@@ -44,8 +67,9 @@ private def change (p : Providers) (c : Retained.Controller) (detach : List Nat)
     (blocks : List Json) : IO Result := do
   let log ← IO.mkRef #[]
   let line := command c "switch" [("detach", toJson detach), ("blocks", toJson blocks)]
-  let (outcome, _, _) ← operate (attemptSelected p c.session log id) c none p.batch line
-  return ⟨outcome, ← log.get⟩
+  let parsed ← IO.ofExcept (NU8Acceptance.decode line)
+  let result ← operate (attemptSelected p c.session log id) c none p.batch (.ok parsed.op)
+  return ⟨result.outcome, ← log.get⟩
 
 private def accepted (r : Result) (count : Nat) (height : Nat) : IO Retained.Controller := do
   let c := r.outcome.published
@@ -268,7 +292,7 @@ private def providers (native pq pqSha lockSha shielded : String) : IO Providers
     (← Zcash.Runtime.Historical.NoteTree.Backend.create native).strict, shielded,
     #["python3", "-I", "-S", "-B", "tools/nu8_header_provider.py"], ← IO.mkRef 60000,
     ← IO.mkRef NU8MixedShieldedWire.productionLimits, ← IO.mkRef NU8OldScript.maxTranscriptBytes,
-    some 2, none, true, true, false, .native, {}, none⟩
+    some 2, none, true, true, false, .native, {}, none, none⟩
 
 public def _root_.main (args : List String) : IO Unit := do
   let [packet, integrated, h603V7Path, sha, blake, native, pq, pqSha, lockSha, shielded] := args
@@ -288,9 +312,9 @@ public def _root_.main (args : List String) : IO Unit := do
   require (encodeHex (Digest.sha v7Raw).val == (← field h603V7Row "sha256")) "foreign original V7 H603 bytes"
   let h603V7 := source v7Raw (← field h603V7Row "receivedAt")
   let stream ← IO.FS.Handle.mk (publication / "lanes" / "serial" / "replies.jsonl") .read
-  let _ ← stream.getLine -- initialization
-  let _ ← stream.getLine -- original H600 installation
-  let serial ← IO.ofExcept (Json.parse (← stream.getLine))
+  let _ ← logicalReport stream -- initialization
+  let _ ← logicalReport stream -- original H600 installation
+  let serial ← logicalReport stream
   let [attempt] ← field serial "attempts" | throw (IO.userError "missing original serial H601 attempt")
   let [job] ← field attempt "shielded" | throw (IO.userError "missing original serial H601 request")
   let request : Json ← field job "request"
@@ -331,7 +355,8 @@ public def _root_.main (args : List String) : IO Unit := do
       let other ← providers native pq pqSha lockSha shielded
       try aba p other parent h600 rival600 h601 originalJob allocation
       finally close other
-    require ((← NU8Prefix.observe replay published.active.state.view) == (← field (α := Json) serial "observed"))
+    require ((← NU8Report.collect (NU8Prefix.observe replay published.active.state)) ==
+      (← field (α := Json) serial "observed"))
       "successful retry differs from the original serial worker state"
     let [entry] := (← latest published).checked.assurance.entries
       | throw (IO.userError "expected a single retained original certificate")

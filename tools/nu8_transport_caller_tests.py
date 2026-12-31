@@ -27,7 +27,7 @@ for line in sys.stdin:
         print("not-json", flush=True)
     else:
         if {name!r} == "foreign": request = {{}}
-        print(json.dumps({{"request": request}}, separators=(",", ":"), sort_keys=True), flush=True)
+        print(json.dumps({{"request": request}}, separators=(",", ":"), sort_keys=True, ensure_ascii=False), flush=True)
 ''')
         path.chmod(0o700)
         paths.append(path)

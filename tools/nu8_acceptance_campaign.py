@@ -11,7 +11,8 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import platform
-import subprocess
+from bonsai_session import Session
+from nu8_reports import logical_file
 
 import nu8_acceptance_identity as qualification
 import nu8_acceptance_projection as projection
@@ -265,24 +266,19 @@ def execute(root, blocks, paths, name, steps):
     cmd += [profile, prefix / 'initialize.jsonl', prefix / 'advance.jsonl',
             paths['sha'], paths['blake'], paths['native'], paths['pq'],
             digest(paths['pq']), digest(ROOT / 'crates/bonsai-native/Cargo.lock'), paths['shielded']]
-    with (directory / (name + '.stderr')).open('xb') as err, subprocess.Popen(
-            cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err) as child:
-        def receive(key):
-            line = child.stdout.readline()
-            require(line.endswith(b'\n'), 'worker stopped: ' + key)
-            (directory / (key + '.json')).write_bytes(line)
-            return json.loads(line)
-        previous = receive(name)
+    with Session(cmd, cwd=ROOT, stderr_path=directory / (name + '.stderr')) as child:
+        def capture(key):
+            with (directory / (key + '.json')).open('xb') as output:
+                child.copy_logical(output)
+        previous = child.receive()
+        capture(name)
         for step in steps:
-            request = wire(step.request(blocks, previous))
-            (directory / (step.name + '.request.json')).write_bytes(request)
-            child.stdin.write(request)
-            child.stdin.flush()
-            previous = receive(step.name)
+            with (directory / (step.name + '.request.json')).open('xb') as sent:
+                previous = child.exchange_json(step.request(blocks, previous), capture=sent)
+            capture(step.name)
             require((previous['status'], previous['reason']) == (step.status, step.reason),
                     f"{step.name}: {previous['status']}/{previous['reason']}")
-        child.stdin.close()
-        require(not child.stdout.read() and child.wait() == 0, 'worker exit ' + name)
+        child.finish()
 
 
 def run(root, paths, revision):
@@ -343,7 +339,7 @@ def verify(root):
     for path in names:
         require(inventory[path] == digest(folder / path), 'altered observation ' + path)
     def read(key):
-        return json.loads((folder / (key + '.json')).read_bytes())
+        return logical_file(folder / (key + '.json'))
     identity = read('identity')
     require(identity['controls'] == {k: plan(root, s) for k, s in workers.items()}, 'control generation inventory')
     require(set(identity['programs']) == set(COMPONENTS) and len(identity['revision']) == 40, 'runner inventory')

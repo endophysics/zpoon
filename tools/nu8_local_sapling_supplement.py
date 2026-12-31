@@ -6,11 +6,11 @@ import os
 from pathlib import Path
 import platform
 import shlex
-import signal
 import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bonsai_session import Session
 import nu8_local_sapling_cases as c
 import nu8_local_sapling_fixtures as f
 from delivery_local import launch_path
@@ -172,30 +172,15 @@ def run(root, out, source, prior, timeout, bins=None):
     f.save(out / 'launch.json', dict(argv=argv, cwd=str(source), environment={'LEAN_NUM_THREADS': '2'}, host=host,
         platform=host[0], arch=host[4], actors=actors, inputs={n: f.seal(root / n) for n in STARTUP}, sources=previous['sources'],
         reusedLaunch=previous, **({'bins': bins} if bins is not None else {})))
-    with (out / 'requests.jsonl').open('xb') as sent, (out / 'replies.jsonl').open('xb') as received, \
-         (out / 'stderr.log').open('xb') as errors:
-        process = subprocess.Popen(argv, cwd=source, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=errors, start_new_session=True, env=os.environ | {'LEAN_NUM_THREADS': '2'})
-        try:
-            pipe = c.Pipe(process, received, timeout)
+    with (out / 'requests.jsonl').open('xb') as sent, Session(
+            argv, cwd=source, env=os.environ | {'LEAN_NUM_THREADS': '2'}, timeout=None, step_timeout=timeout,
+            stdout_path=out / 'replies.jsonl', stderr_path=out / 'stderr.log') as worker:
+        def exchange(request=None):
+            return worker.receive() if request is None else worker.exchange_json(request, capture=sent)
 
-            def exchange(request=None):
-                if request is not None:
-                    raw = c.wire(request)
-                    sent.write(raw)
-                    sent.flush()
-                    process.stdin.write(raw)
-                    process.stdin.flush()
-                return pipe.read()
-
-            schedule(root, exchange)
-            status = pipe.finish()
-        finally:
-            if process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
-        same(status, 0, 'genuine selected worker failed')
-    f.save(out / 'exit.json', {'exit': status})
+        schedule(root, exchange)
+        worker.finish()
+    f.save(out / 'exit.json', {'exit': 0})
 
 
 def read_inputs(root, original):

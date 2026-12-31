@@ -33,6 +33,50 @@ structure JointHistoricalLaws {m p} {providers : NU8Acceptance.Providers} {check
   openings : HistoricalOfferLaws b (jointSelectionValidators i providers check book) domain
     (jointHistoricalReader laws checker configured extract)
 
+/-- The non-injected selector used by the live, streaming publication command. -/
+abbrev recordedSelectionValidators (i : Invocation) (providers : NU8Acceptance.Providers)
+    (action : Option NU8Acceptance.ActionCheck) (attempts : NU8Report.Attempts) (book : Selection.Book) :
+    Selection.Validators IO :=
+  recordedSelectionChecks i.old providers action attempts i.memo (book.current.generation + i.budget)
+
+def RecordedModernVisit.site (visit : RecordedModernVisit p action session q s) :
+    WorkerSite action (some visit.emit) :=
+  ⟨session,visit.traces,q,visit.start⟩
+
+/-- Fix the actual attempt at this invocation before supplying its frame. -/
+noncomputable def recordedVisit (i : Invocation) (providers : NU8Acceptance.Providers)
+    (action : Option NU8Acceptance.ActionCheck) (attempts : NU8Report.Attempts) (book : Selection.Book)
+    {session : Nat} {q : Scope} {s t : World} {result : Except Failure (Ready q)}
+    (entered : q.input.job < book.current.generation + i.budget)
+    (ran : (recordedSelectionValidators i providers action attempts book).modern session q s = .ok result t) :
+    RecordedModernVisit providers action session q s :=
+  (recordedSelectorVisit (old := i.old) (providers := providers) (action := action) (attempts := attempts)
+    (memo := i.memo) (budget := book.current.generation + i.budget) (session := session)
+    (q := q) (s := s) (t := t) (result := result) entered ran).choose
+
+/-- The inner attempt's debits persist even if the outer selector cannot
+retain that attempt's observation. Embed them at their actual owner indices. -/
+theorem recordedModernCharges {d i action attempts session s t} {q : Scope} {book : Selection.Book}
+    {result : Except Failure (Ready q)}
+    {owner : OwnedSession cap} {path : owner.Coordinates} (closed : Closed d path)
+    (entered : q.input.job < book.current.generation + i.budget)
+    (ran : (recordedSelectionValidators i d.providers action attempts book).modern session q s = .ok result t)
+    (frame : ScopedFailureFrame d (recordedVisit i d.providers action attempts book entered ran).site)
+    (later : (d.lock.state (recordedVisit i d.providers action attempts book entered ran).finish).Continues
+      (d.lock.state d.last)) :
+    let visit := recordedVisit i d.providers action attempts book entered ran
+    ∃ cs, CommandCharges d (reachedRecordedWorkerWire frame) cs ∧
+      (d.lock.state visit.start).Charges (d.lock.state visit.finish) cs ∧
+      ∀ c ∈ cs, ∃ entry : OwnedEntry, path.entries[c.ticket.sequence]? = some entry ∧
+        entry.request = c.request := by
+  dsimp only
+  generalize fixed : recordedVisit i d.providers action attempts book entered ran = visit at frame later ⊢
+  have reached : recordedAttempt d.providers visit.site.session visit.site.logs visit.emit action
+      visit.site.scope visit.site.start = .ok visit.result visit.finish := visit.returned
+  have charges := closed.recorded_worker_charges frame (by simpa only [reached,workerExit] using later)
+  simp only [reached,workerExit] at charges
+  simpa only [RecordedModernVisit.site] using charges
+
 abbrev SelectedReader (m : Meaning) (v : Selection.Validators IO) :=
   ∀ {session q out}, Returned (v.modern session q) (.ok out) →
     Fidelity m q.before → (¬ TranscriptBad out.batch) → ReachedSource m out
@@ -41,10 +85,24 @@ noncomputable def nativeSelectedReader {providers book m} {i : Invocation} (laws
     SelectedReader m (nativeSelectionValidators i providers book) :=
   fun seen => workerSource (nativeModernEntered seen) laws
 
+noncomputable def recordedSelectedReader {providers book m attempts} {i : Invocation} (laws : WorkerExchanges providers m) :
+    SelectedReader m (recordedSelectionValidators i providers none attempts book) :=
+  fun seen =>
+    let observed := recordedSelectorEntered seen
+    recordedWorkerSource observed.choose_spec.choose_spec laws
+
 noncomputable def actionSelectedReader {providers check book m} {i : Invocation}
     (laws : NU8LocalAction.Exchanges providers check m) :
     SelectedReader (NU8LocalAction.selectedMeaning providers check m) (jointSelectionValidators i providers check book) :=
   fun seen => actionWorkerSource (jointModernEntered seen) laws
+
+noncomputable def recordedActionSelectedReader {providers check book m attempts} {i : Invocation}
+    (laws : NU8LocalAction.Exchanges providers check m) :
+    SelectedReader (NU8LocalAction.selectedMeaning providers check m)
+      (recordedSelectionValidators i providers (some check) attempts book) :=
+  fun seen =>
+    let observed := recordedSelectorEntered seen
+    recordedActionWorkerSource observed.choose_spec.choose_spec laws
 
 /-- Per-offer interpretation and creator links use the fixed reader of
 that selected return, not a supplied transition or parallel acceptance check. -/

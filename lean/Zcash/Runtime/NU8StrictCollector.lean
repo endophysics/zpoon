@@ -20,7 +20,7 @@ namespace Zcash.Runtime.NU8StrictCollector
 open Lean Zcash.Experimental.NU8 Acceptance NU8Acceptance
 open NU8BatchWire (World)
 
-abbrev Log := IO.Ref (List (String × Json))
+abbrev Log := NU8Acceptance.Log
 
 /-- The selected serial transparent and recovery engines are the production
 ones. Calls are recorded at their real argument and world boundaries. -/
@@ -131,15 +131,13 @@ private noncomputable def scriptPrefix (p : Providers) (session : Nat) (log : Lo
   let id := s!"{session}:{job}"
   let original := Json.mkObj [("session",toJson session),("generation",toJson job),
     ("block",.str c.prepared.block.headerId.displayHex),("fingerprint",.str c.prepared.block.fingerprint.displayHex)]
-  let .ok coins := TypedCoinReport.report id c.prepared.request.parent c.prepared.proposal
+  let .ok coins := TypedCoinReport.reportDocument id c.prepared.request.parent c.prepared.proposal
     | return none
-  log.modify ([("resolution",coins),("scope",original),("deferred",toJson c.schedule.deferred),
-    ("fdldf",toJson c.schedule.fdldf),("revision",.str c.schedule.revision)] ++ ·)
+  logScope log original c coins
   let oldLimit ← p.oldTranscriptLimit.get
   let .ok t ← scripts p.scripts id original c.prepared oldLimit | return none
   unless t.old.records.isEmpty do p.oldTranscriptLimit.set NU8OldScript.maxTranscriptBytes
-  log.modify ([("transparent",NU8PolicyProviders.report t.observations),
-    ("old",.arr (t.old.records.toArray.map oldRecord))] ++ ·)
+  logTransparent log t
   return some t
 
 /-- Proof-only projection ending just before the transparent gate. -/
@@ -165,7 +163,7 @@ private theorem actual_transparent {p : Providers} {engine : Engines} {session l
       | .ok _ => next collected entered = .ok result t := by
   unfold withTransparent at ran
   dsimp only at ran
-  cases coins : TypedCoinReport.report s!"{session}:{candidate.original.input.job}"
+  cases coins : TypedCoinReport.reportDocument s!"{session}:{candidate.original.input.job}"
       candidate.prepared.request.parent candidate.prepared.proposal with
   | error e => simp only [coins] at ran; exact .inl ⟨_,by simp,(EST.Out.ok.inj ran).1.symm⟩
   | ok rows =>

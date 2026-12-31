@@ -8,36 +8,45 @@ exchanges in one real worker session with local RedPallas comparison.
 """
 import argparse
 from copy import deepcopy
+from io import BytesIO
 import os
 from pathlib import Path
 import shlex
-import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 
+from bonsai_session import Session
+from nu8_reports import captured, report_file
 from nu8_parallel_batch_publication import (
-    LOCK, Group, LANES, Pipe, RECOVERY_CONTROL, RECOVERY_REFUSAL, ROOT, attempt, batch_report,
+    LOCK, Group, LANES, RECOVERY_CONTROL, RECOVERY_REFUSAL, ROOT, attempt, batch_report,
     check_attempt, check_lane, check_publication_ticket, check_recovery_control, checked_inputs,
     decode, equal, positive, recovery, seal, state_check, steps, wire,
 )
+
+
+def mutable_report(report):
+    with BytesIO() as data:
+        report.copy_logical(data)
+        return decode(data.getvalue())
 
 
 class PublicationReadback(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.inputs = checked_inputs(PACKET / 'inputs')
-        cls.mixed = (PACKET / 'lanes/mixed/replies.jsonl').read_bytes().splitlines(keepends=True)
+        cls.mixed = list(report_file(PACKET / 'lanes/mixed/replies.jsonl'))
         offers = {step.label: (i, step) for i, step in enumerate(steps('mixed'), 1)}
         cls.positive_line, cls.positive_step = offers['late-abort']
-        cls.residual = decode(cls.mixed[cls.positive_line])['attempts'][1]
+        cls.residual = mutable_report(cls.mixed[cls.positive_line])['attempts'][1]
         failed_line, failed_step = offers['exhausted-replacement']
-        cls.exhausted, = decode(cls.mixed[failed_line])['attempts']
+        cls.exhausted, = mutable_report(cls.mixed[failed_line])['attempts']
         cls.exhausted_expectation, = failed_step.attempts
         with (PACKET / 'lanes/serial/replies.jsonl').open('rb') as f:
-            next(f)  # startup
-            accepted = [decode(next(f))['attempts'][0] for _ in range(3)]
+            reports = captured(f)
+            next(reports)  # startup
+            accepted = [mutable_report(next(reports))['attempts'][0] for _ in range(3)]
         _, cls.original, cls.pq = accepted
 
     def read_attempt(self, observed, genuine, expected):
@@ -78,11 +87,14 @@ class PublicationReadback(unittest.TestCase):
                                    (null_legacy, 'legacy trace'),
                                    (null_old, 'old script trace')):
                 with self.subTest(mutation=mutate.__name__):
-                    changed = decode(self.mixed[self.positive_line])
+                    changed = mutable_report(self.mixed[self.positive_line])
                     mutate(changed['attempts'][1])
                     with (out / 'replies.jsonl').open('wb') as replies:
                         for i, original in enumerate(self.mixed):
-                            replies.write(wire(changed) if i == self.positive_line else original)
+                            if i == self.positive_line:
+                                replies.write(wire(changed))
+                            else:
+                                original.copy_logical(replies)
                     with self.assertRaisesRegex(ValueError, 'mixed/late-abort: .*' + reason):
                         check_lane(out, 'mixed', self.inputs['legacy'], {})
 
@@ -376,20 +388,12 @@ def run_worker_controls(args):
         captures = {k: seal(p) for k, p in paths.items()}
         (output / 'launch.json').write_bytes(wire(dict(actors=captures, argv=argv, controls=[*FAULTS, 'binding-bit'])))
         mode.write_text('')
-        with (output / 'requests.jsonl').open('xb') as sent, (output / 'replies.jsonl').open('xb') as received, \
-                (output / 'stderr.log').open('xb') as errors, subprocess.Popen(
-                    argv, cwd=source, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
-                    start_new_session=True, env={**os.environ, 'LEAN_NUM_THREADS': '1'}) as proc:
-            try:
-                pipe = Pipe(proc, received, 600)
-
+        with (output / 'requests.jsonl').open('xb') as sent:
+            with Session(argv, cwd=source, env={**os.environ, 'LEAN_NUM_THREADS': '1'}, timeout=None, step_timeout=600,
+                         stdout_path=output / 'replies.jsonl', stderr_path=output / 'stderr.log') as worker:
                 def send(parent, **fields):
-                    line = wire(dict(session=parent['session'], generation=parent['generation'], **fields))
-                    sent.write(line)
-                    sent.flush()
-                    proc.stdin.write(line)
-                    proc.stdin.flush()
-                    return pipe.read()
+                    return worker.exchange_json(dict(session=parent['session'], generation=parent['generation'],
+                                                     **fields), capture=sent)
 
                 def extend(parent, name, detach=0):
                     return send(parent, op='switch', detach=parent['issued'][:detach], blocks=[blocks[name].frame()])
@@ -402,9 +406,10 @@ def run_worker_controls(args):
 
                 # The independently checked original H601 receipt binds every operand.
                 with (packet / 'lanes/serial/replies.jsonl').open('rb') as original:
-                    next(original)
-                    next(original)
-                    valid = decode(next(original))['attempts'][0]
+                    reports = captured(original)
+                    next(reports)
+                    next(reports)
+                    valid = next(reports).body['attempts'][0]
                 check_attempt(valid, attempt('h601'), blocks['h601'], LANES['serial'],
                               valid['scope']['session'], valid['generation'], 601, inputs[3])
                 binding = valid['shielded'][0]['response']['calls'][-1]['args']
@@ -413,7 +418,7 @@ def run_worker_controls(args):
                                 signature=binding['signature'])
                 variant = int(valid['shielded'][0]['request']['scope']['key'][-1])
 
-                boot = pipe.read()
+                boot = worker.receive()
                 current = extend(boot, 'h600')
                 equal(current['status'], 'ok', 'controlled original H600 installed')
                 active = current['observed']
@@ -465,10 +470,7 @@ def run_worker_controls(args):
                                   local_pallas=[dict(expected, native=True, variant=variant)])
                     state_check(healthy['observed'], LANES['mixed'], inputs, 'h601', states)
                     current = healthy
-                equal(pipe.finish(), 0, 'controlled worker exit')
-            finally:
-                if proc.poll() is None:
-                    os.killpg(proc.pid, signal.SIGKILL)
+                worker.finish()
     return dict(controlledRefusals=FAULTS, bindingDisagreement=['conditional', 'audit'],
                 negative=['audit', 'individual'], healthyContinuation=601)
 

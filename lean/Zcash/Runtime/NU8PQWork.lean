@@ -42,7 +42,7 @@ private def step (backend : V7PQ.Backend) (id : String) (s : PQ.Session)
       throw "limit"
       pure (.yield (records, observations, size, failure))
   let records := records.push r
-  let observations := observations.push observation
+  let observations := NU8Framing.observe size next observations observation
   if let .error e := result then
     return .done (records, observations, next, some (input.occurrence, input.index, e))
   return .yield (records, observations, next, failure)

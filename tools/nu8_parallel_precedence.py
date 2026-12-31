@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 import time
 
 from bonsai_session import Session
+from nu8_reports import report_file
 from bonsai_state import compare
 from nu8_acceptance_exact import exact
 import nu8_parallel_history as history
@@ -357,7 +358,7 @@ def check(prior_root, out, *, prior_manifest=None):
     summary, sessions = {}, set()
     for lane, width in WIDTHS.items():
         folder = out / lane
-        responses = read_lines(folder / 'stdout.jsonl')
+        responses = (report.body for report in report_file(folder / 'stdout.jsonl'))
         initial = next(responses)
         exact([initial[k] for k in ('status', 'height', 'phase', 'basis', 'generation', 'issued', 'attempts', 'observed')],
               ['initialized', 599, 'historical', 'historical', 0, [], [], initial_ref['observed']], 'genuine replayed H599')

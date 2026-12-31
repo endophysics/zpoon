@@ -16,7 +16,8 @@ from nu8_resource_counts import HEADER_RECEIPTS, attempt, check_blocks, exact, i
 from nu8_resource_instrument import LEGACY_SHIELDED_SITES, SELECT, SHIELDED, SITES
 from nu8_resource_schedule import STAGES
 from nu8_resource_frames import LIMITS, encoded_width
-from bonsai_session import MAX_FRAME, MAX_STDERR, MAX_STDOUT
+from bonsai_session import MAX_FRAME, MAX_STDERR
+from nu8_reports import canonical_sha, iter_wire, report_file
 from nu8_selection_scenarios import originals, wire
 from observations import sha256 as digest, source_digest
 from v7_digest_json import load, loads
@@ -47,28 +48,39 @@ def semantic(row, nonce, selection):
     This is called after using the original frame for all ownership checks.
     """
     if selection:
-        for target in [row, row['ticket']]:
+        for target in (row, row['ticket']):
             if target:
                 same(target['owner'][0], nonce, 'selection owner')
-                target['owner'][0] = 0
-        for issued in row['issued'] or []:
-            same(issued[1], nonce, 'issued owner')
-            issued[1] = 0
     else:
         same(row['session'], nonce, 'command owner')
-        row['session'] = 0
     for a in row['attempts']:
         if 'localEquihash' in a:
             same(a['localEquihash']['session'], nonce, 'local Equihash owner')
-            a['localEquihash']['session'] = 0
         if 'scope' in a:
             same(a['scope']['session'], nonce, 'scope owner')
-            a['scope']['session'] = 0
             r = a['resolution']
-            for x in chain([r], (q['signing'] for q in r['rows'] if q['signing'])):
+            for x in chain((r,), (q['signing'] for q in r['rows'] if q['signing'])):
                 same(x['id'], f"{nonce}:{a['generation']}", 'typed job')
-                x['id'] = '0:' + str(a['generation'])
-    return sha256(wire(row)).hexdigest()
+
+    def transform(path, value):
+        if path in (('diagnostics', 'retainedBytes'), ('diagnostics', 'spoolBytes')):
+            return 0
+        if selection and (path in (('owner', 0), ('ticket', 'owner', 0))
+                          or len(path) == 3 and path[0] == 'issued' and path[-1] == 1):
+            same(value, nonce, 'selection owner')
+            return 0
+        if not selection and path == ('session',):
+            return 0
+        if len(path) >= 4 and path[0] == 'attempts':
+            site = path[2:]
+            if site in (('scope', 'session'), ('localEquihash', 'session')):
+                return 0
+            if (site == ('resolution', 'id') or
+                    len(site) == 5 and site[:2] == ('resolution', 'rows') and site[-2:] == ('signing', 'id')):
+                return '0:' + value.split(':', 1)[1]
+        return value
+
+    return canonical_sha(row, transform=transform)
 
 
 class Log:
@@ -94,10 +106,17 @@ class Log:
         return c
 
 
-def frame_request(step, prev, tickets, cases, selection):
+def check_request(stream, step, prev, tickets, cases, selection, label):
     if selection:
-        return selection_request(step, prev['owner'], (prev['ticket'] or {}).get('owner'), tickets)
-    return wire(step.request(cases, prev))
+        line = selection_request(step, prev['owner'], (prev['ticket'] or {}).get('owner'), tickets)
+        same(stream.read(len(line)), line, label + ' original command')
+        return len(line), loads(line)
+    request = step.request(cases, prev)
+    size = 0
+    for part in iter_wire(request):
+        same(stream.read(len(part)), part, label + ' original command')
+        size += len(part)
+    return size, request
 
 
 def published(row, prev, label, selection):
@@ -278,6 +297,12 @@ def check_wall(info):
 
 
 def read_actor(folder, run, sample, probed, sites, inputs, cases, controls, sessions):
+    with (folder / 'requests.jsonl').open('rb') as requests, (folder / 'diagnostics.log').open('rb') as diagnostics:
+        return read_actor_tapes(folder, run, sample, probed, sites, inputs, cases, controls, sessions,
+                                requests, diagnostics)
+
+
+def read_actor_tapes(folder, run, sample, probed, sites, inputs, cases, controls, sessions, requests, diagnostics):
     info = load(folder / 'sample.json')
     if 'origin' in run:
         same(info['origin'], run['origin'], 'campaign origin')
@@ -312,15 +337,20 @@ def read_actor(folder, run, sample, probed, sites, inputs, cases, controls, sess
     if selection:
         by_hash = {sha256(bytes.fromhex(k)).hexdigest(): (v, k) for k, v in inventory.items()}
     log = Log(folder / 'counters.jsonl', sites['counters'].keys()) if probed else None
-    need((folder / 'diagnostics.log').stat().st_size <= MAX_STDERR, 'session diagnostic limit')
-    need((folder / 'responses.jsonl').stat().st_size <= MAX_STDOUT, 'session output limit')
-    diagnostics = iter((folder / 'diagnostics.log').read_bytes().splitlines(keepends=True))
-    requests = (folder / 'requests.jsonl').read_bytes().splitlines(keepends=True)
-    same(len(requests), len(expected), 'complete requests')
+    diagnostic_path = folder / 'diagnostics.log'
+    need(diagnostic_path.stat().st_size <= MAX_STDERR, 'session diagnostic limit')
+    transport = info.get('transport')
+    if transport is not None:
+        same(transport['stdoutBytes'], (folder / 'responses.jsonl').stat().st_size, 'captured physical stdout')
+        same(transport['stderrRetainedBytes'], diagnostic_path.stat().st_size, 'captured diagnostic bytes')
+        same(transport['stderrBytes'], transport['stderrRetainedBytes'] + transport['stderrDroppedBytes'],
+             'diagnostic retention accounting')
+        need(transport['stderrDroppedBytes'] == 0, 'incomplete diagnostics for the resource evidence')
     same(len(info['frames']), len(expected)+2, 'timed commands')
     state_key = 'state' if selection else 'observed'
     tickets, parents, rows, prev = {}, {}, [], None
-    for index, ((response, volume), step) in enumerate(zip(samples(folder / 'responses.jsonl'), [None, *expected], strict=True)):
+    for index, (report, step) in enumerate(zip(report_file(folder / 'responses.jsonl'), [None, *expected], strict=True)):
+        response, volume = report.body, report.wire_bytes
         attempts = response['attempts']
         if step is None:
             label, size = 'startup', 0
@@ -341,9 +371,7 @@ def read_actor(folder, run, sample, probed, sites, inputs, cases, controls, sess
                          workBits=int(snapshot['chainWork']).bit_length(), peaks=snapshot['history']['leafCount'].bit_count())
         else:
             label = step.label if selection else step.name
-            sent = requests[index-1]
-            same(sent, frame_request(step, prev, tickets, cases, selection), label + ' original command')
-            size = len(sent)
+            size, request = check_request(requests, step, prev, tickets, cases, selection, label)
             same(response['status'], step.status, label + ' verdict')
             if selection:
                 same(response['progress'], step.progress, label + ' progress')
@@ -358,11 +386,14 @@ def read_actor(folder, run, sample, probed, sites, inputs, cases, controls, sess
         same(frame['status'], response['status'], 'timed status')
         need(type(frame['wallNs']) is int and frame['wallNs'] > 0, 'elapsed time')
         metric = dict(frame, requestBytes=size, responseBytes=volume)
-        if step:
-            same(encoded_width(loads(sent)) + 1, size, 'command rendering')
-            need(size - 1 <= LIMITS['command_body'], 'command capacity')
-        same(encoded_width(response) + 1, volume, 'publication rendering')
-        need(volume <= MAX_FRAME, 'publication capacity')
+        if report.outcome is None:
+            if step:
+                same(encoded_width(request) + 1, size, 'command rendering')
+                need(size - 1 <= LIMITS['command_body'], 'legacy command capacity')
+            same(encoded_width(response) + 1, volume, 'publication rendering')
+            need(volume <= MAX_FRAME, 'legacy publication capacity')
+        else:
+            metric.update(highWater=report.high_water, committed=report.outcome['committed'])
         if probed:
             begin = log.index
             command = log.take('command' if step else 'replay')
@@ -421,6 +452,7 @@ def read_actor(folder, run, sample, probed, sites, inputs, cases, controls, sess
         rows.append(metric)
         prev = response
     rows[-1]['semantics'] = semantic(prev, nonce, selection)
+    need(not requests.read(1), 'extra requests')
     if log:
         need(next(log.rows, None) is None and next(diagnostics, None) is None, 'extra stages or diagnostics')
     encoded_size(folder / 'responses.jsonl', sum(x['responseBytes'] for x in rows))
@@ -434,7 +466,8 @@ def read_actor(folder, run, sample, probed, sites, inputs, cases, controls, sess
     return dict(sample=sample, session=nonce, tracing=info['tracing'], backend=info['backend'], origin=info['origin'],
                 wallSeconds=info['wallSeconds'], reapedChildCpuSeconds=info['reapedChildCpuSeconds'],
                 selfPeakRss=log.rss if log else None, shutdownNs=shutdown['wallNs'], initial=state,
-                diagnosticBytes=(folder / 'diagnostics.log').stat().st_size, frames=rows)
+                diagnosticBytes=diagnostic_path.stat().st_size, frames=rows,
+                **({'transport': transport} if transport is not None else {}))
 
 
 def spread(values):

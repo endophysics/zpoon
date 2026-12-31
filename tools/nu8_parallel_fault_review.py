@@ -9,6 +9,7 @@ from hashlib import sha256
 import nu8_acceptance_campaign as campaign
 import nu8_acceptance_projection as projection
 from nu8_acceptance_exact import exact
+from nu8_reports import array, logical_file
 from nu8_acceptance_stages import BASE, MILESTONES, PLANNED
 import nu8_parallel_model as model
 from nu8_parallel_schedule import MARKS, ShieldedSlot, check_schedule
@@ -151,7 +152,7 @@ def _shielded(attempt, plan, raw, mode, marks, legacy_wire_counters, name):
 
     if mode in ('healthy', 'false-receipt'):
         rows = attempt.get('shielded')
-        exact(type(rows) is list and len(rows) == len(jobs), True, name + ': missing shielded observations')
+        exact(array(rows) and len(rows) == len(jobs), True, name + ': missing shielded observations')
         for job, q, n_request, row in zip(jobs, requests, request_bytes, rows, strict=True):
             exact(set(row), {'request', 'response'}, name + ': shielded exchange fields')
             exact(row['request'], q, name + ': original shielded request')
@@ -221,11 +222,11 @@ def check_transport(folder, inputs, workers, *, legacy_wire_counters=False):
     summary = dict(providerFaults=0, oneShotLimits=0, headerRefusals=0, attempts={})
 
     def read(name):
-        return load(folder / (name + '.json'))
+        return logical_file(folder / (name + '.json'))
 
     def boot(name):
         previous = read(name)
-        exact(set(previous), _REPLY, name + ': initial fields')
+        exact(set(previous) - {'diagnostics', 'monetary'}, _REPLY, name + ': initial fields')
         exact([previous[k] for k in ('status', 'reason', 'basis', 'generation', 'height', 'issued',
                                     'phase', 'attempts', 'progress', 'announced')],
               ['initialized', '', 'historical', 0, 599, [], 'historical', [], 0, None], name + ': initial lifecycle')
@@ -247,7 +248,7 @@ def check_transport(folder, inputs, workers, *, legacy_wire_counters=False):
         exact(read(name + '.request'), dict(session=session, generation=generation, op='switch',
                                             detach=detach, blocks=[frame]), name + ': original dispatch')
         result = read(name)
-        exact(set(result), _REPLY, name + ': result fields')
+        exact(set(result) - {'diagnostics', 'monetary'}, _REPLY, name + ': result fields')
         installed = outcome == ('ok', '')
         issued = [generation, *previous['issued'][len(detach):]] if installed else previous['issued']
         height = candidate_height if installed else previous['height']

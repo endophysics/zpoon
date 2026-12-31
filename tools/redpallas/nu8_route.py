@@ -14,7 +14,8 @@ from nu8_route_proxy import packets, write
 
 sys.path.insert(0, str(ROOT / 'tools'))
 from bonsai_session import Session
-from v7_digest_json import load, loads
+from nu8_reports import captured
+from v7_digest_json import load
 import nu8_ledger
 import nu8_worker
 
@@ -346,17 +347,19 @@ def readback(lane, entry, mode):
 class RecordedSession:
     def __init__(self, requests, replies):
         self.requests = requests
-        self.replies = replies
+        self.replies = captured(replies)
 
     def receive(self):
-        return loads(self.replies.readline())
+        report = next(self.replies, None)
+        require(report is not None, 'missing saved worker report')
+        return report.body
 
     def exchange(self, request):
         require(request == self.requests.readline(), 'saved request differs from the original candidate/owner')
         return self.receive()
 
     def finish(self):
-        require(not self.requests.read(1) and not self.replies.read(1), 'surplus saved transport frames')
+        require(not self.requests.read(1) and next(self.replies, None) is None, 'surplus saved transport frames')
 
 
 def native_identity(root):

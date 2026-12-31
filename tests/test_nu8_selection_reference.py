@@ -54,7 +54,7 @@ class FiniteSelectionTests(unittest.TestCase):
     def test_capacity_is_not_selection(self):
         self.assertEqual(ref.capacity_example(),
                          {'winner': 'leaf', 'ranking': ['leaf', 'prefix'], 'required': 1025,
-                          'fitsDefault': False, 'fitsRaised': True})
+                          'fitsLegacyLimit': False, 'fitsRaised': True})
 
     def test_exact_work_and_bounds(self):
         self.assertEqual(ref.compact_work(self.heavy), 1 << 255)

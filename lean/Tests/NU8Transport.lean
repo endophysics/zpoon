@@ -25,6 +25,26 @@ public def main (args : List String) : IO Unit := do
   require (match limited with | .error "limit" => true | _ => false) "request limit"
   let again ← collect healthy [request]
   require (match again with | .ok [j] => j == expected | _ => false) "healthy continuation"
+  let escaped := Json.mkObj [("owner",.str "quote\" slash\\\n accentedé 水")]
+  let response := (Json.mkObj [("request",escaped)]).compress
+  let chunks := [(response.take 19).toString, (response.drop 19).toString, "\n"]
+  let reparsed := framesParts [escaped] (.ok chunks)
+  require (reparsed.result.toOption == some [Json.mkObj [("request",escaped)]])
+    "split escaped UTF-8 reply"
+  require ((framesParts [escaped] (.ok (chunks.take 2))).result.isOk == false)
+    "unterminated reply must not authorize"
+  let ballast := String.ofList (List.replicate 65000 'a') ++ "水\\\"\n"
+  let projection := fun i : Nat => Except.ok (Json.mkObj [("ordinal",toJson i),("scope",.str ballast)])
+  let sizes ← IO.mkRef ({} : Zcash.Runtime.NU8Framing.Water)
+  let growth ← collectChecked productionLimits healthy (List.range 520) projection
+    (fun reply => (reply.getObjVal? "request").bind (·.getObjValAs? Nat "ordinal")) trace sizes.set
+  require (match growth with | .ok (.ok ordinals) => ordinals == List.range 520 | _ => false)
+    "growth across former request cap, exact source ordinals"
+  let high ← sizes.get
+  require (high.requestBytes > 32 * 1024 * 1024 && high.responseBytes > 32 * 1024 * 1024 &&
+    high.requestPeak < 66 * 1024 && high.responsePeak < 66 * 1024)
+    "measured spool high-water counts physical records, not batch size"
+  IO.println s!"spool request={high.requestBytes}, requestPeak={high.requestPeak}, response={high.responseBytes}, responsePeak={high.responsePeak}"
   let source := Json.mkObj [("pool",.str "orchard"),("bundle",Json.mkObj [
     ("flags",toJson (255 : Nat)),("actions",toJson [Json.mkObj [("nf",.str (String.join (List.replicate 32 "ff")))]] )])]
   let failure (kind code : String) (site index : Json) (detail : String) := Json.mkObj [

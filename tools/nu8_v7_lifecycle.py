@@ -5,6 +5,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from nu8_reports import report_file
+
 
 NAMES = ('live-h600', 'live-h601', 'live-h602', 'live-h603-mixed', 'live-h604-continuation')
 FUNDED = '1e69cdf20d17bfb4303c45dc1c10f001e0f301e9371a6e2b9906726dabc666ce'
@@ -30,8 +32,7 @@ def read_json(path):
 
 
 def lines(path):
-    with path.open('rb') as f:
-        return [json.loads(row) for row in f]
+    return [report.body for report in report_file(path)]
 
 
 def run(args):

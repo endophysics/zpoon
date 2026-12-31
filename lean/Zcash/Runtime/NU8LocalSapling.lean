@@ -21,6 +21,8 @@ def failure : LocalSaplingCheck.Error → Failure
 def wireFailure : String → Failure
   | "limit" => .operational "shielded representation"
   | "timeout" => .operational "shielded timeout"
+  | "cancelled" => .operational "shielded cancelled"
+  | "retirement" => .operational "shielded retirement"
   | "capability" => .operational "shielded capability"
   | "unsupported" => .unsupported "shielded request"
   | "operational" => .operational "shielded provider"
@@ -131,7 +133,7 @@ def runSelected (session : Nat) (pool : Option NU8ParallelPool.Pool)
           | some [] => return .error (wireFailure "cardinality")
           | some (r :: rs) => parallel := some rs; pure r
         used := used + packet.toOption.elim 0 String.utf8ByteSize
-        if used > limits.outputBytes then return .error (wireFailure "limit")
+        unless NU8Framing.permits limits.outputBytes used do return .error (wireFailure "limit")
         let decoded := frames [q] packet
         rows := decoded.rows.foldl Array.push rows
         trace.set rows.toList

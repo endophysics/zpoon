@@ -90,7 +90,7 @@ structure Cut (β : Type) where
   | .ok r => {s with
       values := r.value :: s.values
       bytes := s.bytes + r.retainedBytes
-      closed := r.stop || s.bytes + r.retainedBytes > cap}
+      closed := r.stop || decide (cap ≠ 0 ∧ s.bytes + r.retainedBytes > cap)}
 
 theorem retired (cap : Nat) (s : Cut β) (h : s.closed = true) (tail : List (Except IO.Error (Entry β))) :
     tail.foldl (push cap) s = s := by

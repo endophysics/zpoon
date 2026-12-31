@@ -36,14 +36,13 @@ def fetch (limits : Limits) (native : String) (x : Send) : IO (Entry Packet) := 
   let packet ← process limits native (NU8Framing.line x.2)
   return entry x.2 packet
 
-/-- Reassemble raw stdout, including missing LFs or surplus lines. Check
-the collective byte cap before constructing a combined string. The first
-process refusal ends the stream, not the first bad line in its output. -/
-def stream (cap : Nat) : Nat → List String → List Packet → Packet
-  | _, acc, [] => .ok (String.join acc.reverse)
+/-- A process refusal discards all previously returned slices. Their order
+is retained without concatenating the output bytes into another batch. -/
+def stream (cap : Nat) : Nat → List String → List Packet → Except String (List String)
+  | _, acc, [] => .ok acc.reverse
   | _, _, .error e :: _ => .error e
   | used, acc, .ok s :: tail =>
-    if used + s.utf8ByteSize > cap then .error "limit"
+    if cap ≠ 0 ∧ used + s.utf8ByteSize > cap then .error "limit"
     else stream cap (used + s.utf8ByteSize) (s :: acc) tail
 
 def admit (cap : Nat) : Nat → List Json → Bool
@@ -52,6 +51,43 @@ def admit (cap : Nat) : Nat → List Json → Bool
     match NU8Framing.debit cap used (NU8Framing.line q).utf8ByteSize with
     | none => false
     | some next => admit cap next qs
+
+private def admitMapped (cap : Nat) (project : α → Option Json) : Nat → List α → Bool
+  | _, [] => true
+  | used, x :: xs =>
+    match project x with
+    | none => admitMapped cap project used xs
+    | some q =>
+      match NU8Framing.debit cap used (NU8Framing.line q).utf8ByteSize with
+      | none => false
+      | some next => admitMapped cap project next xs
+
+/-- Caller quota checks can traverse lazy descriptors without retaining
+their serializations. The derived-production case needs no prepass. -/
+def admitFrom (cap : Nat) (project : α → Option Json) (jobs : List α) : Bool :=
+  if cap = 0 then true else admitMapped cap project 0 jobs
+
+private theorem admitMapped_eq (cap : Nat) (project : α → Option Json) (xs : List α) (used : Nat) :
+    admitMapped cap project used xs = admit cap used (xs.filterMap project) := by
+  induction xs generalizing used with
+  | nil => rfl
+  | cons x xs ih =>
+    cases h : project x
+    · simp [admitMapped,h,ih]
+    · simp only [admitMapped,h,List.filterMap_cons,admit]
+      split <;> simp [ih]
+
+private theorem admit_zero (qs : List Json) (n : Nat) : admit 0 n qs = true := by
+  induction qs generalizing n with
+  | nil => rfl
+  | cons q qs ih => simp [admit,NU8Framing.debit,ih]
+
+theorem admitFrom_eq (cap : Nat) (project : α → Option Json) (jobs : List α) :
+    admitFrom cap project jobs = admit cap 0 (jobs.filterMap project) := by
+  unfold admitFrom
+  split
+  · subst cap; exact (admit_zero _ _).symm
+  · exact admitMapped_eq _ _ _ _
 
 def shielded (pool : Pool) (limits : Limits) (native : String) (p : MixedShielded.Plan)
     (trace : IO.Ref (List Json)) : IO (Except String (List MixedShielded.Evidence × List Json)) := do
@@ -67,7 +103,7 @@ def shielded (pool : Pool) (limits : Limits) (native : String) (p : MixedShielde
     match output with
     | .error _ => return .error "operational"
     | .ok replies =>
-      let checked := frames requests (stream limits.outputBytes 0 [] replies)
+      let checked := framesParts requests (stream limits.outputBytes 0 [] replies)
       trace.set checked.rows
       return (evidence checked.result).map (·,checked.rows)
 

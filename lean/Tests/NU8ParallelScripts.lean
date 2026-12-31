@@ -65,7 +65,7 @@ public def main (args : List String) : IO Unit := do
     (Json.parse raw >>= (·.getObjVal? "consensus") >>= Protocol.decodeConsensus)
   let script ← ScriptBackend.Backend.create legacyPath
   let pq : V7PQ.Backend := ⟨pqPath, ⟨binary, lock⟩, lockPath, true, .native⟩
-  let reader ← Frames.Reader.ofStream (← IO.getStdin) V7PQ.maxBytes
+  let reader ← Frames.Reader.ofStream (← IO.getStdin) (16 * 1024 * 1024)
   let out ← IO.getStdout
   try
     repeat

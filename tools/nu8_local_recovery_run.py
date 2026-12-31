@@ -7,11 +7,11 @@ from itertools import islice
 import os
 from pathlib import Path
 import shutil
-import signal
 import subprocess as sp
 import sys
-import threading
 import time
+
+from bonsai_session import Session
 
 from nu8_local_recovery_cases import (
     BASE, COMPARISON_FAULTS, HELPERS, OLD_SEALS, OVERLAY_NOTICES, PROTOCOL, RETAINED, REVIEW_BASE,
@@ -407,58 +407,36 @@ def capture_lane(out, backend, name):
     emit(folder/'fault.json', dict(mode=None, digest=None, label='initialize'))
     started = time.monotonic_ns()
     fd = lambda n: (folder/n).open('xb')
-    with fd('requests.jsonl') as stdin, fd('stdout.jsonl') as stdout, fd('stderr') as stderr, fd('steps.jsonl') as steps, \
-         sp.Popen(cmd, stdin=sp.PIPE, stdout=sp.PIPE, stderr=stderr, cwd=shadow, env=env, start_new_session=True) as child:
-        def stop():
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        timeout = threading.Timer(TIMEOUT, stop)
-        timeout.start()
-        def receive():
-            line = child.stdout.readline(MAX_FRAME + 1)
-            stdout.write(line)
-            stdout.flush()
-            need(line.endswith(b'\n') and len(line) <= MAX_FRAME, name + ': missing/bad actor result; see stderr')
-            return decode(line)
+    with fd('requests.jsonl') as stdin, fd('steps.jsonl') as steps, Session(
+            cmd, cwd=shadow, env=env, timeout=TIMEOUT, stdout_path=folder/'stdout.jsonl',
+            stderr_path=folder/'stderr') as child:
         def send(label, command, status, reason, fault, blocks):
             tested = raw[blocks[-1]] if fault else None
             emit(folder/'fault.json', dict(mode=fault, digest=identity(fs/(blocks[-1]+'.raw'))['sha256'] if tested is not None else None, label=label))
             if fault:
                 emit(folder/'donor.json', overlay if fault == 'foreign' else funded)
-            row = wire(command)
-            stdin.write(row); stdin.flush()
             steps.write(wire(dict(label=label, blocks=list(blocks), status=status, reason=reason, fault=fault))); steps.flush()
-            child.stdin.write(row); child.stdin.flush()
-            reply = receive()
+            reply = child.exchange_json(command, capture=stdin)
             print(name, label, reply['height'], reply['status'], reply.get('reason'), flush=True)
             same(reply['status'], status, name + ':' + label + ' status')
             if reason is not None:
                 same(reply['reason'], reason, name + ':' + label + ' first failure')
             return reply
-        try:
-            init = receive()
-            same([init['height'], init['status']], [598, 'checked'] if selector else [599, 'initialized'], name + ': replay anchor')
-            if selector:
-                plan_selection(deployment, send, raw, init, historical, revised=revised)
-            elif revised:
-                last = init
-                for label, blocks, detach, status, reason, fault in revised_schedule(name):
-                    command = dict(op='switch', session=last['session'], generation=last['generation'],
-                                   detach=last['issued'][:detach], blocks=[frame(raw[b]) for b in blocks])
-                    last = send(label, command, status, reason, fault, blocks)
-            else:
-                plan_retained(name, send, raw, init)
-            child.stdin.close()
-            same(child.stdout.read(1).hex(), '', name + ': extra actor result')
-            same(child.wait(), 0, name + ': actor exit')
-        finally:
-            timeout.cancel()
-            if child.poll() is None:
-                stop()
-            emit(folder/'exit.json', dict(exit=child.wait(), elapsedNs=time.monotonic_ns()-started,
-                workerMissing=not paths['missing'].exists(), nativeHeaderMissing=not (shadow/'tools/nu8_header_provider.py').exists()))
+        init = child.receive()
+        same([init['height'], init['status']], [598, 'checked'] if selector else [599, 'initialized'], name + ': replay anchor')
+        if selector:
+            plan_selection(deployment, send, raw, init, historical, revised=revised)
+        elif revised:
+            last = init
+            for label, blocks, detach, status, reason, fault in revised_schedule(name):
+                command = dict(op='switch', session=last['session'], generation=last['generation'],
+                               detach=last['issued'][:detach], blocks=[frame(raw[b]) for b in blocks])
+                last = send(label, command, status, reason, fault, blocks)
+        else:
+            plan_retained(name, send, raw, init)
+        child.finish()
+    emit(folder/'exit.json', dict(exit=0, elapsedNs=time.monotonic_ns()-started,
+        workerMissing=not paths['missing'].exists(), nativeHeaderMissing=not (shadow/'tools/nu8_header_provider.py').exists()))
     same(identity(exe), actor_id['binary'], 'actor changed during execution')
     for key, path in native.items():
         same(identity(path), {k: prior['programs'][key][k] for k in ('sha256','bytes')}, 'provider changed during execution ' + key)

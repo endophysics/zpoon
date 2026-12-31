@@ -11,6 +11,7 @@ public import Zcash.Runtime.NU8ParallelVM
 public import Zcash.Runtime.NU8ParallelWire
 public import Zcash.Runtime.TypedCoinReport
 public import Zcash.Runtime.NU8BatchOwner
+import Zcash.Runtime.Historical.Frames
 public import Zcash.Runtime.Historical.AuthorizationMode
 public import Zcash.Experimental.NU8.Acceptance.LocalActionCheck
 import Zcash.Experimental.NU8.Acceptance.ActionLocalSelection
@@ -28,8 +29,21 @@ namespace Zcash.Runtime.NU8Acceptance
 open Lean Zcash.Types Zcash.Experimental.NU8 Zcash.Experimental.NU8.Acceptance
 open Zcash.Runtime.Historical Zcash.Runtime.WireV7.Transport
 
-private abbrev Fields := List (String × Json)
-private abbrev Log := IO.Ref Fields
+abbrev Fields := List (String × Json)
+
+structure Log where private mk ::
+  fields : IO.Ref Fields
+  private documents : IO.Ref (List (String × NU8Report.Document))
+
+def Log.create (fields : Fields := []) : IO Log := do
+  return ⟨← IO.mkRef fields, ← IO.mkRef []⟩
+
+def Log.modify (log : Log) (f : Fields → Fields) : IO Unit := log.fields.modify f
+
+def Log.get (log : Log) : IO Fields := log.fields.get
+
+def Log.document (log : Log) (name : String) (body : NU8Report.Document) : IO Unit :=
+  log.documents.modify ((name,body) :: ·)
 
 /-- Fixed by the worker executable, never supplied on the provider wire. -/
 abbrev LocalCheck := IO.Ref Json → Backend IO → Backend IO
@@ -40,9 +54,10 @@ structure AuthorizationOptions where
   redpallas : Option LocalCheck
   action : Option ActionCheck
   sapling : SaplingMode
+  sproutGroth16 : Zcash.Validation.Historical.JoinSplitPlan.Groth16Mode := .native
 
-/-- Consume the Action slot and then the Sapling slot. A selector after
-another option or a positional argument must not change the earlier policy. -/
+/-- Consume Action, Sapling and historical Sprout slots in order. A selector
+after another option or positional must not change the earlier policy. -/
 def authorizationOptions (args : List String) (compare : Option LocalCheck)
     (actionCheck : Option ActionCheck) : Except String (AuthorizationOptions × List String) := do
   let (comparison,actions,args) := match args with
@@ -57,6 +72,11 @@ def authorizationOptions (args : List String) (compare : Option LocalCheck)
         (flag :: actions, rest)
       else (actions, args)
     | [] => (actions, [])
+  let (flags,args) := match args with
+    | flag :: rest =>
+      if Zcash.Validation.Historical.JoinSplitPlan.Groth16Mode.isFlag flag then (flag :: flags, rest)
+      else (flags, args)
+    | [] => (flags, [])
   if args.any (fun arg => arg == "--local-redpallas" || AuthorizationMode.isFlag arg) then
     throw "conflicting or misplaced shielded authorization mode"
   let some selected := AuthorizationMode.select flags | throw "conflicting shielded authorization modes"
@@ -71,7 +91,7 @@ def authorizationOptions (args : List String) (compare : Option LocalCheck)
     let some check := compare | throw "unsupported: RedPallas comparison unavailable"
     pure (some check)
   else pure none
-  return (⟨redpallas,action,selected.sapling⟩,args)
+  return (⟨redpallas,action,selected.sapling,selected.sproutGroth16⟩,args)
 
 def AuthorizationOptions.saplingKeys (options : AuthorizationOptions) :
     IO (Option Zcash.Validation.Historical.SaplingGroth16.Keys) :=
@@ -128,33 +148,41 @@ private def failure : Failure → String × String
 private def headerWire (r : Header.Request) : Json := Json.mkObj [
   ("job",toJson r.job),("raw",.str (encodeHex r.raw)),("n",toJson r.n),("k",toJson r.k)]
 
-private def equihash (command : Array String) (deadline : IO.Ref Nat) (log : Log) (r : Header.Request) : IO Header.Reply := do
+private def equihash (command : Array String) (deadline : IO.Ref Nat)
+    (log : IO.Ref (List (String × Json))) (r : Header.Request) : IO Header.Reply := do
   let row := headerWire r
   let deadlineMs ← deadline.get
   deadline.set 60000
-  let args := #["-I","-S","-B","tools/nu8_transport_exchange.py","--limits",
-    toString deadlineMs,"67108864","1048576"] ++ command
-  let result ← (IO.Process.output {cmd := "python3", args} (some (row.compress ++ "\n"))).toBaseIO
-  let .ok run := result | return .operational "Equihash capability"
-  if run.exitCode != 0 || !run.stderr.isEmpty then
-    return match run.exitCode.toNat with
-      | 11 => .operational "Equihash capability"
-      | 12 => .operational "Equihash timeout"
-      | 14 => .operational "Equihash limit"
-      | _ => .unavailable "Equihash process"
-  let .ok j := Json.parse run.stdout | return .unavailable "Equihash response"
-  log.modify (("equihash",j) :: ·)
-  let .ok echo := j.getObjVal? "request" | return .unavailable "Equihash owner"
-  let .ok valid := j.getObjValAs? Bool "valid" | return .unavailable "Equihash capability"
-  if echo != row || j.getObj?.toOption.map (·.size) != some 2 then return .unavailable "Equihash association"
-  return .result r valid
+  try
+    IO.FS.withTempFile fun file input => IO.FS.withTempFile fun _ output => do
+      file.putStr (NU8Framing.line row)
+      file.flush
+      let bound := NU8Framing.extent row + 32
+      let sent ← NU8Framing.supervise (#["-I","-S","-B","tools/nu8_transport_exchange.py","--json-spool",
+        toString deadlineMs,toString bound,"1048576",input.toString,output.toString] ++ command)
+      match sent with
+      | .error "capability" => return .operational "Equihash capability"
+      | .error "timeout" => return .operational "Equihash timeout"
+      | .error "limit" => return .operational "Equihash limit"
+      | .error "cancelled" => return .operational "Equihash cancelled"
+      | .error "retirement" => return .operational "Equihash retirement"
+      | .error _ => return .unavailable "Equihash process"
+      | .ok () =>
+        let .ok j := Json.parse (← IO.FS.readFile output) | return .unavailable "Equihash response"
+        log.modify (("equihash",j) :: ·)
+        let .ok echo := j.getObjVal? "request" | return .unavailable "Equihash owner"
+        let .ok valid := j.getObjValAs? Bool "valid" | return .unavailable "Equihash capability"
+        if echo != row || j.getObj?.toOption.map (·.size) != some 2 then return .unavailable "Equihash association"
+        return .result r valid
+  catch _ => return .operational "Equihash spool"
 
 private def observedReply : Header.Reply → Json
   | .result r valid => .mkObj [("request",headerWire r),("valid",toJson valid)]
   | .unavailable e => .mkObj [("provider",.str e)]
   | .operational e => .mkObj [("operational",.str e)]
 
-private def observeEquihash (session : Nat) (log : Log) : ProtocolEquihash.Observer IO := fun r e => do
+private def observeEquihash (session : Nat) (log : IO.Ref (List (String × Json))) :
+    ProtocolEquihash.Observer IO := fun r e => do
   let w := e.work
   log.modify (("localEquihash",.mkObj [
     ("implementation",.str "lean-equihash-counted"),("session",toJson session),
@@ -178,9 +206,15 @@ def headerExchange (mode : HeaderMode) (command : Array String) (deadline : IO.R
       ("result",observedReply result)]) :: ·)
     return result
 
-private def oldRecord (r : OldScript.Record) : Json :=
-  .mkObj [("transaction",toJson r.occurrence),("input",toJson r.input),
-    ("events",.arr (r.events.toArray.map ScriptBackend.eventJson))]
+private def oldRecord (r : OldScript.Record) : NU8Report.Document :=
+  NU8Report.object [("transaction",NU8Report.value r.occurrence),("input",NU8Report.value r.input),
+    ("events",NU8Report.array fun emit => do
+      for event in r.events do emit (NU8Report.json (ScriptBackend.eventJson event)))]
+
+private def logTransparent (log : Log) (t : NU8Transparent.Collected) : IO Unit := do
+  log.document "old" (NU8Report.array fun emit => do
+    for r in t.old.records do emit (oldRecord r))
+  log.modify (("transparent",NU8PolicyProviders.report t.observations) :: ·)
 
 private def gateBeforeRecovery (p : Providers) : Bool :=
   p.recoveryMode.mode != .native && !p.localRedJubjub && p.localSapling.isNone
@@ -214,6 +248,12 @@ private structure Engines where
     IO (Except Failure (List MixedShielded.Evidence × List Json))
   recovery : NU8Recovery.Selection → String → NU8ParallelWire.RecoveryCollector
 
+private def logScope (log : Log) (original : Json) (c : Economics.Candidate)
+    (coins : NU8Report.Document) : IO Unit := do
+  log.document "resolution" coins
+  log.modify ([("scope",original),("deferred",toJson c.schedule.deferred),
+    ("fdldf",toJson c.schedule.fdldf),("revision",.str c.schedule.revision)] ++ ·)
+
 private def withTransparent (run : Engines) (p : Providers) (session : Nat) (log : Log)
     (c : Economics.Candidate) (next : NU8Transparent.Collected → IO (Except Failure α)) :
     IO (Except Failure α) := do
@@ -221,10 +261,9 @@ private def withTransparent (run : Engines) (p : Providers) (session : Nat) (log
   let id := s!"{session}:{job}"
   let original := Json.mkObj [("session",toJson session),("generation",toJson job),
     ("block",.str c.prepared.block.headerId.displayHex),("fingerprint",.str c.prepared.block.fingerprint.displayHex)]
-  let .ok coins := TypedCoinReport.report id c.prepared.request.parent c.prepared.proposal
+  let .ok coins := TypedCoinReport.reportDocument id c.prepared.request.parent c.prepared.proposal
     | return .error (.operational "coin observation")
-  log.modify ([("resolution",coins),("scope",original),("deferred",toJson c.schedule.deferred),
-    ("fdldf",toJson c.schedule.fdldf),("revision",.str c.schedule.revision)] ++ ·)
+  logScope log original c coins
   let oldLimit ← p.oldTranscriptLimit.get
   let collected ← run.scripts p.scripts id original c.prepared oldLimit
   match collected with
@@ -237,8 +276,7 @@ private def withTransparent (run : Engines) (p : Providers) (session : Nat) (log
     | .error (.provider e) => return .error (.provider e)
     | .error (.oldPlan _) => return .error (.provider "old script collection")
     | .ok t => pure t
-  log.modify ([("transparent",NU8PolicyProviders.report t.observations),
-    ("old",.arr (t.old.records.toArray.map oldRecord))] ++ ·)
+  logTransparent log t
   match (Transparent.checkLocal p.scripts.legacy.script c.prepared p.scripts.pq.identity t.answers t.old).mapError
       transparentError with
   | .error e => return .error e
@@ -452,8 +490,9 @@ abbrev ExchangeMap := Backend IO → Backend IO
 
 private def attemptWithAction (p : Providers) (session : Nat) (traces : IO.Ref (Array Json))
     (exchange : ExchangeMap) (batch : Option NU8BatchOwner.Handle)
-    (localAction : Option (ActionCheck × Option Parallel.SpendBatch.Mode)) :
-    Retained.Checker IO := fun q => do
+    (localAction : Option (ActionCheck × Option Parallel.SpendBatch.Mode)) (q : Scope)
+    (record : Option (NU8Report.AttemptRecord → IO Unit) := none) :
+    IO (Except Failure (Ready q)) := do
   if p.localRedJubjub && p.localSapling.isSome then
     return .error (.unsupported "conflicting Sapling authorization modes")
   -- These allocations bind the tree round to the original attempt.
@@ -466,7 +505,7 @@ private def attemptWithAction (p : Providers) (session : Nat) (traces : IO.Ref (
   let s ← IO.mkRef #[]
   let a ← IO.mkRef #[]
   let stages ← IO.mkRef (#[] : Array String)
-  let log ← IO.mkRef [("generation",toJson q.input.job),("treeJob",toJson job),
+  let log ← Log.create [("generation",toJson q.input.job),("treeJob",toJson job),
     ("profile",.str q.before.profile.profileSha256),("receivedAt",toJson q.receivedAt),
     ("height",toJson (q.before.height + 1)),("parent",.str q.before.tip.displayHex)]
   let checkPallas := localAction.isNone && (p.localSinsemilla || p.redpallas.isSome)
@@ -497,7 +536,7 @@ private def attemptWithAction (p : Providers) (session : Nat) (traces : IO.Ref (
     | some (check,_) => collectLocalActions p session log observe checkedSapling check
   let backend : Backend IO := {
     send := Digest.send Digest.sha,
-    header := headerExchange p.headerMode p.headerCommand p.headerDeadline session log,
+    header := headerExchange p.headerMode p.headerCommand p.headerDeadline session log.fields,
     build := p.scripts.pq.identity,
     collect,
     sapling := SaplingTree.exchange p.sapling (some s),
@@ -534,7 +573,8 @@ private def attemptWithAction (p : Providers) (session : Nat) (traces : IO.Ref (
           if ← issued.claim then pure (.ok ready) else pure (.error (.stale "SpendAuth batch stale publication"))
       finally
         if let some issued ← lifetime.get then issued.retire
-    log.modify ([("batch",← NU8BatchOwner.report h),("redpallas",.arr (← redpallas.get)),
+    log.document "batch" (← NU8BatchOwner.reportDocument h)
+    log.modify ([("redpallas",.arr (← redpallas.get)),
       ("redjubjub",.arr (← redjubjub.get))] ++ ·)
     pure checked
   else if localAction.isSome || p.localRedJubjub || p.localSapling.isSome then do
@@ -580,12 +620,17 @@ private def attemptWithAction (p : Providers) (session : Nat) (traces : IO.Ref (
     | .error e => do
       close p
       pure [("status",.str (failure e).1),("reason",.str (failure e).2)]
-  traces.modify (·.push (.mkObj (details ++ fields)))
+  let trace : NU8Report.AttemptRecord := ⟨.mkObj (details ++ fields), ← log.documents.get⟩
+  match record with
+  | none =>
+    let j ← NU8Report.collect trace.document
+    traces.modify (·.push j)
+  | some emit => emit trace
   return result
 
 private def attemptUsing (p : Providers) (session : Nat) (traces : IO.Ref (Array Json))
     (exchange : ExchangeMap) (batch : Option NU8BatchOwner.Handle) : Retained.Checker IO :=
-  attemptWithAction p session traces exchange batch none
+  fun q => attemptWithAction p session traces exchange batch none q
 
 private def attempt (p : Providers) (session : Nat) (traces : IO.Ref (Array Json))
     (exchange : ExchangeMap) : Retained.Checker IO := attemptUsing p session traces exchange none
@@ -611,6 +656,17 @@ def attemptAuthorized (p : Providers) (action : Option ActionCheck) (session : N
       | some h => NU8BatchOwner.mode h
     attemptWithAction p session traces exchange (if mode.isSome then p.batch else none) (some (check,mode)) q
 
+private def attemptRecordAuthorized (p : Providers) (action : Option ActionCheck) (session : Nat)
+    (traces : IO.Ref (Array Json)) (trace : NU8Report.AttemptRecord → IO Unit) (exchange : ExchangeMap) :
+    Retained.Checker IO := fun q => do
+  if action.isSome && p.redpallas.isSome then
+    return .error (.unsupported "conflicting Action authorization modes")
+  let mode ← match p.batch with
+    | none => pure none
+    | some h => NU8BatchOwner.mode h
+  let batch := if mode.isSome then p.batch else none
+  attemptWithAction p session traces exchange batch (action.map (·,mode)) q (some trace)
+
 private def exact (j : Json) (names : List String) : Except String Unit := do
   let obj ← j.getObj?
   unless obj.size == names.length && names.all (obj.contains ·) do throw "unexpected command fields"
@@ -628,64 +684,156 @@ private def batchMode (j : Json) : Except String (Option Parallel.SpendBatch.Mod
   | "conditional" => return some .conditional
   | _ => throw "unknown batch mode"
 
+private inductive SwitchPart where
+  | begin
+  | detach (handle : Nat)
+  | block (input : Retained.Input)
+  | finish
+  | cancel
+
 private inductive Operation where
   | change (handles : List Nat) (blocks : List Retained.Input)
   | prepare (block : Retained.Input)
   | resume (block : Retained.Input)
   | batchMode (mode : Option Parallel.SpendBatch.Mode)
+  | observe
+  | cancel
+  | cancelStaged
+  | part (p : SwitchPart)
 
-private def decode (line : String) : Except String (Nat × Nat × Operation) := do
-  if line.utf8ByteSize > 32*1024*1024 then throw "command limit"
+private structure Command where
+  session : Nat
+  generation : Nat
+  op : Operation
+
+private def decode (line : String) : Except String Command := do
   let j ← Json.parse line
-  if j.compress ++ "\n" != line then throw "expected canonical JSONL"
+  unless j.compress == line do throw "expected canonical JSONL"
   let session ← j.getObjValAs? Nat "session"
   let g ← j.getObjValAs? Nat "generation"
-  match ← j.getObjValAs? String "op" with
-  | "switch" =>
-    exact j ["op","session","generation","detach","blocks"]
-    let blocks ← j.getObjValAs? (List Json) "blocks"
-    return (session,g,.change (← j.getObjValAs? (List Nat) "detach") (← blocks.mapM input))
-  | "prepare" =>
-    exact j ["op","session","generation","block"]
-    return (session,g,.prepare (← input (← j.getObjVal? "block")))
-  | "resume" =>
-    exact j ["op","session","generation","block"]
-    return (session,g,.resume (← input (← j.getObjVal? "block")))
-  | "batchMode" =>
-    exact j ["op","session","generation","mode"]
-    return (session,g,.batchMode (← batchMode j))
-  | _ => throw "unknown command"
+  let only := exact j ["op","session","generation"]
+  let op ← match ← j.getObjValAs? String "op" with
+    | "switch" => do
+      exact j ["op","session","generation","detach","blocks"]
+      let blocks ← j.getObjValAs? (List Json) "blocks"
+      pure (.change (← j.getObjValAs? (List Nat) "detach") (← blocks.mapM input))
+    | "switchBegin" => only *> pure (.part .begin)
+    | "switchDetach" => do
+      exact j ["op","session","generation","handle"]
+      pure (.part (.detach (← j.getObjValAs? Nat "handle")))
+    | "switchBlock" => do
+      exact j ["op","session","generation","block"]
+      pure (.part (.block (← input (← j.getObjVal? "block"))))
+    | "switchEnd" => only *> pure (.part .finish)
+    | "switchCancel" => only *> pure (.part .cancel)
+    | "observe" => only *> pure .observe
+    | "cancel" => only *> pure .cancel
+    | "prepare" => do
+      exact j ["op","session","generation","block"]
+      pure (.prepare (← input (← j.getObjVal? "block")))
+    | "resume" => do
+      exact j ["op","session","generation","block"]
+      pure (.resume (← input (← j.getObjVal? "block")))
+    | "batchMode" => do
+      exact j ["op","session","generation","mode"]
+      pure (.batchMode (← batchMode j))
+    | _ => throw "unknown command"
+  return ⟨session,g,op⟩
+
+private def Command.matches (x : Command) (c : Retained.Controller) : Bool :=
+  x.session == c.session && x.generation == c.generation
+
+private structure Assembly where
+  handles : List Nat := []
+  blocks : List Retained.Input := []
+  failure : Option Failure := none
+  frameBytes : Nat := 0
+
+private def Assembly.refuse (a : Assembly) (reason : Failure) : Assembly :=
+  {frameBytes := a.frameBytes, failure := a.failure.or (some reason)}
+
+private def readCommand (reader : Frames.Reader) : IO (Except String (Option Command) × Nat) := do
+  let frame ← reader.readFrame
+  let bytes ← reader.lastFrameBytes.get
+  return (frame >>= fun body => body.mapM decode, bytes)
+
+/-- Each open switch owns one invocation. A refused switch drains its
+remaining parts, without retaining its rejected inputs or running a checker.
+A following non-part command is returned to the worker rather than consumed. -/
+private partial def assemble (reader : Frames.Reader) (c : Retained.Controller) (prev : Assembly) :
+    IO (Except Failure Operation × Nat × Option (Command × Nat)) := do
+  let (next,width) ← readCommand reader
+  let current := {prev with frameBytes := max prev.frameBytes width}
+  let stop := fun reason => .error (current.failure.getD (.operational reason))
+  match next with
+  | .error reason => assemble reader c (current.refuse (.operational reason))
+  | .ok none => return (stop "incomplete switch",current.frameBytes,none)
+  | .ok (some x) =>
+    match x.op with
+    | .part .begin | .change .. | .prepare .. | .resume .. | .batchMode .. | .observe | .cancel | .cancelStaged =>
+      return (.error (prev.failure.getD (.operational "interrupted switch")),prev.frameBytes,some (x,width))
+    | .part part =>
+      let a := if x.matches c then current else current.refuse (.stale "session/generation")
+      match part with
+      | .finish =>
+        return (a.failure.elim (.ok (.change a.handles.reverse a.blocks.reverse)) .error,a.frameBytes,none)
+      | .cancel =>
+        return (a.failure.elim (.ok .cancelStaged) .error,a.frameBytes,none)
+      | .detach id =>
+        let a := if a.failure.isSome then a else if a.blocks.isEmpty then {a with handles := id :: a.handles}
+          else a.refuse (.operational "detach after block")
+        assemble reader c a
+      | .block block =>
+        let a := if a.failure.isSome then a else {a with blocks := block :: a.blocks}
+        assemble reader c a
+      | .begin => return (stop "unexpected switch begin",current.frameBytes,none)
+
+private structure Result where
+  outcome : Retained.Outcome
+  pending : Option Retained.Pending
+  announced : Option Json := none
+  committed : Bool := false
+  status : String := "ok"
 
 private def operate (check : Retained.Checker IO) (c : Retained.Controller) (pending : Option Retained.Pending)
-    (batch : Option NU8BatchOwner.Handle) (line : String) :
-    IO (Retained.Outcome × Option Retained.Pending × Option Json) := do
-  let refuse (e : Failure) : Retained.Outcome := ⟨c,some e,0⟩
-  let .ok (session,generation,op) := decode line | return (refuse (.operational "command"),pending,none)
-  if session != c.session || generation != c.generation then
-    return (refuse (.stale "session/generation"),pending,none)
+    (batch : Option NU8BatchOwner.Handle) (command : Except Failure Operation) : IO Result := do
+  let refuse (e : Failure) : Result := ⟨⟨c,some e,0⟩,pending,none,false,"ok"⟩
+  let op ← match command with
+    | .ok op => pure op
+    | .error e => return refuse e
   match op with
+  | .observe => return {outcome := ⟨c,none,0⟩, pending}
+  | .cancelStaged => return {outcome := ⟨c,none,0⟩, pending, status := "cancelled"}
+  | .part _ => return refuse (.operational "unexpected switch part")
+  | .cancel =>
+    let some work := pending | return refuse (.stale "no outstanding job")
+    unless work.generation == c.generation do return refuse (.stale "pending owner")
+    return {outcome := ⟨RetainedCore.retire c,none,0⟩, pending := none, status := "cancelled"}
   | .batchMode mode =>
-    let some h := batch | return (refuse (.operational "batch unavailable"),pending,none)
+    let some h := batch | return refuse (.operational "batch unavailable")
     NU8BatchOwner.setMode h mode
-    return (⟨RetainedCore.retire c,none,0⟩,none,none)
+    return {outcome := ⟨RetainedCore.retire c,none,0⟩, pending := none}
   | .change ids blocks =>
     match Retained.selectHandles c ids with
-    | .error e => return (refuse e,pending,none)
-    | .ok keys => return (← Retained.switchM check c keys blocks,pending,none)
+    | .error e => return refuse e
+    | .ok keys =>
+      let outcome ← Retained.switchM check c keys blocks
+      return {outcome, pending, committed := outcome.failure.isNone && (!ids.isEmpty || !blocks.isEmpty)}
   | .prepare x =>
     if let some previous := pending then
-      if previous.generation == generation then return (refuse (.stale "already issued"),pending,none)
-    let q := scope c.active.state.view generation x
-    if ¬ Supported q then return (refuse (domainFailure q),pending,none)
+      if previous.generation == c.generation then return refuse (.stale "already issued")
+    let q := scope c.active.state.view c.generation x
+    if ¬ Supported q then return refuse (domainFailure q)
     match Economics.staged (Digest.send Digest.sha) q with
-    | .error e => return (refuse e,pending,none)
+    | .error e => return refuse e
     | .ok candidate =>
-      if let .error e := Header.prepare q candidate.prepared.block then return (refuse e,pending,none)
+      if let .error e := Header.prepare q candidate.prepared.block then return refuse e
       let job := headerWire (Header.request q candidate.prepared.block)
-      return (⟨c,none,0⟩,some (Retained.pending c x),some job)
+      return {outcome := ⟨c,none,0⟩, pending := some (Retained.pending c x), announced := some job}
   | .resume x =>
-    let some work := pending | return (refuse (.stale "no outstanding job"),none,none)
-    return (← Retained.resumeM check c work session generation x,none,none)
+    let some work := pending | return {(refuse (.stale "no outstanding job")) with pending := none}
+    let outcome ← Retained.resumeM check c work c.session c.generation x
+    return {outcome, pending := none, committed := outcome.failure.isNone}
 
 /-- The nonzero-stream control has a different pre-H600 schedule. Its
 supplied predecessor is never a certificate of that alternate ancestry. -/
@@ -714,34 +862,106 @@ private def startup (r : NU8Prefix.Replay) (basis : Basis) :
     -- The genuine historical branch records remain untouched.
     return ({ r with initial := { r.initial with profile }, consensus }, { before with profile })
 
-private def describeAssurance (edge : RetainedCore.Edge) : Json :=
+open NU8Report (Document array object value json)
+
+private def describeAssurance (edge : RetainedCore.Edge) : Document :=
   let a := edge.checked.assurance
   let mode := if !a.batch.isEmpty then "conditional" else if a.audited then "audit" else "individual"
-  Json.mkObj [("generation",toJson edge.issued),("parent",.str edge.before.view.tip.displayHex),
-    ("mode",.str mode),("tickets",toJson a.tickets)]
+  let parent := match edge.before with | .historical s => s.tip | .modern s => s.tip
+  object [("generation",value edge.issued),("parent",value parent.displayHex),("mode",value mode),
+    ("tickets",array fun emit => do for ticket in a.tickets do emit (value ticket))]
 
-private def assuranceFields (batch : Option NU8BatchOwner.Handle) (edges : List RetainedCore.Edge) : IO Fields :=
+private def assuranceFields (batch : Option NU8BatchOwner.Handle) (edges : List RetainedCore.Edge) :
+    IO (List (String × Document)) :=
   match batch with
   | none => pure []
   | some h => do
-    return [("batch",← NU8BatchOwner.report h),("assurance",toJson (edges.map describeAssurance))]
+    return [("batch",← NU8BatchOwner.reportDocument h),
+      ("assurance",array fun emit => do for edge in edges do emit (describeAssurance edge))]
+
+private def outcomeFrameData (invocation : Nat) (result : Result) : NU8Report.Outcome :=
+  let outcome := result.outcome
+  let c := outcome.published
+  let status := outcome.failure.elim result.status ((·.1) ∘ failure)
+  ⟨invocation,[c.session,c.generation],status,outcome.progress,result.committed⟩
+
+private def replyFields (basis : String) (r : NU8Prefix.Replay) (past : Zcash.Chain.Historical.Branch.Path)
+    (result : Result) (rows diagnostics : Document) : List (String × Document) :=
+  let outcome := result.outcome
+  let c := outcome.published
+  let (mode,height) := match c.active.state with
+    | .historical s => ("historical",s.height)
+    | .modern s => ("modern",s.height)
+  let (kind,detail) := outcome.failure.elim (result.status,"") failure
+  [("basis",value basis),("status",value kind),("reason",value detail),
+    ("session",value c.session),("generation",value c.generation),("phase",value mode),("height",value height),
+    ("issued",array fun emit => do for edge in c.active.records do emit (value edge.issued)),
+    ("progress",value outcome.progress),("observed",NU8Prefix.observe r c.active.state),
+    ("attempts",rows),("diagnostics",diagnostics),("announced",value result.announced),
+    ("monetary",NU8MonetaryReadback.report past past c.active.state c.active.records)]
+
+private def replyDocument (basis : String) (r : NU8Prefix.Replay) (past : Zcash.Chain.Historical.Branch.Path)
+    (result : Result) (batch : Option NU8BatchOwner.Handle)
+    (attempts : Option NU8Report.Attempts) : Document := fun write => do
+  let assurance ← assuranceFields batch result.outcome.published.active.records
+  let (rows, diagnostics) ← match attempts with
+    | none => pure (NU8Report.emptyAttempts, NU8Report.emptyDiagnostics)
+    | some a => a.snapshot
+  object (replyFields basis r past result rows diagnostics ++ assurance) write
 
 private def reply (basis : String) (r : NU8Prefix.Replay) (past : Zcash.Chain.Historical.Branch.Path)
-    (outcome : Retained.Outcome) (status : String)
-    (attempts : Array Json) (announced : Option Json) (batch : Option NU8BatchOwner.Handle) : IO Unit := do
-  let c := outcome.published
-  let mode := match c.active.state with | .historical _ => "historical" | .modern _ => "modern"
-  let state := c.active.state.view
-  let (kind,detail) := outcome.failure.elim (status,"") failure
-  let assurance ← assuranceFields batch c.active.records
-  let response := Json.mkObj ([("basis",.str basis),("status",.str kind),("reason",.str detail),("session",toJson c.session),
-    ("generation",toJson c.generation),("phase",.str mode),("height",toJson state.height),
-    ("issued",toJson (c.active.records.map (·.issued))),("progress",toJson outcome.progress),
-    ("observed",← NU8Prefix.observe r state),("attempts",.arr attempts),("announced",toJson announced),
-    ("monetary",NU8MonetaryReadback.report past past c.active.state c.active.records)] ++ assurance)
-  let stdout ← IO.getStdout
-  stdout.putStr (response.compress ++ "\n")
-  stdout.flush
+    (result : Result) (invocation frameBytes : Nat) (batch : Option NU8BatchOwner.Handle)
+    (attempts : Option NU8Report.Attempts := none) : IO Unit :=
+  NU8Report.deliver (outcomeFrameData invocation result) frameBytes (replyDocument basis r past result batch attempts)
+
+private def observedCheck (p : Providers) (action : Option ActionCheck) (session : Nat)
+    (exchange : ExchangeMap) (attempts : NU8Report.Attempts) : Retained.Checker IO := fun q => do
+  let record ← IO.mkRef (none : Option NU8Report.AttemptRecord)
+  let trace ← IO.mkRef #[]
+  let checked ← attemptRecordAuthorized p action session trace (record.set ∘ some) exchange q
+  let row := match ← record.get with
+    | some row => row
+    | none => ⟨Json.mkObj [
+      ("session",toJson session),("generation",toJson q.input.job),("height",toJson (q.before.height + 1)),
+      ("parent",toJson q.before.tip.displayHex),("receivedAt",toJson q.receivedAt),
+      ("profile",toJson q.before.profile.profileSha256),
+      ("earlySource",toJson (encodeHex (Digest.sha q.input.cursor.bytes).val)),
+      ("status",toJson (match checked with | .error e => (failure e).1 | .ok _ => "ok"))],[]⟩
+  if ← attempts.record row then return checked
+  close p
+  return .error (.operational "attempt spool")
+
+private def serve (p : Providers) (action : Option ActionCheck) (exchange : ExchangeMap)
+    (label : String) (replay : NU8Prefix.Replay) (past : Zcash.Chain.Historical.Branch.Path)
+    (initial : Retained.Controller) (reader : Frames.Reader) : IO Unit := do
+  reply label replay past {outcome := ⟨initial,none,0⟩, pending := none, status := "initialized"} 0 0 p.batch
+  let installed ← IO.mkRef ((initial, none) : Retained.Controller × Option Retained.Pending)
+  let mut invocation := 1
+  let mut lookAhead : Option (Command × Nat) := none
+  repeat
+    let (c,pending) ← installed.get
+    let (read, bytes) ← match lookAhead with
+      | none => readCommand reader
+      | some (x,width) => pure (.ok (some x),width)
+    lookAhead := none
+    let (command,width,next) ← match read with
+      | .ok none => break
+      | .error why => pure (.error (.operational why),bytes,none)
+      | .ok (some x) =>
+        if let .part .begin := x.op then
+          assemble reader c {
+            frameBytes := bytes
+            failure := if x.matches c then none else some (.stale "session/generation") }
+        else
+          pure (if x.matches c then .ok x.op else .error (.stale "session/generation"),bytes,none)
+    lookAhead := next
+    NU8Report.withAttempts fun attempts =>
+      discard <| NU8Report.publishThenReport (do
+        let result ← operate (observedCheck p action c.session exchange attempts) c pending p.batch command
+        installed.set (result.outcome.published,result.pending)
+        return result) fun result =>
+          reply label replay past result invocation width p.batch (some attempts)
+    invocation := invocation + 1
 
 /-- Diagnose deployment capabilities without launching providers, importing a
 parent or asking the header checker to decide if a block is invalid. -/
@@ -766,6 +986,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
     (localCheck : Option LocalCheck := none) (actionCheck : Option ActionCheck := none) : IO Unit := do
   let (script,args) ← IO.ofExcept (NU8ScriptBackend.options args)
   let (workers,args) ← IO.ofExcept (NU8ParallelPool.options args)
+  let (frameBytes,args) ← IO.ofExcept (NU8Report.frameOptions args)
   let (spendBatch,args) ← IO.ofExcept (NU8BatchOwner.options args)
   let (localSinsemilla,args) := sinsemillaOption args
   let (authorization,args) ← IO.ofExcept (authorizationOptions args localCheck actionCheck)
@@ -783,9 +1004,10 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
     | _ => (false,args)
   let [profile,initPath,advance,sha,blake,native,pq,binarySha,lockSha,shielded] := args
     | throw (IO.userError "expected profile initialize advances sha blake historical-native bonsai binary-sha lock-sha shielded-native")
+  let sprout ← JoinSplitProofs.initializeRoute authorization.sproutGroth16
   let localSapling ← authorization.saplingKeys
   let (replay,before) ← startup (← NU8Prefix.replay ⟨profile,initPath,advance,sha,blake,native⟩
-    legacyH600 localSinsemilla localPedersen script localSapling (authorization.action.map historicalAction)) basis
+    legacyH600 localSinsemilla localPedersen script localSapling (authorization.action.map historicalAction) sprout) basis
   let co := before.profile.consensus
   let label := match basis with
     | .suppliedFunded => "supplied-funded"
@@ -794,8 +1016,7 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
       then "funded-history" else "historical"
   let session := (← IO.getRandomBytes 8).toUInt64LE!.toNat
   let batch ← spendBatch.mapM (NU8BatchOwner.create session)
-  let mut c := Retained.Controller.start session before
-  let mut pending : Option Retained.Pending := none
+  let initial := Retained.Controller.start session before
   let limits ← IO.mkRef shieldedLimits
   let deadline ← IO.mkRef headerDeadlineMs
   let oldLimit ← IO.mkRef oldTranscriptLimit
@@ -805,16 +1026,8 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
     authorization.sapling == .compareSignatures,localPedersen,headerMode,recoveryMode,batch,localSapling⟩
   let past := { replay.controller.active with state := before }
   try
-    reply label replay past ⟨c,none,0⟩ "initialized" #[] none batch
-    let stdin ← IO.getStdin
-    repeat
-      let line ← stdin.getLine
-      if line.isEmpty then break
-      let traces ← IO.mkRef #[]
-      let (outcome,next,job) ← operate (attemptAuthorized p authorization.action session traces exchange) c pending batch line
-      c := outcome.published
-      pending := next
-      reply label replay past outcome "ok" (← traces.get) job batch
+    serve p authorization.action exchange label replay past initial
+      (← Frames.Reader.ofStream (← IO.getStdin) (frameBytes - 1))
   finally close p
 
 def runWith (args : List String) (exchange : ExchangeMap) (basis : Basis)

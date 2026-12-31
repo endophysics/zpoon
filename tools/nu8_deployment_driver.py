@@ -11,7 +11,8 @@ import hashlib
 import json
 from pathlib import Path
 import platform
-import subprocess
+from bonsai_session import Session
+from nu8_reports import iter_wire, logical_file
 
 import nu8_deployment_reference as reference
 import nu8_acceptance_projection as projection
@@ -183,13 +184,13 @@ def check_trace(profile_data, steps, initial, records):
           [digest, digest, profile['consensus'], 'historical', []], 'foreign deployment replay')
     response_fields = {'announced', 'attempts', 'basis', 'generation', 'height', 'issued', 'observed',
                        'phase', 'progress', 'reason', 'session', 'status'}
-    exact(set(initial), response_fields, 'initial response schema')
+    exact(set(initial) - {'diagnostics', 'monetary'}, response_fields, 'initial response schema')
     exact(initial['announced'], None, 'initial announcement')
     before = initial
     for i, record in enumerate(records):
         exact(set(record), {'request', 'response'}, 'transcript record schema')
         after, request = record['response'], record['request']
-        exact(set(after), response_fields, 'response schema')
+        exact(set(after) - {'diagnostics', 'monetary'}, response_fields, 'response schema')
         exact(after['announced'], None, 'unexpected announcement')
         raw = bytes.fromhex(request['blocks'][0]['sourceHex'])
         parent, child = state(before), state(after)
@@ -250,24 +251,16 @@ def run(a):
                str(a.sha), str(a.blake), str(a.native), str(a.pq), program_hashes['pq'],
                lock_sha, str(a.shielded)]
     a.output.mkdir(parents=True, exist_ok=False)
-    with (a.output / 'stderr').open('wb') as err, subprocess.Popen(command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err) as proc:
-        def receive():
-            line = proc.stdout.readline()
-            if not line.endswith(b'\n'):
-                raise RuntimeError('worker closed; see stderr')
-            return json.loads(line)
-        initial = receive()
+    with Session(command, cwd=ROOT, stdout_path=a.output / 'stdout.jsonl', stderr_path=a.output / 'stderr') as proc:
+        initial = proc.receive()
         previous = initial
         records = []
         for block in inputs:
             req = {'op': 'switch', 'session': previous['session'], 'generation': previous['generation'],
                    'detach': [], 'blocks': [block]}
-            proc.stdin.write(encoded(req)); proc.stdin.flush()
-            previous = receive()
+            previous = proc.exchange_json(req)
             records.append({'request': req, 'response': previous})
-        proc.stdin.close()
-        if proc.stdout.read() or proc.wait() != 0:
-            raise RuntimeError('worker failed after transcript')
+        proc.finish()
     check_trace(profile_data, steps, initial, records)
     if sources != {name: sha((ROOT / name).read_bytes()) for name in SOURCES} or program_hashes != {
             k: sha(v.read_bytes()) for k, v in programs.items()} or lock_sha != sha(lock.read_bytes()):
@@ -276,7 +269,9 @@ def run(a):
               'advanceSha256': sha(a.advance.read_bytes()), 'casesSha256': sha(a.cases.read_bytes()),
               'programs': program_hashes, 'sources': sources, 'lockSha256': lock_sha,
               'host': platform.platform(), 'initial': initial, 'records': records}
-    (a.output / 'transcript.json').write_bytes(encoded(result))
+    with (a.output / 'transcript.json').open('xb') as transcript:
+        for data in iter_wire(result):
+            transcript.write(data)
 
 
 def controls(profile_data, steps, initial, records):
@@ -351,8 +346,9 @@ def controls(profile_data, steps, initial, records):
     return labels
 
 
-def qualify(output, *, profile, initialize, advance, cases, reviewed=False):
-    result = json.loads((output / 'transcript.json').read_bytes())
+def qualify(output, *, profile, initialize, advance, cases, reviewed=False, mutable=False):
+    transcript = output / 'transcript.json'
+    result = json.loads(transcript.read_bytes()) if mutable else logical_file(transcript)
     for name, path in [('profile', profile), ('initialize', initialize), ('advance', advance), ('cases', cases)]:
         if sha(path.read_bytes()) != result[name + 'Sha256']:
             raise ValueError(name + ' input changed')
@@ -374,7 +370,7 @@ def qualify(output, *, profile, initialize, advance, cases, reviewed=False):
 
 def verify(a):
     result, steps = qualify(a.output, profile=a.profile, initialize=a.initialize, advance=a.advance,
-                            cases=a.cases, reviewed=a.mode.endswith('-reviewed'))
+                            cases=a.cases, reviewed=a.mode.endswith('-reviewed'), mutable=a.mode.startswith('controls'))
     if a.mode in ('controls', 'controls-reviewed'):
         labels = controls(a.profile.read_bytes(), steps, result['initial'], result['records'])
         print('Rejected semantic controls:', ', '.join(labels))

@@ -4,6 +4,9 @@ public import Zcash.Runtime.NU8ProtocolSinsemilla
 import Zcash.Runtime.NU8ProtocolPedersen
 public import Zcash.Experimental.NU8.Acceptance.Domain
 public import Zcash.Experimental.NU8.Acceptance.Digest
+public import Zcash.Experimental.NU8.Acceptance.RetainedCore
+public import Zcash.Runtime.NU8Report
+import all Zcash.Runtime.Historical.Protocol
 public import Zcash.Validation.Historical.SaplingGroth16.Route
 import Zcash.Runtime.FeesProfile
 
@@ -44,7 +47,8 @@ def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
     (supervision : Option NoteTree.Supervision := none) (localSinsemilla := false)
     (localPedersen := false) (script : ScriptLocal.Profile := {})
     (localSapling : Option SaplingGroth16.Keys := none)
-    (actions : Option BranchProbe.ActionPolicy := none) : IO Replay := do
+    (actions : Option BranchProbe.ActionPolicy := none)
+    (sprout : JoinSplitPlan.Groth16Route := .native) : IO Replay := do
   let bytes ← IO.FS.readBinFile input.profile
   let profile ← IO.ofExcept (decodeProfile bytes)
   let line ← IO.FS.readFile input.initPath
@@ -82,7 +86,7 @@ def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
   let trees := fun (b : NoteTree.Backend) => (supervision.map b.supervise).getD b
   let p : BranchProbe.Providers := ⟨input.sha, input.blake, ← History.Backend.create input.blake,
     trees (← NoteTree.Backend.create input.native), trees (← NoteTree.Backend.createSapling input.native),
-    true, ← IO.mkRef 0, script, none, {}, none, localSapling⟩
+    true, ← IO.mkRef 0, script, none, {}, none, localSapling, sprout⟩
   try
     let file ← IO.FS.Handle.mk input.advance .read
     let mut c : Controller := ⟨⟨initial, []⟩, 0⟩
@@ -116,28 +120,145 @@ def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
 /-- The modern-only worker cannot opt into a partial prefix. -/
 def replay (input : Inputs) (legacyH600 := false) (localSinsemilla := false) (localPedersen := false)
     (script : ScriptLocal.Profile := {}) (localSapling : Option SaplingGroth16.Keys := none)
-    (actions : Option BranchProbe.ActionPolicy := none) : IO Replay :=
+    (actions : Option BranchProbe.ActionPolicy := none)
+    (sprout : JoinSplitPlan.Groth16Route := .native) : IO Replay :=
   replayTo input legacyH600 none (localSinsemilla := localSinsemilla) (localPedersen := localPedersen)
-    (script := script) (localSapling := localSapling) (actions := actions)
+    (script := script) (localSapling := localSapling) (actions := actions) (sprout := sprout)
 
-private def typedEntry (entry : OutPoint × Coins.Coin) : Json :=
+open NU8Report (Document array object value json hex)
+
+private def typedEntry (entry : OutPoint × Coins.Coin) : Document :=
   let (point, coin) := entry
   let payload := match coin.payload with
-    | .legacy o => Json.mkObj [("kind", .str "legacy"), ("value", toJson o.value),
-        ("scriptPubKey", .str (Protocol.hexOfBytes o.scriptPubKey))]
-    | .pq o => Json.mkObj [("kind", .str "pq"), ("value", toJson o.value),
-        ("format", toJson o.format.toNat), ("scheme", toJson o.scheme.toNat),
-        ("commitment", .str o.commitment.displayHex)]
-  Json.mkObj [("hash", .str point.hash.displayHex), ("index", toJson point.index.toNat),
-    ("payload", payload), ("created", toJson coin.created), ("coinbase", toJson coin.coinbase),
-    ("version", toJson coin.version), ("creator", toJson coin.creator)]
+    | .legacy o => object [("kind", value "legacy"), ("value", value o.value),
+        ("scriptPubKey", hex o.scriptPubKey)]
+    | .pq o => object [("kind", value "pq"), ("value", value o.value),
+        ("format", value o.format.toNat), ("scheme", value o.scheme.toNat),
+        ("commitment", value o.commitment.displayHex)]
+  object [("hash", value point.hash.displayHex), ("index", value point.index.toNat),
+    ("payload", payload), ("created", value coin.created), ("coinbase", value coin.coinbase),
+    ("version", value coin.version), ("creator", value coin.creator)]
 
-/-- Complete observation of either the embedded predecessor or an experimental
-child; the historical table is derived from the typed authoritative inventory. -/
-def observe (r : Replay) (state : Acceptance.State) : IO Json := do
-  let historical ← BranchProbe.observe r.initial r.consensus state.asState
-  return Json.mkObj [("historical", historical), ("entries", .arr (state.entries.toArray.map typedEntry)),
-    ("fdldf", toJson state.fdldf), ("decision", .str "decision:nu8-conformance-2026-12-21"),
-    ("nu8Activation", toJson state.profile.consensus.activations.nu8), ("stop", toJson state.profile.consensus.nu8Stop)]
+private def legacyEntry (u : Utxo) : Document :=
+  object [("hash",value u.point.hash.displayHex),("index",value u.point.index.toNat),
+    ("value",value u.output.value),("scriptPubKey",hex u.output.scriptPubKey),
+    ("originHeight",value u.originHeight),("coinbase",value u.coinbase),("originVersion",value u.originVersion)]
+
+private def prefixEntry (e : PrefixEntry) : Document :=
+  object [("height",value e.height),("blockHash",value e.blockHash.displayHex),
+    ("rawSha256",value e.rawSha256.displayHex)]
+
+private def pair (k v : Document) : Document := array fun emit => do emit k; emit v
+
+private def inventory (m : HashSet) : Document := array fun emit => do
+  for (k,v) in m do emit (pair (value k.displayHex) (value v.displayHex))
+
+private def page (component : Protocol.SnapshotComponent) (ordinal : Nat) (entries : Document) : Document :=
+  object [("schemaVersion",value Protocol.workerSchemaVersion),("outcome",value "snapshot_page"),
+    ("component",value (Protocol.componentName component)),("ordinal",value ordinal),("entries",entries)]
+
+private def pageCount (n : Nat) := (n + Protocol.snapshotPageEntries - 1) / Protocol.snapshotPageEntries
+
+private def legacyPages (coins : ((OutPoint × Utxo) → IO Unit) → IO Unit)
+    (emit : Document → IO Unit) : IO Unit := do
+  let r ← IO.mkRef ((0, #[]) : Nat × Array Utxo)
+  coins fun (_,u) => do
+    let (ordinal, items) ← r.get
+    let items := items.push u
+    if items.size == Protocol.snapshotPageEntries then
+      emit (page .utxos ordinal (array fun entry => do for item in items do entry (legacyEntry item)))
+      r.set (ordinal + 1, #[])
+    else r.set (ordinal, items)
+  let (ordinal, items) ← r.get
+  unless items.isEmpty do
+    emit (page .utxos ordinal (array fun entry => do for item in items do entry (legacyEntry item)))
+
+/-- The legacy snapshot keeps its original components, page ordinals and
+entry order. Only the UTXO cursor uses a different representation: consume
+the already ordered authoritative entries, not a reconstructed UTXO tree. -/
+private def snapshot (s : State) (coinCount : Nat)
+    (coins : ((OutPoint × Utxo) → IO Unit) → IO Unit) : Document := array fun emit => do
+  emit (object [("schemaVersion",value Protocol.workerSchemaVersion),("outcome",value "snapshot_begin"),
+    ("state",json (Protocol.snapshotMeta s)),("storedNsmValueBalance",value s.nsmValueBalance)])
+  let components : List Protocol.SnapshotComponent := [.headers,.utxos,.sproutAnchors,.sproutNullifiers,
+    .saplingAnchors,.saplingNullifiers,.historyPeaks,.prefix,.orchardAnchors,.orchardNullifiers,
+    .ironwoodAnchors,.ironwoodNullifiers]
+  for component in components do
+    if component == .utxos then
+      legacyPages coins emit
+    else
+      for ordinal in [:pageCount (Protocol.componentCount s component)] do
+        let rows := Protocol.componentEntries s component (ordinal * Protocol.snapshotPageEntries)
+        emit (page component ordinal (json (.arr rows)))
+  let ending := Protocol.snapshotEnd s
+  let counts := (ending.getObjVal? "counts").toOption.getD .null
+  emit (json (ending.setObjVal! "counts" (counts.setObjVal! "utxos" (toJson coinCount))))
+
+private def modern (s : State) : Document :=
+  let pool (p : NotePoolState) := object [("active",value p.active),("root",value p.current.root.displayHex),
+    ("frontier",hex p.current.frontier),("leafCount",value p.current.leafCount),("valueBalance",value p.valueBalance)]
+  let maps : List (Protocol.SnapshotComponent × HashSet) := [(.orchardAnchors,s.orchard.anchors),
+    (.orchardNullifiers,s.orchard.nullifiers),(.ironwoodAnchors,s.ironwood.anchors),
+    (.ironwoodNullifiers,s.ironwood.nullifiers)]
+  object [("schemaVersion",value Protocol.workerSchemaVersion),("height",value s.height),
+    ("tip",value s.tip.displayHex),("profileSha256",value s.profile.profileSha256),
+    ("pools",object [("orchard",pool s.orchard),("ironwood",pool s.ironwood)]),
+    ("counts",object (maps.map fun (c,m) => (Protocol.componentName c, value m.size))),
+    ("pages",array fun emit => do
+      for (c,m) in maps do
+        for ordinal in [:pageCount m.size] do
+          let rows := Protocol.indexedPage (ordinal * Protocol.snapshotPageEntries) m.size fun index =>
+            m.entryAtIdx? index |>.map Protocol.hashEntryJson
+          emit (page c ordinal (json (.arr rows))))]
+
+private def historical (r : Replay) (s : State) (coinCount : Nat)
+    (coins : ((OutPoint × Utxo) → IO Unit) → IO Unit) : Document := fun write => do
+  unless decide (s.profile = r.initial.profile) do throw (IO.userError "deployment changed")
+  object [("snapshot",snapshot s coinCount coins),("modern",modern s),
+    ("profile",object [("profileId",value s.profile.profileId),("profileSha256",value s.profile.profileSha256),
+      ("zebraCompatible",value s.profile.zebraCompatible),("consensus",json r.consensus)]),
+    ("headerWork",array fun emit => do for header in s.headers do emit (value header.work)),
+    ("nsmRaw",value s.nsmValueBalance),("saplingActive",value s.sapling.active),
+    ("maps",object [
+      ("utxos",array fun emit => coins fun (k,u) =>
+        emit (pair (pair (value k.hash.displayHex) (value k.index.toNat)) (legacyEntry u))),
+      ("prefix",array fun emit => do
+        for (height,e) in s.prefix do emit (pair (value height) (prefixEntry e))),
+      ("sproutAnchors",array fun emit => do
+        for (k,tree) in s.sprout.anchors do
+          emit (pair (value k.displayHex) (object [("root",value tree.root.displayHex),
+            ("frontier",hex tree.frontier),("leafCount",value tree.leafCount)]))),
+      ("sproutNullifiers",inventory s.sprout.nullifiers),("saplingAnchors",inventory s.sapling.anchors),
+      ("saplingNullifiers",inventory s.sapling.nullifiers),("orchardAnchors",inventory s.orchard.anchors),
+      ("orchardNullifiers",inventory s.orchard.nullifiers),("ironwoodAnchors",inventory s.ironwood.anchors),
+      ("ironwoodNullifiers",inventory s.ironwood.nullifiers)])] write
+
+private def withEntries (r : Replay) (s : State) (coinCount : Nat)
+    (coins : ((OutPoint × Utxo) → IO Unit) → IO Unit)
+    (entries : Document) (fdldf : Int) : Document :=
+  object [("historical",historical r s coinCount coins),("entries",entries),("fdldf",value fdldf),
+    ("decision",value "decision:nu8-conformance-2026-12-21"),
+    ("nu8Activation",value s.profile.consensus.activations.nu8),("stop",value s.profile.consensus.nu8Stop)]
+
+/-- Complete observation of one retained phase. No full map conversion and
+no encoded copy of a spent script are needed to observe either phase. -/
+def observe (r : Replay) : Acceptance.RetainedCore.Phase → Document
+  | .historical s =>
+    withEntries r s s.utxos.size (fun emit => do for entry in s.utxos do emit entry)
+      (array fun emit => do for (k,u) in s.utxos do emit (typedEntry (k,Coins.embedLegacy u))) 0
+  | .modern s =>
+    let historicalView : State := {
+      profile := s.profile, height := s.height, tip := s.tip, chainWork := s.chainWork,
+      headers := s.headers, utxos := {}, sprout := s.sprout,
+      sapling := s.sapling, orchard := s.orchard, ironwood := s.ironwood, history := s.history,
+      transparentValueBalance := s.transparentValueBalance, deferredValueBalance := s.deferredValueBalance,
+      nsmValueBalance := s.nsmValueBalance, «prefix» := s.prefix }
+    let count := s.entries.foldl (fun n (_,c) => match c.payload with
+      | .legacy _ => n + 1 | .pq _ => n) 0
+    withEntries r historicalView count (fun emit => do
+      for (k,c) in s.entries do
+        if let .legacy o := c.payload then
+          emit (k,⟨c.point,⟨o.value,o.scriptPubKey⟩,c.created,c.coinbase,c.version⟩))
+      (array fun emit => do for entry in s.entries do emit (typedEntry entry)) s.fdldf
 
 end Zcash.Runtime.NU8Prefix

@@ -3,6 +3,7 @@
 The caller owns protocol decoding and request/response association.  This
 supervisor never interprets a native negative as a transport failure.
 """
+import io
 import os
 import select
 import selectors
@@ -159,24 +160,23 @@ class Peer:
         return bool(self.pipe.poll(0))
 
 
-def exchange(command, data, timeout=60, stdout_limit=64 * 1024 * 1024,
-             stderr_limit=1024 * 1024, *, cancelled=None, pq=False):
+def copy_exchange(command, chunks, output, timeout=60, stdout_limit=64 * 1024 * 1024,
+                  stderr_limit=1024 * 1024, *, cancelled=None, pq=False):
+    """Feed from and drain to caller-owned storage, one transport buffer per pipe."""
     try:
         child = spawn(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                       stderr=subprocess.PIPE)
     except OSError:
-        return 11, b''
-    data = memoryview(data)
-    out = bytearray()
-    err = 0
-    pos = 0
+        return 11
+    out = err = 0
     code = 13
     deadline = time.monotonic() + timeout
     try:
         with selectors.DefaultSelector() as sel:
             for pipe in (child.stdin, child.stdout, child.stderr):
                 os.set_blocking(pipe.fileno(), False)
-            if data:
+            pending = memoryview(next(chunks, b''))
+            if pending:
                 sel.register(child.stdin, selectors.EVENT_WRITE)
             else:
                 child.stdin.close()
@@ -186,16 +186,25 @@ def exchange(command, data, timeout=60, stdout_limit=64 * 1024 * 1024,
                 for key, _ in sel.select(remaining(deadline, cancelled)):
                     pipe = key.fileobj
                     if pipe is child.stdin:
-                        pos += os.write(pipe.fileno(), data[pos:pos + CHUNK])
-                        if pos < len(data):
+                        try:
+                            pending = pending[os.write(pipe.fileno(), pending):]
+                        except BlockingIOError:
+                            continue
+                        if not pending:
+                            pending = memoryview(next(chunks, b''))
+                        if pending:
                             continue
                     else:
-                        chunk = os.read(pipe.fileno(), CHUNK)
+                        try:
+                            chunk = os.read(pipe.fileno(), CHUNK)
+                        except BlockingIOError:
+                            continue
                         if chunk:
                             if pipe is child.stdout:
-                                if len(out) + len(chunk) > stdout_limit:
+                                out += len(chunk)
+                                if out > stdout_limit:
                                     raise OverflowError
-                                out.extend(chunk)
+                                output.write(chunk)
                             else:
                                 if pq:
                                     raise OSError('PQ worker wrote stderr')
@@ -224,7 +233,37 @@ def exchange(command, data, timeout=60, stdout_limit=64 * 1024 * 1024,
             code = CANCELLED
         elif status != 0:
             code = 13
-    return code, bytes(out) if code == 0 else b''
+    return code
+
+
+def exchange(command, data, timeout=60, stdout_limit=64 * 1024 * 1024,
+             stderr_limit=1024 * 1024, *, cancelled=None, pq=False):
+    view = memoryview(data)
+    chunks = (view[pos:pos + CHUNK] for pos in range(0, len(view), CHUNK))
+    out = io.BytesIO()
+    code = copy_exchange(command, chunks, out, timeout, stdout_limit, stderr_limit,
+                         cancelled=cancelled, pq=pq)
+    return code, out.getvalue() if code == 0 else b''
+
+
+def spool_exchange(command, input_path, output_path, *, pq=False, single_json=False, **options):
+    """Input and output are distinct caller-owned files. Only exit 0 publishes output."""
+    try:
+        with open(input_path, 'rb') as source, open(output_path, 'w+b') as target:
+            chunks = iter(lambda: source.read(CHUNK), b'')
+            code = copy_exchange(command, chunks, target, pq=pq, **options)
+            if code == 0 and (pq or single_json):
+                # The independently sized PQ/recovery record has a derived reply
+                # bound; this is not a bound for a session or batch.
+                target.seek(0)
+                if not json_line(target.read()):
+                    code = 16
+            if code:
+                target.seek(0)
+                target.truncate()
+            return code
+    except OSError:
+        return 13
 
 
 def unique(items):
@@ -245,16 +284,23 @@ def json_line(output):
     return True
 
 
-def pq_exchange(args, cancelled):
+def pq_identity(path, binary, lock, lockfile):
     import hashlib
-    path, binary, lock, lockfile = args
     try:
         with open(path, 'rb') as exe, open(lockfile, 'rb') as dependencies:
             if (hashlib.file_digest(exe, 'sha256').hexdigest() != binary or
                     hashlib.file_digest(dependencies, 'sha256').hexdigest() != lock):
-                return 10, b''
+                return 10
     except OSError:
-        return 11, b''
+        return 11
+    return 0
+
+
+def pq_exchange(args, cancelled):
+    code = pq_identity(*args)
+    if code:
+        return code, b''
+    path = args[0]
     code, output = exchange([path], sys.stdin.buffer.read(), timeout=5,
                             stdout_limit=33554432, cancelled=cancelled, pq=True)
     return (16, b'') if code == 0 and not json_line(output) else (code, output)
@@ -351,24 +397,52 @@ def legacy_exchange(command, timeout, limit, cancelled):
     return 2 if eof and child.returncode == 2 and code == 13 else code
 
 
-if __name__ == '__main__':
-    args = sys.argv[1:]
+def main(args):
+    if args and args[0] in ('--spool', '--json-spool'):
+        if len(args) < 7:
+            return 11
+        try:
+            timeout_ms, stdout, stderr = map(int, args[1:4])
+        except ValueError:
+            return 11
+        if timeout_ms <= 0 or stdout < 0 or stderr < 0:
+            return 11
+        return spool_exchange(args[6:], *args[4:6], timeout=timeout_ms / 1000,
+                              stdout_limit=stdout, stderr_limit=stderr, cancelled=Peer().cancelled,
+                              single_json=args[0] == '--json-spool')
+    if args and args[0] == '--pq-spool':
+        if len(args) != 8:
+            return 11
+        try:
+            stdout = int(args[1])
+        except ValueError:
+            return 11
+        if stdout < 0:
+            return 11
+        code = pq_identity(*args[4:])
+        if code:
+            return code
+        return spool_exchange(args[4:5], *args[2:4], timeout=5, stdout_limit=stdout,
+                              cancelled=Peer().cancelled, pq=True)
+
     options = {}
     if args and args[0] == '--limits':
         if len(args) < 5:
-            sys.exit(11)
+            return 11
         try:
             options = {'timeout': int(args[1]) / 1000, 'stdout_limit': int(args[2]),
                        'stderr_limit': int(args[3])}
         except ValueError:
-            sys.exit(11)
+            return 11
         args = args[4:]
     if not args:
-        sys.exit(11)
+        return 11
     peer = Peer()
     if args[0] == '--legacy':
-        sys.exit(legacy_exchange(args[3:], int(args[1]) / 1000, int(args[2]), peer.cancelled))
+        return legacy_exchange(args[3:], int(args[1]) / 1000, int(args[2]), peer.cancelled)
     if args[0] == '--pq':
+        if len(args) != 5:
+            return 11
         result, output = pq_exchange(args[1:], peer.cancelled)
     else:
         result, output = exchange(args, sys.stdin.buffer.read(), cancelled=peer.cancelled, **options)
@@ -379,4 +453,8 @@ if __name__ == '__main__':
         except BrokenPipeError:
             # The group was already retired when the peer abandoned delivery.
             os._exit(CANCELLED)
-    sys.exit(result)
+    return result
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

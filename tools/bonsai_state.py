@@ -3,9 +3,9 @@ import math
 from pathlib import Path
 
 from bonsai_programs import LOCK
-from bonsai_session import MAX_FRAME, MAX_STDOUT
+from nu8_reports import array, identical, report_file
 from observations import canonical_hash, sha256
-from v7_digest_json import loads, equal
+from v7_digest_json import loads
 
 
 def require(condition, message):
@@ -23,7 +23,7 @@ def seconds(value):
             (type(value) is int or math.isfinite(value)), 'invalid elapsed seconds')
 
 
-def compare(actual, expected, actual_nonce, expected_nonce, path=(), jobs=None):
+def compare(actual, expected, actual_nonce, expected_nonce, path=(), jobs=None, *, ignore_parallel=False):
     """Compare all fields, allowing only the protocol's session-specific receipt IDs."""
     nonce = (path == ('session',) or path[-2:] == ('scope', 'session') or
              len(path) >= 2 and path[-2:] == ('owner', 0) or
@@ -33,7 +33,7 @@ def compare(actual, expected, actual_nonce, expected_nonce, path=(), jobs=None):
         require(type(actual) is int and type(expected) is int and actual == actual_nonce and expected == expected_nonce,
                 'receipt nonce mismatch at ' + repr(path))
         return
-    if path and path[-1] == 'id' and len(path) >= 2 and path[-2] in ('resolution', 'signing'):
+    if len(path) >= 2 and path[-1] == 'id' and path[-2] in ('resolution', 'scope', 'signing'):
         suffix_a = str(jobs[1]) if jobs else expected.split(':', 1)[1] if type(expected) is str and ':' in expected else ''
         suffix_b = str(jobs[0]) if jobs else suffix_a
         require(type(actual) is str and type(expected) is str and
@@ -47,15 +47,26 @@ def compare(actual, expected, actual_nonce, expected_nonce, path=(), jobs=None):
         require(type(actual) is type(target) and type(expected) is type(source) and actual == target and expected == source,
                 'job mismatch at ' + repr(path))
         return
-    require(type(actual) is type(expected), 'type mismatch at ' + repr(path))
+    if path in (('diagnostics', 'retainedBytes'), ('diagnostics', 'spoolBytes')):
+        # These are observed JSON extents, which can differ even for an
+        # otherwise identical receipt with a differently sized nonce.
+        integer(actual, 'diagnostic extent')
+        integer(expected, 'diagnostic extent')
+        return
+    require(type(actual) is type(expected) or (array(actual) and array(expected)), 'type mismatch at ' + repr(path))
     if isinstance(actual, dict):
-        require(actual.keys() == expected.keys(), 'fields mismatch at ' + repr(path))
+        skip = ignore_parallel and len(path) == 2 and path[0] == 'attempts'
+        same_keys = (actual.keys() - {'parallel'} == expected.keys() - {'parallel'} if skip
+                     else actual.keys() == expected.keys())
+        require(same_keys, 'fields mismatch at ' + repr(path))
         for key in actual:
-            compare(actual[key], expected[key], actual_nonce, expected_nonce, path + (key,), jobs)
-    elif isinstance(actual, list):
+            if not (skip and key == 'parallel'):
+                compare(actual[key], expected[key], actual_nonce, expected_nonce, path + (key,), jobs,
+                        ignore_parallel=ignore_parallel)
+    elif array(actual):
         require(len(actual) == len(expected), 'length mismatch at ' + repr(path))
         for i, (a, b) in enumerate(zip(actual, expected)):
-            compare(a, b, actual_nonce, expected_nonce, path + (i,), jobs)
+            compare(a, b, actual_nonce, expected_nonce, path + (i,), jobs, ignore_parallel=ignore_parallel)
     else:
         require(actual == expected, 'value mismatch at ' + repr(path))
 
@@ -67,35 +78,21 @@ def events(value):
             yield value
         for child in value.values():
             yield from events(child)
-    elif isinstance(value, list):
+    elif array(value):
         for child in value:
             yield from events(child)
 
 
 def frames(path, count):
     result = []
-    total = 0
-    with Path(path).open('rb') as stream:
-        while line := stream.readline(MAX_FRAME + 1):
-            total += len(line)
-            require(len(line) <= MAX_FRAME and total <= MAX_STDOUT, 'retained output limit')
-            require(line.endswith(b'\n') and b'\r' not in line, 'unterminated or non-LF retained frame')
-            result.append(loads(line.decode('utf-8')))
-            require(len(result) <= count, 'surplus retained frame')
+    for report in report_file(Path(path)):
+        result.append(report.body)
+        require(len(result) <= count, 'surplus retained frame')
     require(len(result) == count, 'missing retained frame')
     return result
 
 
 def same(a, b, label):
-    # Avoid serializing multi-megabyte state trees merely to compare them.
-    def identical(x, y):
-        if type(x) is not type(y):
-            return False
-        if isinstance(x, dict):
-            return x.keys() == y.keys() and all(identical(x[k], y[k]) for k in x)
-        if isinstance(x, list):
-            return len(x) == len(y) and all(identical(u, v) for u, v in zip(x, y))
-        return equal(x, y) if isinstance(x, float) else x == y
     require(identical(a, b), label)
 
 

@@ -311,7 +311,7 @@ private def emit (j : PQ.Job) (st : PQState) (x : PQPayload) :
       throw "limit"
       pure (.yield st)
   let records := st.1.push r
-  let observations := st.2.1.push observation
+  let observations := NU8Framing.observe st.2.2.1 next st.2.1 observation
   if let .error e := verdict then
     return .done (records,observations,next,some (j.occurrence,j.index,e))
   return .yield (records,observations,next,st.2.2.2)

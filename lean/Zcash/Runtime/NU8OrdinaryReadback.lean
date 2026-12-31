@@ -74,7 +74,7 @@ structure OrdinaryAllocation where private mk ::
   sapling : IO.Ref (Array Json)
   action : IO.Ref (Array Json)
   stages : IO.Ref (Array String)
-  log : IO.Ref (List (String × Json))
+  log : NU8Acceptance.Log
   redjubjub : IO.Ref (Array Json)
   localSapling : NU8LocalSapling.Trace
   redpallas : IO.Ref (Array Json)
@@ -106,7 +106,7 @@ def OrdinaryAllocation.saplingBackend (a : OrdinaryAllocation) (p : NU8Acceptanc
         | some workers => fun c plan => NU8Acceptance.schedule p session workers a.log c plan
   let base : Backend IO := {
     send := Digest.send Digest.sha
-    header := NU8Acceptance.headerExchange p.headerMode p.headerCommand p.headerDeadline session a.log
+    header := NU8Acceptance.headerExchange p.headerMode p.headerCommand p.headerDeadline session a.log.fields
     build := p.scripts.pq.identity
     collect
     sapling := SaplingTree.exchange p.sapling (some a.sapling)
@@ -156,11 +156,11 @@ private theorem configured_profile {p session a b q out s t}
   obtain ⟨run,same⟩ := individual_profile_backend p.localPedersen checked
   exact ⟨⟨run,a,same.symm ▸ configured⟩⟩
 
-set_option maxHeartbeats 1000000 in
-theorem ordinary_configured_read {p session traces q out s t}
-    (ran : ordinaryAttempt p session traces q s = .ok (.ok out) t) :
+set_option maxHeartbeats 2000000 in
+theorem ordinary_configured_read_with_record {p session traces record q out s t}
+    (ran : ordinaryAttemptWithRecord p session traces record q s = .ok (.ok out) t) :
     Nonempty (OrdinaryReturn p session q out) := by
-  unfold ordinaryAttempt NU8Acceptance.attempt NU8Acceptance.attemptUsing NU8Acceptance.attemptWithAction at ran
+  unfold ordinaryAttemptWithRecord NU8Acceptance.attemptWithAction at ran
   dsimp only at ran
   by_cases conflict : (p.localRedJubjub && p.localSapling.isSome) = true <;>
     simp only [conflict,↓reduceIte] at ran
@@ -196,19 +196,24 @@ theorem ordinary_configured_read {p session traces q out s t}
           all_goals
             replace tail := NU8RedJubjub.skipPure tail
             iterate 4 obtain ⟨_,_,_,tail⟩ := returned_bind tail
-            split at tail
-            case' isTrue => obtain ⟨_,_,_,tail⟩ := returned_bind tail
-            all_goals
-              replace tail := NU8RedJubjub.skipPure tail
-              cases result
-              case' error => obtain ⟨_,_,_,tail⟩ := returned_bind tail
+            have returned : result = .ok out := by
+              split at tail
+              case' isTrue => obtain ⟨_,_,_,tail⟩ := returned_bind tail
               all_goals
                 replace tail := NU8RedJubjub.skipPure tail
-                obtain ⟨⟨⟩,_,_,tail⟩ := returned_bind tail
-                cases tail
+                cases result
+                case' error => obtain ⟨_,_,_,tail⟩ := returned_bind tail
                 all_goals
-                  exact configured_profile (OrdinaryAllocation.Configured.early (a := allocation)
-                    (by simp [OrdinaryAllocation.early, selectedSapling])) checked
+                  replace tail := NU8RedJubjub.skipPure tail
+                  obtain ⟨_,_,_,tail⟩ := returned_bind tail
+                  split at tail
+                  case' h_1 => obtain ⟨_,_,_,tail⟩ := returned_bind tail
+                  all_goals
+                    obtain ⟨⟨⟩,_,_,tail⟩ := returned_bind tail
+                    exact (EST.Out.ok.inj tail).1
+            rw [returned] at checked
+            exact configured_profile (OrdinaryAllocation.Configured.early (a := allocation)
+              (by simp [OrdinaryAllocation.early, selectedSapling])) checked
         · simp only [selectedSapling] at go
           by_cases preflight : NU8Acceptance.gateBeforeRecovery p = true <;> simp only [preflight,↓reduceIte] at go
           case' neg =>
@@ -217,58 +222,74 @@ theorem ordinary_configured_read {p session traces q out s t}
           all_goals
             obtain ⟨result,validatedAt,checked,tail⟩ := returned_bind go
             iterate 4 obtain ⟨_,_,_,tail⟩ := returned_bind tail
-            split at tail
-            case' isTrue => obtain ⟨_,_,_,tail⟩ := returned_bind tail
-            all_goals
-              replace tail := NU8RedJubjub.skipPure tail
-              cases result
-              case' error => obtain ⟨_,_,_,tail⟩ := returned_bind tail
+            have returned : result = .ok out := by
+              split at tail
+              case' isTrue => obtain ⟨_,_,_,tail⟩ := returned_bind tail
               all_goals
                 replace tail := NU8RedJubjub.skipPure tail
-                obtain ⟨⟨⟩,_,_,tail⟩ := returned_bind tail
-                cases tail
-                all_goals first
-                  | exact configured_profile (OrdinaryAllocation.Configured.early (a := allocation)
-                      (by simp [OrdinaryAllocation.early, selectedSapling, preflight])) checked
-                  | have noneConfigured : p.redpallas = none := selected
-                    have treeOff : p.localSinsemilla = false := by simpa using tree
-                    refine configured_profile (p := p) (session := session) (s := enteredAt) (t := validatedAt)
-                      (OrdinaryAllocation.Configured.native (a := allocation)
-                        (by simp [OrdinaryAllocation.early, selectedSapling, preflight]) treeOff noneConfigured) ?_
-                  | obtain ⟨capture,validationStart,_,checked⟩ := returned_bind checked
-                    obtain ⟨r,validationFinish,valid,logged⟩ := returned_bind checked
-                    iterate 2 obtain ⟨_,_,_,logged⟩ := returned_bind logged
-                    rw [(EST.Out.ok.inj logged).1] at valid
-                    first
-                    | have localTree : p.localSinsemilla = true := tree
-                      refine configured_profile (p := p) (session := session) (s := validationStart) (t := validationFinish)
-                        (OrdinaryAllocation.Configured.sinsemilla (a := allocation)
-                          (by simp [OrdinaryAllocation.early, selectedSapling, preflight]) localTree capture) ?_
-                    | have treeOff : p.localSinsemilla = false := by simpa using tree
-                      refine configured_profile (p := p) (session := session) (s := validationStart) (t := validationFinish)
-                        (OrdinaryAllocation.Configured.comparison (a := allocation)
-                          (by simp [OrdinaryAllocation.early, selectedSapling, preflight]) treeOff selected capture) ?_
-                all_goals first
-                  | simpa only [OrdinaryAllocation.saplingBackend, OrdinaryAllocation.observers, allocation,
-                      id_eq, localTree, Bool.true_or, ↓reduceIte] using! valid
-                  | simpa only [OrdinaryAllocation.saplingBackend, OrdinaryAllocation.observers, allocation,
-                      id_eq, treeOff, selected, Bool.false_or, Option.isSome_some, Bool.false_eq_true, ↓reduceIte] using! valid
-                  | simpa only [OrdinaryAllocation.saplingBackend, OrdinaryAllocation.observers, allocation,
-                      id_eq, treeOff, noneConfigured, Bool.false_or, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] using! checked
+                cases result
+                case' error => obtain ⟨_,_,_,tail⟩ := returned_bind tail
+                all_goals
+                  replace tail := NU8RedJubjub.skipPure tail
+                  obtain ⟨_,_,_,tail⟩ := returned_bind tail
+                  split at tail
+                  case' h_1 => obtain ⟨_,_,_,tail⟩ := returned_bind tail
+                  all_goals
+                    obtain ⟨⟨⟩,_,_,tail⟩ := returned_bind tail
+                    exact (EST.Out.ok.inj tail).1
+            rw [returned] at checked
+            first
+            | exact configured_profile (OrdinaryAllocation.Configured.early (a := allocation)
+                (by simp [OrdinaryAllocation.early, selectedSapling, preflight])) checked
+            | have noneConfigured : p.redpallas = none := selected
+              have treeOff : p.localSinsemilla = false := by simpa using tree
+              refine configured_profile (p := p) (session := session) (s := enteredAt) (t := validatedAt)
+                (OrdinaryAllocation.Configured.native (a := allocation)
+                  (by simp [OrdinaryAllocation.early, selectedSapling, preflight]) treeOff noneConfigured) ?_
+            | obtain ⟨capture,validationStart,_,checked⟩ := returned_bind checked
+              obtain ⟨r,validationFinish,valid,logged⟩ := returned_bind checked
+              iterate 2 obtain ⟨_,_,_,logged⟩ := returned_bind logged
+              rw [(EST.Out.ok.inj logged).1] at valid
+              first
+              | have localTree : p.localSinsemilla = true := tree
+                refine configured_profile (p := p) (session := session) (s := validationStart) (t := validationFinish)
+                  (OrdinaryAllocation.Configured.sinsemilla (a := allocation)
+                    (by simp [OrdinaryAllocation.early, selectedSapling, preflight]) localTree capture) ?_
+              | have treeOff : p.localSinsemilla = false := by simpa using tree
+                refine configured_profile (p := p) (session := session) (s := validationStart) (t := validationFinish)
+                  (OrdinaryAllocation.Configured.comparison (a := allocation)
+                    (by simp [OrdinaryAllocation.early, selectedSapling, preflight]) treeOff selected capture) ?_
+            all_goals first
+              | simpa only [OrdinaryAllocation.saplingBackend, OrdinaryAllocation.observers, allocation,
+                  id_eq, localTree, Bool.true_or, ↓reduceIte] using! valid
+              | simpa only [OrdinaryAllocation.saplingBackend, OrdinaryAllocation.observers, allocation,
+                  id_eq, treeOff, selected, Bool.false_or, Option.isSome_some, Bool.false_eq_true, ↓reduceIte] using! valid
+              | simpa only [OrdinaryAllocation.saplingBackend, OrdinaryAllocation.observers, allocation,
+                  id_eq, treeOff, noneConfigured, Bool.false_or, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] using! checked
       · simp only [pairedOk] at go
         obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go
         cases done
 
+theorem ordinary_configured_read {p session traces q out s t}
+    (ran : ordinaryAttempt p session traces q s = .ok (.ok out) t) :
+    Nonempty (OrdinaryReturn p session q out) :=
+  ordinary_configured_read_with_record (record := none) ran
+
+theorem ordinary_read_with_record {p session traces record q out s t}
+    (ran : ordinaryAttemptWithRecord p session traces record q s = .ok (.ok out) t) :
+    Nonempty (Individual q out) :=
+  (ordinary_configured_read_with_record ran).map OrdinaryReturn.run
+
 theorem ordinary_read {p session traces q out s t}
-    (ran : ordinaryAttempt p session traces q s = .ok (.ok out) t) : Nonempty (Individual q out) :=
+    (ran : ordinaryAttempt p session traces q s = .ok (.ok out) t) :
+    Nonempty (Individual q out) :=
   (ordinary_configured_read ran).map OrdinaryReturn.run
 
 set_option maxHeartbeats 1000000 in
 /-- The selected ordinary arm does not create a conditional certificate, even
 when an owner handle is installed and its current policy is individual. -/
-private theorem action_individual_read {p session traces q out s t check}
-    (ran : NU8Acceptance.attemptWithAction p session traces id none (some (check,none))
-      q s = .ok (.ok out) t) :
+private theorem action_individual_read {p session traces record q out s t check}
+    (ran : NU8Acceptance.attemptWithAction p session traces id none (some (check,none)) q record s = .ok (.ok out) t) :
     ∃ r : Individual q out, ∃ job sLog aLog stages log observe trace,
       r.backend = actionOrdinary p session job sLog aLog stages log observe trace check := by
   unfold NU8Acceptance.attemptWithAction at ran
@@ -302,19 +323,24 @@ private theorem action_individual_read {p session traces q out s t check}
         all_goals
           replace tail := NU8RedJubjub.skipPure tail
           iterate 4 obtain ⟨_,_,_,tail⟩ := returned_bind tail
-          split at tail
-          case' isTrue => obtain ⟨_,_,_,tail⟩ := returned_bind tail
-          all_goals
-            replace tail := NU8RedJubjub.skipPure tail
-            cases result
-            case' error => obtain ⟨_,_,_,tail⟩ := returned_bind tail
+          have returned : result = .ok out := by
+            split at tail
+            case' isTrue => obtain ⟨_,_,_,tail⟩ := returned_bind tail
             all_goals
               replace tail := NU8RedJubjub.skipPure tail
-              obtain ⟨⟨⟩,_,_,tail⟩ := returned_bind tail
-              cases tail
+              cases result
+              case' error => obtain ⟨_,_,_,tail⟩ := returned_bind tail
               all_goals
-                obtain ⟨r,eq⟩ := individual_profile_backend (b := backend) p.localPedersen checked
-                exact ⟨r,job,sLog,aLog,stages,log,observe,trace,eq⟩
+                replace tail := NU8RedJubjub.skipPure tail
+                obtain ⟨_,_,_,tail⟩ := returned_bind tail
+                split at tail
+                case' h_1 => obtain ⟨_,_,_,tail⟩ := returned_bind tail
+                all_goals
+                  obtain ⟨⟨⟩,_,_,tail⟩ := returned_bind tail
+                  exact (EST.Out.ok.inj tail).1
+          rw [returned] at checked
+          obtain ⟨r,eq⟩ := individual_profile_backend (b := backend) p.localPedersen checked
+          exact ⟨r,job,sLog,aLog,stages,log,observe,trace,eq⟩
       · simp only [pairedOk] at go
         obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go
         cases done
@@ -450,8 +476,8 @@ theorem Individual.fact {m q out} {r : Individual q out} (law : Individual.Laws 
   exact Selection.staged_step_exact ex.domain ex.prepared ex.checked law.header ex.result
     (fun prior => ⟨_,_,_,_,_,_,_, ex.sound prior law.header law.observations⟩)
 
-/-- The no-injection production selector, including the per-command horizon
-and exactly the same mode-selecting worker as retained acceptance. -/
+/-- The collecting adapter for the no-injection selector, including the
+per-command horizon and the mode-selecting validation worker. -/
 def selectedValidators (old : BranchProbe.Providers) (p : NU8Acceptance.Providers)
     (traces : IO.Ref (Array Json)) (memo : Option (IO.Ref ProtocolSinsemilla.Memo))
     (book : Selection.Book) (budget : Nat) : Selection.Validators IO :=

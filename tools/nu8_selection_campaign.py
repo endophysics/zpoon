@@ -11,9 +11,10 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import platform
-import select
 import subprocess
 import sys
+
+from bonsai_session import Session
 
 from mutation_module_closure import Closure
 from nu8_acceptance_identity import COMMANDS, FEATURES, PROGRAMS, info
@@ -186,52 +187,36 @@ def run(evidence, name, paths, identity):
               str(evidence / arg) if arg.startswith('originals/') else arg for arg in args]
     receipts = []
     writes = {}
-    with (output / 'requests.jsonl').open('xb') as sent, (output / 'replies.jsonl').open('xb') as received, \
-            (output / 'stderr.log').open('xb') as err:
-        worker = subprocess.Popen(actual, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err)
-        def read(label, status, line=b''):
-            raw = worker.stdout.readline()
-            require(raw.endswith(b'\n'), name + '/' + label + ': worker ended early')
-            received.write(raw)
-            received.flush()
-            reply = json.loads(raw)
+    with (output / 'requests.jsonl').open('xb') as sent, Session(
+            actual, cwd=ROOT, stdout_path=output / 'replies.jsonl', stderr_path=output / 'stderr.log') as worker:
+        def read(label, status, line=b'', *, early=False):
+            # For overlong input, a complete refusal must arrive before the LF is sent.
+            reply = worker.receive(timeout=10 if early else None)
             require(reply['status'] == status, f"{name}/{label}: expected {status}, got {reply['status']}")
-            receipts.append([label, sha256(line).hexdigest(), sha256(raw).hexdigest()])
+            receipts.append([label, sha256(line).hexdigest(), worker.copy_logical()])
             return reply
-        try:
-            reply = read('genesis-replay', 'checked')
-            tickets = {}
-            for step in script.steps:
-                saved = (reply['ticket'] or {}).get('owner')
-                line = request(step, reply['owner'], saved, tickets)
-                sent.write(line)
-                sent.flush()
-                pieces = fragments(step, line)
-                early = step.label == 'over-limit'
-                if name == 'frames':
-                    writes[step.label] = {'sizes': list(map(len, pieces)), 'beforeLF': early}
-                for piece in (pieces[:-1] if early else pieces):
-                    worker.stdin.write(piece)
-                    worker.stdin.flush()
-                if step.label == 'truncated':
-                    worker.stdin.close()
-                if early:
-                    # Refusal must arrive while the overlong input is still open.
-                    require(select.select([worker.stdout], [], [], 10)[0], 'waiting for LF past frame limit')
-                reply = read(step.label, step.status, line)
-                if early:
-                    worker.stdin.write(pieces[-1])
-                    worker.stdin.flush()
-                if step.request['op'] == 'plan' and reply['ticket']:
-                    tickets[step.label] = reply['ticket']['owner']
-            worker.stdin.close()
-            require(not worker.stdout.read() and worker.wait() == 0, 'extra output or nonzero worker')
-        finally:
-            if worker.poll() is None:
-                worker.kill()
-                worker.wait()
-            worker.stdout.close()
-            worker.stdin.close()
+
+        reply = read('genesis-replay', 'checked')
+        tickets = {}
+        for step in script.steps:
+            saved = (reply['ticket'] or {}).get('owner')
+            line = request(step, reply['owner'], saved, tickets)
+            sent.write(line)
+            sent.flush()
+            pieces = fragments(step, line)
+            early = step.label == 'over-limit'
+            if name == 'frames':
+                writes[step.label] = {'sizes': list(map(len, pieces)), 'beforeLF': early}
+            for piece in (pieces[:-1] if early else pieces):
+                worker.send_bytes(piece)
+            if step.label == 'truncated':
+                worker.close_input()
+            reply = read(step.label, step.status, line, early=early)
+            if early:
+                worker.send_bytes(pieces[-1])
+            if step.request['op'] == 'plan' and reply['ticket']:
+                tickets[step.label] = reply['ticket']['owner']
+        worker.finish()
     put(output / 'receipt.json', wire({'session': name, 'command': args, 'exit': 0,
         'classification': classification(name), 'writes': writes,
         'producer': sha256(wire(identity)).hexdigest(), 'rows': receipts}))

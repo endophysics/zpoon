@@ -148,16 +148,19 @@ def observe(out, executable, providers, inputs, origin, mode, probed, *, header_
                         req = selection_request(step, prev['owner'], saved, tickets)
                     else:
                         label = step.name
-                        req = wire(step.request(cases, prev))
-                    sent.write(req)
                     t = time.monotonic_ns()
-                    prev = worker.exchange(req)
+                    if selection:
+                        sent.write(req)
+                        prev = worker.exchange(req)
+                    else:
+                        prev = worker.exchange_json(step.request(cases, prev), capture=sent)
                     record(label, t, step.status, prev)
                     if selection and step.request['op'] == 'plan' and prev['ticket']:
                         tickets[label] = prev['ticket']['owner']
                 t = time.monotonic_ns()
                 worker.finish()
                 record('shutdown', t, 'exit0')
+                transport = {'transport': worker.observation} if worker.reports.streamed else {}
             end = time.monotonic_ns()
             after = resource.getrusage(resource.RUSAGE_CHILDREN)
     finally:
@@ -168,7 +171,7 @@ def observe(out, executable, providers, inputs, origin, mode, probed, *, header_
             'inputs': sources, 'executable': identity(executable, executable=True), 'argv': command,
             'wallNs': end - start, 'wallSeconds': (end - start) / 1e9,
             'reapedChildCpuSeconds': cpu(after) - cpu(before),
-            'frames': timestamps, 'files': {p.name: sha256(p) for p in sorted(out.iterdir())}}
+            'frames': timestamps, 'files': {p.name: sha256(p) for p in sorted(out.iterdir())}, **transport}
 
 
 def main():

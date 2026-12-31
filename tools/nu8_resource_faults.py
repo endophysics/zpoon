@@ -8,11 +8,10 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import subprocess
 import sys
 
+from bonsai_session import Session
 import nu8_resource_campaign as campaign
-from nu8_acceptance_campaign import wire
 from nu8_transport_integration import continued, unpublished
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,28 +82,22 @@ os.execv(real, [real])
     def run(label, testmode, action):
         cmd = [base[0], str(header), testmode, *base[1:]]
         (a.out / (label + '.command.json')).write_text(json.dumps(cmd) + '\n')
-        with (a.out / (label + '.stderr')).open('wb') as err, subprocess.Popen(
-                cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err) as child:
-            def receive(name):
-                line = child.stdout.readline()
-                if not line.endswith(b'\n'):
-                    raise RuntimeError(label + ': worker stopped at ' + name)
-                (a.out / (label + '-' + name + '.json')).write_bytes(line)
-                return json.loads(line)
-            current = receive('initial')
+        with Session(cmd, cwd=ROOT, stderr_path=a.out / (label + '.stderr')) as child:
+            def capture(name):
+                with (a.out / (label + '-' + name + '.json')).open('xb') as output:
+                    child.copy_logical(output)
+            current = child.receive()
+            capture('initial')
             def step(name, case, detach=0):
                 nonlocal current
                 request = {'session': current['session'], 'generation': current['generation'],
                            'op': 'switch', 'detach': current['issued'][:detach], 'blocks': [cases[case]]}
-                data = wire(request)
-                (a.out / (label + '-' + name + '.request.json')).write_bytes(data)
-                child.stdin.write(data); child.stdin.flush()
-                current = receive(name)
+                with (a.out / (label + '-' + name + '.request.json')).open('xb') as sent:
+                    current = child.exchange_json(request, capture=sent)
+                capture(name)
                 return current
             result = action(step, current)
-            child.stdin.close()
-            if child.stdout.read() or child.wait() != 0:
-                raise RuntimeError(label + ': worker exit')
+            child.finish()
             return result
 
     def setup(step):

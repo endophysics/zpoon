@@ -17,6 +17,8 @@ import time
 
 from bonsai_programs import LOCK, PROFILE, ROOT
 from bonsai_session import Session
+from nu8_reports import identical, report_file
+from observations import sha256 as file_digest
 import nu8_acceptance_projection as projection
 from nu8_resource_campaign import claim_session, workers
 from nu8_selection_observations import compact_work, historical_match
@@ -34,7 +36,7 @@ def sha(data):
 
 def identity(path):
     path = path.resolve(strict=True)
-    return {'path': str(path), 'bytes': path.stat().st_size, 'sha256': sha(path.read_bytes())}
+    return {'path': str(path), 'bytes': path.stat().st_size, 'sha256': file_digest(path)}
 
 
 def need(ok, message):
@@ -114,7 +116,8 @@ def readback(out, inputs):
         expected = {(mode, rep) for mode in ('plain', 'probed') for rep in range(manifest['repetitions'])}
         need({(x['mode'], x['repetition']) for x in records} == expected and len(records) == len(expected),
              f'H{height} sample inventory')
-        states, counts, times = [], None, {'plain': [], 'probed': []}
+        state, counts, times = None, None, {'plain': [], 'probed': []}
+        high_water = []
         for rec in records:
             need(rec['directory'] == f"h{height}-{rec['repetition']}-{rec['mode']}", 'sample identity')
             folder = out / rec['directory']
@@ -123,13 +126,16 @@ def readback(out, inputs):
                 expected_files.add('counters.jsonl')
             need(set(rec['files']) == expected_files, 'sample file inventory')
             for filename, hash_value in rec['files'].items():
-                need(sha((folder / filename).read_bytes()) == hash_value, f'H{height} {filename} digest')
-            data = (folder / 'response.jsonl').read_bytes().splitlines()
-            need(len(data) == 1 and type(rec['exit']) is int and rec['exit'] == 0 and
+                need(file_digest(folder / filename) == hash_value, f'H{height} {filename} digest')
+            report, = report_file(folder / 'response.jsonl')
+            need(type(rec['exit']) is int and rec['exit'] == 0 and
                  type(rec['wallNs']) is int and rec['wallNs'] >= 0 and
                  type(rec['childCpuSeconds']) in (int, float) and math.isfinite(rec['childCpuSeconds']) and
                  rec['childCpuSeconds'] >= 0, f'H{height} complete sample')
-            reply = json.loads(data[0])
+            reply = report.body
+            if report.high_water is not None:
+                need(report.high_water == rec['highWater'], f'H{height} producer high-water record')
+                high_water.append(report.high_water)
             owner = reply['owner']
             need(type(owner) is list and len(owner) == 3 and owner[1:] == [height, 0], 'growth startup owner')
             claim_session(sessions, owner[0])
@@ -137,9 +143,11 @@ def readback(out, inputs):
             if counts is None:
                 counts = sizes
             need(counts == sizes, f'H{height} counts mismatch')
-            states.append(reply['state'])
+            if state is None:
+                state = reply['state']
+            else:
+                need(identical(reply['state'], state), f'H{height} probed/plain state mismatch')
             times[rec['mode']].append(rec['wallNs'])
-        need(all(s == states[0] for s in states), f'H{height} probed/plain state mismatch')
         if height == 599:
             recorded = json.loads((inputs / 'Prefix-complete/h599.json').read_bytes())['state']
             profile = json.loads((ROOT / PROFILE).read_bytes())
@@ -147,9 +155,10 @@ def readback(out, inputs):
             recorded['profile']['consensus'] = profile['consensus']
             for item in (recorded['profile'], recorded['snapshot'][0]['state'], recorded['modern']):
                 item['profileSha256'] = json.loads((inputs / 'Prefix-complete/initialize.jsonl').read_bytes())['profileSha256']
-            historical_match(states[0], recorded, 'H599 retained independent receipt')
+            historical_match(state, recorded, 'H599 retained independent receipt')
         result[str(height)] = {'counts': counts, 'wallNs': times,
-            'medianWallNs': {k: statistics.median(v) for k, v in times.items()}}
+            'medianWallNs': {k: statistics.median(v) for k, v in times.items()},
+            **({'highWater': high_water} if high_water else {})}
     summary = {'scope': 'accepted replay ancestry; startup includes replay and serialized observation',
                'samples': result}
     stored = out / 'summary.json'
@@ -201,7 +210,9 @@ def run(args):
                 rec = {'height': height, 'repetition': rep, 'mode': mode, 'directory': folder.name,
                     'command': cmd, 'exit': 0, 'wallNs': elapsed,
                     'childCpuSeconds': after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime,
-                    'files': {p.name: sha(p.read_bytes()) for p in sorted(folder.iterdir())}}
+                    'files': {p.name: file_digest(p) for p in sorted(folder.iterdir())},
+                    **({'highWater': session.high_water, 'transport': session.observation}
+                       if session.high_water is not None else {})}
                 manifest['samples'].append(rec)
                 (out / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
                 print(height, rep, mode, elapsed / 1e9, flush=True)

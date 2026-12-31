@@ -208,7 +208,7 @@ theorem collected {session pool observe keys localTrace limits native p trace s 
             cases answer with
             | error e => exact pureReturn ⟨e,rfl⟩
             | ok e => exact pureReturn ⟨e,rfl,rfl,checked received⟩
-          · simp only [sapling,↓reduceIte]
+          · simp only [sapling]
             exact pureReturn ⟨_,rfl⟩
         | some q =>
           have notSapling : slot.job.pool ≠ .sapling := by
@@ -223,7 +223,6 @@ theorem collected {session pool observe keys localTrace limits native p trace s 
             case' cons packet pending => refine pass ?_
           all_goals
             split
-            · exact pureReturn ⟨_,rfl⟩
             · refine through ?_; intro _ _ _
               split
               · refine pass ?_
@@ -234,6 +233,7 @@ theorem collected {session pool observe keys localTrace limits native p trace s 
                   exact pureReturn ⟨_,rfl,rfl,fun pool => False.elim (notSapling pool)⟩
               · exact pureReturn ⟨_,rfl⟩
               · exact pureReturn ⟨_,rfl⟩
+            · exact pureReturn ⟨_,rfl⟩
     · cases ran
 
 /-- This lookup cannot resolve to a native receipt at a Sapling position,

@@ -197,7 +197,8 @@ private theorem factor (u : Context) (c : Economics.Candidate) (p : MixedShielde
       c.prepared.proposal).isOk) : Returns (execute u c p) s (Explained u c p) := by
   unfold execute NU8Acceptance.collectWith NU8Acceptance.collectWithGate NU8Acceptance.withTransparent
   dsimp only
-  cases h : TypedCoinReport.report s!"{u.session}:{c.original.input.job}" c.prepared.request.parent
+  rw [← TypedCoinReport.reportDocument_isOk] at coins
+  cases h : TypedCoinReport.reportDocument s!"{u.session}:{c.original.input.job}" c.prepared.request.parent
       c.prepared.proposal
   case error => rw [h] at coins; contradiction
   dsimp only

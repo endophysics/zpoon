@@ -6,9 +6,9 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess as sp
 import sys
 
+from bonsai_session import Session
 from nu8_redjubjub_run import binary, check, emit, frame, info, wire
 
 
@@ -129,38 +129,19 @@ def capture(frozen, providers, originals, out):
         env = os.environ | dict(NU8_RED_JUBJUB_CAPTURE=str(folder), NU8_RED_JUBJUB_NATIVE=str(programs['shielded']),
             NU8_PEDERSEN_NATIVE=str(programs['native']), NU8_PEDERSEN_SPAWNS=str(folder/'sapling-processes'))
         emit(folder/'command.json',roles)
-        with (folder/'stderr').open('wb') as err, (folder/'stdout.jsonl').open('wb') as recv, \
-             (folder/'requests.jsonl').open('wb') as sent, (folder/'steps.jsonl').open('wb') as steps, \
-             sp.Popen([args[r[1:]] if r.startswith('@') else r for r in roles], cwd=src, env=env,
-                      stdin=sp.PIPE,stdout=sp.PIPE,stderr=err) as child:
-            def read():
-                line = child.stdout.readline()
-                if not line.endswith(b'\n'):
-                    raise ValueError(f'{name}: worker stopped; see {folder}/stderr')
-                recv.write(line)
-                recv.flush()
-                return json.loads(line)
-
+        with (folder/'requests.jsonl').open('wb') as sent, (folder/'steps.jsonl').open('wb') as steps, \
+             Session([args[r[1:]] if r.startswith('@') else r for r in roles], cwd=src, env=env,
+                     stdout_path=folder/'stdout.jsonl', stderr_path=folder/'stderr') as child:
             def send(label, command, status):
-                data = wire(command)
-                sent.write(data)
                 steps.write(wire(dict(label=label,status=status)))
-                child.stdin.write(data)
-                child.stdin.flush()
-                reply = read()
+                reply = child.exchange_json(command, capture=sent)
                 print(name,label,reply['status'],reply['height'], flush=True)
                 check(reply['status'],status,name+': '+label)
                 return reply
 
-            try:
-                init = read()
-                (selection(init,send,raw,historical) if select else acceptance(init,send,raw,folder))
-                child.stdin.close()
-                check(child.stdout.read(),b'','extraneous response')
-                check(child.wait(),0,name+' exit')
-            finally:
-                if child.returncode is None:
-                    child.kill()
+            init = child.receive()
+            (selection(init,send,raw,historical) if select else acceptance(init,send,raw,folder))
+            child.finish()
         for k,p in programs.items():
             check(binary(p),ids[k],k+' producer changed')
 

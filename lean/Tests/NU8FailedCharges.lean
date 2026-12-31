@@ -115,6 +115,23 @@ example {d : Deployment} {session : Nat} {logs : IO.Ref (Array Json)} {q : Scope
   rw [failedElsewhere] at ran
   cases ran
 
+/-- A streamed sink's IO failure does not erase the worker's reached
+reservations or renumber their entries in the original closed session. -/
+example {d : Deployment} {session : OwnedSession cap} {path : session.Coordinates}
+    {site : WorkerSite action (some emit)} {fault : IO.Error} {finish : World}
+    (closed : Closed d path) (frame : ScopedFailureFrame d site)
+    (failed : recordedAttempt d.providers site.session site.logs emit action site.scope site.start =
+      .error fault finish)
+    (later : (d.lock.state finish).Continues (d.lock.state d.last)) :
+    ∃ cs, CommandCharges d (reachedRecordedWorkerWire frame) cs ∧
+      (d.lock.state site.start).Charges (d.lock.state finish) cs ∧
+      ∀ c ∈ cs, ∃ e : OwnedEntry, path.entries[c.ticket.sequence]? = some e ∧ e.request = c.request := by
+  have rest : (d.lock.state (workerExit (recordedAttempt d.providers site.session site.logs emit
+      action site.scope site.start))).Continues (d.lock.state d.last) := by
+    simpa only [failed,workerExit] using later
+  simpa only [failed,workerExit] using closed.recorded_worker_charges frame rest
+
 #print axioms NU8BatchOwner.LockModel.run_underfunded_audit
 #print axioms worker_wire_timeline
 #print axioms Closed.worker_failure_charges
+#print axioms Closed.recorded_worker_charges

@@ -79,7 +79,8 @@ def wire(obj):
 
 
 def same(got, expected, what):
-    need(v7.compare(got, expected), what)
+    from nu8_reports import identical
+    need(identical(got, expected), what)
 
 
 def unique(pairs):
@@ -103,10 +104,9 @@ def load(p):
 
 
 def rows(p):
-    with p.open('rb') as stream:
-        for line in stream:
-            need(line.endswith(b'\n'), 'unterminated observation: ' + p.name)
-            yield decode(line)
+    from nu8_reports import report_file
+    for report in report_file(p):
+        yield report.body
 
 
 def identity(p):

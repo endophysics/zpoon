@@ -1,6 +1,7 @@
 module
 
 public import Lean.Data.Json
+public import Zcash.Runtime.NU8Report
 public import Zcash.Experimental.NU8.Parallel.SpendBatch.Publication
 import Std.Sync.Mutex
 import Zcash.Runtime.NU8SpendBatch
@@ -532,7 +533,9 @@ private def lossName : TicketLoss → String
   | .notDispatched => "notDispatched"
   | .transport _ => "transport"
 
-private def rowJson (r : ReservedChunk) (row : TicketReadback) : Json :=
+open Zcash.Runtime.NU8Report (Document array object value json hex)
+
+private def rowDocument (r : ReservedChunk) (row : TicketReadback) : Document :=
   let (aggregate, randomBytes, abort, loss) := match row.aggregate with
     | .reply ⟨.ok bit, bytes⟩ => (some bit, bytes, none, none)
     | .reply ⟨.error e, bytes⟩ => (none, bytes, some (abortName e), none)
@@ -542,37 +545,46 @@ private def rowJson (r : ReservedChunk) (row : TicketReadback) : Json :=
         | .unavailable => "unavailable"
         | _ => lossName e
       (none, none, some abort, some (match e with | .transport reason => reason | _ => lossName e))
-  let allocation := match row.allocation with | .bytes bs => some (encodeHex bs) | _ => none
-  let individual := match row.individual with | .reply values => some values | _ => none
-  Json.mkObj [
-    ("sequence", toJson row.sequence), ("generation", toJson r.opportunity.plan.owner.generation),
-    ("mode", toJson (modeName (some r.mode))), ("invocation", toJson r.invocation),
-    ("group", toJson r.opportunity.group.position), ("chunk", toJson r.opportunity.before.length),
-    ("members", toJson (row.members.map Member.index)), ("prefix", toJson row.prefix),
-    ("history", toJson (row.history.map encodeHex)), ("allocation", toJson allocation),
-    ("randomBytes", toJson randomBytes), ("aggregate", toJson aggregate), ("abort", toJson abort),
-    ("loss", toJson loss), ("individual", toJson individual)]
+  let allocation := match row.allocation with | .bytes bs => hex bs | _ => json .null
+  let individual := match row.individual with
+    | .reply values => array fun emit => do for accepted in values do emit (value accepted)
+    | _ => json .null
+  object [
+    ("sequence",value row.sequence),("generation",value r.opportunity.plan.owner.generation),
+    ("mode",value (modeName (some r.mode))),("invocation",value r.invocation),
+    ("group",value r.opportunity.group.position),("chunk",value r.opportunity.before.length),
+    ("members",array fun emit => do for member in row.members do emit (value member.index)),
+    ("prefix",value row.prefix),("history",row.history.elim (json .null) hex),("allocation",allocation),
+    ("randomBytes",value randomBytes),("aggregate",value aggregate),("abort",value abort),
+    ("loss",value loss),("individual",individual)]
 
-public def report (h : Handle) : IO Json := do
+/-- Snapshot the independent ticket ledger at the command completion boundary.
+Issued rows, including refused/cancelled attempts, are never diagnostic-truncated. -/
+public def reportDocument (h : Handle) : IO Document := do
   let state ← h.state.atomically get
   let rows := state.rows
   let mut aggregateCalls := 0
   let mut individualCalls := 0
   let mut logicalCoefficientBytes := 0
-  let mut reports := #[]
-  for (request, row) in state.owner.issued.zip rows do
+  for row in rows do
     match row.aggregate with
     | .missing _ => pure ()
     | .reply _ | .discarded .. => aggregateCalls := aggregateCalls + 1
     if let .reply values := row.individual then individualCalls := individualCalls + values.length
     logicalCoefficientBytes := logicalCoefficientBytes + 16 * row.prefix.getD 0
-    reports := reports.push (rowJson request row)
-  return Json.mkObj [
-    ("session", toJson h.session), ("mode", toJson (modeName state.mode)),
-    ("entropy", toJson (if h.controlled then "controlled" else "os-after-freeze")),
-    ("cap", toJson h.config.cap), ("width", toJson h.config.width.val), ("quota", toJson h.config.quota.val),
-    ("attempts", toJson state.owner.issued.size), ("pending", toJson (state.owner.issued.size - rows.size)),
-    ("aggregateCalls", toJson aggregateCalls), ("individualCalls", toJson individualCalls),
-    ("logicalCoefficientBytes", toJson logicalCoefficientBytes), ("rows", .arr reports)]
+  return object [
+    ("session",value h.session),("mode",value (modeName state.mode)),
+    ("entropy",value (if h.controlled then "controlled" else "os-after-freeze")),
+    ("cap",value h.config.cap),("width",value h.config.width.val),("quota",value h.config.quota.val),
+    ("attempts",value state.owner.issued.size),("pending",value (state.owner.issued.size - rows.size)),
+    ("aggregateCalls",value aggregateCalls),("individualCalls",value individualCalls),
+    ("logicalCoefficientBytes",value logicalCoefficientBytes),("rows",array fun emit => do
+      let mut i := 0
+      for row in rows do
+        if let some request := state.owner.issued[i]? then emit (rowDocument request row)
+        i := i + 1)]
+
+public def report (h : Handle) : IO Json := do
+  NU8Report.collect (← reportDocument h)
 
 end Zcash.Runtime.NU8BatchOwner

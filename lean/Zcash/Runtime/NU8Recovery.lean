@@ -1,6 +1,7 @@
 module
 import all Zcash.Runtime.Historical.Protocol
 public import Zcash.Runtime.LegacyIdentity.Sha256
+public import Zcash.Runtime.NU8Framing
 public import Zcash.Experimental.NU8.Economics.LocalRecovery
 
 public section
@@ -31,32 +32,57 @@ def decode (job : RecoveryJob) (reply : Json) : Except Acceptance.Failure Replie
       ("actionIndex", toJson index)] do throw bad
   throw (.rejected "invalid-note")
 
-/-- Each nonempty job starts its own one-shot, bounded native exchange. Its
-response cannot be detached from the job at finalization. Run at repo root. -/
+/-- The refusal can echo the request. The successful native record has
+twelve trace calls per Action; each serializes at most 2 KiB of input and
+output bytes as hex, plus the 820-byte Action, note and recipient echoes. -/
+def replyCapacity (job : RecoveryJob) (q : Json) : Nat :=
+  NU8Framing.extent q + 4096 + job.actions.length * 65536
+
+structure Exchange where
+  status : Nat
+  data : String
+
+/-- Each nonempty job starts one native exchange, with a record budget
+selected from its Action inventory. -/
+def exchange (binary : String) (job : RecoveryJob) : IO Exchange :=
+  let q := request job
+  tryCatch (IO.FS.withTempFile fun file input => IO.FS.withTempFile fun _ output => do
+    file.putStr (NU8Framing.line q)
+    file.flush
+    let delivered ← NU8Framing.supervise #["-I","-S","-B","tools/nu8_transport_exchange.py","--json-spool",
+      "60000",toString (replyCapacity job q),"1048576",input.toString,output.toString,binary]
+    match delivered with
+    | .ok () => return ⟨0,← IO.FS.readFile output⟩
+    | .error e => return ⟨(match e with
+      | "capability" => 11 | "timeout" => 12 | "limit" => 14 | "cancelled" => 15
+      | "malformed" => 16 | "retirement" => 17 | _ => 13), ""⟩)
+    (fun _ => pure ⟨14,""⟩)
+
+def nativeFrame (job : RecoveryJob) (run : Exchange) : Json :=
+  let q := request job
+  let parsed := Json.parse run.data
+  let sent := if run.status == 11 then 0 else (NU8Framing.line q).utf8ByteSize
+  .mkObj [("request",q),("exit",toJson run.status),
+    ("response",parsed.toOption.getD (.str run.data)),("responseFrame",.str run.data),
+    ("requestBytes",toJson sent),("responseBytes",toJson run.data.utf8ByteSize)]
+
+def decodeExchange (job : RecoveryJob) (run : Exchange) : Except Acceptance.Failure Replies := do
+  if run.status != 0 then
+    throw (match run.status with
+      | 11 => .operational "capability" | 12 => .operational "timeout"
+      | 14 => .operational "limit" | 15 => .operational "cancelled"
+      | 16 => .provider "malformed recovery" | 17 => .operational "recovery retirement"
+      | _ => .provider "recovery process")
+  let .ok reply := Json.parse run.data | throw (.provider "malformed recovery")
+  decode job reply
+
 def collect (binary : String) (job : RecoveryJob) (trace : IO.Ref (List Json)) :
     IO (Except Acceptance.Failure Replies) := do
   unless job.ready do return .error (.operational "recovery source")
   if job.actions.isEmpty then return .ok ⟨job,[],[]⟩
-  let q := request job
-  let encoded := q.compress ++ "\n"
-  if encoded.utf8ByteSize > 64 * 1024 * 1024 then return .error (.operational "limit")
-  let result ← (IO.Process.output {cmd := "python3", args := #["-I", "-S",
-    "tools/nu8_recovery_exchange.py", binary]} (some encoded)).toBaseIO
-  let .ok run := result | return .error (.operational "capability")
-  let parsed := Json.parse run.stdout
-  -- Exit 11 is the supervisor's failed native spawn. For other outcomes,
-  -- count the offered input and only stdout actually handed back to Lean.
-  let sent := if run.exitCode == 11 then 0 else encoded.utf8ByteSize
-  trace.modify (Json.mkObj [("request",q),("exit",toJson run.exitCode.toNat),
-    ("response",parsed.toOption.getD (.str run.stdout)),("responseFrame",.str run.stdout),
-    ("requestBytes",toJson sent),("responseBytes",toJson run.stdout.utf8ByteSize)] :: ·)
-  if run.exitCode != 0 || !run.stderr.isEmpty then
-    return .error (match run.exitCode.toNat with
-      | 11 => .operational "capability" | 12 => .operational "timeout"
-      | 14 => .operational "limit" | 16 => .provider "malformed recovery"
-      | _ => .provider "recovery process")
-  let .ok reply := parsed | return .error (.provider "malformed recovery")
-  return decode job reply
+  let run ← exchange binary job
+  trace.modify (nativeFrame job run :: ·)
+  return decodeExchange job run
 
 open Zcash.Pools.Orchard
 

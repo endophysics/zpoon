@@ -86,16 +86,7 @@ private theorem BlakeValue.checked {send} (h : BlakeValue send) : BlakeReplies s
 private theorem scriptLocal {req ans} (r : Returned (ScriptBackend.Backend.localBlake req) ans) :
     ConcreteBlake.exchange req = ans := by
   obtain ⟨s,t,r⟩ := r
-  unfold ScriptBackend.Backend.localBlake ScriptBackend.localBlakeWith at r
-  obtain ⟨⟨⟩,_,_,r⟩ := returned_bind r
-  split at r
-  · exact (EST.Out.ok.inj r).1
-  · dsimp only at r
-    split at r
-    · obtain ⟨_,_,failed,_⟩ := returned_bind r
-      unfold ScriptBackend.failure at failed
-      cases failed
-    · exact (EST.Out.ok.inj r).1
+  exact (EST.Out.ok.inj r).1
 
 private theorem captureBlake {capture : ScriptTrace.Capture} (concrete : capture.concrete = true)
     {send : BlakeSend} (blake : BlakeValue send) : BlakeReplies (capture.exchange send) := by
@@ -199,6 +190,7 @@ private theorem backend {old sha b} (p : Providers sha old) (ran : Returned (Bra
       exact truthfulSHA (p.sha _ _ _ ⟨s,u,observed⟩)
     | error e => cases e <;> cases result
   · intro scope rows e ran
+    obtain ⟨_,_,ran⟩ := transportBind ran
     cases gate : old.joinSplitSignatures <;> simp only [gate] at ran
     all_goals
       obtain ⟨selected,_,ran⟩ := transportBind ran

@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from bonsai_session import Session
+from nu8_reports import report_file
 from nu8_acceptance_exact import exact
 from nu8_acceptance_identity import info
 import nu8_parallel_precedence as probe
@@ -30,7 +31,7 @@ def check(prior, out):
     verdicts = {}
     for lane, width in LANES.items():
         folder = out / lane
-        replies = probe.read_lines(folder / 'stdout.jsonl')
+        replies = (report.body for report in report_file(folder / 'stdout.jsonl'))
         before = next(replies)
         exact(before['observed'], initial['observed'], lane + ': reviewed historical cut')
         for step, request, result in zip(cases(width), probe.read_lines(folder / 'stdin.jsonl'), replies, strict=True):

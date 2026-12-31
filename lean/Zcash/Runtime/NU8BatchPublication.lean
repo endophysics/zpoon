@@ -33,7 +33,7 @@ structure Configuration where private mk ::
   private saplingLog : IO.Ref (Array Json)
   private actionLog : IO.Ref (Array Json)
   private stages : IO.Ref (Array String)
-  log : IO.Ref (List (String × Json))
+  log : NU8Acceptance.Log
   private saplingSignatures : IO.Ref (Array Json)
   private localSapling : NU8LocalSapling.Trace
   private actionSignatures : IO.Ref (Array Json)
@@ -74,7 +74,7 @@ def Configuration.backend (c : Configuration) (p : NU8Acceptance.Providers) (ses
         | some workers => fun candidate plan => NU8Acceptance.schedule p session workers c.log candidate plan
   let base : Backend IO := {
     send := Digest.send Digest.sha,
-    header := NU8Acceptance.headerExchange p.headerMode p.headerCommand p.headerDeadline session c.log,
+    header := NU8Acceptance.headerExchange p.headerMode p.headerCommand p.headerDeadline session c.log.fields,
     build := p.scripts.pq.identity,
     collect,
     sapling := SaplingTree.exchange p.sapling (some c.saplingLog),
@@ -91,11 +91,11 @@ def Configuration.backend (c : Configuration) (p : NU8Acceptance.Providers) (ses
     NU8Acceptance.collectBatch p h c.log observe c.localSapling c.lifetime⟩
 
 def actionOrdinary (p : NU8Acceptance.Providers) (session job : Nat) (sapling action : IO.Ref (Array Json))
-    (stages : IO.Ref (Array String)) (log : IO.Ref (List (String × Json))) (observe : NU8RedJubjub.Observers)
+    (stages : IO.Ref (Array String)) (log : NU8Acceptance.Log) (observe : NU8RedJubjub.Observers)
     (trace : NU8LocalSapling.Trace) (check : NU8Acceptance.ActionCheck) : Backend IO :=
   let base : Backend IO := {
     send := Digest.send Digest.sha
-    header := NU8Acceptance.headerExchange p.headerMode p.headerCommand p.headerDeadline session log
+    header := NU8Acceptance.headerExchange p.headerMode p.headerCommand p.headerDeadline session log.fields
     build := p.scripts.pq.identity
     collect := NU8Acceptance.collectLocalActions p session log observe trace check
     sapling := SaplingTree.exchange p.sapling (some sapling)
@@ -131,6 +131,7 @@ structure BatchReadback (p : NU8Acceptance.Providers) (session : Nat) (h : NU8Ba
     (q : Scope) (out : Ready q) (action : ActionBatch := none) where private mk ::
   configuration : Configuration
   traceLog : IO.Ref (Array Json)
+  record : Option (NU8Report.AttemptRecord → IO Unit)
   workerAt : World
   workerDone : World
   entered : World
@@ -139,7 +140,7 @@ structure BatchReadback (p : NU8Acceptance.Providers) (session : Nat) (h : NU8Ba
   claimed : World
   private hooks : NU8Acceptance.BatchLifetime
   private attempted : NU8Acceptance.attemptWithAction p session traceLog id (some h) (actionRoute action)
-    q workerAt = .ok (.ok out) workerDone
+    q record workerAt = .ok (.ok out) workerDone
   validation : validateBatchM (configuration.backendWith p session h action) q entered = .ok (.ok out) validated
   private loaded : (configuration.lifetime.get : IO _) validated = .ok (some hooks) claiming
   private claim : hooks.claim claiming = .ok true claimed
@@ -189,7 +190,7 @@ theorem BatchReadback.session_eq {p session h q out} (a : BatchReadback p sessio
 
 theorem BatchReadback.header_eq {p session h q out} (a : BatchReadback p session h q out) :
     a.backend.ordinary.header =
-      NU8Acceptance.headerExchange p.headerMode p.headerCommand p.headerDeadline session a.configuration.log := by
+      NU8Acceptance.headerExchange p.headerMode p.headerCommand p.headerDeadline session a.configuration.log.fields := by
   cases hp : p.localPedersen <;> cases ha : p.localSinsemilla <;>
     simp only [BatchReadback.backend,Configuration.backendWith,Configuration.backend,hp,ha,Bool.false_eq_true,↓reduceIte] <;> rfl
 
@@ -218,11 +219,12 @@ private theorem finally_at {x : IO α} {cleanup : IO β} {s t : World}
     · cases ran
   · split at ran <;> cases ran
 
-private theorem checked_attempt_with {p session traces h q out start finish action}
+set_option maxHeartbeats 800000 in
+private theorem checked_attempt_with {p session traces h q out start finish action record}
     (returned : NU8Acceptance.attemptWithAction p session traces id (some h) (actionRoute action)
-      q start = .ok (.ok out) finish) :
+      q record start = .ok (.ok out) finish) :
     ∃ a : BatchReadback p session h q out action,
-      a.traceLog = traces ∧ a.workerAt = start ∧ a.workerDone = finish := by
+      a.traceLog = traces ∧ a.workerAt = start ∧ a.workerDone = finish ∧ a.record = record := by
   have ran := returned
   unfold NU8Acceptance.attemptWithAction at ran
   dsimp only at ran
@@ -256,7 +258,8 @@ private theorem checked_attempt_with {p session traces h q out start finish acti
           | error returned => exact (EST.Out.ok.inj tail).1
           | ok checked =>
             simp only [EarlyReturn.runK] at tail
-            obtain ⟨_,_,_,tail⟩ := returned_bind tail -- batch budget
+            obtain ⟨_,_,_,tail⟩ := returned_bind tail -- batch budget snapshot
+            obtain ⟨_,_,_,tail⟩ := returned_bind tail -- batch budget document
             obtain ⟨_,_,_,tail⟩ := returned_bind tail -- Action signatures
             obtain ⟨_,_,_,tail⟩ := returned_bind tail -- Sapling signatures
             obtain ⟨_,_,_,tail⟩ := returned_bind tail -- write the observations
@@ -275,8 +278,12 @@ private theorem checked_attempt_with {p session traces h q out start finish acti
               case' error => obtain ⟨_,_,_,tail⟩ := returned_bind tail -- close after refusal
               all_goals
                 replace tail := NU8RedJubjub.skipPure tail
-                obtain ⟨_,_,_,last⟩ := returned_bind tail -- report
-                exact (EST.Out.ok.inj last).1
+                obtain ⟨_,_,_,tail⟩ := returned_bind tail -- document fields
+                split at tail
+                case' h_1 => obtain ⟨_,_,_,tail⟩ := returned_bind tail -- collect compatibility report
+                all_goals
+                  obtain ⟨_,_,_,last⟩ := returned_bind tail -- report sink
+                  exact (EST.Out.ok.inj last).1
         obtain ⟨_,claim⟩ := finally_at claim
         obtain ⟨candidate,validatedWorld,ran,claim⟩ := returned_bind claim
         cases candidate with
@@ -307,8 +314,8 @@ private theorem checked_attempt_with {p session traces h q out start finish acti
                 cases action with
                 | none => exact validated
                 | some selected => cases selected; exact validated
-              refine ⟨⟨config,traces,start,finish,validateAt,validatedWorld,u,v,owner,returned,?_,loaded,claimedCall⟩,
-                rfl,rfl,rfl⟩
+              refine ⟨⟨config,traces,record,start,finish,validateAt,validatedWorld,u,v,owner,returned,?_,loaded,claimedCall⟩,
+                rfl,rfl,rfl,rfl⟩
               split at profile
               · unfold ProtocolPedersen.withProfile at profile
                 split at profile
@@ -321,15 +328,24 @@ private theorem checked_attempt_with {p session traces h q out start finish acti
 
 private theorem checked_attempt {p session traces h q out start finish}
     (returned : NU8Acceptance.attemptUsing p session traces id (some h) q start = .ok (.ok out) finish) :
-    ∃ a : BatchReadback p session h q out, a.traceLog = traces ∧ a.workerAt = start ∧ a.workerDone = finish :=
-  checked_attempt_with (action := none) returned
+    ∃ a : BatchReadback p session h q out, a.traceLog = traces ∧ a.workerAt = start ∧ a.workerDone = finish := by
+  obtain ⟨a,log,start,finish,_⟩ := checked_attempt_with (action := none) (record := none) returned
+  exact ⟨a,log,start,finish⟩
+
+private theorem action_batch_record_returned_at {p session traces h q out start finish check mode record}
+    (returned : NU8Acceptance.attemptWithAction p session traces id (some h) (some (check,some mode))
+      q record start = .ok (.ok out) finish) :
+    ∃ a : BatchReadback p session h q out (some (check,mode)),
+      a.traceLog = traces ∧ a.workerAt = start ∧ a.workerDone = finish ∧ a.record = record :=
+  checked_attempt_with (action := some (check,mode)) returned
 
 private theorem action_batch_returned_at {p session traces h q out start finish check mode}
     (returned : NU8Acceptance.attemptWithAction p session traces id (some h) (some (check,some mode))
-      q start = .ok (.ok out) finish) :
+      q none start = .ok (.ok out) finish) :
     ∃ a : BatchReadback p session h q out (some (check,mode)),
-      a.traceLog = traces ∧ a.workerAt = start ∧ a.workerDone = finish :=
-  checked_attempt_with (action := some (check,mode)) returned
+      a.traceLog = traces ∧ a.workerAt = start ∧ a.workerDone = finish := by
+  obtain ⟨a,log,start,finish,_⟩ := action_batch_record_returned_at (record := none) returned
+  exact ⟨a,log,start,finish⟩
 
 def selectedAttempt (p : NU8Acceptance.Providers) (session : Nat) (traces : IO.Ref (Array Json)) :
     Retained.Checker IO := NU8Acceptance.attemptSelected p session traces id
@@ -337,13 +353,52 @@ def selectedAttempt (p : NU8Acceptance.Providers) (session : Nat) (traces : IO.R
 def ordinaryAttempt (p : NU8Acceptance.Providers) (session : Nat) (traces : IO.Ref (Array Json)) :
     Retained.Checker IO := NU8Acceptance.attempt p session traces id
 
+def ordinaryAttemptWithRecord (p : NU8Acceptance.Providers) (session : Nat) (traces : IO.Ref (Array Json))
+    (record : Option (NU8Report.AttemptRecord → IO Unit)) : Retained.Checker IO :=
+  fun q => NU8Acceptance.attemptWithAction p session traces id none none q record
+
+/-- Dispatch with the observation sink used by the live acceptance and
+selection workers. -/
+def recordedAttempt (p : NU8Acceptance.Providers) (session : Nat) (traces : IO.Ref (Array Json))
+    (emit : NU8Report.AttemptRecord → IO Unit) (action : Option NU8Acceptance.ActionCheck) :
+    Retained.Checker IO :=
+  NU8Acceptance.attemptRecordAuthorized p action session traces emit id
+
+def recordedAcceptanceCheck (p : NU8Acceptance.Providers) (action : Option NU8Acceptance.ActionCheck)
+    (session : Nat) (attempts : NU8Report.Attempts) : Retained.Checker IO :=
+  NU8Acceptance.observedCheck p action session id attempts
+
+/-- A successful live acceptance check comes from the same ready value
+returned before recording the attempt; spool refusal cannot produce it. -/
+theorem recorded_acceptance_returned {p action session attempts q out}
+    (seen : Returned (recordedAcceptanceCheck p action session attempts q) (.ok out)) :
+    ∃ (cell : IO.Ref (Option NU8Report.AttemptRecord)) (traces : IO.Ref (Array Json)),
+      Returned (recordedAttempt p session traces (cell.set ∘ some) action q) (.ok out) := by
+  obtain ⟨s,t,ran⟩ := seen
+  unfold recordedAcceptanceCheck NU8Acceptance.observedCheck at ran
+  obtain ⟨cell,_,_,ran⟩ := returned_bind ran
+  obtain ⟨traces,u,_,ran⟩ := returned_bind ran
+  obtain ⟨checked,v,entered,ran⟩ := returned_bind ran
+  obtain ⟨_,_,_,ran⟩ := returned_bind ran
+  obtain ⟨spooled,_,_,ran⟩ := returned_bind ran
+  cases spooled
+  · obtain ⟨_,_,_,ran⟩ := returned_bind ran
+    cases ran
+  · cases ran
+    exact ⟨cell,traces,u,v,entered⟩
+
 /-- This is the entered opt-in arm of `selectedAttempt`, not a second
 implementation or a worker available without a live owner. -/
 def batchAttempt (p : NU8Acceptance.Providers) (session : Nat) (traces : IO.Ref (Array Json))
     (h : NU8BatchOwner.Handle) : Retained.Checker IO := NU8Acceptance.attemptUsing p session traces id (some h)
 
+def batchAttemptWithRecord (p : NU8Acceptance.Providers) (session : Nat) (traces : IO.Ref (Array Json))
+    (h : NU8BatchOwner.Handle) (record : Option (NU8Report.AttemptRecord → IO Unit)) : Retained.Checker IO :=
+  fun q => NU8Acceptance.attemptWithAction p session traces id (some h) none q record
+
 theorem BatchReadback.attempt_returned {p session h q out} (a : BatchReadback p session h q out) :
-    batchAttempt p session a.traceLog h q a.workerAt = .ok (.ok out) a.workerDone :=
+    batchAttemptWithRecord p session a.traceLog h a.record q a.workerAt =
+      .ok (.ok out) a.workerDone :=
   a.attempted
 
 theorem batch_returned_at {p session traces h q out start finish}
@@ -760,7 +815,7 @@ theorem Reached.owner_entries {p session h q out} {a : BatchReadback p session h
 
 theorem Reached.header_returned {p session h q out} {a : BatchReadback p session h q out}
     (r : Reached a) :
-    Returned (NU8Acceptance.headerExchange p.headerMode p.headerCommand p.headerDeadline session a.configuration.log
+    Returned (NU8Acceptance.headerExchange p.headerMode p.headerCommand p.headerDeadline session a.configuration.log.fields
       (Header.request q r.candidate.prepared.block)) r.reply :=
   a.header_eq ▸ r.stages.observedHeader
 
@@ -781,7 +836,7 @@ private theorem Reached.header_sound {m : Meaning} {p session h q out} {a : Batc
     | error _ => rw [entered] at checked; cases checked
     | ok _ => simp [entered,positive,Header.complete,foreign] at checked
   subst owner
-  exact law session a.configuration.log _ (positive ▸ r.header_returned)
+  exact law session a.configuration.log.fields _ (positive ▸ r.header_returned)
 
 /-- Primitive meaning only for the selected header exchange and the reached
 typed collection and tree construction. No law about a replacement backend
@@ -799,6 +854,14 @@ private theorem BatchReadback.hashes {m : Meaning} {p session h q out}
   rw [sha,a.hash_eq]
   exact Digest.truth Digest.sha q.input.job
 
+private theorem withTempFile_at {f : IO.FS.Handle → System.FilePath → IO α}
+    (ran : IO.FS.withTempFile f s = .ok a t) :
+    ∃ handle path u v, f handle path u = .ok a v := by
+  unfold IO.FS.withTempFile at ran
+  obtain ⟨⟨handle,path⟩,u,_,next⟩ := returned_bind ran
+  obtain ⟨v,used⟩ := finally_at next
+  exact ⟨handle,path,u,v,used⟩
+
 private theorem native_header_owner {command deadline log demand owner}
     (returned : Returned (NU8Acceptance.equihash command deadline log demand) (.result owner true)) :
     owner = demand := by
@@ -807,30 +870,55 @@ private theorem native_header_owner {command deadline log demand owner}
   dsimp only at ran
   obtain ⟨_,_,_,ran⟩ := returned_bind ran
   obtain ⟨_,_,_,ran⟩ := returned_bind ran
-  obtain ⟨result,_,_,ran⟩ := returned_bind ran
-  cases result with
-  | error => cases ran
-  | ok run =>
-    by_cases refused : (run.exitCode != 0 || !run.stderr.isEmpty) = true
-    · simp only [refused,↓reduceIte] at ran
-      split at ran <;> cases ran
-    · simp only [refused,↓reduceIte] at ran
-      cases decoded : Json.parse run.stdout with
-      | error err => simp only [decoded] at ran; cases ran
-      | ok j =>
-        simp only [decoded] at ran
-        obtain ⟨_,_,_,ran⟩ := returned_bind ran
-        cases echoed : j.getObjVal? "request" with
-        | error err => simp only [echoed] at ran; cases ran
-        | ok echo =>
-          simp only [echoed] at ran
-          cases valid : j.getObjValAs? Bool "valid" with
-          | error err => simp only [valid] at ran; cases ran
-          | ok bit =>
-            simp only [valid] at ran
-            split at ran
-            · cases ran
-            · exact (Header.Reply.result.inj (EST.Out.ok.inj ran).1).1.symm
+  obtain ⟨_,_,caught,done⟩ := returned_bind ran
+  change EST.tryCatch _ (fun _ => EST.pure (Except.error (Header.Reply.operational "Equihash spool")))
+    _ = _ at caught
+  simp only [EST.tryCatch] at caught
+  split at caught
+  case' h_2 => cases caught; cases done
+  rename_i returned finish used
+  cases caught
+  obtain ⟨reply,_,used,tag⟩ := returned_bind used
+  cases tag
+  have same : reply = .result owner true := (EST.Out.ok.inj done).1
+  obtain ⟨_,_,_,_,used⟩ := withTempFile_at (same ▸ used)
+  obtain ⟨_,_,_,_,used⟩ := withTempFile_at used
+  obtain ⟨_,_,_,used⟩ := returned_bind used -- request
+  obtain ⟨_,_,_,used⟩ := returned_bind used -- flush
+  obtain ⟨sent,_,_,used⟩ := returned_bind used
+  cases sent with
+  | error err =>
+    by_cases capability : err = "capability"
+    · subst err; cases used
+    by_cases timeout : err = "timeout"
+    · subst err; cases used
+    by_cases limit : err = "limit"
+    · subst err; cases used
+    by_cases cancelled : err = "cancelled"
+    · subst err; cases used
+    by_cases retirement : err = "retirement"
+    · subst err; cases used
+    simp only [capability,timeout,limit,cancelled,retirement] at used
+    cases used
+  | ok unit =>
+    cases unit
+    obtain ⟨body,_,_,used⟩ := returned_bind used
+    cases decoded : Json.parse body with
+    | error err => simp only [decoded] at used; cases used
+    | ok j =>
+      simp only [decoded] at used
+      obtain ⟨_,_,_,used⟩ := returned_bind used
+      cases echoed : j.getObjVal? "request" with
+      | error err => simp only [echoed] at used; cases used
+      | ok echo =>
+        simp only [echoed] at used
+        cases valid : j.getObjValAs? Bool "valid" with
+        | error err => simp only [valid] at used; cases used
+        | ok bit =>
+          simp only [valid] at used
+          split at used
+          · cases used
+          · exact (Header.Reply.result.inj (EST.Out.ok.inj used).1).1.symm
 
 private theorem header_owner {mode command deadline session log demand owner}
     (returned : Returned (NU8Acceptance.headerExchange mode command deadline session log demand) (.result owner true)) :
@@ -862,10 +950,10 @@ theorem BatchReadback.installedLocal {m p session h q out} (a : BatchReadback p 
   apply SaplingLocal.installedBatchIO a.returned keys m prior (a.hashes laws.sha) _ laws.trees _ outside
   · intro request owner returned
     have ran : Returned (NU8Acceptance.headerExchange p.headerMode p.headerCommand p.headerDeadline
-        session a.configuration.log request) (.result owner true) := by simpa only [a.header_eq] using returned
+        session a.configuration.log.fields request) (.result owner true) := by simpa only [a.header_eq] using returned
     have same := header_owner ran
     subst owner
-    exact laws.header session a.configuration.log request ran
+    exact laws.header session a.configuration.log.fields request ran
   · intro plan answers collected
     rw [a.build_eq]
     exact (laws.observations plan answers collected).residual selected collected
@@ -938,6 +1026,27 @@ theorem worker_readback_at {p session traces q out s t}
     | some mode =>
       obtain ⟨a,logs,start,finish⟩ := checked_attempt after
       exact Or.inr ⟨h,mode,a,rfl,by rw [start]; exact readMode,logs,finish⟩
+
+theorem recorded_worker_readback_at {p session traces emit q out s t}
+    (ok : recordedAttempt p session traces emit none q s = .ok (.ok out) t) :
+    (∃ start, ordinaryAttemptWithRecord p session traces (some emit) q start = .ok (.ok out) t) ∨
+      ∃ (h : NU8BatchOwner.Handle) (mode : Mode) (a : BatchReadback p session h q out),
+        p.batch = some h ∧ NU8BatchOwner.mode h s = .ok (some mode) a.workerAt ∧
+        a.traceLog = traces ∧ a.workerDone = t ∧ a.record = some emit := by
+  unfold recordedAttempt NU8Acceptance.attemptRecordAuthorized at ok
+  cases selected : p.batch with
+  | none =>
+    simp only [selected,Option.isSome,Bool.false_and] at ok
+    exact Or.inl ⟨s,NU8RedJubjub.skipPure ok⟩
+  | some h =>
+    simp only [selected,Option.isSome,Bool.false_and] at ok
+    obtain ⟨mode,u,readMode,after⟩ := returned_bind ok
+    cases mode with
+    | none => exact Or.inl ⟨u,after⟩
+    | some mode =>
+      obtain ⟨a,logs,start,finish,sink⟩ :=
+        checked_attempt_with (action := none) (record := some emit) after
+      exact Or.inr ⟨h,mode,a,rfl,by rw [start]; exact readMode,logs,finish,sink⟩
 
 theorem worker_readback {p session traces q out}
     (ok : Returned (selectedAttempt p session traces q) (.ok out)) :

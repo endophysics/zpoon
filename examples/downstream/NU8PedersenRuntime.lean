@@ -37,7 +37,7 @@ example {m p session traces q out} (sapling : p.localPedersen = true)
 
 example {p session q out} (checked : NU8PedersenPublication.Checked p session q out) :
     ∃ a : NU8RedJubjub.Admitted q out, a.backend.build = p.scripts.pq.identity ∧
-      Returned (NU8RedJubjub.configuredHeader p.headerMode p.headerCommand p.headerDeadline session a.log
+      Returned (NU8RedJubjub.configuredHeader p.headerMode p.headerCommand p.headerDeadline session a.log.fields
         (Header.request q a.candidate.prepared.block)) a.reply ∧
       Returned (NU8RedJubjub.configuredCollect p session a.log a.observer a.candidate a.work.plan)
         (.ok a.answers) := by

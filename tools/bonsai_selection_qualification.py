@@ -1,18 +1,17 @@
 """Exercise the local verifier in retained branch selection and publication."""
 import argparse
-import hashlib
-import json
 from pathlib import Path
 import time
 
 import bonsai_programs
-from bonsai_session import MAX_FRAME, Session
+from bonsai_session import Session
+from nu8_reports import array, captured, iter_wire, logical_file
 from bonsai_state import compare, diagnostics, events, frames, integer, require, same, seconds
 from observations import sha256
 from bonsai_acceptance_qualification import genesis_check, inputs
 import nu8_selection_scenarios as cases
 from nu8_selection_campaign import request
-from v7_digest_json import load, loads
+from v7_digest_json import loads
 
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = {'attempts', 'checked', 'detail', 'height', 'issued', 'notices', 'owner',
@@ -33,14 +32,21 @@ def script_for(evidence):
 
 
 def reply_check(reply):
-    require(isinstance(reply, dict) and reply.keys() == FIELDS, 'selection reply fields')
+    require(isinstance(reply, dict) and reply.keys() - {'diagnostics', 'monetary'} == FIELDS, 'selection reply fields')
     require(isinstance(reply['owner'], list) and len(reply['owner']) == 3, 'selection owner')
     for value in reply['owner']:
         integer(value, 'selection owner')
     for key in ('height', 'notices', 'progress'):
         integer(reply[key], 'selection ' + key)
-    require(isinstance(reply['attempts'], list), 'selection attempts')
-    list(events(reply['attempts']))
+    require(array(reply['attempts']), 'selection attempts')
+    for _ in events(reply['attempts']):
+        pass
+
+
+def projected_tips(rows):
+    # The independent pre-monetary fixture commits to the selection coordinates.
+    # Comparing the complete paired worker receipts still covers monetary rows.
+    return [{k: v for k, v in row.items() if k != 'monetary'} for row in rows]
 
 
 def initial_check(reply):
@@ -49,11 +55,11 @@ def initial_check(reply):
                        'rank': 0, 'progress': 0, 'notices': 0, 'attempts': [],
                        'issued': [], 'ticket': None, 'detail': None}.items():
         same(reply[key], value, 'selection initial ' + key)
-    require(isinstance(reply['state'], dict) and isinstance(reply['checked'], list),
+    require(isinstance(reply['state'], dict) and array(reply['checked']),
             'selection initial state and checked')
     # The book starts with a missing anchor. The first request installs the
     # research policy; only subsequent full observations can report a checked tip.
-    same(reply['checked'], [dict(cut=599, height=599, phase='historical', rank=0,
+    same(projected_tips(reply['checked']), [dict(cut=599, height=599, phase='historical', rank=0,
                                  status='missingAnchor', tip=reply['tip'], work=reply['work'])],
          'selection initial tips')
 
@@ -92,19 +98,20 @@ def metadata(initial, rows, expected, nonce):
         if i != 7:
             for field in ('detail', 'ticket'):
                 same(reply[field], None, 'unexpected selection ' + field)
-    same(plan['checked'], tips[::-1], 'selection planned tips')
+    same(projected_tips(plan['checked']), tips[::-1], 'selection planned tips')
     same(plan['ticket'], dict(cut=599, length=0, modern=True, owner=plan['owner'], rank=3),
          'selection planned ticket')
-    same(plan['detail'], dict(capacity=1024, required=3, withinCapacity=True), 'selection capacity')
+    same(plan['detail'], dict(capacity=3 if 'diagnostics' in plan else 1024, required=3, withinCapacity=True),
+         'selection capacity')
     same(plan['issued'], [], 'selection premature issuance')
-    same(published['checked'], [dict(t, cut=t['height']) for t in reversed(tips)], 'selection published tips')
+    same(projected_tips(published['checked']), [dict(t, cut=t['height']) for t in reversed(tips)], 'selection published tips')
     issued = [[i+1, nonce, 602+i, expected[index]['attempts'][0]['receivedAt']]
               for i, index in enumerate((0, 2, 4))]
     same(published['issued'], issued, 'selection issued receipts')
 
 
 def validate(initial, rows, script, expected, *, legacy=False):
-    require(isinstance(rows, list) and len(rows) == len(script.steps), 'selection row count')
+    require(array(rows) and len(rows) == len(script.steps), 'selection row count')
     if initial is not None:
         initial_check(initial)
         previous = initial
@@ -151,7 +158,7 @@ def validate(initial, rows, script, expected, *, legacy=False):
 def verify_retained(root: Path, ids: dict, *, legacy: bool):
     try:
         bonsai_programs.check_prefix(root / 'worker/Prefix-complete')
-        report = load(root / 'selection.json')
+        report = logical_file(root / 'selection.json')
         require(isinstance(report, dict) and report.keys() == {'workerSha256', 'results'}, 'selection report fields')
         same(report['workerSha256'], ids['selection']['sha256'], 'selection worker identity')
         require(isinstance(report['results'], dict) and report['results'].keys() == {'native', 'local'}, 'selection modes')
@@ -175,10 +182,9 @@ def verify_retained(root: Path, ids: dict, *, legacy: bool):
                 raw = frames(raw_path, len(script.steps) + 1)
                 initial = r['initial']
                 with (root / (mode + '-acceptance.raw.jsonl')).open('rb') as stream:
-                    first = stream.readline(MAX_FRAME + 1)
-                require(len(first) <= MAX_FRAME, 'acceptance initial frame limit')
-                require(first.endswith(b'\n') and b'\r' not in first, 'unterminated acceptance initial frame')
-                acceptance_initial = loads(first.decode('utf-8'))
+                    first = next(captured(stream), None)
+                    require(first is not None, 'missing acceptance initial report')
+                    acceptance_initial = first.body
                 genesis_check(initial['state'], root / 'worker/Prefix-complete')
                 same(initial['state'], acceptance_initial['observed'], 'selection genesis state')
                 same(raw[0], initial, 'selection initial capture')
@@ -235,8 +241,8 @@ def main(argv=None):
                          'rows': rows, 'stderr': diagnostic}
     compare(results['native']['rows'], results['local']['rows'], *nonces)
     compare(results['native']['initial'], results['local']['initial'], *nonces)
-    a.output.joinpath('selection.json').write_text(json.dumps({'workerSha256': hashlib.sha256(a.worker.read_bytes()).hexdigest(),
-        'results': results}, indent=2, allow_nan=False) + '\n')
+    with a.output.joinpath('selection.json').open('wb') as output:
+        output.writelines(iter_wire({'workerSha256': sha256(a.worker), 'results': results}))
     print('passed signed local/native retained selection and publication')
 
 

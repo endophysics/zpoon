@@ -14,11 +14,19 @@ private theorem literal_sizes :
     ":".utf8ByteSize = 1 ∧ "null".utf8ByteSize = 4 ∧
     (toString false).utf8ByteSize = 5 ∧ (toString true).utf8ByteSize = 4 := by decide
 
-/-- Strings needing no JSON escaping. Unsupported strings use the original printer. -/
+/-- Fast path for the hexadecimal fields and schema labels. -/
 def plain (s : String) : Bool :=
   s.all fun c => 32 ≤ c.toNat && c.toNat ≤ 126 && c != '"' && c != '\\'
 
-def quote (s : String) : String := "\"" ++ s ++ "\""
+def quote (s : String) : String :=
+  if plain s then "\"" ++ s ++ "\"" else Json.renderString s
+
+def stringWidth (s : String) : Nat :=
+  if plain s then s.utf8ByteSize + 2 else (Json.renderString s).utf8ByteSize
+
+theorem quote_width (s : String) : (quote s).utf8ByteSize = stringWidth s := by
+  unfold quote stringWidth
+  split <;> simp [String.utf8ByteSize_append, literal_sizes] <;> omega
 
 def joinAcc {α : Type} (f : α → String) (acc : String) : List α → String
   | [] => acc
@@ -91,15 +99,14 @@ def measure : Nat → Json → Option Nat
   | _+1, .null => some 4
   | _+1, .bool b => some (if b then 4 else 5)
   | _+1, .num n => some (toString n).utf8ByteSize
-  | _+1, .str s => if plain s then some (s.utf8ByteSize + 2) else none
+  | _+1, .str s => some (stringWidth s)
   | d+1, .arr a => do
     let n ← sumWidths (measure d) a.toList
     some (n + 2)
   | d+1, .obj o => do
     let n ← sumWidths (fun kv => do
-      if !plain kv.1 then none else
       let n ← measure d kv.2
-      some (kv.1.utf8ByteSize + 3 + n)) o.toList
+      some (stringWidth kv.1 + 1 + n)) o.toList
     some (n + 2)
 
 theorem core_le : ∀ d j n, measure d j = some n → (core d j).utf8ByteSize ≤ n := by
@@ -113,8 +120,9 @@ theorem core_le : ∀ d j n, measure d j = some n → (core d j).utf8ByteSize �
     | bool b => cases b <;> simp [measure, core, literal_sizes] at * <;> omega
     | num x => simp [measure] at h; subst n; exact Nat.le_refl _
     | str s =>
-      simp only [measure] at h
-      split at h <;> simp_all [core, quote, String.utf8ByteSize_append, literal_sizes] <;> omega
+      simp only [measure, Option.some.injEq] at h
+      subst n
+      simp [core, quote_width]
     | arr a =>
       cases hm : sumWidths (measure d) a.toList with
       | none => simp [measure, hm] at h
@@ -126,9 +134,8 @@ theorem core_le : ∀ d j n, measure d j = some n → (core d j).utf8ByteSize �
         omega
     | obj o =>
       let w := fun kv : String × Json => do
-        if !plain kv.1 then none else
         let n ← measure d kv.2
-        some (kv.1.utf8ByteSize + 3 + n)
+        some (stringWidth kv.1 + 1 + n)
       cases hm : sumWidths w o.toList with
       | none =>
         simp only [measure] at h
@@ -138,16 +145,14 @@ theorem core_le : ∀ d j n, measure d j = some n → (core d j).utf8ByteSize �
         have hw : ∀ kv n, w kv = some n → (quote kv.1 ++ ":" ++ core d kv.2).utf8ByteSize ≤ n := by
           intro kv n hk
           simp only [w] at hk
-          split at hk
-          · simp at hk
-          · cases hv : measure d kv.2 with
-            | none => simp [hv] at hk
-            | some v =>
-              simp [hv] at hk
-              subst n
-              have hchild := ih kv.2 v hv
-              simp [quote, String.utf8ByteSize_append, literal_sizes]
-              omega
+          cases hv : measure d kv.2 with
+          | none => simp [hv] at hk
+          | some v =>
+            simp [hv] at hk
+            subst n
+            have hchild := ih kv.2 v hv
+            simp [quote_width, String.utf8ByteSize_append, literal_sizes]
+            omega
         have hb := join_le _ w hw o.toList m hm
         simp only [measure] at h
         change (do let n ← sumWidths w o.toList; some (n + 2)) = some n at h
@@ -165,7 +170,7 @@ theorem width_null : width .null = some 4 := rfl
 
 theorem width_plain_string (s : String) (h : plain s = true) :
     width (.str s) = some (s.utf8ByteSize + 2) := by
-  simp [width, depthLimit, measure, h]
+  simp [width, depthLimit, measure, stringWidth, h]
 
 theorem width_number (n : JsonNumber) :
     width (.num n) = some (toString n).utf8ByteSize := rfl
@@ -174,9 +179,8 @@ theorem width_number (n : JsonNumber) :
 put one recursive call per sibling on its stack, or format numbers twice. -/
 def supported : Nat → Json → Bool
   | 0, _ => false
-  | _+1, .str s => plain s
   | d+1, .arr a => a.all (supported d)
-  | d+1, .obj o => o.toList.all fun kv => plain kv.1 && supported d kv.2
+  | d+1, .obj o => o.toList.all fun kv => supported d kv.2
   | _+1, _ => true
 
 private theorem each_width {α : Type} {w : α → Option Nat} {xs n}
@@ -195,7 +199,7 @@ theorem measure_supported {d j n} (h : measure d j = some n) : supported d j = t
   | zero => cases h
   | succ d ih =>
     cases j with
-    | str s => simp only [measure] at h; split at h <;> simp_all [supported]
+    | str _ => rfl
     | arr a =>
       simp only [measure,bind,Option.bind_eq_some_iff] at h
       obtain ⟨_,h,_⟩ := h
@@ -206,14 +210,11 @@ theorem measure_supported {d j n} (h : measure d j = some n) : supported d j = t
     | obj o =>
       simp only [measure,bind,Option.bind_eq_some_iff] at h
       obtain ⟨_,h,_⟩ := h
-      simp only [supported,List.all_eq_true,Bool.and_eq_true]
+      simp only [supported,List.all_eq_true]
       intro x mem
       obtain ⟨_,hx⟩ := each_width h x mem
-      by_cases good : plain x.1 = true
-      · simp only [good,Bool.not_true, Bool.false_eq_true,↓reduceIte,Option.bind_eq_some_iff] at hx
-        obtain ⟨_,child,_⟩ := hx
-        exact ⟨good,ih child⟩
-      · simp [good] at hx
+      obtain ⟨_,child,_⟩ := Option.bind_eq_some_iff.mp hx
+      exact ih child
     | _ => rfl
 
 def render (j : Json) : String :=

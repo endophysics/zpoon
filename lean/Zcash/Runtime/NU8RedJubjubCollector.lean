@@ -85,7 +85,7 @@ private theorem collectWith_reached {run : NU8Acceptance.Engines} {p session log
   dsimp only
   split
   · rename_i coins decoded
-    refine bindIO ?_; intro _ _
+    refine bindIO ?_; intro _ _ -- Record the typed coin document and scope.
     refine bindIO ?_; intro cap _
     refine bindIO ?_; intro a _
     cases a with
@@ -241,7 +241,7 @@ private theorem parallel_answers {p session width log c plan observe s a t}
 /-- The concrete branch of the production attempt's collector: dispatch
 depends solely on the configured worker mode. -/
 def configuredCollect (p : NU8Acceptance.Providers) (session : Nat)
-    (log : IO.Ref (List (String × Json))) (observe : Observers)
+    (log : NU8Acceptance.Log) (observe : Observers)
     (c : Economics.Candidate) (plan : MixedShielded.Plan) : IO (Except Failure Answers) :=
   match p.workers with
   | none => NU8Acceptance.collectComparison session observe p session log c plan
@@ -267,7 +267,7 @@ theorem configured_script_checked {p session log observe c plan s a t}
 RedPallas and the tree observers may wrap this collector but cannot replace
 its returned transparent answers. -/
 def ordinaryCollect (p : NU8Acceptance.Providers) (session : Nat)
-    (log : IO.Ref (List (String × Json))) :
+    (log : NU8Acceptance.Log) :
     Economics.Candidate → MixedShielded.Plan → IO (Except Failure Answers) :=
   match p.workers with
   | none => NU8Acceptance.collect p session log

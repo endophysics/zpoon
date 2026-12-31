@@ -11,7 +11,7 @@ namespace Zcash.Runtime.NU8ParallelRecoveryIO
 open Lean Zcash.Experimental.NU8 Acceptance Economics NU8ParallelPool NU8ParallelWire
 open NU8ParallelWireIO (thenIO)
 
-abbrev Raw := Except IO.Error IO.Process.Output
+abbrev Raw := NU8Recovery.Exchange
 abbrev Result := Except Failure Replies
 abbrev Row := Entry (Result × List Json)
 
@@ -21,29 +21,16 @@ abbrev Row := Entry (Result × List Json)
 @[no_expose] def worker (exe : String) (j : RecoveryJob) : IO Row :=
   workerUsing (NU8Recovery.collect exe) j
 
-def exchange (exe : String) (j : RecoveryJob) : IO Raw :=
-  (IO.Process.output {cmd := "python3", args := #["-I", "-S", "tools/nu8_recovery_exchange.py",exe]}
-    (some ((NU8Recovery.request j).compress ++ "\n"))).toBaseIO
-
 /-- Only the subprocess result on the single original request is fixed.
 The worker may return any refusal; allocation and logging must be available. -/
 structure Native (exe : String) (j : RecoveryJob) (raw : Raw) : Prop where
-  reply : ∀ s v t, exchange exe j s = .ok v t → v = raw
+  reply : ∀ s v t, NU8Recovery.exchange exe j s = .ok v t → v = raw
   available : ∀ s e t, worker exe j s ≠ .error e t
 
 def interpret (j : RecoveryJob) (raw : Raw) : Result := do
   unless j.ready do throw (.operational "recovery source")
   if j.actions.isEmpty then return ⟨j,[],[]⟩
-  if ((NU8Recovery.request j).compress ++ "\n").utf8ByteSize > 64 * 1024 * 1024 then
-    throw (.operational "limit")
-  let .ok run := raw | throw (.operational "capability")
-  if run.exitCode != 0 || !run.stderr.isEmpty then
-    throw (match run.exitCode.toNat with
-      | 11 => .operational "capability" | 12 => .operational "timeout"
-      | 14 => .operational "limit" | 16 => .provider "malformed recovery"
-      | _ => .provider "recovery process")
-  let .ok reply := Json.parse run.stdout | throw (.provider "malformed recovery")
-  NU8Recovery.decode j reply
+  NU8Recovery.decodeExchange j raw
 
 theorem reference {exe j raw log s r t} (law : Native exe j raw)
     (ran : NU8Recovery.collect exe j log s = .ok r t) : r = interpret j raw := by
@@ -53,54 +40,27 @@ theorem reference {exe j raw log s r t} (law : Native exe j raw)
   · simp only [ready,↓reduceIte]
     split at ran <;> rename_i nonempty
     · cases ran; rw [ite_eq_left nonempty]; rfl
-    simp only [nonempty]
-    dsimp only at ran
-    split at ran <;> rename_i fits
-    · cases ran; rw [ite_eq_left fits]; rfl
-    simp only [fits,↓reduceIte]
+    simp only [nonempty,Bool.false_eq_true,↓reduceIte]
     obtain ⟨v,u,h,ran⟩ := thenIO ran
     rw [← law.reply _ _ _ h]
-    cases v with
-    | error => cases ran; rfl
-    | ok run =>
-      obtain ⟨_,_,_,ran⟩ := thenIO ran
-      simp only [Bool.false_eq_true,↓reduceIte]
-      split at ran <;> rename_i exit
-      · cases ran; rw [ite_eq_left exit]; rfl
-      rw [ite_eq_right exit]
-      cases parsed : Json.parse run.stdout <;> simp only [parsed] at ran <;> cases ran <;> rfl
+    obtain ⟨_,_,_,ran⟩ := thenIO ran
+    cases ran; rfl
   · cases ran; simp only [ready]; rfl
-
-/-- Exact bytes of the frame offered to the native child and of the
-supervised handoff to Lean. On an unsuccessful spawn the first count is
-zero. Refused body bytes that the supervisor discards are not handoff bytes. -/
-def nativeFrame (j : RecoveryJob) (run : IO.Process.Output) : Json :=
-  let q := NU8Recovery.request j
-  let parsed := Json.parse run.stdout
-  let sent := if run.exitCode == 11 then 0 else (q.compress ++ "\n").utf8ByteSize
-  .mkObj [("request",q),("exit",toJson run.exitCode.toNat),
-    ("response",parsed.toOption.getD (.str run.stdout)),("responseFrame",.str run.stdout),
-    ("requestBytes",toJson sent),("responseBytes",toJson run.stdout.utf8ByteSize)]
 
 /-- Connect frame sizes to the actual supervised exchange and the exact
 observer write, before decoding or classifying the SDK response. -/
 theorem native_frame_entered {exe j log s r t} (ready : j.ready = true)
     (live : j.actions.isEmpty = false)
-    (fits : ¬ ((NU8Recovery.request j).compress ++ "\n").utf8ByteSize > 64 * 1024 * 1024)
     (ran : NU8Recovery.collect exe j log s = .ok r t) :
-    match exchange exe j s with
-    | .ok (.ok raw) u => ∃ v, (show IO Unit from log.modify (nativeFrame j raw :: ·)) u = .ok () v
+    match NU8Recovery.exchange exe j s with
+    | .ok raw u => ∃ v, (show IO Unit from log.modify (NU8Recovery.nativeFrame j raw :: ·)) u = .ok () v
     | _ => True := by
   unfold NU8Recovery.collect at ran
-  simp only [ready,live,Bool.false_eq_true,↓reduceIte,fits] at ran
-  obtain ⟨raw,u,entered,after⟩ := thenIO ran
-  change exchange exe j s = .ok raw u at entered
+  simp only [ready,live,Bool.false_eq_true,↓reduceIte] at ran
+  obtain ⟨_,_,entered,after⟩ := thenIO ran
   rw [entered]
-  cases raw with
-  | error => trivial
-  | ok raw =>
-    obtain ⟨⟨⟩,v,wrote,_⟩ := thenIO after
-    exact ⟨v,wrote⟩
+  obtain ⟨⟨⟩,v,wrote,_⟩ := thenIO after
+  exact ⟨v,wrote⟩
 
 /-- The parallel row's physical counters depend only on a native exchange
 row; sizes of a synthetic local observation are recorded separately. -/

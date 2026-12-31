@@ -31,7 +31,8 @@ namespace Zcash.Runtime.NU8StrictVerdicts
 open Lean Zcash.Experimental.NU8 Acceptance Parallel.SpendBatch
 open Authorization.Shielded (Call Receipt)
 open NU8BatchWire (Request OwnerCall Visit Visits World)
-open NU8MixedShieldedWire (decodeEvidence decodeResidual)
+open NU8MixedShieldedWire (decodeEvidence decodeResidual collectChecked collectChecked_identity
+  collectChecked_map requestFor runWithTrace mapDecoded frameStatus decodeStatus Refusal)
 
 /-- The two local RedPallas diagnostics name the same shielded authorization
 rejection as the ordinary native finisher. No provider, resource, transport,
@@ -245,109 +246,21 @@ private theorem wire_failure_refusal {e : String} (noninvalid : e ≠ "invalid")
   unfold NU8BatchWire.wireFailure NU8BatchWire.wireError NU8LocalSapling.wireFailure
   split <;> simp_all
 
-private theorem request_field_noninvalid (j : Json) : j.getObjVal? "request" ≠ .error "invalid" := by
-  cases j <;> unfold Json.getObjVal?
-  case obj kvs =>
-    change (match kvs.get? "request" with
-      | some v => Except.ok v
-      | none => Except.error "property not found: request") ≠ Except.error "invalid"
-    split
-    · intro no; cases no
-    · intro no
-      exact (by decide : "property not found: request" ≠ "invalid") (Except.error.inj no)
-  all_goals
-    intro no
-    exact (by decide : "object expected" ≠ "invalid") (Except.error.inj no)
-
-private theorem frame_loop_noninvalid (replies : List (Json × String × Json)) (out : List Json) :
-    (do
-      for (job,line,reply) in replies do
-        if line != reply.compress then throw "malformed"
-        if (← reply.getObjVal? "request") != job then throw "foreign"
-      return out : Except String (List Json)) ≠ .error "invalid" := by
-  induction replies with
-  | nil => simp [List.forIn_nil,bind,pure,Except.bind,Except.pure]
-  | cons step steps ih =>
-    obtain ⟨job,line,reply⟩ := step
-    have malformed : (throw "malformed" : Except String Unit) = .error "malformed" := rfl
-    have foreign : (throw "foreign" : Except String Unit) = .error "foreign" := rfl
-    by_cases lineBad : (line != reply.compress) = true
-    · simp only [List.forIn_cons, lineBad, ↓reduceIte, malformed, bind, Except.bind]
-      intro eq
-      exact (by decide : "malformed" ≠ "invalid") (Except.error.inj eq)
-    · cases h : reply.getObjVal? "request" with
-      | error e =>
-        simp only [List.forIn_cons, lineBad, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, h]
-        exact fun eq => request_field_noninvalid reply (h.trans (congrArg Except.error (Except.error.inj eq)))
-      | ok response =>
-        by_cases no : (response != job) = true
-        · simp only [List.forIn_cons,lineBad,Bool.false_eq_true,↓reduceIte,bind,Except.bind,h,no,foreign]
-          intro eq
-          exact (by decide : "foreign" ≠ "invalid") (Except.error.inj eq)
-        · simpa only [List.forIn_cons,lineBad,Bool.false_eq_true,↓reduceIte,bind,Except.bind,h,no,pure,Except.pure]
-            using ih
-
-private theorem exchange_noninvalid {lim native packets trace s t}
-    (ran : NU8MixedShieldedWire.collectWithTrace lim native packets trace s = .ok (.error e) t) :
+private theorem exchange_noninvalid {lim native trace s t} {reqs : List (Request p)}
+    (ran : NU8BatchWire.collectNative lim native reqs trace s = .ok (.error e) t) :
     e ≠ "invalid" := by
-  intro invalid
-  subst e
-  unfold NU8MixedShieldedWire.collectWithTrace at ran
-  obtain ⟨received,_,exchanged,ran⟩ := returned_bind ran
-  have shape : received ≠ .error "invalid" := by
-    intro bad
-    cases bad
-    unfold NU8MixedShieldedWire.exchange at exchanged
-    by_cases empty : packets.isEmpty = true <;> simp only [empty,Bool.false_eq_true,↓reduceIte] at exchanged
-    · cases exchanged
-    cases framed : NU8Framing.pack lim.requestBytes 0 [] packets <;> simp only [framed] at exchanged
-    case refused => exact (by decide : "limit" ≠ "invalid") (Except.error.inj (EST.Out.ok.inj exchanged).1)
-    case ready =>
-      unfold NU8MixedShieldedWire.process at exchanged
-      obtain ⟨result,_,_,exchanged⟩ := returned_bind exchanged
-      cases result with
-      | error err =>
-        exact (by decide : "capability" ≠ "invalid") (Except.error.inj (EST.Out.ok.inj exchanged).1)
-      | ok response =>
-        change (if response.exitCode != 0 || !response.stderr.isEmpty then
-            pure (.error (match response.exitCode.toNat with
-              | 11 => "capability" | 12 => "timeout" | 14 => "limit" | _ => "provider"))
-          else if response.stdout.utf8ByteSize > lim.outputBytes then pure (.error "limit")
-          else pure (.ok response.stdout) : IO NU8MixedShieldedWire.Packet) _ = _ at exchanged
-        split at exchanged
-        · split at exchanged
-          all_goals
-            have wrong := Except.error.inj (EST.Out.ok.inj exchanged).1
-            exact (show _ ≠ _ from by decide) wrong
-        · split at exchanged
-          · exact (by decide : "limit" ≠ "invalid") (Except.error.inj (EST.Out.ok.inj exchanged).1)
-          · cases exchanged
-  have refusal : (NU8MixedShieldedWire.frames packets received).result ≠ .error "invalid" := by
-    cases received with
-    | error e => simpa [NU8MixedShieldedWire.frames] using shape
-    | ok stream =>
-      by_cases empty : packets.isEmpty = true
-      · simp [NU8MixedShieldedWire.frames,empty]
-      · let lines := stream.splitOn "\n"
-        let replies := (packets.zip lines).map fun (job,line) =>
-          (job,line,(Json.parse line).toOption.getD (.str line))
-        let loop : Except String (List Json) := do
-          for (job,line,reply) in replies do
-            if line != reply.compress then throw "malformed"
-            if (← reply.getObjVal? "request") != job then throw "foreign"
-          return replies.map (·.2.2)
-        simp only [NU8MixedShieldedWire.frames,empty,Bool.false_eq_true,↓reduceIte]
-        change (if (lines.getLast? != some "" || lines.length != packets.length + 1) = true
-          then (do throw "cardinality"; loop) else loop) ≠ .error "invalid"
-        split
-        · intro bad
-          exact (by decide : "cardinality" ≠ "invalid") (Except.error.inj bad)
-        · exact frame_loop_noninvalid _ _
-  by_cases empty : (NU8MixedShieldedWire.frames packets received).rows.isEmpty = true <;>
-    simp only [empty,↓reduceIte] at ran
-  · exact (refusal (EST.Out.ok.inj ran).1).elim
-  · obtain ⟨_,_,_,ran⟩ := returned_bind ran
-    exact (refusal (EST.Out.ok.inj ran).1).elim
+  unfold NU8BatchWire.collectNative at ran
+  obtain ⟨received,_,_,ran⟩ := returned_bind ran
+  cases received with
+  | error reason =>
+    have eq := Except.error.inj (EST.Out.ok.inj ran).1
+    exact eq ▸ reason.notInvalid
+  | ok reply =>
+    cases reply with
+    | error _ =>
+      have eq := Except.error.inj (EST.Out.ok.inj ran).1
+      exact eq ▸ (by decide : "provider" ≠ "invalid")
+    | ok rows => cases ran
 
 @[expose] def selectedDecode (r : Request p) (packet : Json) : Except String MixedShielded.Evidence :=
   if r.group.isSome then decodeResidual packet else decodeEvidence packet
@@ -545,11 +458,11 @@ open NU8StrictCollector
 /-- Raw, framed packets of the actual native exchange, before `mapM` can
 discard earlier successful decodes or the particular rejected packet. -/
 structure NativePackets {p session log c plan s} (native : NativeShielded p session log c plan s) where private mk ::
-  requests : List Json
   packets : List Json
-  encoded : NU8MixedShieldedWire.encode native.limits plan = .ok requests
-  exchanged : ∃ t, NU8MixedShieldedWire.collectWithTrace native.limits p.shielded requests native.trace native.entered =
-    .ok (.ok packets) t
+  length_eq : packets.length = (MixedShielded.jobs plan).length
+  exchanged : ∃ t, collectChecked native.limits p.shielded (MixedShielded.jobs plan)
+    (requestFor native.limits plan) Except.ok native.trace (fun _ => pure ()) native.entered =
+      .ok (.ok (.ok packets)) t
 
 private theorem native_packets {p session log c plan s} (native : NativeShielded p session log c plan s)
     (relevant : native.answer = .error "invalid" ∨ ∃ es rows, native.answer = .ok (es,rows)) :
@@ -558,66 +471,38 @@ private theorem native_packets {p session log c plan s} (native : NativeShielded
       | .error _ => observed.packets.mapM decodeEvidence = .error "invalid"
       | .ok (es,_) => observed.packets.mapM decodeEvidence = .ok es := by
   have ran := native.wire
-  unfold NU8MixedShieldedWire.runWithTrace at ran
-  cases encoded : NU8MixedShieldedWire.encode native.limits plan with
-  | error e =>
-    simp only [encoded] at ran
-    rcases relevant with invalid | ⟨_,_,ok⟩
-    · rw [invalid] at ran
-      have eq := Except.error.inj (EST.Out.ok.inj ran).1
-      unfold NU8MixedShieldedWire.encode at encoded
-      simp only [Except.mapError] at encoded
-      split at encoded <;> simp_all
-      split at encoded <;> simp_all
-    · rw [ok] at ran; cases ran
-  | ok requests =>
-    simp only [encoded] at ran
-    obtain ⟨received,t,exchanged,ran⟩ := returned_bind ran
-    have relevantDecoded : NU8MixedShieldedWire.evidence received = .error "invalid" ∨
-        ∃ es, NU8MixedShieldedWire.evidence received = .ok es := by
-      cases h : NU8MixedShieldedWire.evidence received with
-      | ok es => exact .inr ⟨_,rfl⟩
-      | error f =>
-        simp only [h] at ran
-        have eq := (EST.Out.ok.inj ran).1
-        rcases relevant with bad | ⟨_,_,ok⟩
-        · rw [bad] at eq
-          cases eq
-          exact .inl rfl
-        · rw [ok] at eq; cases eq
-    cases received with
-    | error e =>
-      simp only [NU8MixedShieldedWire.evidence,Except.mapError,bind,Except.bind] at relevantDecoded
-      split at relevantDecoded <;> simp_all
-    | ok packets =>
-      refine ⟨⟨requests,packets,encoded,⟨t,exchanged⟩⟩,?_⟩
-      unfold NU8MixedShieldedWire.evidence at ran
+  unfold runWithTrace at ran
+  rw [collectChecked_map] at ran
+  change EST.bind (EST.bind (collectChecked native.limits p.shielded (MixedShielded.jobs plan)
+    (requestFor native.limits plan) Except.ok native.trace (fun _ => pure ())) _) _ native.entered = _ at ran
+  cases opened : collectChecked native.limits p.shielded (MixedShielded.jobs plan)
+      (requestFor native.limits plan) Except.ok native.trace (fun _ => pure ()) native.entered with
+  | error => simp [EST.bind,opened] at ran
+  | ok raw world =>
+    have inventory := collectChecked_identity opened
+    simp only [EST.bind,EST.pure,opened] at ran
+    rcases inventory with ⟨refusal,rfl⟩ | ⟨packets,rfl,count⟩
+    · rcases relevant with invalid | ⟨_,_,accepted⟩
+      · rw [invalid] at ran
+        have eq := Except.error.inj (EST.Out.ok.inj ran).1
+        exact (show frameStatus refusal.detail ≠ "invalid" from by cases refusal <;> decide) eq |>.elim
+      · rw [accepted] at ran
+        cases ran
+    · refine ⟨⟨packets,count,world,opened⟩,?_⟩
       cases decoded : packets.mapM decodeEvidence with
-      | ok evidence =>
-        simp only [Except.mapError,bind,Except.bind,decoded] at ran
+      | ok es =>
+        simp only [mapDecoded,Except.map,Except.bind,decoded] at ran
         obtain ⟨_,_,_,ran⟩ := returned_bind ran
         rw [← (EST.Out.ok.inj ran).1]
-      | error f =>
-        simp only [Except.mapError,bind,Except.bind,decoded] at ran
-        rcases relevant with invalid | ⟨_,_,ok⟩
+      | error e =>
+        simp only [mapDecoded,Except.map,Except.bind,decoded] at ran
+        rcases relevant with invalid | ⟨_,_,accepted⟩
         · rw [invalid] at ran ⊢
           have same := Except.error.inj (EST.Out.ok.inj ran).1
+          unfold decodeStatus at same
           split at same <;> simp_all
-        · rw [ok] at ran
+        · rw [accepted] at ran
           cases ran
-
-private theorem NativePackets.length_eq {p session log c plan s} {native : NativeShielded p session log c plan s}
-    (observed : NativePackets native) : observed.packets.length = (MixedShielded.jobs plan).length := by
-  obtain ⟨_,exchanged⟩ := observed.exchanged
-  rw [NU8BatchWire.packets_length exchanged]
-  have encoded := observed.encoded
-  unfold NU8MixedShieldedWire.encode at encoded
-  cases h : (MixedShielded.jobs plan).mapM (NU8MixedShieldedWire.requestJob native.limits plan.prepared) with
-  | error => simp [h,Except.mapError] at encoded
-  | ok requests =>
-    have same : requests = observed.requests := by simpa [h,Except.mapError] using encoded
-    rw [← same]
-    exact EthLib.Base.mapM_ok_length h
 
 /-- Mode stability applies only at the starts actually reached by this wire
 invocation. It does not impose an immutable mode on the handle in all worlds. -/
@@ -634,7 +519,7 @@ owner receipt law applies to the actual reached owner-call vector only. -/
     {native : NativeShielded p plan.owner.session log plan.owner.candidate plan.mixed o}
     (ordinary : NativePackets native) : Prop :=
   ∀ reqs packets next calls, NU8BatchWire.requestsFor plan audit.limits = .ok reqs →
-    NU8MixedShieldedWire.collectWithTrace audit.limits p.shielded (reqs.filterMap (·.packet)) audit.trace audit.wireAt =
+    NU8BatchWire.collectNative audit.limits p.shielded reqs audit.trace audit.wireAt =
       .ok (.ok packets) next →
     Visits h audit.live config.full config.residual (reqs.zip packets) next audit.wireDone audit.wireResult calls →
     ∀ (k : Nat) (r : Request plan) packet n, (reqs.zip packets)[k]? = some (r,packet) →
@@ -642,11 +527,10 @@ owner receipt law applies to the actual reached owner-call vector only. -/
 
 private theorem wire_order {p : Parallel.Plan} {lim native ref s t reqs packets}
     (built : NU8BatchWire.requestsFor p lim = .ok reqs)
-    (received : NU8MixedShieldedWire.collectWithTrace lim native (reqs.filterMap (·.packet)) ref s = .ok (.ok packets) t) :
+    (received : NU8BatchWire.collectNative lim native reqs ref s = .ok (.ok packets) t) :
     (reqs.zip packets).map (fun step => (step.1.job,step.1.position)) = p.shielded.zipIdx ∧
     ∀ step ∈ reqs.zip packets, ∀ g, step.1.group = some g → step.1.job = .modern g.modern := by
   have packetCount := NU8BatchWire.packets_length received
-  rw [NU8BatchWire.native_requests_length built] at packetCount
   have lefts := List.map_fst_zip (l₁ := reqs) (l₂ := packets) (by omega)
   have order := NU8BatchWire.requests_ordered built
   constructor

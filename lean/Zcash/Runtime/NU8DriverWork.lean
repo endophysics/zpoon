@@ -23,7 +23,7 @@ open Zcash.Experimental.NU8 Zcash.Experimental.NU8.Resources Zcash.Experimental.
 open Zcash.Pools.Transparent.Script NU8CostIO
 open Lean (Json toJson)
 
-abbrev Log := IO.Ref (List (String × Json))
+abbrev Log := NU8Acceptance.Log
 
 def legacyLimit (o : Coins.Proposal) := inventory (visit .legacy
   (Collector.total Collector.legacyLimit (Authorization.Legacy.jobs o)) (JobSlices.budget false o))
@@ -233,8 +233,7 @@ def remaining (p : NU8Acceptance.Providers) (log : Log) (c : Economics.Candidate
 
 def checked (p : NU8Acceptance.Providers) (log : Log) (c : Economics.Candidate) (plan : MixedShielded.Plan)
     (t : NU8Transparent.Collected) : Action (Except Failure Answers) (checkLimit c.prepared .check) :=
-  Action.before (log.modify ([("transparent",NU8PolicyProviders.report t.observations),
-    ("old",.arr (t.old.records.toArray.map NU8Acceptance.oldRecord))] ++ ·)) fun _ =>
+  Action.before (NU8Acceptance.logTransparent log t) fun _ =>
   Action.after (check prim .check c.prepared p.scripts.pq.identity t.answers t.old) fun result =>
     match (Transparent.guardResult p.scripts.legacy.script t.answers t.old result).mapError transparentError with
     | .error e => pure (.error e)
@@ -246,11 +245,10 @@ def collect (p : NU8Acceptance.Providers) (session : Nat) (log : Log) (c : Econo
   let id := s!"{session}:{job}"
   let original := Json.mkObj [("session",toJson session),("generation",toJson job),
     ("block",.str c.prepared.block.headerId.displayHex),("fingerprint",.str c.prepared.block.fingerprint.displayHex)]
-  match TypedCoinReport.report id c.prepared.request.parent c.prepared.proposal with
+  match TypedCoinReport.reportDocument id c.prepared.request.parent c.prepared.proposal with
   | .error _ => Action.other (pure (.error (.operational "coin observation")))
   | .ok coins =>
-    Action.before (log.modify ([("resolution",coins),("scope",original),("deferred",toJson c.schedule.deferred),
-      ("fdldf",toJson c.schedule.fdldf),("revision",.str c.schedule.revision)] ++ ·)) fun _ =>
+    Action.before (NU8Acceptance.logScope log original c coins) fun _ =>
     Action.before p.oldTranscriptLimit.get fun cap =>
     Action.seq (drivers prim p.scripts id original c.prepared cap) fun collected =>
     Action.before (match collected with
@@ -270,7 +268,7 @@ def production (p : NU8Acceptance.Providers) (session : Nat) (log : Log) (c : Ec
 theorem collect_erases (p session log c plan) :
     (collect prim p session log c plan).code = production p session log c plan := by
   simp only [collect,production,NU8Acceptance.collectWith,NU8Acceptance.collectWithGate,NU8Acceptance.withTransparent]
-  cases TypedCoinReport.report s!"{session}:{c.original.input.job}" c.prepared.request.parent c.prepared.proposal with
+  cases TypedCoinReport.reportDocument s!"{session}:{c.original.input.job}" c.prepared.request.parent c.prepared.proposal with
   | error => rfl
   | ok =>
     simp only [Action.before,Action.seq,drivers_erases]

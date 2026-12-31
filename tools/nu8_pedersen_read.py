@@ -15,6 +15,7 @@ if __name__ == '__main__':
 
 import nu8_acceptance_projection as projection
 import nu8_parallel_model as demand
+from nu8_reports import array, report_file
 from historical_nu63_evidence import HistoryEpoch, HistoryFrontier, HistoryNode, HistoryPeak, HistorySource, peak_layout
 from nu8_parallel_schedule import MARKS, check_schedule
 from nu8_pedersen_campaign import ACCEPT, LANES, NATIVE_SPY, PIN
@@ -279,10 +280,10 @@ def acceptance_envelope(row, *, height, session, generation, status, progress, i
     expected = dict(announced=None,basis='historical',generation=generation,height=height,
                     phase='modern' if height>=ACTIVATION else 'historical',progress=progress,
                     reason=reason,session=session,status=status,issued=issued)
-    exact({k:v for k,v in row.items() if k not in ('observed','attempts')},expected,
+    exact({k:v for k,v in row.items() if k not in ('observed','attempts','diagnostics','monetary')},expected,
           'acceptance envelope, phase, basis, outcome and issued owners')
     exact(meta(row['observed'])['height'],height,'acceptance state at envelope height')
-    require(type(row['attempts']) is list,'acceptance attempt envelope')
+    require(array(row['attempts']),'acceptance attempt envelope')
 
 
 def acceptance(root, oracle, originals, *, checkpoint=None):
@@ -294,7 +295,7 @@ def acceptance(root, oracle, originals, *, checkpoint=None):
         local, width = lane != 'native', 2 if lane == 'parallel' else None
         packets = []
         native = read_native(folder,packets)
-        init,*replies = lines(folder/'stdout.jsonl')
+        init,*replies = (r.body for r in report_file(folder/'stdout.jsonl'))
         session = init['session']
         origin = meta(init['observed'])['tip']
         require(type(session) is int and session>=0,'acceptance session')
@@ -612,7 +613,7 @@ def compare_selector_reply(row, expected, attempt_count):
 
 def selection(root, oracle, originals, states, histories, *, compare_reply=compare_selector_reply, checkpoint=None):
     folder = root/'selection'
-    init,*replies = lines(folder/'stdout.jsonl')
+    init,*replies = (r.body for r in report_file(folder/'stdout.jsonl'))
     historic = read(root/'inputs/h599.json')
     h599 = bytes.fromhex(historic['request']['sourceHex'])
     originals = dict(originals,h599=h599)
@@ -697,7 +698,8 @@ def selection(root, oracle, originals, states, histories, *, compare_reply=compa
             planned = dict(owner=key,rank=rank,cut=598+common,length=common,modern=edge.phase=='modern')
             if op == 'plan':
                 ticket = planned
-                detail = dict(capacity=1024,required=len(suffix),withinCapacity=len(suffix)<=1024)
+                limit = len(suffix) if 'diagnostics' in row else 1024
+                detail = dict(capacity=limit,required=len(suffix),withinCapacity=len(suffix)<=limit)
             else:
                 exact(ticket,planned,'selector publication consumes independently planned fresh ticket')
                 command.update(ticket=ticket['owner'],budget=1024)

@@ -16,6 +16,7 @@ import nu8_acceptance_projection as projection
 import nu8_parallel_model as demand
 from nu8_parallel_schedule import MARKS, check_schedule
 from bonsai_session import Session
+from nu8_reports import array, canonical_sha, captured, iter_wire
 from historical_nu63_evidence import HistoryEpoch, HistoryFrontier, HistorySource
 from review_transport import digest, require
 from v7_state_tree_reference import Trees, _hex, _module, verify_runtime_trace
@@ -40,7 +41,8 @@ def load(path):
 
 def save(path, value):
     with path.open('xb') as f:
-        f.write(wire(value))
+        for data in iter_wire(value):
+            f.write(data)
 
 
 def meta(state):
@@ -81,7 +83,7 @@ def verify_tree_trace(oracle, trace, operations, **owner):
     mod = _module(pool)
     kind = 'sapling' if pool == 'sapling' else 'sinsemilla'
     records = {}
-    if isinstance(trace, list):
+    if array(trace):
         for row in trace:
             request = row.get('request') if isinstance(row, dict) else None
             if not isinstance(request, dict):
@@ -341,7 +343,7 @@ def checks(out, attempt, oracle, identity, cases):
                 frontier = cache
                 issued = [generation,*issued[detach:]]
             records[name + ('-late' if late else '')] = {'outcome': a['status'], 'height': a['height'],
-                'state': sha256(wire(next_['observed'])).hexdigest(), 'roles': roles,
+                'state': canonical_sha(next_['observed']), 'roles': roles,
                 'leaves': {k: len(v['leaves']) for k, v in events.items()},
                 'mmr': cache.cache()['root'], 'rounds': len(a['action'])}
         exact(next_['issued'],issued,'complete successful issuance and retained ancestry')
@@ -388,10 +390,7 @@ def issue(args):
         def attempt(req=None):
             if req is None:
                 return child.receive()
-            row = wire(req)
-            requests.write(row)
-            requests.flush()
-            return child.exchange(row)
+            return child.exchange_json(req, capture=requests)
         result = checks(out, attempt, oracle, identity, source)
         child.finish()
         save(out / 'compressions.json', oracle.export())
@@ -407,12 +406,13 @@ def read(out):
     exact(file_info(out / 'parent.json'), identity['inputs']['parent'], 'independent parent observation')
     with (out / 'requests.jsonl').open('rb') as qs, (out / 'stdout.jsonl').open('rb') as rs, \
          Trees(transcript=load(out / 'compressions.json')) as oracle:
+        reports = captured(rs)
         def attempt(req=None):
             if req is not None:
                 exact(next(qs), wire(req), 'detached original request')
-            return json.loads(next(rs))
+            return next(reports).body
         result = checks(out, attempt, oracle, identity, load(out / 'cases.json'))
-        require(not qs.read(1) and not rs.read(1), 'surplus end of causal tape')
+        require(not qs.read(1) and next(reports, None) is None, 'surplus end of causal tape')
     exact(wire(result), wire(load(out / 'readback.json')), 'detached state and trace readback')
     print(json.dumps({'entrypoint': 'acceptance', 'mode': identity['mode'], 'states': list(result),
                       'width': identity['width'], 'revision': identity['revision']}, sort_keys=True))

@@ -8,6 +8,8 @@ from shutil import copyfile
 from time import monotonic_ns
 
 from bonsai_session import Session
+from bonsai_state import compare as compare_nonce
+from nu8_reports import captured
 from nu8_acceptance_exact import exact
 from nu8_acceptance_identity import info
 import nu8_acceptance_trees as trees
@@ -154,11 +156,12 @@ def _run_mode(folder, script, command):
     labels = ['genesis-replay', *(step.label for step in script.steps)]
     with qpath.open('rb') as qs, rpath.open('rb') as rs:
         rows = []
+        reports = captured(rs)
         for i, label in enumerate(labels):
-            q, reply = qs.readline() if i else b'', rs.readline()
-            cases.require(reply.endswith(b'\n') and (not i or q.endswith(b'\n')), label + ' missing frame')
-            rows.append([label, sha256(q).hexdigest(), sha256(reply).hexdigest()])
-        cases.require(not qs.read() and not rs.read(), 'extra selection frames')
+            q, reply = qs.readline() if i else b'', next(reports, None)
+            cases.require(reply is not None and (not i or q.endswith(b'\n')), label + ' missing frame')
+            rows.append([label, sha256(q).hexdigest(), reply.copy_logical()])
+        cases.require(not qs.read(1) and next(reports, None) is None, 'extra selection frames')
     (folder / 'receipt.json').write_bytes(cases.wire({'command': command, 'exit': 0, 'rows': rows,
                                                      'timing': timing, 'stderr': info(epath)}))
 
@@ -194,43 +197,12 @@ def _owner(owner):
     return ['SESSION', *owner[1:]]
 
 
-def _normalize_attempt(attempt):
-    if 'scope' not in attempt:
-        return attempt
-    scope = attempt['scope']
-    resolution = attempt['resolution']
-    normalized_id = f"SESSION:{scope['generation']}"
-    rows = [dict(row, signing=dict(row['signing'], id=normalized_id)) if row['signing'] is not None else row
-            for row in resolution['rows']]
-    return dict(attempt, scope=dict(scope, session='SESSION'),
-                resolution=dict(resolution, id=normalized_id, rows=rows))
-
-
-def _normalize_reply(reply):
-    # These are the already checked owner positions. Never normalize state,
-    # arbitrary strings or candidate data that resemble an owner.
-    ticket = reply['ticket']
-    issued = reply['issued']
-    return dict(reply, owner=_owner(reply['owner']),
-                ticket=None if ticket is None else dict(ticket, owner=_owner(ticket['owner'])),
-                issued=None if issued is None else [[rank, 'SESSION', generation, received]
-                                                     for rank, _, generation, received in issued],
-                attempts=[_normalize_attempt(a) for a in reply['attempts']])
-
-
-def _normalize_request(q):
-    request = load(q)
-    request['owner'] = _owner(request['owner'])
-    if 'ticket' in request:
-        request['ticket'] = _owner(request['ticket'])
-    return request
-
-
-def _line(qs, rs, receipt, i, label):
-    q, raw = qs.readline() if i else b'', rs.readline()
+def _line(qs, reports, receipt, i, label):
+    q, report = qs.readline() if i else b'', next(reports, None)
     cases.require(not i or q.endswith(b'\n'), label + ' omitted command')
-    observations.association(receipt['rows'][i], label, q, raw)
-    return q, load(raw)
+    cases.require(report is not None, label + ' omitted reply')
+    observations.association(receipt['rows'][i], label, q, report)
+    return q, report.body
 
 
 def _check_stderr(path, identity, observed, ids, lock):
@@ -267,19 +239,19 @@ def _check_mode(out, script, reference, records, manifest, mode):
     by_source = {sha256(cases.raw(frame)).hexdigest(): name for name, frame in script.blocks.items()}
     telemetry = []
     with (folder / 'requests.jsonl').open('rb') as qs, (folder / 'replies.jsonl').open('rb') as rs:
-        _, first = _line(qs, rs, receipt, 0, 'genesis-replay')
+        reports = captured(rs)
+        _, first = _line(qs, reports, receipt, 0, 'genesis-replay')
         observed = observations.Observation(ROOT, out / 'originals', NAME, first, records,
                                             blocks=script.blocks, script=script)
-        yield None, _normalize_reply(first), None
+        yield None, first, None
         for i, step in enumerate(script.steps, 1):
             label = step.label
-            q, raw_reply = _line(qs, rs, receipt, i, label)
+            q, reply = _line(qs, reports, receipt, i, label)
             expected = producer.request(step, observed.owner(), (observed.saved or {}).get('owner'), observed.tickets)
             exact(q, expected, label + ' command and owner')
-            attempts = raw_reply['attempts']
+            attempts = reply['attempts']
             for attempt in attempts:
                 exact('parallel' in attempt, bool(workers and 'scope' in attempt), label + ' parallel field placement')
-            reply = dict(raw_reply, attempts=[{k: v for k, v in a.items() if k != 'parallel'} for a in attempts])
             # The old observer derives the attempted source frames, heights,
             # generations, charges, stage evidence, plans and public images.
             observed.step(step, reply)
@@ -293,8 +265,8 @@ def _check_mode(out, script, reference, records, manifest, mode):
                                       'schedule': check_schedule(attempt, workers)})
             if step.request['op'] == 'inspect':
                 exact(reply['detail'], reference[step.name]['observed'], label + ' complete reference state')
-            yield _normalize_request(q), _normalize_reply(reply), None
-        cases.require(not qs.read() and not rs.read(), mode + ' extra selection frames')
+            yield load(q), reply, None
+        cases.require(not qs.read(1) and next(reports, None) is None, mode + ' extra selection frames')
     _check_stderr(folder / 'stderr.log', receipt['stderr'], observed, ids, lock)
     yield None, None, (timing, telemetry)
 
@@ -332,8 +304,12 @@ def check(inputs: Path, out: Path):
         for label, (a, b) in zip(labels, zip(*streams, strict=True), strict=True):
             qa, reply, baseline = a
             qb, other, schedule = b
-            exact(qa, qb, label + ' paired command')
-            exact(reply, other, label + ' paired semantic reply')
+            if label == 'genesis-replay':
+                sessions = reply['owner'][0], other['owner'][0]
+            if qa is not None:
+                compare_nonce(qa, qb, *sessions)
+            if reply is not None:
+                compare_nonce(reply, other, *sessions, ignore_parallel=True)
             if label == 'diagnostics':
                 timing = {'serial': baseline[0], 'parallel': schedule[0]}
                 telemetry = schedule[1]
@@ -341,7 +317,7 @@ def check(inputs: Path, out: Path):
                 states[label] = observations.digest(reply['state'])
                 charges[label] = [t['charges'] for t in reply['attempts']]
                 if label in STALE:
-                    retired[label] = {'ticket': qa['ticket'], 'active': reply['owner']}
+                    retired[label] = {'ticket': _owner(qa['ticket']), 'active': _owner(reply['owner'])}
     finally:
         for stream in streams:
             stream.close()

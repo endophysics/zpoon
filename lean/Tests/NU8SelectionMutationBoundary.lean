@@ -8,13 +8,14 @@ namespace Zcash.Experimental.NU8.Selection
 open Zcash.Experimental.NU8.Acceptance
 open Zcash.Chain.Historical
 
-theorem default_exact (t : Ticket) (h : t.required = 1024) :
-    t.withinCapacity defaultCapacity = true := by
-  simp [Ticket.withinCapacity, defaultCapacity, h]
+theorem exact_replay (s : Book) (tip : Tip) :
+    (ticket s tip).withinCapacity (replacement s.current.active tip.path).length = true :=
+  (within_capacity_iff ..).mpr (Nat.le_refl _)
 
-theorem default_plus_one (t : Ticket) (h : t.required = 1025) :
-    t.withinCapacity defaultCapacity = false ∧ t.withinCapacity 1025 = true := by
-  simp [Ticket.withinCapacity, defaultCapacity, h]
+theorem one_short (s : Book) (tip : Tip) (n : Nat)
+    (h : (replacement s.current.active tip.path).length = n + 1) :
+    (ticket s tip).withinCapacity n = false ∧ (ticket s tip).withinCapacity (n + 1) = true := by
+  simp [Ticket.withinCapacity, replacement_cost, h]
 
 -- Supplied-state separation only: no assertion that these paths are reachable.
 -- The phase and sequence hypotheses retain the actual publication boundary.

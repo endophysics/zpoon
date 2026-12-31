@@ -200,7 +200,9 @@ def run (providers : Backends) : IO Unit := do
   let raw ← FeesProfile.load
   let .ok base := Json.parse raw >>= (·.getObjVal? "consensus") >>= Protocol.decodeConsensus
     | throw (IO.userError "configured profile")
-  let reader ← Frames.Reader.ofStream (← IO.getStdin) V7PQ.maxBytes
+  -- Standalone probe command ABI, independent of the selected replay's
+  -- provider transcript storage.
+  let reader ← Frames.Reader.ofStream (← IO.getStdin) (16 * 1024 * 1024)
   let stream ← IO.getStdout
   repeat
     match ← reader.readFrame with

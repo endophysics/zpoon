@@ -363,3 +363,11 @@ root = "Tests.PoseidonProbe"
 [[lean_exe]]
 name = "nu8_v7_lifecycle"
 root = "Tests.NU8V7Lifecycle"
+
+[[lean_exe]]
+name = "nu8_workspace_growth"
+root = "Tests.NU8WorkspaceGrowth"
+
+[[lean_exe]]
+name = "nu8_report_worker"
+root = "Tests.NU8ReportWorker"

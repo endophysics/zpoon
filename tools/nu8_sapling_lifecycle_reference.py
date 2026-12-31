@@ -10,6 +10,7 @@ import json
 
 import nu8_acceptance_projection as projection
 from sapling_reference import IDENTITY, R, ReferenceError, add, encode, point, scale
+from nu8_reports import identical
 import v4_cases as v4
 import v5_cases as v5
 import v6_reference as v6
@@ -21,7 +22,7 @@ def need(ok, what):
 
 
 def same(got, expected, what):
-    need(type(got) is type(expected) and got == expected, what)
+    need(identical(got, expected), what)
 
 
 def wire(obj):

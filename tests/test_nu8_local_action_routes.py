@@ -13,14 +13,16 @@ import nu8_local_sapling_provider as provider
 class HistoricalActionRoutes(unittest.TestCase):
     def test_guard_and_original_site_inventory(self):
         jobs = [dict(kind=k, height=h) for k, h in
-                [(11, 419), (6, 420), (15, 420), (17, 420), (19, 420), (11, 422), (18, 422)]]
+                [(11, 419), (6, 420), (15, 420), (17, 420), (19, 420), (11, 422), (18, 422),
+                 (2, 4), (5, 4), (8, 4), (3, 2)]]
         self.assertEqual([j['kind'] for j in jobs if provider.original_action(j)], [11, 15, 11])
         self.assertEqual([j['kind'] for j in jobs if provider.covered_historical(j, False, True)],
                          [11, 15, 19, 11, 18])
         self.assertEqual([j['kind'] for j in jobs if provider.covered_historical(j, True, False)], [6])
         candidate = {'finalize': {'receipts': [{'job': j} for j in jobs]}}
         residual = routes.residual(candidate)['finalize']['receipts']
-        self.assertEqual([r['job'] for r in residual], [jobs[3]])
+        self.assertEqual([r['job'] for r in residual], [jobs[i] for i in (3, 7, 9, 10)])
+        self.assertEqual([j['kind'] for j in jobs if provider.covered_historical(j, False, False, True)], [5])
 
     def test_installed_receipts_cannot_add_native_authorization(self):
         deployment = {'nu6_2': 412, 'nu6_3': 420}

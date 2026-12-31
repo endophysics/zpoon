@@ -22,6 +22,13 @@ this interface. It is the checker passed to the live retained command. -/
 def productionAttempt (p : NU8Acceptance.Providers) (session : Nat) (traces : IO.Ref (Array Json)) :
     Retained.Checker IO := NU8Acceptance.attempt p session traces id
 
+/-- The same individual attempt when its caller supplies a structured
+attempt-record sink instead of materializing a diagnostic JSON value. -/
+def productionAttemptRecord (p : NU8Acceptance.Providers) (session : Nat)
+    (traces : IO.Ref (Array Json)) (record : Option (NU8Report.AttemptRecord → IO Unit)) :
+    Retained.Checker IO :=
+  fun q => NU8Acceptance.attemptWithAction p session traces id none none q record
+
 /-- The exact production exchange, including the selected implementation,
 session, log and (for native use) command and configured deadline. -/
 abbrev configuredHeader := NU8Acceptance.headerExchange
@@ -38,8 +45,8 @@ structure Admitted (q : Scope) (out : Ready q) where
   headerCommand : Array String
   headerDeadline : IO.Ref Nat
   session : Nat
-  log : IO.Ref (List (String × Json))
-  header : backend.header = configuredHeader headerMode headerCommand headerDeadline session log
+  log : NU8Acceptance.Log
+  header : backend.header = configuredHeader headerMode headerCommand headerDeadline session log.fields
   candidate : Economics.Candidate
   work : Work
   answers : Answers
@@ -82,7 +89,7 @@ structure Modes (p : NU8Acceptance.Providers) (session : Nat) {q out}
     ∃ log, a.backend.action = ProtocolSinsemilla.action (NU8ProtocolSinsemilla.observe log)
 
 theorem Modes.header_returned {p session q out} {a : Admitted q out} (mode : Modes p session a) :
-    Returned (configuredHeader p.headerMode p.headerCommand p.headerDeadline session a.log
+    Returned (configuredHeader p.headerMode p.headerCommand p.headerDeadline session a.log.fields
       (Header.request q a.candidate.prepared.block)) a.reply := by
   have reached := a.execution.observedHeader
   rwa [a.header,mode.headerMode,mode.headerCommand,mode.headerDeadline,mode.headerSession] at reached
@@ -103,12 +110,12 @@ theorem Modes.header_sound {p session q out valid} {a : Admitted q out} (mode : 
     | error _ => rw [entered] at checked; cases checked
     | ok _ => simp [entered,positive,Header.complete,foreign] at checked
   subst owner
-  exact law session a.log _ (positive ▸ mode.header_returned)
+  exact law session a.log.fields _ (positive ▸ mode.header_returned)
 
 private theorem modes_result {p session log observe aLog sLog} {b : Backend IO} {q out s t}
     (hashes : b.send = Digest.send Digest.sha)
     (build : b.build = p.scripts.pq.identity)
-    (header : b.header = configuredHeader p.headerMode p.headerCommand p.headerDeadline session log)
+    (header : b.header = configuredHeader p.headerMode p.headerCommand p.headerDeadline session log.fields)
     (collects : b.collect = configuredCollect p session log observe)
     (observes : p.localSinsemilla = true → observe.action.isSome = true)
     (ran : (let selected := if p.localPedersen then
@@ -160,10 +167,10 @@ private theorem modes_result {p session log observe aLog sLog} {b : Backend IO} 
 coverage on the exact candidate, work, returned answers and resulting child
 of the validation that was really entered. Both worker modes and the local
 Action-tree wrapper discharge collection obligations, not provider axioms. -/
-theorem attempt_modes {p session traces q out s t} (enabled : p.localRedJubjub = true)
-    (returned : productionAttempt p session traces q s = .ok (.ok out) t) :
+theorem attempt_modes_record {p session traces record q out s t} (enabled : p.localRedJubjub = true)
+    (returned : productionAttemptRecord p session traces record q s = .ok (.ok out) t) :
     ∃ a : Admitted q out, Modes p session a := by
-  unfold productionAttempt NU8Acceptance.attempt NU8Acceptance.attemptUsing NU8Acceptance.attemptWithAction at returned
+  unfold productionAttemptRecord NU8Acceptance.attemptWithAction at returned
   have absent : p.localSapling = none := by
     cases h : p.localSapling with
     | none => rfl
@@ -192,7 +199,7 @@ theorem attempt_modes {p session traces q out s t} (enabled : p.localRedJubjub =
           ⟨fun rows => unless rows.isEmpty do saplingOps.modify (· ++ rows.toArray.map render),
            if p.localSinsemilla || p.redpallas.isSome then some (fun rows =>
              unless rows.isEmpty do actionOps.modify (· ++ rows.toArray.map NU8RedPallas.render)) else none⟩
-        simp only [enabled,Bool.true_or,↓reduceIte] at go
+        simp only [enabled,↓reduceIte] at go
         obtain ⟨result,_,ran,rest⟩ := returned_bind go
         obtain ⟨_,_,_,rest⟩ := returned_bind rest -- Sapling observation rows
         obtain ⟨_,_,_,rest⟩ := returned_bind rest -- Sapling observation log
@@ -210,16 +217,17 @@ theorem attempt_modes {p session traces q out s t} (enabled : p.localRedJubjub =
           obtain ⟨_,_,_,rest⟩ := returned_bind rest -- Action operations
           obtain ⟨_,_,_,rest⟩ := returned_bind rest -- stage names
           replace rest := skipPure rest -- no local-only diagnostics in comparison mode
-          cases result with
-          | error f =>
-            obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
+          cases result
+          case' error => obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
+          all_goals
             replace rest := skipPure rest
-            obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
-            cases rest
-          | ok ready =>
-            replace rest := skipPure rest
-            obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
-            cases rest
+            obtain ⟨_,_,_,rest⟩ := returned_bind rest -- structured observations
+            cases record
+            case' none => obtain ⟨_,_,_,rest⟩ := returned_bind rest
+            all_goals
+              obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
+              cases rest
+          all_goals
             simp only [id_eq] at ran
             refine modes_result (p := p) (session := session) (log := log) (observe := observe)
               rfl rfl rfl ?_ ?_ (catch_success ran)
@@ -230,6 +238,11 @@ theorem attempt_modes {p session traces q out s t} (enabled : p.localRedJubjub =
       · simp only [pairedOk] at go
         obtain ⟨⟨⟩,_,_,done⟩ := returned_bind go
         cases done
+
+theorem attempt_modes {p session traces q out s t} (enabled : p.localRedJubjub = true)
+    (returned : productionAttempt p session traces q s = .ok (.ok out) t) :
+    ∃ a : Admitted q out, Modes p session a :=
+  attempt_modes_record (record := none) (traces := traces) enabled returned
 
 theorem attempt_checked {p session traces q out s t} (enabled : p.localRedJubjub = true)
     (returned : productionAttempt p session traces q s = .ok (.ok out) t) : Nonempty (Admitted q out) :=

@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from bonsai_session import Session
 import nu8_acceptance_campaign as campaign
 from nu8_acceptance_exact import exact
 from nu8_deployment_regressions import originals
@@ -106,26 +107,21 @@ for line in sys.stdin:
                  a.evidence / 'Prefix-complete/advance.jsonl', ROOT / 'fixtures/nu8-acceptance/suffix.json')}
     (a.out / 'identity.json').write_text(json.dumps({'command': command, 'sha256': identity}, indent=2) + '\n')
     mode.write_text('healthy')
-    with (a.out / 'stderr').open('xb') as err, subprocess.Popen(
-            command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err) as child:
-        def receive(name):
-            line = child.stdout.readline()
-            if not line.endswith(b'\n'):
-                raise RuntimeError('worker stopped: ' + name)
-            (a.out / (name + '.json')).write_bytes(line)
-            return json.loads(line)
+    def switch(worker, label, previous, block, detach=0):
+        request = {'session': previous['session'], 'generation': previous['generation'],
+                   'op': 'switch', 'detach': previous['issued'][:detach], 'blocks': [block]}
+        with (a.out / (label + '.request.json')).open('xb') as sent:
+            response = worker.exchange_json(request, capture=sent)
+        worker.save_logical(a.out / (label + '.json'))
+        return response
 
-        previous = receive('initial')
+    with Session(command, cwd=ROOT, stderr_path=a.out / 'stderr') as child:
+        previous = child.receive()
+        child.save_logical(a.out / 'initial.json')
 
         def step(name, block, detach=0):
             nonlocal previous
-            request = {'session': previous['session'], 'generation': previous['generation'],
-                       'op': 'switch', 'detach': previous['issued'][:detach], 'blocks': [blocks[block]]}
-            data = campaign.wire(request)
-            (a.out / (name + '.request.json')).write_bytes(data)
-            child.stdin.write(data)
-            child.stdin.flush()
-            previous = receive(name)
+            previous = switch(child, name, previous, blocks[block], detach)
             return previous
 
         a600 = step('h600', 'h600')
@@ -154,9 +150,7 @@ for line in sys.stdin:
         (a.out / 'native-invalid.json').write_bytes(campaign.wire(dict(request=native_request, response=response)))
         bad = step('bad-legacy-auth', 'h601-bad-legacy-auth', detach=1)
         step('healthy-after-legacy', 'h601', detach=1 if bad['height'] == 601 else 0)
-        child.stdin.close()
-        if child.stdout.read() or child.wait() != 0:
-            raise RuntimeError('worker exit')
+        child.finish()
     header_mode = a.out / 'header-mode'
     counter = a.out / 'header-calls'
     header = a.out / 'header-provider'
@@ -171,26 +165,13 @@ os.execvp("python3", ["python3", "-I", "-S", "-B", "tools/nu8_header_provider.py
     test_command = [str(a.test_worker), str(header), 'header-timeout', *command[1:]]
     (a.out / 'header-identity.json').write_text(json.dumps({
         'command': test_command, 'sha256': {str(header): digest(header)}}, indent=2) + '\n')
-    with (a.out / 'header-stderr').open('xb') as err, subprocess.Popen(
-            test_command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err) as child:
-        def receive_header(name):
-            line = child.stdout.readline()
-            if not line.endswith(b'\n'):
-                raise RuntimeError('header worker stopped: ' + name)
-            (a.out / (name + '.json')).write_bytes(line)
-            return json.loads(line)
-
-        current = receive_header('header-initial')
+    with Session(test_command, cwd=ROOT, stderr_path=a.out / 'header-stderr') as child:
+        current = child.receive()
+        child.save_logical(a.out / 'header-initial.json')
 
         def header_step(name, block):
             nonlocal current
-            request = {'session': current['session'], 'generation': current['generation'],
-                       'op': 'switch', 'detach': [], 'blocks': [block]}
-            data = campaign.wire(request)
-            (a.out / (name + '.request.json')).write_bytes(data)
-            child.stdin.write(data)
-            child.stdin.flush()
-            current = receive_header(name)
+            current = switch(child, name, current, block)
             return current
 
         raw = bytearray.fromhex(blocks['h600']['sourceHex'])
@@ -203,34 +184,19 @@ os.execvp("python3", ["python3", "-I", "-S", "-B", "tools/nu8_header_provider.py
         header_step('header-timeout', blocks['h600'])
         header_mode.write_text('healthy')
         header_step('header-healthy', blocks['h600'])
-        child.stdin.close()
-        if child.stdout.read() or child.wait() != 0:
-            raise RuntimeError('header worker exit')
+        child.finish()
     for bounded in ONE_SHOT:
         # A reduced item bound is a representation-capability test, not a consensus rule.
         mode.write_text('healthy')
         bounded_command = [str(a.test_worker), str(header), bounded, *command[1:]]
         (a.out / ('bounded-' + bounded + '.command.json')).write_text(json.dumps(bounded_command) + '\n')
-        with (a.out / ('bounded-' + bounded + '.stderr')).open('xb') as err, subprocess.Popen(
-                bounded_command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err) as child:
-            def read_bounded(label):
-                line = child.stdout.readline()
-                if not line.endswith(b'\n'):
-                    raise RuntimeError('bounded worker stopped: ' + label)
-                (a.out / (label + '.json')).write_bytes(line)
-                return json.loads(line)
-
-            previous = read_bounded('bounded-' + bounded + '-initial')
+        with Session(bounded_command, cwd=ROOT, stderr_path=a.out / ('bounded-' + bounded + '.stderr')) as child:
+            previous = child.receive()
+            child.save_logical(a.out / ('bounded-' + bounded + '-initial.json'))
 
             def send_bounded(label, block):
                 nonlocal previous
-                request = {'session': previous['session'], 'generation': previous['generation'],
-                           'op': 'switch', 'detach': [], 'blocks': [blocks[block]]}
-                data = campaign.wire(request)
-                (a.out / (label + '.request.json')).write_bytes(data)
-                child.stdin.write(data)
-                child.stdin.flush()
-                previous = read_bounded(label)
+                previous = switch(child, label, previous, blocks[block])
                 return previous
 
             before = send_bounded('bounded-' + bounded + '-h600', 'h600')
@@ -241,9 +207,7 @@ os.execvp("python3", ["python3", "-I", "-S", "-B", "tools/nu8_header_provider.py
             send_bounded('bounded-' + bounded + '-failure', 'h601')
             mode.write_text('healthy')
             send_bounded('bounded-' + bounded + '-healthy', 'h601')
-            child.stdin.close()
-            if child.stdout.read() or child.wait() != 0:
-                raise RuntimeError('bounded worker exit: ' + bounded)
+            child.finish()
     check_transport(a.out, a.evidence, a.parallel)
     print(a.out)
 

@@ -79,6 +79,60 @@ private theorem historical_returned {old p check memo traces limit session c x o
       simpa only [historicalTrees,NU8PedersenHistorical.selectedTrees,NU8Acceptance.historicalAction,
         Option.map_some,hm,Bool.false_eq_true,↓reduceIte] using entered⟩
 
+/-- The selector used by the live command: attempt records are streamed to the
+command's spool, without constructing legacy attempt JSON documents. -/
+def recordedValidators (old : BranchProbe.Providers) (p : NU8Acceptance.Providers)
+    (check : NU8Acceptance.ActionCheck) (memo : Option (IO.Ref ProtocolSinsemilla.Memo))
+    (attempts : NU8Report.Attempts) (limit : Nat) : Validators IO :=
+  NU8Selection.observedValidators old p (some check) attempts id (fun _ => none) memo limit
+
+private theorem recorded_historical {old p check memo attempts limit session c x ok}
+    (ran : Returned ((recordedValidators old p check memo attempts limit).historical session c x) (.ok ok)) :
+    ∃ a s : Option (IO.Ref (Array Json)),
+      Returned (BranchProbe.attemptWith {old with localSapling := p.localSapling} limit
+        (historicalTrees memo p.localPedersen a s) false
+        (some ⟨.fullLocal,check⟩) c x) (.ok ok) := by
+  obtain ⟨s,t,ran⟩ := ran
+  unfold recordedValidators NU8Selection.observedValidators at ran
+  dsimp only at ran
+  obtain ⟨traces,u,_,ran⟩ := returned_bind ran
+  obtain ⟨result,v,entered,ran⟩ := returned_bind ran
+  obtain ⟨_,_,_,ran⟩ := returned_bind ran
+  obtain ⟨saved,_,_,ran⟩ := returned_bind ran
+  cases saved <;> cases ran
+  exact historical_returned (session := session) (traces := traces) ⟨u,v,entered⟩
+
+/-- A successful report splice returns the same result as its one entered
+worker. Recover the selected authorization mode from that worker, not from
+the spool, and do not replay the owner call. -/
+theorem recorded_modern_readback {old p check memo attempts limit session q out}
+    (ran : Returned ((recordedValidators old p check memo attempts limit).modern session q) (.ok out)) :
+    SelectedReturn p check session q out := by
+  obtain ⟨s,t,ran⟩ := ran
+  unfold recordedValidators NU8Selection.observedValidators at ran
+  dsimp only at ran
+  have withinBudget : ¬ q.input.job ≥ limit := by
+    intro cap
+    simp only [cap,↓reduceIte] at ran
+    cases ran
+  simp only [withinBudget,↓reduceIte] at ran
+  obtain ⟨traces,_,_,ran⟩ := returned_bind ran
+  obtain ⟨extra,_,_,ran⟩ := returned_bind ran
+  obtain ⟨result,done,entered,ran⟩ := returned_bind ran
+  obtain ⟨_,_,_,ran⟩ := returned_bind ran
+  obtain ⟨_,_,_,ran⟩ := returned_bind ran
+  obtain ⟨saved,_,_,ran⟩ := returned_bind ran
+  cases saved
+  · obtain ⟨_,_,_,ran⟩ := returned_bind ran
+    cases ran
+  · cases ran
+    unfold NU8Selection.validators at entered
+    dsimp only at entered
+    simp only [withinBudget,↓reduceIte] at entered
+    exact selected_record_readback (traces := traces) (emit := fun record => do
+      extra.set record.extra
+      traces.modify (·.push record.fields)) (NU8RedJubjub.default_tree entered)
+
 /-- The historical environment interprets only the entered primitive
 exchanges; the actual `.fullLocal` completion is recovered by the staged
 readback. Tree selection is independent of Action authorization. -/
@@ -126,6 +180,10 @@ inductive Issued (old : BranchProbe.Providers) (p : NU8Acceptance.Providers) (ch
       (ok : Selection.Checked ⟨path,generation,session⟩ x)
       (seen : ObservedEdge (validators old p check memo traces limit) ⟨path,generation,session⟩ x ok.image) :
       Issued old p check memo root session (Selection.install ok).active
+  | recorded {path generation x attempts limit} (prior : Issued old p check memo root session path)
+      (ok : Selection.Checked ⟨path,generation,session⟩ x)
+      (seen : ObservedEdge (recordedValidators old p check memo attempts limit) ⟨path,generation,session⟩ x ok.image) :
+      Issued old p check memo root session (Selection.install ok).active
 
 private theorem Issued.rewind {old p check memo root session path generation handles base}
     (h : Issued old p check memo root session path)
@@ -137,7 +195,7 @@ private theorem Issued.rewind {old p check memo root session path generation han
   | cons key rest ih =>
     cases h with
     | start => simp [Selection.rewind,Zcash.Chain.Retained.rewind,pop] at cut
-    | @next path g x _ _ prior ok checked =>
+    | @next path g x _ _ prior ok checked | @recorded path g x _ _ prior ok checked =>
       by_cases good : g < generation ∧ x.rank = key
       · exact ih prior (by simpa [Selection.rewind,Zcash.Chain.Retained.rewind,pop,Selection.install,before,good] using cut)
       · simp [Selection.rewind,Zcash.Chain.Retained.rewind,pop,Selection.install,before,good] at cut
@@ -150,6 +208,15 @@ private theorem Issued.replayed {old p check memo root first xs next traces limi
   induction ran with
   | nil => exact basePath
   | cons ok edge _ ih => exact ih (.next basePath ok edge)
+
+private theorem Issued.replayed_recorded {old p check memo root first xs next attempts limit}
+    (ran : Replayed (@Selection.install)
+      (fun c x out => ObservedEdge (recordedValidators old p check memo attempts limit) c x out.image) first xs next)
+    (basePath : Issued old p check memo root first.session first.active) :
+    Issued old p check memo root first.session next.active := by
+  induction ran with
+  | nil => exact basePath
+  | cons ok edge _ ih => exact ih (.recorded basePath ok edge)
 
 /-- Historical provenance, actual per-edge Action and selected Sapling
 inventories, and the connected modern trace of one image. No evidence is
@@ -201,6 +268,51 @@ theorem ImageFacts.edge {p check m session i n edge} (h : ImageFacts p check m s
     (Lifecycle.Prefix.ofRetained h.past.history h.past.actions) start chain pairs hit
   exact ⟨earlier,parent,tail,h.installed edge (List.mem_of_getElem? hit) (parent.chain.fidelity start)⟩
 
+private theorem ImageFacts.advance {old p check memo m path session x} {v : Validators IO} {limit : Nat}
+    (laws : PublicationLaws old p check m memo)
+    (historical : ∀ {session c x ok}, Returned (v.historical session c x) (.ok ok) →
+      ∃ a s : Option (IO.Ref (Array Json)),
+        Returned (BranchProbe.attemptWith {old with localSapling := p.localSapling} limit
+          (historicalTrees memo p.localPedersen a s) false (some ⟨.fullLocal,check⟩) c x) (.ok ok))
+    (modern : ∀ {session q out}, Returned (v.modern session q) (.ok out) → SelectedReturn p check session q out)
+    {generation} {ok : Selection.Checked ⟨path,generation,session⟩ x}
+    (edge : ObservedEdge v ⟨path,generation,session⟩ x ok.image)
+    (before : ¬ TranscriptBad path.image.batch → ImageFacts p check m session path.image)
+    (safe : ¬ TranscriptBad ok.image.batch) : ImageFacts p check m session ok.image := by
+  have step : Replayed (@Selection.install) (fun c x out => ObservedEdge v c x out.image)
+      ⟨path,generation,session⟩ [x] (Selection.install ok) := .cons ok edge .nil
+  have prior := before (fun ⟨o,seen,bad⟩ => safe ⟨o,step.batch_mono seen,bad⟩)
+  generalize ok.image = after at edge safe ⊢
+  cases edge with
+  | historical out _ returned =>
+    obtain ⟨a,s,entered⟩ := historical returned
+    have observed := BranchProbe.attemptWithLocalAction_observed (laws.historical a s) entered
+    obtain ⟨accepted,same,done⟩ := observed
+    have history : Branch.RetainedProofs (Selection.primitives (selectedMeaning p check m)) check
+        .fullLocal p.localSapling (Branch.install out).active :=
+      .step prior.past.history ⟨accepted,same,done⟩
+    have profile : out.result.after.profile = path.image.past.state.profile := by
+      obtain ⟨_,_,_,_,_,_,_,_,_,effects,_⟩ := done.source.transition
+      exact (congrArg (·.after.profile) same).symm.trans
+        (effects.1.trans (congrArg (·.profile) done.source.preparation.binding.1))
+    exact ⟨⟨history,by rw [show (Branch.install out).active.state.profile = _ from profile]; exact prior.past.sapling,
+      prior.past.actions⟩,by simp,.root rfl,by simp⟩
+  | modern out lane _ returned =>
+    have outside : ¬ TranscriptBad out.batch := fun ⟨o,seen,bad⟩ => safe ⟨o,List.mem_append_left _ seen,bad⟩
+    have installed := fun prior => (modern returned).installed laws.modern prior outside
+    refine ⟨prior.past,fun _ => ?_,.next prior.active out (fun before => ?_),?_⟩
+    · rcases (route_new lane).choose_spec.2.2 with ⟨empty,_,activation⟩ | ⟨active,_⟩
+      · apply prior.past.activated
+        change route path.image = .ok .activation at activation
+        simpa only [← empty] using activation
+      · exact prior.activation active
+    · obtain ⟨b,c,w,r,a,trees,mmr,transition,_,_,_⟩ := installed before
+      exact ⟨b,c,w,r,a,trees,mmr,transition⟩
+    · intro found member before
+      rcases List.mem_cons.mp member with rfl | earlier
+      · exact installed before
+      · exact prior.installed found earlier before
+
 theorem Issued.inventory {old p check memo root session path m}
     (h : Issued old p check memo root session path) (laws : PublicationLaws old p check m memo)
     (initial : HistoryRoot p check m root) (safe : ¬ TranscriptBad path.image.batch) :
@@ -208,51 +320,20 @@ theorem Issued.inventory {old p check memo root session path m}
   induction h with
   | start => exact ⟨initial,by simp,.root rfl,by simp⟩
   | @next path g x traces limit _ ok edge ih =>
-    have step : Replayed (@Selection.install)
-        (fun c x out => ObservedEdge (validators old p check memo traces limit) c x out.image)
-        ⟨path,g,session⟩ [x] (Selection.install ok) := .cons ok edge .nil
-    have prior := ih (fun ⟨o,seen,bad⟩ => safe ⟨o,step.batch_mono seen,bad⟩)
-    change ¬ TranscriptBad ok.image.batch at safe
-    change ImageFacts p check m session ok.image
-    generalize ok.image = after at edge safe ⊢
-    cases edge with
-    | historical out _ returned =>
-      obtain ⟨a,s,entered⟩ := historical_returned returned
-      have observed := BranchProbe.attemptWithLocalAction_observed (laws.historical a s) entered
-      obtain ⟨accepted,same,done⟩ := observed
-      have history : Branch.RetainedProofs (Selection.primitives (selectedMeaning p check m)) check
-          .fullLocal p.localSapling (Branch.install out).active :=
-        .step prior.past.history ⟨accepted,same,done⟩
-      have profile : out.result.after.profile = path.image.past.state.profile := by
-        obtain ⟨_,_,_,_,_,_,_,_,_,effects,_⟩ := done.source.transition
-        exact (congrArg (·.after.profile) same).symm.trans
-          (effects.1.trans (congrArg (·.profile) done.source.preparation.binding.1))
-      exact ⟨⟨history,by rw [show (Branch.install out).active.state.profile = _ from profile]; exact prior.past.sapling,
-        prior.past.actions⟩,by simp,.root rfl,by simp⟩
-    | modern out lane _ returned =>
-      have outside : ¬ TranscriptBad out.batch := fun ⟨o,seen,bad⟩ => safe ⟨o,List.mem_append_left _ seen,bad⟩
-      have installed := fun before => selected_installed (modern_returned returned) laws.modern before outside
-      refine ⟨prior.past,fun _ => ?_,.next prior.active out (fun before => ?_),?_⟩
-      · rcases (route_new lane).choose_spec.2.2 with ⟨empty,_,activation⟩ | ⟨active,_⟩
-        · apply prior.past.activated
-          change route path.image = .ok .activation at activation
-          simpa only [← empty] using activation
-        · exact prior.activation active
-      · obtain ⟨b,c,w,r,a,trees,mmr,transition,_,_,_⟩ := installed before
-        exact ⟨b,c,w,r,a,trees,mmr,transition⟩
-      · intro found member before
-        rcases List.mem_cons.mp member with rfl | earlier
-        · exact installed before
-        · exact prior.installed found earlier before
+    exact ImageFacts.advance laws historical_returned (fun ran => selected_readback (modern_returned ran))
+      edge ih safe
+  | @recorded path g x attempts limit _ ok edge ih =>
+    exact ImageFacts.advance laws recorded_historical recorded_modern_readback edge ih safe
 
-/-- The successful production publication and every eligible contender are
-interpreted under the exclusion over their actual retained observations.
-It is not enough to exclude a bad event only on the winner. -/
-theorem selected_publication {old p check m memo root traces limit book key result}
+private theorem publication_inventory {old p check m memo root v book key result}
     (laws : PublicationLaws old p check m memo) (initial : HistoryRoot p check m root)
     (current : Issued old p check memo root book.current.session book.current.active)
     (candidates : ∀ t ∈ eligible book, Issued old p check memo root book.current.session t.path)
-    (ran : Returned (publishM (validators old p check memo traces limit) book key) result)
+    (ran : Returned (publishM v book key) result)
+    (replay : ∀ {first xs next}, Replayed (@Selection.install)
+      (fun c x out => ObservedEdge v c x out.image) first xs next →
+      Issued old p check memo root first.session first.active →
+      Issued old p check memo root first.session next.active)
     (success : result.status = .published)
     (safe : ¬ TranscriptBad ((LiveBook.entries book result).map OwnedEntry.observation)) :
     ∃ tip, Greatest (roster book) tip ∧ key = ticket book tip ∧ Matches result.book.current.active tip.path ∧
@@ -261,7 +342,7 @@ theorem selected_publication {old p check m memo root traces limit book key resu
   obtain ⟨_,_,ran⟩ := ran
   obtain ⟨tip,base,next,selected,keyEq,cut,replayed,installed,agrees,_⟩ := publishIO ran success
   have actual : Issued old p check memo root book.current.session result.book.current.active := by
-    have fresh := Issued.replayed replayed (current.rewind cut)
+    have fresh := replay replayed (current.rewind cut)
     rw [installed]; split <;> exact fresh
   have outside {i : Image} (sub : i.batchEntries ⊆ LiveBook.entries book result) : ¬ TranscriptBad i.batch := by
     rw [← i.batchEntries_exact]
@@ -274,5 +355,33 @@ theorem selected_publication {old p check m memo root traces limit book key resu
       (outside fun _ seen => List.mem_append_right _ (List.mem_flatMap.mpr ⟨t,mem,seen⟩))
   exact ⟨tip,SaplingLifecycle.greatestOfNomination selected (fun t mem => (eligibleFacts t mem).total),keyEq,agrees,
     actual.inventory laws initial (outside fun _ seen => List.mem_append_left _ seen),eligibleFacts⟩
+
+/-- Interpret the published path and each eligible contender under the exact
+retained observations, not just the winner's. -/
+theorem selected_publication {old p check m memo root traces limit book key result}
+    (laws : PublicationLaws old p check m memo) (initial : HistoryRoot p check m root)
+    (current : Issued old p check memo root book.current.session book.current.active)
+    (candidates : ∀ t ∈ eligible book, Issued old p check memo root book.current.session t.path)
+    (ran : Returned (publishM (validators old p check memo traces limit) book key) result)
+    (success : result.status = .published)
+    (safe : ¬ TranscriptBad ((LiveBook.entries book result).map OwnedEntry.observation)) :
+    ∃ tip, Greatest (roster book) tip ∧ key = ticket book tip ∧ Matches result.book.current.active tip.path ∧
+      ImageFacts p check m book.current.session result.book.current.active.image ∧
+      ∀ t ∈ eligible book, ImageFacts p check m book.current.session t.path.image :=
+  publication_inventory laws initial current candidates ran Issued.replayed success safe
+
+/-- Publication through the live record spool proves the same source
+installation and conditional accounting on the actual retained branches. -/
+theorem recorded_publication {old p check m memo root attempts limit book key result}
+    (laws : PublicationLaws old p check m memo) (initial : HistoryRoot p check m root)
+    (current : Issued old p check memo root book.current.session book.current.active)
+    (candidates : ∀ t ∈ eligible book, Issued old p check memo root book.current.session t.path)
+    (ran : Returned (publishM (recordedValidators old p check memo attempts limit) book key) result)
+    (success : result.status = .published)
+    (safe : ¬ TranscriptBad ((LiveBook.entries book result).map OwnedEntry.observation)) :
+    ∃ tip, Greatest (roster book) tip ∧ key = ticket book tip ∧ Matches result.book.current.active tip.path ∧
+      ImageFacts p check m book.current.session result.book.current.active.image ∧
+      ∀ t ∈ eligible book, ImageFacts p check m book.current.session t.path.image :=
+  publication_inventory laws initial current candidates ran Issued.replayed_recorded success safe
 
 end Zcash.Runtime.NU8LocalAction

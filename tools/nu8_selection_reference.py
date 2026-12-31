@@ -135,7 +135,7 @@ def capacity_example():
     winner = model['ranking'][0]
     cost = 599 + len(next(c['path'] for c in candidates if c['id'] == winner)) - model['common_height'][winner]
     return {'winner': winner, 'ranking': model['ranking'], 'required': cost,
-            'fitsDefault': cost <= 1024, 'fitsRaised': cost <= 1025}
+            'fitsLegacyLimit': cost <= 1024, 'fitsRaised': cost <= 1025}
 
 
 def run():

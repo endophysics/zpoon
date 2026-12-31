@@ -4,6 +4,8 @@ from hashlib import sha256
 from pathlib import Path
 
 from bonsai_session import Session
+from bonsai_state import compare as compare_nonce
+from nu8_reports import captured
 from nu8_acceptance_exact import exact
 from nu8_acceptance_identity import info
 import nu8_acceptance_trees as trees
@@ -95,7 +97,7 @@ def capture_session(out, script, actual, *, step_timeout=300):
             actual, cwd=ROOT, step_timeout=step_timeout,
             stdout_path=out / 'replies.jsonl', stderr_path=out / 'stderr.log') as worker:
         reply = worker.receive()
-        rows.append(['genesis-replay', sha256(b'').hexdigest()])
+        rows.append(['genesis-replay', sha256(b'').hexdigest(), worker.copy_logical()])
         tickets = {}
         for step in script.steps:
             saved = (reply['ticket'] or {}).get('owner')
@@ -103,17 +105,10 @@ def capture_session(out, script, actual, *, step_timeout=300):
             requests.write(request)
             requests.flush()
             reply = worker.exchange(request)
-            rows.append([step.label, sha256(request).hexdigest()])
+            rows.append([step.label, sha256(request).hexdigest(), worker.copy_logical()])
             if step.request['op'] == 'plan' and reply['ticket']:
                 tickets[step.label] = reply['ticket']['owner']
         worker.finish()
-    # Bind the original response bytes as well as each command.
-    with (out / 'replies.jsonl').open('rb') as replies:
-        for row in rows:
-            reply = replies.readline()
-            cases.require(reply.endswith(b'\n'), row[0] + ' missing retained reply')
-            row.append(sha256(reply).hexdigest())
-        cases.require(not replies.read(), 'extra retained replies')
     return rows
 
 
@@ -146,20 +141,21 @@ def check(inputs, recipe, ids, mode, out):
           [args, mode, ids, 0], 'selection producer receipt')
     records = trees.transcript(inputs)
     with (out / 'requests.jsonl').open('rb') as qs, (out / 'replies.jsonl').open('rb') as rs:
-        line = rs.readline()
-        cases.require(line.endswith(b'\n'), 'missing genesis observation')
-        observed = observations.Observation(ROOT, inputs, NAME, load(line), records,
+        reports = captured(rs)
+        first = next(reports, None)
+        cases.require(first is not None, 'missing genesis observation')
+        observed = observations.Observation(ROOT, inputs, NAME, first.body, records,
                                             blocks=script.blocks, script=script, curated=False,
                                             profile=ROOT / 'profiles/configured-regtest-nu7.json')
-        expected_rows = [['genesis-replay', sha256(b'').hexdigest(), sha256(line).hexdigest()]]
+        expected_rows = [['genesis-replay', sha256(b'').hexdigest(), first.copy_logical()]]
         for step in script.steps:
-            q, answer = qs.readline(), rs.readline()
-            cases.require(answer.endswith(b'\n'), step.label + ' missing reply')
+            q, answer = qs.readline(), next(reports, None)
+            cases.require(answer is not None, step.label + ' missing reply')
             expected = producer.request(step, observed.owner(), (observed.saved or {}).get('owner'), observed.tickets)
             exact(q, expected, step.label + ' command and owner')
-            expected_rows.append([step.label, sha256(q).hexdigest(), sha256(answer).hexdigest()])
-            observed.step(step, load(answer))
-        cases.require(not qs.read() and not rs.read(), 'extra selection commands or replies')
+            expected_rows.append([step.label, sha256(q).hexdigest(), answer.copy_logical()])
+            observed.step(step, answer.body)
+        cases.require(not qs.read(1) and next(reports, None) is None, 'extra selection commands or replies')
     exact(receipt['rows'], expected_rows, 'selection step identity and order')
     # V6 coinbases dispatch no PQ requests. Any diagnostic output is not silently discarded.
     cases.require(not (out / 'stderr.log').read_bytes(), 'unexpected selection provider diagnostics')
@@ -189,13 +185,13 @@ def _stream(out, recipe, mode=None):
     prefix = ['@selection'] + (['--local-bonsai'] if receipt['mode'] == 'local' else []) + ['--legacy-h600']
     cases.require(type(command) is list and command[:len(prefix)] == prefix, 'selection executable or backend')
     with (out / 'requests.jsonl').open('rb') as qs, (out / 'replies.jsonl').open('rb') as rs:
+        reports = captured(rs)
         for i, label in enumerate(labels):
             q = b'' if i == 0 else qs.readline()
-            answer = rs.readline()
-            cases.require(answer.endswith(b'\n') and (i == 0 or q.endswith(b'\n')), label + ' missing frame')
-            exact(receipt['rows'][i], [label, sha256(q).hexdigest(), sha256(answer).hexdigest()],
-                  label + ' receipt association')
-            reply = load(answer)
+            answer = next(reports, None)
+            cases.require(answer is not None and (i == 0 or q.endswith(b'\n')), label + ' missing frame')
+            observations.association(receipt['rows'][i], label, q, answer)
+            reply = answer.body
             if i:
                 step = script.steps[i - 1]
                 request = load(q)
@@ -211,25 +207,7 @@ def _stream(out, recipe, mode=None):
             else:
                 exact(reply['status'], 'checked', 'genesis replay')
             yield label, q, reply
-        cases.require(not qs.read() and not rs.read(), 'extra selection frames')
-
-
-def _normalize(value, session, key=''):
-    # Session is freshly random. Every other generation, revision, request,
-    # state, receipt and provider result must match exactly.
-    if key == 'session':
-        return 'SESSION' if value == session else value
-    if key in ('owner', 'ticket') and isinstance(value, list) and len(value) == 3:
-        return [_normalize(value[0], session, 'session'), value[1], value[2]]
-    if key == 'issued' and isinstance(value, list):
-        return [[row[0], _normalize(row[1], session, 'session'), *row[2:]] for row in value]
-    if isinstance(value, dict):
-        return {k: _normalize(v, session, k) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_normalize(v, session) for v in value]
-    if isinstance(value, str) and value.startswith(str(session) + ':'):
-        return 'SESSION:' + value[len(str(session)) + 1:]
-    return value
+        cases.require(not qs.read(1) and next(reports, None) is None, 'extra selection frames')
 
 
 def compare(native_out, local_out, recipe):
@@ -248,8 +226,8 @@ def compare(native_out, local_out, recipe):
         if sessions is None:
             sessions = ra['owner'][0], rb['owner'][0]
         if qa:
-            exact(_normalize(load(qa), sessions[0]), _normalize(load(qb), sessions[1]), label + ' paired request')
-        exact(_normalize(ra, sessions[0]), _normalize(rb, sessions[1]), label + ' paired complete reply')
+            compare_nonce(load(qa), load(qb), *sessions)
+        compare_nonce(ra, rb, *sessions)
         count += 1
     return {'equal': True, 'steps': count - 1}
 

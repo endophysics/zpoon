@@ -280,7 +280,6 @@ theorem collected_joint {session pool observe keys localTrace verify reporter co
           case' cons packet pending => refine pass ?_
         all_goals
           split
-          · exact pureReturn ⟨_,rfl⟩
           · refine through ?_; intro _ _ _
             split
             · rename_i e decoded
@@ -299,6 +298,7 @@ theorem collected_joint {session pool observe keys localTrace verify reporter co
                   cases impossible
             · exact pureReturn ⟨_,rfl⟩
             · exact pureReturn ⟨_,rfl⟩
+          · exact pureReturn ⟨_,rfl⟩
 
 theorem collected {session pool observe keys localTrace verify reporter compare limits native p trace s es rows t}
     (ran : runSelected session pool observe (Option.map (fun k => NU8LocalSapling.check k session p localTrace) keys)
@@ -420,6 +420,7 @@ theorem batch_sapling {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
       check observe s = .ok (.ok rows) t) :
     SaplingRows keys p.owner.session p.mixed Batch.Reply.local? rows := by
   unfold runLocalAction at ran
+  simp only [NU8ParallelWire.admitFrom_eq] at ran
   simp only [Option.isSome_map] at ran
   cases built : p.shielded.zipIdx.mapM (requestLocalAction p limits keys.isSome) with
   | error f => simp only [built] at ran; cases ran

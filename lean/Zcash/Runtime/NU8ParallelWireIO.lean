@@ -16,112 +16,61 @@ open Lean Zcash.Experimental.NU8 Acceptance NU8ParallelPool NU8ParallelResults
 open NU8ParallelWire NU8MixedShieldedWire
 open NU8DriverReplies (Returns ret bindIO)
 
-/-- Byte-level contract of a line-independent provider. A subprocess can
-fail after producing earlier lines. Its unsuccessful exit discards them all.
-It cannot inspect the response parser, plan reducer or authorizer. Contended
-timeouts, cross-request state and a changed process policy need not satisfy
-this relation. -/
-inductive Emits (capacity : Nat) : Nat → List String → List Packet → Packet → Prop where
-  | done : Emits capacity used acc [] (.ok (String.join acc.reverse))
-  | abort : Emits capacity used acc (.error e :: tail) (.error e)
-  | overflow (over : used + s.utf8ByteSize > capacity) :
-      Emits capacity used acc (.ok s :: tail) (.error "limit")
-  | send (room : used + s.utf8ByteSize ≤ capacity)
-      (more : Emits capacity (used + s.utf8ByteSize) (s :: acc) tail packet) :
-      Emits capacity used acc (.ok s :: tail) packet
-
-theorem Emits.bytes (h : Emits cap n acc xs o) : o = stream cap n acc xs := by
-  induction h with
-  | done | abort => rfl
-  | overflow over => simp [stream,over]
-  | send room _ ih => simpa only [stream,Nat.not_lt_of_ge room,↓reduceIte] using ih
-
-structure Transport (k : Limits) (exe : String) (packet : Json → Packet) : Prop where
-  one : ∀ q s r t, (process k exe (NU8Framing.line q)).toBaseIO s = ⟨r,t⟩ → r = .ok (packet q)
-  combined : ∀ (qs : List Json), qs ≠ [] → ∀ s r t,
-    process k exe (String.join (qs.map NU8Framing.line)) s = .ok r t →
-    Emits k.outputBytes 0 [] (qs.map packet) r
-
-def interpret (k : Limits) (p : MixedShielded.Plan) (packet : Json → Packet) :
-    Except String (List MixedShielded.Evidence) := do
+def framed (k : Limits) (p : MixedShielded.Plan) (packet : Json → Packet) :
+    Except String (List Json) := do
   let requests ← encode k p
   if !admit k.requestBytes 0 requests then throw "limit"
-  evidence (frames requests (stream k.outputBytes 0 [] (requests.map packet))).result
+  (framesParts requests (stream k.outputBytes 0 [] (requests.map packet))).result
 
-private theorem packing (cap : Nat) (qs : List Json) (used : Nat) (acc : List String) :
-    match NU8Framing.pack cap used acc qs with
-    | .ready input => admit cap used qs = true ∧ input = String.join (acc.reverse ++ qs.map NU8Framing.line)
-    | .refused _ => admit cap used qs = false := by
-  induction qs generalizing used acc with
-  | nil => simp [NU8Framing.pack,admit]
-  | cons q qs ih =>
-    cases h : NU8Framing.debit cap used (NU8Framing.line q).utf8ByteSize with
-    | none => simp [NU8Framing.pack,admit,h]
-    | some n => simpa [NU8Framing.pack,admit,h] using ih n (NU8Framing.line q :: acc)
+def interpret (k : Limits) (p : MixedShielded.Plan) (packet : Json → Packet) :
+    Except String (List MixedShielded.Evidence) :=
+  evidence (framed k p packet)
 
-private def originalPacket (k : Limits) (qs : List Json) (packet : Json → Packet) :=
-  if !admit k.requestBytes 0 qs then Except.error "limit"
-  else stream k.outputBytes 0 [] (qs.map packet)
+/-- A line-independent provider emits the same framed inventory when its
+records are received through the serial spool as when run separately. This
+is a contract on wire envelopes, including refusals, never on decoded
+authorization results, work, or execution success. -/
+structure Transport (k : Limits) (exe : String) (packet : Json → Packet) : Prop where
+  one : ∀ q s r t, (process k exe (NU8Framing.line q)).toBaseIO s = ⟨r,t⟩ → r = .ok (packet q)
+  combined : ∀ p trace s r t,
+    collectChecked k exe (MixedShielded.jobs p) (requestFor k p) Except.ok trace
+      (fun _ => pure ()) s = .ok r t →
+    (r.mapError (frameStatus ∘ Refusal.detail)).bind id = (framed k p packet).mapError frameStatus
 
-private theorem whole {k exe packet s qs r t} (law : Transport k exe packet)
-    (ran : exchange k exe qs s = .ok r t) : r = originalPacket k qs packet := by
-  cases qs with
-  | nil => cases ran; simp [originalPacket,admit,stream]
-  | cons q qs =>
-    have hp := packing k.requestBytes (q::qs) 0 []
-    unfold exchange at ran
-    cases h : NU8Framing.pack k.requestBytes 0 [] (q::qs) with
-    | refused n =>
-      rw [h] at hp
-      simp only [List.isEmpty_cons,Bool.false_eq_true,↓reduceIte,h] at ran
-      cases ran
-      simp [originalPacket,hp]
-    | ready input =>
-      rw [h] at hp
-      obtain ⟨yes,rfl⟩ := hp
-      simp only [List.isEmpty_cons,Bool.false_eq_true,↓reduceIte,h,List.reverse_nil,List.nil_append] at ran
-      exact (law.combined (q::qs) (by simp) _ _ _ ran).bytes.trans (by simp [originalPacket,yes])
-
-private theorem reference_frames {k exe packet s qs r t log} (law : Transport k exe packet)
-    (ran : collectWithTrace k exe qs log s = .ok r t) :
-    r = (frames qs (originalPacket k qs packet)).result := by
-  change EST.bind (exchange k exe qs) _ s = _ at ran
-  cases h : exchange k exe qs s with
-  | error => simp [EST.bind,h] at ran
-  | ok raw w =>
-    simp only [EST.bind,h] at ran
-    rw [← whole law h]
-    revert ran
-    suffices Returns _ w (fun x => x = (frames qs raw).result) from this r t
-    split
-    · exact ret rfl
-    · exact bindIO (fun _ _ => ret rfl)
-
-/-- Interpret the actual whole-inventory serial call, including representation
-refusal and transport, framing, echo and evidence failures. -/
+/-- The spool collector runs the inline decoder, while the equivalence
+argument uses only the proof-view inventory of associated packets. -/
 theorem reference {k exe packet s p r t log} (law : Transport k exe packet)
     (ran : runWithTrace k exe p log s = .ok r t) : r.map Prod.fst = interpret k p packet := by
   unfold runWithTrace at ran
-  cases h : encode k p with
-  | error e => rw [h] at ran; cases ran; simp [interpret,h,bind,Except.bind,Except.map]
-  | ok qs =>
-    rw [h] at ran
-    change EST.bind (collectWithTrace k exe qs log) _ s = _ at ran
-    cases g : collectWithTrace k exe qs log s with
-    | error => simp [EST.bind,g] at ran
-    | ok replies w =>
-      have eq := reference_frames law g
-      simp only [EST.bind,g] at ran
-      have final : r.map Prod.fst = evidence replies := by
-        cases e : evidence replies with
-        | error => rw [e] at ran; cases ran; rfl
-        | ok es =>
-          rw [e] at ran
-          apply (show Returns (do return .ok (es,← log.get) : IO (Except String _)) w
+  rw [collectChecked_map] at ran
+  change EST.bind (EST.bind (collectChecked k exe (MixedShielded.jobs p) (requestFor k p) Except.ok log
+    (fun _ => pure ())) _) _ s = _ at ran
+  cases h : collectChecked k exe (MixedShielded.jobs p) (requestFor k p) Except.ok log
+      (fun _ => pure ()) s with
+  | error => simp [EST.bind,h] at ran
+  | ok raw w =>
+    have sections := collectChecked_identity h
+    have same := law.combined p log s raw w h
+    simp only [EST.bind,EST.pure,h] at ran
+    rcases sections with ⟨reason,rfl⟩ | ⟨packets,rfl,count⟩
+    · change Except.error (frameStatus reason.detail) = _ at same
+      cases ran
+      simp only [interpret,evidence,bind,Except.bind,← same,Except.map]
+    · change Except.ok packets = _ at same
+      have received : framed k p packet = .ok packets := by
+        cases h : framed k p packet <;> simp_all [Except.mapError]
+      cases decoded : packets.mapM decodeEvidence with
+      | error e =>
+        simp only [mapDecoded,Except.map,Except.bind,decoded] at ran
+        cases ran
+        simp [interpret,evidence,received,decoded,Except.mapError,bind,Except.bind,Except.map]
+      | ok es =>
+        simp only [mapDecoded,Except.map,Except.bind,decoded] at ran
+        have out : r.map Prod.fst = .ok es := by
+          exact (show Returns (do return .ok (es,← log.get) : IO (Except String _)) w
             (fun v => v.map Prod.fst = .ok es) from bindIO (fun _ _ => ret rfl)) r t ran
-      rw [final,eq]
-      simp only [interpret,h,bind,Except.bind,originalPacket]
-      split <;> rfl
+        rw [out]
+        simp [interpret,evidence,received,decoded,Except.mapError,bind,Except.bind,Except.map]
 
 private theorem leaf {k exe packet} (law : Transport k exe packet) :
     Authentic (fetch k exe) (fun j => entry j.2 (packet j.2)) := by
@@ -136,31 +85,14 @@ private theorem leaf {k exe packet} (law : Transport k exe packet) :
     simp only [EIO.toBaseIO,fx] at ran
     cases ran; cases good; rfl
 
-private theorem process_cap {k exe input s r t} (ran : process k exe input s = .ok r t) :
-    r.toOption.elim 0 String.utf8ByteSize ≤ k.outputBytes := by
-  unfold process at ran
-  revert ran
-  apply (show Returns _ s (fun v : Packet => v.toOption.elim 0 String.utf8ByteSize ≤ k.outputBytes) from ?_) r t
-  apply bindIO
-  intro x w
-  cases x with
-  | error => exact ret (Nat.zero_le _)
-  | ok response =>
-    simp only
-    split
-    · exact ret (Nat.zero_le _)
-    split
-    · exact ret (Nat.zero_le _)
-    · exact ret (Nat.le_of_not_gt (by assumption))
-
 private theorem bound {k exe packet} (law : Transport k exe packet) (q : Json) (s : NU8CostIO.World) :
-    (entry q (packet q)).responseBytes ≤ k.outputBytes := by
+    (entry q (packet q)).responseBytes ≤ processCapacity k (NU8Framing.line q) := by
   cases h : process k exe (NU8Framing.line q) s with
   | error e w => cases law.one q s (.error e) w (by simp [EIO.toBaseIO,h])
   | ok r w =>
     have good := law.one q s (.ok r) w (by simp [EIO.toBaseIO,h])
     cases good
-    exact process_cap h
+    exact process_bound h
 
 private theorem joined_bytes (k : Limits) (packet : Json → Packet) (xs : List Send) (used : Nat)
     (acc : List String) :
@@ -173,7 +105,7 @@ private theorem joined_bytes (k : Limits) (packet : Json → Packet) (xs : List 
     cases h : packet j.2 with
     | error => rfl
     | ok value =>
-      by_cases over : used + value.utf8ByteSize > k.outputBytes
+      by_cases over : k.outputBytes ≠ 0 ∧ used + value.utf8ByteSize > k.outputBytes
       · simp [entry,stream,over,Except.toOption,Option.elim]
       · simpa [entry,stream,over,Except.toOption,Option.elim,Except.isOk,Except.toBool]
           using ih (used + value.utf8ByteSize) (value::acc)
@@ -205,30 +137,41 @@ def Entered (pool : Pool) (k : Limits) (exe : String) (p : MixedShielded.Plan)
         (fun j => entry j.2 (packet j.2)) out rows
     else rows = []
 
+/-- Every independently owned process can retain at most its source-sized
+reply record. Include the drained speculative rows in the observed sum. -/
+def planReplyBound (k : Limits) (p : MixedShielded.Plan) : Nat :=
+  match encode k p with
+  | .error _ => 0
+  | .ok qs => (qs.map fun q => processCapacity k (NU8Framing.line q)).sum
+
 theorem response_bound {pool k exe p packet rows} (law : Transport k exe packet)
     (s : NU8CostIO.World) (dispatched : Entered pool k exe p packet rows) :
-    (measure rows).output ≤ (MixedShielded.jobs p).length * k.outputBytes := by
-  unfold Entered at dispatched
-  split at dispatched
+    (measure rows).output ≤ planReplyBound k p := by
+  cases encoded : encode k p <;> simp only [Entered,planReplyBound,encoded] at dispatched ⊢
   · subst rows; exact Nat.zero_le _
+  rename_i qs
   split at dispatched
   case isFalse => subst rows; exact Nat.zero_le _
   obtain ⟨out,h⟩ := dispatched
-  have size := h.physical.1
-  rw [List.length_zip] at size
-  have total := Nat.le_trans size (Nat.min_le_left ..)
-  apply Nat.le_trans _ (Nat.mul_le_mul_right _ total)
-  have cap : ∀ x ∈ rows, x.responseBytes ≤ k.outputBytes := by
-    intro x hx
-    obtain ⟨j,_,rfl⟩ := List.mem_map.mp (h.prefixOf.subset hx)
-    exact bound law j.2 s
-  clear h size total
-  induction rows with
-  | nil => exact Nat.zero_le _
-  | cons x xs ih =>
-    simp only [NU8ParallelResults.measure,List.map_cons,List.sum_cons,List.length_cons,Nat.succ_mul]
-    rw [Nat.add_comm x.responseBytes]
-    exact Nat.add_le_add (ih (fun r hr => cap _ (List.mem_cons_of_mem _ hr))) (cap x (by simp))
+  let sends := (MixedShielded.jobs p).zip qs
+  obtain ⟨tail,parts⟩ := h.prefixOf
+  have within : (measure rows).output ≤ (sends.map fun j => (entry j.2 (packet j.2)).responseBytes).sum := by
+    have parts' : rows ++ tail = sends.map fun j => entry j.2 (packet j.2) := parts
+    have eq := congrArg (fun es : List (Entry Packet) => (es.map (·.responseBytes)).sum) parts'
+    simp only [List.map_append,List.sum_append,List.map_map,Function.comp_def] at eq
+    rw [← eq]
+    exact Nat.le_add_right _ _
+  have each : ∀ xs : List Send, (xs.map fun j => (entry j.2 (packet j.2)).responseBytes).sum ≤
+      (xs.map fun j => processCapacity k (NU8Framing.line j.2)).sum := by
+    intro xs
+    induction xs with
+    | nil => simp
+    | cons j xs ih => simpa only [List.map_cons,List.sum_cons] using Nat.add_le_add (bound law j.2 s) ih
+  have ordered : sends.map Prod.snd = qs := by simp [sends,List.map_snd_zip,same_length encoded]
+  have sum := congrArg (fun qs : List Json => (qs.map fun q => processCapacity k (NU8Framing.line q)).sum) ordered
+  have le := within.trans (each sends)
+  simp only [List.map_map,Function.comp_def] at sum
+  exact sum ▸ le
 
 theorem thenIO {x : IO α} {next : α → IO β} {s out t}
     (ran : (x >>= next) s = .ok out t) : ∃ v w, x s = .ok v w ∧ next v w = .ok out t := by
@@ -248,9 +191,22 @@ theorem scheduled {pool : Pool} {k exe packet s p r t log} (handles : Handles)
   | error => simp [EST.bind,start] at ran
   | ok _ w =>
     simp only [EST.bind,start] at ran
-    unfold interpret Entered
+    unfold interpret framed Entered
     cases h : encode k p with
-    | error e => rw [h] at ran; cases ran; exact ⟨rfl,[],rfl⟩
+    | error e =>
+      rw [h] at ran
+      cases ran
+      have mode : e = "provider" ∨ e = "unsupported" := by
+        unfold encode at h
+        cases src : (MixedShielded.jobs p).mapM (requestJob k p.prepared) with
+        | error f =>
+          by_cases kind : f == "unsupported"
+          · simp [src,Except.mapError,kind] at h
+            exact .inr h.symm
+          · simp [src,Except.mapError,kind] at h
+            exact .inl h.symm
+        | ok => simp [src,Except.mapError] at h
+      rcases mode with rfl | rfl <;> exact ⟨rfl,[],rfl⟩
     | ok qs =>
       simp only [h,bind,Except.bind] at ran ⊢
       cases fits : admit k.requestBytes 0 qs with
@@ -272,38 +228,46 @@ theorem scheduled {pool : Pool} {k exe packet s p r t log} (handles : Handles)
         simp only [bytes] at ran
         obtain ⟨_,_,_,ran⟩ := thenIO ran
         cases ran
-        cases evidence (frames qs (stream k.outputBytes 0 [] (qs.map packet))).result <;> rfl
+        cases evidence (framesParts qs (stream k.outputBytes 0 [] (qs.map packet))).result <;> rfl
 
-private def responseBytes (r : Except IO.Error (Entry Packet)) :=
+def responseBytes (r : Except IO.Error (Entry Packet)) :=
   r.toOption.elim 0 (·.responseBytes)
 
+private theorem sum_slots {xs ys : List Nat}
+    (assoc : ∀ (i x : Nat), xs[i]? = some x → ∃ y, ys[i]? = some y ∧ x ≤ y) : xs.sum ≤ ys.sum := by
+  induction xs generalizing ys with
+  | nil => exact Nat.zero_le _
+  | cons x xs ih =>
+    obtain ⟨y,atHead,le⟩ := assoc 0 x rfl
+    cases ys with
+    | nil => cases atHead
+    | cons h ys =>
+      cases atHead
+      exact Nat.add_le_add le (ih (fun i z hit => assoc (i+1) z hit))
+
 /-- The physical replies of a residual wave, including a joined speculative
-tail, are bounded by its actual request inventory and per-process cap.
-A worker exception contributes no returned packet. -/
+tail, are bounded by the extents of the very occurrences issued. -/
 theorem issued_response_bound {pool family jobs k exe out rows}
     (issued : Produced pool family jobs (fetch k exe) k.outputBytes out rows) :
-    (rows.map fun r => r.toOption.elim 0 (·.responseBytes)).sum ≤ jobs.length * k.outputBytes := by
-  change (rows.map responseBytes).sum ≤ jobs.length * k.outputBytes
-  have cap : ∀ r ∈ rows, responseBytes r ≤ k.outputBytes := by
-    intro r member
+    (rows.map responseBytes).sum ≤ (jobs.map fun j => processCapacity k (NU8Framing.line j.2)).sum := by
+  apply sum_slots
+  intro i bytes atSlot
+  rw [List.getElem?_map] at atSlot
+  cases h : rows[i]? with
+  | none => simp [h] at atSlot
+  | some r =>
+    simp only [h,Option.map_some,Option.some.injEq] at atSlot
+    subst bytes
+    obtain ⟨job,original,entered⟩ := issued.slot i r h
+    refine ⟨processCapacity k (NU8Framing.line job.2),by simp [original],?_⟩
     cases r with
     | error => exact Nat.zero_le _
     | ok row =>
-      obtain ⟨i,atSlot⟩ := List.mem_iff_getElem?.mp member
-      obtain ⟨job,_,entered⟩ := issued.slot i (.ok row) atSlot
       obtain ⟨_,_,ran⟩ := emitted_world entered
       unfold fetch at ran
       obtain ⟨_,_,packet,done⟩ := thenIO ran
       cases done
-      exact process_cap packet
-  refine Nat.le_trans ?_ (Nat.mul_le_mul_right _ issued.size)
-  clear issued
-  induction rows with
-  | nil => exact Nat.zero_le _
-  | cons r rs ih =>
-    simp only [List.map_cons,List.sum_cons,List.length_cons,Nat.succ_mul]
-    rw [Nat.add_comm (responseBytes r)]
-    exact Nat.add_le_add (ih (fun a h => cap a (List.mem_cons_of_mem _ h))) (cap r (by simp))
+      exact process_bound packet
 
 private def sends (slots : List NU8LocalSapling.Slot) : List Send :=
   slots.filterMap fun s => s.packet.map fun q => (s.job,q)

@@ -25,7 +25,7 @@ structure Accounted (r : Execution b other c p) (x : Rows) (cost : Collector.Cos
     cost = Collector.add a (Collector.add d f)
   visible : reported x ≤ cost .events
   bounded : Collector.Below cost (Collector.allowance c.prepared)
-  replies : (measure x.bundles).output ≤ (MixedShielded.jobs p).length * (limits r.pool).outputBytes
+  replies : (measure x.bundles).output ≤ NU8ParallelWireIO.planReplyBound (limits r.pool) p
   recovery : (measure x.recovery).calls ≤ c.job.actions.length
   workers : 0 < r.pool.plan.owner.limits.workers ∧ r.pool.plan.owner.limits.workers ≤ 8
 
@@ -112,7 +112,7 @@ noncomputable def charged (prim : VM.Primitives) (digest : Digest) (r : Executio
   let debit := done.choose_spec.choose
   let meter := done.choose_spec.choose_spec
   ⟨1,reported x,debit,Collector.allowance c.prepared,(measure x.bundles).output,
-   (MixedShielded.jobs p).length * (limits r.pool).outputBytes,meter.visible,meter.bounded,meter.replies⟩
+   NU8ParallelWireIO.planReplyBound (limits r.pool) p,meter.visible,meter.bounded,meter.replies⟩
 
 noncomputable def atScope (prim : VM.Primitives) (digest : Digest) (b : Backend Id)
     (other : Collect) (q : Scope) (calls : Calls b other q) : Tally :=

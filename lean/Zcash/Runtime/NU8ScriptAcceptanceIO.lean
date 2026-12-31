@@ -18,7 +18,7 @@ public section
 namespace Zcash.Runtime.NU8ScriptAcceptanceIO
 
 open Lean Zcash.Experimental.NU8 Acceptance Zcash.Experimental.NU8.ShieldedState
-open NU8RedJubjub (productionAttempt ordinaryCollect ordinary_script_checked)
+open NU8RedJubjub (productionAttempt productionAttemptRecord ordinaryCollect ordinary_script_checked)
 open Zcash.Runtime.Historical
 
 /-- The extra caller-supplied exchange hook is not part of this statement.
@@ -30,13 +30,13 @@ def ProductionObserver (p : NU8Acceptance.Providers) : Prop :=
 /-- Only collectors installed by `productionAttempt`. The RedPallas case
 wraps the ordinary collector; it does not admit a caller-supplied backend. -/
 inductive Collector where
-  | ordinary (log : IO.Ref (List (String × Json)))
-  | redPallas (log : IO.Ref (List (String × Json))) (capture : IO.Ref Json)
-  | redJubjub (log : IO.Ref (List (String × Json))) (observe : NU8RedJubjub.Observers)
-  | localSapling (log : IO.Ref (List (String × Json))) (observe : NU8RedJubjub.Observers)
+  | ordinary (log : NU8Acceptance.Log)
+  | redPallas (log : NU8Acceptance.Log) (capture : IO.Ref Json)
+  | redJubjub (log : NU8Acceptance.Log) (observe : NU8RedJubjub.Observers)
+  | localSapling (log : NU8Acceptance.Log) (observe : NU8RedJubjub.Observers)
       (trace : NU8LocalSapling.Trace) (keys : Zcash.Validation.Historical.SaplingGroth16.Keys)
 
-@[expose] def Collector.log : Collector → IO.Ref (List (String × Json))
+@[expose] def Collector.log : Collector → NU8Acceptance.Log
   | .ordinary log | .redPallas log _ | .redJubjub log _ | .localSapling log .. => log
 
 @[expose] def Collector.run (p : NU8Acceptance.Providers) (session : Nat) (source : Collector) :
@@ -64,7 +64,7 @@ structure Checked (p : NU8Acceptance.Providers) (session : Nat) (q : Scope) (out
   build : backend.build = p.scripts.pq.identity
   hashes : backend.send = Digest.send Digest.sha
   header : backend.header = NU8RedJubjub.configuredHeader p.headerMode p.headerCommand p.headerDeadline
-    session collector.log
+    session collector.log.fields
   collects : backend.collect = collector.run p session
   validation : Returned (validateM backend q) (.ok out)
   scriptChecked : Transparent.scriptCheck p.scripts.legacy.script answers.scripts answers.old = true
@@ -74,7 +74,7 @@ theorem Checked.collector_returned {p session q out} (h : Checked p session q ou
   h.collects ▸ h.execution.collected
 
 theorem Checked.header_returned {p session q out} (h : Checked p session q out) :
-    Returned (NU8RedJubjub.configuredHeader p.headerMode p.headerCommand p.headerDeadline session h.collector.log
+    Returned (NU8RedJubjub.configuredHeader p.headerMode p.headerCommand p.headerDeadline session h.collector.log.fields
       (Header.request q h.candidate.prepared.block)) h.reply :=
   h.header ▸ h.execution.observedHeader
 
@@ -103,7 +103,7 @@ private theorem observed_collect {p b} (faithful : SoundCollect p b) (observe : 
 private theorem validated {p session b q out s t} {source : Collector} (build : b.build = p.scripts.pq.identity)
     (send : b.send = Digest.send Digest.sha)
     (header : b.header = NU8RedJubjub.configuredHeader p.headerMode p.headerCommand p.headerDeadline
-      session source.log)
+      session source.log.fields)
     (collects : b.collect = source.run p session) (faithful : SoundCollect p b)
     (ran : (try
       if p.localPedersen then ProtocolPedersen.withProfile q (validateM b q) else validateM b q
@@ -122,7 +122,7 @@ private theorem validated {p session b q out s t} {source : Collector} (build : 
   exact ⟨⟨b,source,c,w,r,reply,a,trees,mmr,observed,build,send,header,collects,⟨s,t,entered⟩,
     faithful _ _ _ observed.collected⟩⟩
 
-private theorem observed_result {log : IO.Ref (List (String × Json))}
+private theorem observed_result {log : NU8Acceptance.Log}
     {act : IO.Ref Json → IO (Except Failure (Ready q))} {s out t}
     (ran : (do
       let capture ← IO.mkRef (Json.arr #[])
@@ -138,9 +138,9 @@ private theorem observed_result {log : IO.Ref (List (String × Json))}
   exact ⟨ref,u,v,run⟩
 
 private theorem ordinary_run {p : NU8Acceptance.Providers} {session q out s t}
-    {b : Backend IO} {log : IO.Ref (List (String × Json))} {sLog aLog} (mode : ProductionObserver p)
+    {b : Backend IO} {log : NU8Acceptance.Log} {sLog aLog} (mode : ProductionObserver p)
     (build : b.build = p.scripts.pq.identity) (send : b.send = Digest.send Digest.sha)
-    (header : b.header = NU8RedJubjub.configuredHeader p.headerMode p.headerCommand p.headerDeadline session log)
+    (header : b.header = NU8RedJubjub.configuredHeader p.headerMode p.headerCommand p.headerDeadline session log.fields)
     (collects : b.collect = ordinaryCollect p session log) (sound : SoundCollect p b)
     (ran : (let selected := if p.localPedersen then
                 ProtocolPedersen.withLocalTree b (NU8ProtocolPedersen.observe sLog) else b
@@ -167,7 +167,7 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {session q out s t}
   dsimp only at ran
   let selected := if p.localPedersen then ProtocolPedersen.withLocalTree b (NU8ProtocolPedersen.observe sLog) else b
   have fields : selected.build = p.scripts.pq.identity ∧ selected.send = Digest.send Digest.sha ∧
-      selected.header = NU8RedJubjub.configuredHeader p.headerMode p.headerCommand p.headerDeadline session log ∧
+      selected.header = NU8RedJubjub.configuredHeader p.headerMode p.headerCommand p.headerDeadline session log.fields ∧
       selected.collect = ordinaryCollect p session log ∧ SoundCollect p selected := by
     cases hp : p.localPedersen <;>
       simpa only [selected,hp,Bool.false_eq_true,↓reduceIte,ProtocolPedersen.withLocalTree,SoundCollect]
@@ -176,7 +176,7 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {session q out s t}
   · let action := if p.localSinsemilla then ProtocolSinsemilla.withLocalTree selected
         (NU8ProtocolSinsemilla.observe aLog) else selected
     have keeps : action.build = p.scripts.pq.identity ∧ action.send = Digest.send Digest.sha ∧
-        action.header = NU8RedJubjub.configuredHeader p.headerMode p.headerCommand p.headerDeadline session log ∧
+        action.header = NU8RedJubjub.configuredHeader p.headerMode p.headerCommand p.headerDeadline session log.fields ∧
         action.collect = ordinaryCollect p session log ∧ SoundCollect p action := by
       cases h : p.localSinsemilla <;>
         simpa only [action,h,Bool.false_eq_true,↓reduceIte,ProtocolSinsemilla.withLocalTree,SoundCollect] using fields
@@ -198,11 +198,11 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {session q out s t}
           (congrArg (RedPallas.collect (NU8RedPallas.observe ref)) fields.2.2.2.1)
           (observed_collect fields.2.2.2.2 (NU8RedPallas.observe ref)) run
 
-private theorem ordinary_attempt {p session traces q out s t} (notJubjub : p.localRedJubjub = false)
+private theorem ordinary_attempt {p session traces record q out s t} (notJubjub : p.localRedJubjub = false)
     (nativeSapling : p.localSapling = none) (mode : ProductionObserver p)
-    (returned : productionAttempt p session traces q s = .ok (.ok out) t) :
+    (returned : productionAttemptRecord p session traces record q s = .ok (.ok out) t) :
     Nonempty (Checked p session q out) := by
-  unfold productionAttempt NU8Acceptance.attempt NU8Acceptance.attemptUsing NU8Acceptance.attemptWithAction at returned
+  unfold productionAttemptRecord NU8Acceptance.attemptWithAction at returned
   simp only [nativeSapling,Option.isSome,Bool.and_false,Bool.false_eq_true,↓reduceIte] at returned
   obtain ⟨job,_,_,go⟩ := returned_bind returned
   cases job with
@@ -223,7 +223,7 @@ private theorem ordinary_attempt {p session traces q out s t} (notJubjub : p.loc
         obtain ⟨_,start,_,go⟩ := returned_bind go
         let b : Backend IO :=
           { send := Digest.send Digest.sha
-            header := NU8Acceptance.headerExchange p.headerMode p.headerCommand p.headerDeadline session log
+            header := NU8Acceptance.headerExchange p.headerMode p.headerCommand p.headerDeadline session log.fields
             build := p.scripts.pq.identity
             collect := ordinaryCollect p session log
             sapling := SaplingTree.exchange p.sapling (some sLog)
@@ -247,16 +247,17 @@ private theorem ordinary_attempt {p session traces q out s t} (notJubjub : p.loc
           obtain ⟨_,_,_,rest⟩ := returned_bind rest
           obtain ⟨_,_,_,rest⟩ := returned_bind rest
           replace rest := NU8RedJubjub.skipPure rest
-          cases result with
-          | error f =>
-            obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
+          cases result
+          case' error => obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
+          all_goals
             replace rest := NU8RedJubjub.skipPure rest
-            obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
-            cases rest
-          | ok ready =>
-            replace rest := NU8RedJubjub.skipPure rest
-            obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
-            cases rest
+            obtain ⟨_,_,_,rest⟩ := returned_bind rest -- structured observations
+            cases record
+            case' none => obtain ⟨_,_,_,rest⟩ := returned_bind rest
+            all_goals
+              obtain ⟨⟨⟩,_,_,rest⟩ := returned_bind rest
+              cases rest
+          all_goals
             have mode' : ProductionObserver p := by
               first | exact mode | exact .inl absent | exact .inr pallas
             refine ordinary_run (b := b) (log := log) (sLog := sLog) (aLog := aLog)
@@ -275,15 +276,15 @@ private theorem ordinary_attempt {p session traces q out s t} (notJubjub : p.loc
 operations and in the modern side of greatest-work selection. Both bounded
 parallel and serial collection, including combined local modes, return the
 same transcript shape to the unchanged authorization and issuance stages. -/
-theorem attempt_checked {p session traces q out s t} (mode : ProductionObserver p)
-    (returned : productionAttempt p session traces q s = .ok (.ok out) t) :
+theorem attempt_checked_record {p session traces record q out s t} (mode : ProductionObserver p)
+    (returned : productionAttemptRecord p session traces record q s = .ok (.ok out) t) :
     Nonempty (Checked p session q out) := by
   cases localJubjub : p.localRedJubjub with
   | false =>
     cases selected : p.localSapling with
     | none => exact ordinary_attempt localJubjub selected mode returned
     | some keys =>
-      obtain ⟨a⟩ := NU8LocalSapling.attempt_entered selected returned
+      obtain ⟨a⟩ := NU8LocalSapling.attempt_entered_record selected returned
       refine ⟨⟨a.backend,.localSapling a.log a.observe a.trace keys,a.candidate,a.work,a.answers,
         a.reply,a.authorized,a.trees,a.mmr,a.execution,a.build,a.hashes,a.header,a.collect,a.returned,?_⟩⟩
       have collected := a.execution.collected
@@ -298,12 +299,17 @@ theorem attempt_checked {p session traces q out s t} (mode : ProductionObserver 
         simp only [workers] at ran
         exact NU8RedJubjub.scheduled_script_checked ran
   | true =>
-    obtain ⟨a, selected⟩ := NU8RedJubjub.attempt_modes localJubjub returned
+    obtain ⟨a, selected⟩ := NU8RedJubjub.attempt_modes_record localJubjub returned
     obtain ⟨_,_,ran⟩ := selected.collector.2
     have header := a.header
     rw [selected.headerMode, selected.headerCommand, selected.headerDeadline, selected.headerSession] at header
     exact ⟨⟨a.backend,.redJubjub a.log a.observer,a.candidate,a.work,a.answers,a.reply,a.authorized,a.trees,a.mmr,
       a.execution,selected.build,a.hashes,header,selected.collector.1,selected.validation,
       NU8RedJubjub.configured_script_checked ran⟩⟩
+
+theorem attempt_checked {p session traces q out s t} (mode : ProductionObserver p)
+    (returned : productionAttempt p session traces q s = .ok (.ok out) t) :
+    Nonempty (Checked p session q out) :=
+  attempt_checked_record (record := none) (traces := traces) mode returned
 
 end Zcash.Runtime.NU8ScriptAcceptanceIO

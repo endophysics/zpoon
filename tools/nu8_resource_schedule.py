@@ -7,6 +7,7 @@ from collections import Counter
 
 from nu8_acceptance_stages import MILESTONES, coins, need, original_tx, projection, signing
 from nu8_selection_scenarios import wire
+from nu8_reports import identical
 from v7_legacy_reference import instructions
 import v7_reference
 import zip244_reference as v5
@@ -14,8 +15,8 @@ import zip229_reference as v6
 
 
 def same(x, y, label):
-    if type(x) is not type(y) or x != y:
-        raise ValueError(f'{label}: got {str(x)[:120]}, expected {str(y)[:120]}')
+    if not identical(x, y):
+        raise ValueError(label)
 
 
 def process_fields(*roles):

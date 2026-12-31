@@ -10,6 +10,7 @@ from pathlib import Path
 from statistics import median
 
 from nu8_acceptance_exact import exact
+from nu8_reports import Report, captured, canonical_sha
 import nu8_acceptance_projection as projection
 import nu8_acceptance_stages as stages
 import nu8_acceptance_trees as runtime_trees
@@ -29,7 +30,7 @@ TREE_FAULTS = (*ENTERED_FAULTS, 'idle')
 
 
 def digest(obj):
-    return sha256(wire(obj)).hexdigest()
+    return canonical_sha(obj)
 
 
 def meta(state):
@@ -266,7 +267,8 @@ class Observation:
         self.states, self.frontiers = {}, {}
         self.plans, self.publications, self.pq = {}, {}, []
         self.jobs, self.old_jobs = 0, 0
-        self.capacity = 1024
+        # Archived, unframed selection sessions used a fixed operator limit.
+        self.capacity = None if 'diagnostics' in first else 1024
         self.faults = []
         self.old_tree_jobs = 0
         self.agreement = {}
@@ -334,7 +336,8 @@ class Observation:
 
     def cost(self, n):
         required = len(self.paths[n]) - common(self.paths[self.active], self.paths[n])
-        return {'required': required, 'capacity': self.capacity, 'withinCapacity': required <= self.capacity}
+        capacity = required if self.capacity is None else self.capacity
+        return {'required': required, 'capacity': capacity, 'withinCapacity': required <= capacity}
 
     def capture(self, n, state):
         if n in self.states:
@@ -354,7 +357,10 @@ class Observation:
         self.states[n] = state
 
     def envelope(self, reply, label, full, status, rank, progress):
-        require(set(reply) == REPLY, label + ' reply shape')
+        report_fields = {'monetary', 'detailMonetary', 'diagnostics'}
+        require(set(reply) - report_fields == REPLY, label + ' reply shape')
+        if 'monetary' in reply:
+            require((reply['monetary'] is not None) == full, label + ' monetary observation scope')
         info = self.describe(self.active)
         expected = [status, rank, self.owner(), self.notices, progress, self.saved]
         exact([reply[k] for k in ('status', 'rank', 'owner', 'notices', 'progress', 'ticket')], expected,
@@ -364,9 +370,18 @@ class Observation:
         if full:
             self.capture(self.active, reply['state'])
             exact(reply['issued'], self.issued, label + ' generation journal')
-            observed = sorted(reply['checked'], key=lambda t: t['rank'])
-            exact(observed, sorted((self.describe(n) for n in self.paths), key=lambda t: t['rank']),
-                  label + ' known contender inventory')
+            roster = {self.script.ranks[name]: name for name in self.paths}
+            for tip in reply['checked']:
+                name = roster.pop(tip['rank'], None)
+                require(name is not None, label + ' known contender inventory')
+                expected = self.describe(name)
+                if 'monetary' in reply:
+                    require(tip.get('monetary') is not None, label + ' missing contender monetary report')
+                    if name == self.active:
+                        exact(tip['monetary'], reply['monetary'], label + ' selected monetary report')
+                exact({k: v for k, v in tip.items() if k != 'monetary'}, expected,
+                      label + ' known contender inventory')
+            require(not roster, label + ' known contender inventory')
         else:
             exact([reply['issued'], reply['state'], reply['checked']], [None, None, None], label + ' compact')
 
@@ -428,7 +443,7 @@ class Observation:
                     suffix = self.paths[n][cut:]
                     progress = step.progress
                     attempted = min(req['budget'], len(suffix))
-                    require(len(suffix) <= self.capacity, label + ' exceeded preflight')
+                    require(self.capacity is None or len(suffix) <= self.capacity, label + ' exceeded preflight')
                     if step.reason == 'idle':
                         require(progress == 0 and attempted == 1 and status == 'blocked', label + ' first edge')
                     elif step.reason in ENTERED_FAULTS:
@@ -493,8 +508,12 @@ class Observation:
 
 
 def association(row, label, request, reply):
-    require(reply.endswith(b'\n'), label + ' omitted observation')
-    exact(row, [label, sha256(request).hexdigest(), sha256(reply).hexdigest()], label + ' case binding')
+    if isinstance(reply, Report):
+        digest = reply.copy_logical()
+    else:
+        require(reply.endswith(b'\n'), label + ' omitted observation')
+        digest = sha256(reply).hexdigest()
+    exact(row, [label, sha256(request).hexdigest(), digest], label + ' case binding')
 
 
 def check_receipt(record, name, args, identity):
@@ -520,10 +539,12 @@ def session(root: Path, source: Path, name: str, identity: dict, records):
     args = producer.command(inputs, name, identity['programs'], lock)
     check_receipt(record, name, args, identity)
     with (folder / 'requests.jsonl').open('rb') as qs, (folder / 'replies.jsonl').open('rb') as rs:
+        reports = captured(rs)
         def line(i, label, request=b''):
-            reply = rs.readline()
+            reply = next(reports, None)
+            require(reply is not None, label + ' omitted observation')
             association(record['rows'][i], label, request, reply)
-            return load(reply)
+            return reply.body
         observed = Observation(source, inputs, name, line(0, 'genesis-replay'), records)
         require(len(record['rows']) == 1 + len(observed.script.steps), name + ' required observations')
         writes = {}
@@ -537,7 +558,7 @@ def session(root: Path, source: Path, name: str, identity: dict, records):
                 writes[step.label] = {'sizes': list(map(len, producer.fragments(step, q))),
                                       'beforeLF': step.label == 'over-limit'}
             observed.step(step, line(i, step.label, q))
-        require(not qs.read() and not rs.read(), 'extra commands or observations')
+        require(not qs.read(1) and next(reports, None) is None, 'extra commands or observations')
     exact(record['writes'], writes, name + ' fragmented writes')
     pq, dispatched, idle = [], [], []
     for line in (folder / 'stderr.log').read_bytes().splitlines():

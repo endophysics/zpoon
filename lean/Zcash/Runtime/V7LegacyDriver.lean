@@ -39,7 +39,7 @@ def render (record : Record) (result : Except VM.Failure Unit) : Json :=
     ("message", .str (encodeHex input.message.val)), ("outcome", .str outcome),
     ("events", .arr (record.events.toArray.map ScriptBackend.eventJson))]
 
-def maxBytes := 16 * 1024 * 1024
+def maxBytes : Nat := 0
 
 structure Attempt where
   records : List Record
@@ -59,8 +59,8 @@ def collect (backend : ScriptBackend.Backend) (id : String) (job : Nat)
     let record : Record := ⟨input, events⟩
     let observation := render record result
     let some next := NU8Framing.retain maxBytes bytes observation | return none
+    observations := NU8Framing.observe bytes next observations observation
     bytes := next
-    observations := observations.push observation
     records := records.push record
     if let .error reason := result then
       reported := some (input.occurrence, input.context.inputIndex, reason)

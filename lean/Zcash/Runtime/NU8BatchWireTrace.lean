@@ -137,10 +137,10 @@ inductive RunTrace (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p)
   | requests (failed : requestsFor p limits gate.isSome = .error e) :
       RunTrace h live limits native trace full residual gate s s (.error (wireFailure "unsupported")) []
   | exchange (built : requestsFor p limits = .ok reqs)
-      (failed : collectWithTrace limits native (reqs.filterMap (·.packet)) trace s = .ok (.error e) t) :
+      (failed : collectNative limits native reqs trace s = .ok (.error e) t) :
       RunTrace h live limits native trace full residual none s t (.error (wireFailure e)) []
   | rows (built : requestsFor p limits = .ok reqs)
-      (received : collectWithTrace limits native (reqs.filterMap (·.packet)) trace s = .ok (.ok packets) t)
+      (received : collectNative limits native reqs trace s = .ok (.ok packets) t)
       (visited : Visits h live full residual (reqs.zip packets) t u out calls) :
       RunTrace h live limits native trace full residual none s u out calls
   | admission (built : requestsFor p limits true = .ok reqs)
@@ -221,14 +221,14 @@ private theorem request_shape {p : Parallel.Plan} {lim localMode j i r}
   by_cases isLocal : (localMode && j.pool == .sapling) = true
   · simp only [isLocal,↓reduceIte,pure,Except.pure,Except.ok.injEq] at ran
     subst r
-    simp only [isLocal,↓reduceIte,eq_self,and_self]
+    simp only [isLocal,↓reduceIte,Request.packet,Option.map_none,eq_self,and_self]
   · simp only [isLocal,Bool.false_eq_true,↓reduceIte] at ran
-    cases h : NU8RedJubjub.request p.owner.session p.mixed lim i j with
+    cases h : NU8RedJubjub.prepareRequest p.owner.session p.mixed lim i j with
     | error e => simp [h,bind,Except.bind] at ran
     | ok packet =>
       simp only [h,bind,Except.bind,pure,Except.pure,Except.ok.injEq] at ran
       subst r
-      simp only [isLocal,Bool.false_eq_true,↓reduceIte,Option.isSome_some,eq_self,and_self]
+      simp only [isLocal,Bool.false_eq_true,↓reduceIte,Request.packet,Option.map_some,Option.isSome_some,eq_self,and_self]
 
 /-- Request `i` is the frozen `i`th job, including for repeated bytes. -/
 theorem requests_ordered {p : Parallel.Plan} {limits localMode reqs}
@@ -274,37 +274,23 @@ theorem requests_group {p : Parallel.Plan} {limits localMode reqs r g}
   rw [position, List.getElem?_eq_getElem (by simpa using bound)] at physical
   exact shape.1.1.trans (Option.some.inj physical)
 
-private theorem frames_length {limitsJobs : List Json} {response : Packet} {packets}
-    (ran : (frames limitsJobs response).result = .ok packets) : packets.length = limitsJobs.length := by
+/-- Framing does not permit the subsequent `zip` to silently drop a request. -/
+theorem packets_inventory {limits native reqs trace s t packets}
+    (ran : collectNative (p := p) limits native reqs trace s = .ok (.ok packets) t) :
+    packets.length = reqs.length ∧ retainedExtent packets ≤ nativeReplyCapacity reqs := by
+  unfold collectNative at ran
+  obtain ⟨response,_,opened,ran⟩ := returned_bind ran
+  have shape := collectChecked_complete limits native reqs Request.native trace _ opened
   cases response with
   | error => cases ran
-  | ok text =>
-    unfold frames at ran
-    dsimp only at ran
-    split at ran
-    · rename_i empty
-      cases ran
-      simp [List.isEmpty_iff.mp empty]
-    · split at ran
-      · cases ran
-      · rename_i size
-        simp only [Bool.or_eq_true, bne_iff_ne, not_or, Classical.not_not] at size
-        rw [EthLib.Base.bind_ok_iff] at ran
-        obtain ⟨_,_,endOf⟩ := ran
-        cases endOf
-        simp [size.2]
+  | ok reply =>
+    cases reply with
+    | error => cases ran
+    | ok rows => cases ran; exact shape
 
-/-- Framing does not permit the subsequent `zip` to silently drop a request. -/
-theorem packets_length {limits native jobs trace s t packets}
-    (ran : collectWithTrace limits native jobs trace s = .ok (.ok packets) t) :
-    packets.length = jobs.length := by
-  unfold collectWithTrace at ran
-  obtain ⟨response,_,_,ran⟩ := returned_bind ran
-  dsimp only at ran
-  split at ran
-  · exact frames_length (EST.Out.ok.inj ran).1
-  · obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
-    exact frames_length (EST.Out.ok.inj ran).1
+theorem packets_length {limits native reqs trace s t packets}
+    (ran : collectNative (p := p) limits native reqs trace s = .ok (.ok packets) t) :
+    packets.length = reqs.length := (packets_inventory ran).1
 
 theorem requests_slot {p : Parallel.Plan} {limits localMode reqs r}
     (built : requestsFor p limits localMode = .ok reqs) (member : r ∈ reqs) :
@@ -356,8 +342,8 @@ private theorem bulk_returned {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.T
     | nil => simp at lengths
     | cons packet packets =>
       have pkt := sent r (List.mem_cons_self ..)
-      cases present : r.packet with
-      | none => simp only [present,Option.isSome_none,Bool.false_eq_true] at pkt
+      cases present : r.emit with
+      | none => simp only [Request.packet,present,Option.map_none,Option.isSome_none,Bool.false_eq_true] at pkt
       | some q =>
         simp only [bulk,present] at ran
         obtain ⟨answer,v,visited,tail⟩ := returned_bind ran
@@ -428,6 +414,7 @@ theorem wire_returned {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
     (ran : run h live limits native trace full residual gate s = .ok result t) :
     ∃ calls, RunTrace h live limits native trace full residual gate s t result calls := by
   unfold run at ran
+  simp only [NU8ParallelWire.admitFrom_eq] at ran
   cases built : requestsFor p limits gate.isSome with
   | error e =>
     change p.shielded.zipIdx.mapM (request p limits gate.isSome) = _ at built
@@ -446,7 +433,7 @@ theorem wire_returned {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token p}
         cases ran
         exact ⟨[],.exchange built exchange⟩
       | ok packets =>
-        have length := (native_requests_length built).symm.trans (packets_length exchange).symm
+        have length := (packets_length exchange).symm
         obtain ⟨calls,out,visits,same⟩ := bulk_returned length (fun r mem => requests_slot built mem) ran
         have eq : result = out := by cases out <;> simpa [Except.map] using same
         exact ⟨calls,eq.symm ▸ RunTrace.rows built exchange visits⟩
@@ -961,6 +948,7 @@ theorem local_wire_returned {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Tok
     (ran : runLocalAction h live limits native trace full residual sapling check observe s = .ok result t) :
     ∃ calls, LocalRunTrace h live limits native trace full residual sapling check observe s t result calls := by
   unfold runLocalAction at ran
+  simp only [NU8ParallelWire.admitFrom_eq] at ran
   cases built : localRequestsFor p limits sapling.isSome with
   | error e =>
     have eq := built
@@ -1092,6 +1080,7 @@ private theorem runLocalAction_rows {h : NU8BatchOwner.Handle} {live : NU8BatchO
     (ran : runLocalAction h live limits native trace full residual sapling check observe s = .ok (.ok rows) t) :
     ∀ row ∈ rows, P row := by
   unfold runLocalAction at ran
+  simp only [NU8ParallelWire.admitFrom_eq] at ran
   cases built : p.shielded.zipIdx.mapM (requestLocalAction p limits sapling.isSome) with
   | error f => simp only [built] at ran; cases ran
   | ok requests =>

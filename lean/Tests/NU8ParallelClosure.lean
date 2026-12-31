@@ -13,7 +13,7 @@ example (prim : VM.Primitives) (digest : Zcash.Primitives.Blake2b256.Digest)
     (r : Execution b other c p) :
     other c p = b.collect c p ∧ ∃ x cost, Entered r.toEnvironment r.afterLog x ∧
       reported x ≤ cost Collector.Unit.events ∧ Collector.Below cost (Collector.allowance c.prepared) ∧
-      (NU8ParallelResults.measure x.bundles).output ≤ (MixedShielded.jobs p).length * (limits r.pool).outputBytes := by
+      (NU8ParallelResults.measure x.bundles).output ≤ NU8ParallelWireIO.planReplyBound (limits r.pool) p := by
   obtain ⟨eq,x,cost,debit⟩ := physical prim digest r
   exact ⟨eq,x,cost,debit.entered,debit.visible,debit.bounded,debit.replies⟩
 

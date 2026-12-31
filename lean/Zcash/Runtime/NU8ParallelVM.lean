@@ -43,7 +43,8 @@ def retain (capacity : Nat) (quota : CollectFailure) (kept : Prefix α ε)
     match NU8Framing.debit capacity kept.used row.bytes with
     | none => .error quota
     | some used =>
-      let next := ⟨kept.records.push row.record, kept.observations.push row.observation, used, row.failure⟩
+      let next := ⟨kept.records.push row.record,
+        NU8Framing.observe kept.used used kept.observations row.observation, used, row.failure⟩
       if row.failure.isSome then .ok (.done next) else .ok (.yield next)
 
 theorem retain_serial_bytes (capacity : Nat) (quota : CollectFailure)
@@ -52,7 +53,8 @@ theorem retain_serial_bytes (capacity : Nat) (quota : CollectFailure)
       match NU8Framing.retain capacity kept.used row.observation with
       | none => .error quota
       | some used =>
-        let next := ⟨kept.records.push row.record, kept.observations.push row.observation, used, row.failure⟩
+        let next := ⟨kept.records.push row.record,
+          NU8Framing.observe kept.used used kept.observations row.observation, used, row.failure⟩
         if row.failure.isSome then .ok (.done next) else .ok (.yield next) := by
   simp only [retain, NU8Framing.retain, row.bytes_eq]
   rfl

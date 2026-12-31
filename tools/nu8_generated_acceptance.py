@@ -9,6 +9,8 @@ from bonsai_state import compare as compare_nonce
 from bonsai_acceptance_qualification import FIELDS
 from nu8_acceptance_campaign import ROOT, Step, wire
 from nu8_acceptance_exact import exact
+from nu8_reports import canonical_sha, logical_file, report_file
+from observations import sha256 as file_digest
 import nu8_acceptance_identity as identity
 import nu8_acceptance_projection as projection
 import nu8_acceptance_stages as stages
@@ -16,7 +18,6 @@ import nu8_acceptance_trees as trees
 import nu8_transition as transition
 import nu8_transition_reader as reader
 import v7_pq_observations as pq
-from observations import canonical_hash
 from v7_digest_json import load
 
 
@@ -74,32 +75,21 @@ def run(inputs, lane, programs, mode, out, *, workers=None, timing=None):
     if timing is not None:
         start = monotonic_ns()
     with Session(command, cwd=ROOT, stdout_path=stream, stderr_path=out / 'stderr') as child:
-        offset = 0
-        def receive():
-            nonlocal offset
-            result = child.receive()
+        def capture(result):
             if timing is not None:
                 timing.append(monotonic_ns() - start)
-            child.files[0].flush()
-            with stream.open('rb') as raw:
-                raw.seek(offset)
-                line = raw.readline()
-                offset = raw.tell()
-            if not line.endswith(b'\n'):
-                raise ValueError('missing captured acceptance frame')
-            (out / (str(index) + '.json')).write_bytes(line)
+            with (out / (str(index) + '.json')).open('xb') as projected:
+                child.copy_logical(projected)
             return result
         index = 0
-        previous = receive()
+        previous = capture(child.receive())
         chain, detached = [], None
         for index, step in enumerate(lane['steps'], 1):
             request = _request(step, previous, detached)
-            encoded = wire(request)
-            (out / (str(index) + '.request.json')).write_bytes(encoded)
             if timing is not None:
                 start = monotonic_ns()
-            child.send(encoded)
-            now = receive()
+            with (out / (str(index) + '.request.json')).open('xb') as sent:
+                now = capture(child.exchange_json(request, capture=sent))
             if now['status'] == 'operational' and not (lane['control'] == 'late' and
                     previous['generation'] == 2 and now['reason'] == 'late comparison unavailable'):
                 raise ProtocolError('unexpected worker operational failure: ' + now['reason'])
@@ -147,16 +137,14 @@ def check(inputs, lane, ids, mode, out, *, adjudicate=None, workers=None, transc
           'acceptance command')
     exact(load(out / 'result.json'), {'exit': 0, 'stdout': identity.info(out / 'stdout.jsonl'),
                                      'stderr': identity.info(out / 'stderr')}, 'acceptance process result')
-    with (out / 'stdout.jsonl').open('rb') as raw:
-        for index in range(len(lane['steps']) + 1):
-            if at_frame:
-                at_frame(index)
-            exact(raw.readline(), (out / (str(index) + '.json')).read_bytes(), 'captured stdout frame')
+    for report, index in zip(report_file(out / 'stdout.jsonl'), range(len(lane['steps']) + 1), strict=True):
         if at_frame:
-            at_frame(0)
-        exact(raw.read(), b'', 'extra captured stdout')
-    previous = load(out / '0.json')
-    exact(set(previous), FIELDS, 'acceptance boot fields')
+            at_frame(index)
+        exact(report.copy_logical(), file_digest(out / (str(index) + '.json')), 'captured stdout report')
+    if at_frame:
+        at_frame(0)
+    previous = logical_file(out / '0.json')
+    exact(set(previous) - {'diagnostics', 'monetary'}, FIELDS, 'acceptance boot fields')
     basis = 'funded-history' if lane['funded'] else 'historical'
     cut = lane.get('activation', 600) - 1
     broad = lane.get('broad', False)
@@ -181,8 +169,8 @@ def check(inputs, lane, ids, mode, out, *, adjudicate=None, workers=None, transc
             at_frame(index)
         case = step['case']
         exact((out / (str(index) + '.request.json')).read_bytes(), wire(_request(step, previous, detached)), case + ' request')
-        now = load(out / (str(index) + '.json'))
-        exact(set(now), FIELDS, case + ' response fields')
+        now = logical_file(out / (str(index) + '.json'))
+        exact(set(now) - {'diagnostics', 'monetary'}, FIELDS, case + ' response fields')
         expected_status, reason = ('rejected', transition.REFUSALS[case]) if case in transition.REFUSALS else ('ok', '')
         if broad:
             expected_status, reason = step['expect']['status'], step['expect']['reason']
@@ -276,7 +264,7 @@ def check(inputs, lane, ids, mode, out, *, adjudicate=None, workers=None, transc
             states[tip] = index
         summaries.append({'case': case, 'status': now['status'], 'reason': now['reason'], 'height': now['height'],
                           'rawSha256': sha256(bytes.fromhex(frame['sourceHex'])).hexdigest() if frame else None,
-                          'stateSha256': canonical_hash(now['observed']),
+                          'stateSha256': canonical_sha(now['observed'], lf=False),
                           'stages': attempts[0]['stages'] if attempts else [],
                           'counts': _site_counts(attempts[0]) if attempts else _site_counts({})})
         if broad:
@@ -314,13 +302,11 @@ def compare(native_out, local_out, lane, *, adjudicate=None):
     for folder in (native_out, local_out):
         exact(load(folder / 'result.json'), {'exit': 0, 'stdout': identity.info(folder / 'stdout.jsonl'),
                                              'stderr': identity.info(folder / 'stderr')}, 'paired process result')
-        with (folder / 'stdout.jsonl').open('rb') as raw:
-            for i in range(len(lane['steps']) + 1):
-                exact(raw.readline(), (folder / (str(i) + '.json')).read_bytes(), 'paired raw stdout')
-            exact(raw.read(), b'', 'paired trailing stdout')
-    n0, l0 = load(native_out / '0.json'), load(local_out / '0.json')
+        for report, i in zip(report_file(folder / 'stdout.jsonl'), range(len(lane['steps']) + 1), strict=True):
+            exact(report.copy_logical(), file_digest(folder / (str(i) + '.json')), 'paired raw stdout report')
+    n0, l0 = logical_file(native_out / '0.json'), logical_file(local_out / '0.json')
     for i in range(len(lane['steps']) + 1):
-        a, b = load(native_out / (str(i) + '.json')), load(local_out / (str(i) + '.json'))
+        a, b = logical_file(native_out / (str(i) + '.json')), logical_file(local_out / (str(i) + '.json'))
         if adjudicate and i == adjudicate.good and adjudicate.disputed:
             # Remove only this one relation from the nonce-aware comparison,
             # after checking both reports against the original-derived inventory.

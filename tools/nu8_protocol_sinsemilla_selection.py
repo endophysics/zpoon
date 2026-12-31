@@ -11,6 +11,7 @@ from nu8_protocol_sinsemilla import (
     projection, require, save, selected_trace, tree_and_cache, verify_tree_trace, wire,
 )
 from nu8_funded_prefix_mine import decode
+from nu8_reports import canonical_sha, captured
 from nu8_selection_scenarios import block_frame, historical, raw
 from historical_nu63_evidence import HistoryEpoch, HistoryFrontier, history_source
 
@@ -330,7 +331,7 @@ def evaluate(out, event, oracle, identity, inputs):
         common = common_prefix(active,name)
         exact(plan['ticket'],dict(rank=ranks[name],owner=owner,cut=CUT+common,length=common,modern=True),
               'placed common retained cut')
-        exact(plan['detail'],dict(capacity=1024,required=len(selected)-common,withinCapacity=True),
+        exact(plan['detail'],dict(capacity=len(selected)-common,required=len(selected)-common,withinCapacity=True),
               'eligible suffix capacity')
         exact([ranks[item] for item,_ in path],selected[common:][:len(path)],'publication targets original suffix')
         start, result = send('publish','blocked' if late else 'published',full=True,ticket=owner,budget=len(path)+int(late))
@@ -353,7 +354,7 @@ def evaluate(out, event, oracle, identity, inputs):
         exact(result['issued'],issued,'complete chronological published issuance spine')
         check_roster(result,'checked')
         label = 'late' if late else name
-        snapshots[label] = sha256(wire(result['state'])).hexdigest()
+        snapshots[label] = canonical_sha(result['state'])
         return owner,result['state']
 
     send('policy','checked',limits={'anchor':'research','retainedFrom':CUT,'maxUndo':None})
@@ -429,12 +430,13 @@ def read(out):
           identity['originalStates'],'independent observed states')
     with (out / 'requests.jsonl').open('rb') as qs, (out / 'stdout.jsonl').open('rb') as rs, \
          Trees(transcript=load(out / 'compressions.json')) as oracle:
+        reports = captured(rs)
         def event(req=None):
             if req is not None:
                 exact(next(qs),wire(req),'selection source request')
-            return json.loads(next(rs))
+            return next(reports).body
         expected = evaluate(out,event,oracle,identity,load(out / 'originals.json'))
-        require(not qs.read(1) and not rs.read(1),'surplus selection tape')
+        require(not qs.read(1) and next(reports, None) is None,'surplus selection tape')
     exact(expected,load(out / 'readback.json'),'detached cross-activation readback')
     print(json.dumps(expected,sort_keys=True))
 

@@ -8,6 +8,7 @@ import nu8_resource_readback as reader
 import nu8_resource_review as review
 from nu8_resource_campaign import steps
 from nu8_resource_frames import LIMITS, check_actual_sequence, encoded_width, pq_exchanges
+from nu8_reports import report_file
 from nu8_transport_integration import continued, unpublished
 from nu8_selection_scenarios import wire
 from observations import sha256, source_digest
@@ -167,7 +168,8 @@ def widths(root):
     actual = iter(reader.samples(root / 'schema-input.jsonl'))
     results = iter(reader.samples(root / 'widths.jsonl'))
     families = set()
-    for i, (row, _) in enumerate(reader.samples(root / 'heavy-native/0-plain/responses.jsonl')):
+    for i, report in enumerate(report_file(root / 'heavy-native/0-plain/responses.jsonl')):
+        row = report.body
         if row['status'] != 'ok':
             continue
         for a in row['attempts']:

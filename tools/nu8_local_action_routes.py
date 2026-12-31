@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Focused full-local Action + Sapling worker check on retained NU8 fixtures.
+"""Focused local Action, Sapling and historical Sprout proof worker checks.
 
 Pass v7-local/inputs and v7-activation/inputs from the existing fixture packet.
 Use --role to run only acceptance or selection. Acceptance uses --miner to
@@ -7,23 +7,22 @@ produce the two H601 controls, or --controls to reuse them on another host.
 --prepare-only requires only --inputs, --miner and --output.
 """
 import argparse
-from contextlib import ExitStack
 from pathlib import Path
 import json
 import os
 import shlex
-import signal
 import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bonsai_session import Session
 import nu8_acceptance_projection as projection
 import nu8_local_sapling_cases as sapling
 import nu8_local_recovery_cases as recovery
 import nu8_local_sapling_fixtures as fixtures
 import nu8_local_sapling_supplement as crossing
 from nu8_local_sapling_provider import ACTION_AUTHORIZATION_KINDS, covered_historical, covered_shielded, original_action
-from nu8_parallel_batch_publication import (ACTOR_NAMES, CAP, Group, H601_ACTIONS, LOCK, Lane, Pipe, STATE_SEALS,
+from nu8_parallel_batch_publication import (ACTOR_NAMES, CAP, Group, H601_ACTIONS, LOCK, Lane, STATE_SEALS,
                                             batch_report, seal)
 import nu8_sapling_lifecycle_issue as lifecycle
 from nu8_sapling_lifecycle_read import PINS as LEGACY_PINS
@@ -32,7 +31,7 @@ from nu8_suffix_cases import _created
 from nu8_header_provider import verify
 
 ROOT = Path(__file__).resolve().parents[1]
-MODES = ('--local-action-authorization', '--local-sapling')
+MODES = ('--local-action-authorization', '--local-sapling', '--local-sprout-groth16')
 COMPOSED = 'h601-sapling-ironwood'
 CONTROLS = ('h601-bad-action-spend', 'h601-bad-action-proof')
 CREATOR = (483, 1, 1, 21, 723380)
@@ -81,10 +80,18 @@ def skipped_template(legacy):
 
 def balances(state):
     s = sapling.meta(state)
+
+    def pool(name):
+        key = name + 'ValueBalance'
+        if name in s['inactiveComponents']:
+            need(key not in s, f'inactive {name} has a reported balance')
+            return 0
+        return s[key]
+
     return dict(height=s['height'], tip=s['tip'], profile=s['profileSha256'],
                 typedCoinValue=sum(e['payload']['value'] for e in state['entries']),
                 transparent=s['transparentValueBalance'], frozenSprout=s['sproutValueBalance'],
-                sapling=s['saplingValueBalance'], orchard=s['orchardValueBalance'], ironwood=s['ironwoodValueBalance'],
+                sapling=s['saplingValueBalance'], orchard=pool('orchard'), ironwood=pool('ironwood'),
                 deferred=s['deferredValueBalance'], fdldf=state['fdldf'], storedReserve=state['historical']['nsmRaw'])
 
 
@@ -221,13 +228,22 @@ def control_blocks(legacy, controls):
 def residual(candidate):
     finalized = candidate['finalize']
     previous = finalized['receipts']
-    receipts = [row for row in previous if not covered_historical(row['job'], True, True)]
+    receipts = [row for row in previous if not covered_historical(row['job'], True, True, True)]
     return candidate | {'finalize': finalized | {'receipts': receipts}}
+
+
+def sprout_inventory(candidate):
+    for row in candidate['finalize']['receipts']:
+        j = row['job']
+        if j['kind'] == 5:
+            proof = row['sproutProof'].copy()
+            same(proof.pop('source'), 'sprout-proof-v1', 'original proof attestation')
+            yield j['height'], proof | {k: j[k] for k in ('txIndex', 'joinSplitIndex')}
 
 
 def prefix(root, tape, out, height):
     deployment = fixtures.load(root / 'profile.json')['consensus']['activations']
-    covered = []
+    covered, proofs = [], []
     position = 0
     creator_found = False
     i = 0
@@ -247,13 +263,17 @@ def prefix(root, tape, out, height):
                         creator_found = True
                     position += count
             covered.extend(job for job in original_jobs if original_action(job))
+            proofs.extend(sprout_inventory(candidate))
             stream.write(wire(row | {'blocks': [residual(candidate)]}))
     same(i, height, 'prefix height')
-    need(covered, 'prefix has no original covered authorization jobs')
+    if height >= deployment['nu5']:
+        need(covered, 'prefix has no original covered authorization jobs')
+    if height >= deployment['sapling']:
+        need(proofs, 'prefix has no original Sprout Groth16 verification')
     if height == 599:
         need(creator_found and any(j['kind'] == 11 and (j['height'], j['txIndex']) == CREATOR[:2] for j in covered),
              'covered creator was not an original historical verification job')
-    return deployment, covered
+    return deployment, covered, proofs
 
 
 def action_rows(attempt, raw, mode):
@@ -581,6 +601,35 @@ def selection(root, exchange, invalid=None):
     return {'lightTip': first['tip'], 'replacementTip': installed['tip'], 'crossingTip': sapling.tip(winner)}
 
 
+def selection_sprout(original, exchange):
+    """Retain and freshly publish H4; the proof is not a startup-only test."""
+    def checked(tr, raw, height, generation, session):
+        same((tr['session'], tr['generation'], tr['height'], tr['raw'], tr['status']),
+             (session, generation, height, sha(raw), 'ok'), 'historical source and issued owner')
+
+    selector = Selector(exchange, 3, checked)
+    before = selector.current['state']
+    selector.send('policy', limits=dict(anchor='research', retainedFrom=3, maxUndo=None))
+    raw = bytes.fromhex(original['request']['sourceHex'])
+    rank = selector.admit(raw, 4, 0, residual(original))
+    expected = selector.send('inspect', rank=rank)['detail']
+    decision = selector.send('plan')
+    same(decision['detail'], dict(required=1, capacity=1, withinCapacity=True), 'derived suffix capacity')
+    ticket = decision['ticket']
+    same((ticket['rank'], ticket['modern'], ticket['cut']), (rank, False, 3), 'selected historical edge')
+    selector.send('capacity', edges=0)
+    blocked = selector.send('publish', 'blocked', observe=True, ticket=ticket['owner'], budget=1)
+    same((blocked['state'], blocked['attempts'], blocked['ticket'], blocked['detail']),
+         (before, [], ticket, dict(required=1, capacity=0, withinCapacity=False)), 'operator shortage, not invalid')
+    selector.send('capacity', edges=1)
+    result = selector.send('publish', 'published', observe=True, ticket=ticket['owner'], budget=1)
+    same((result['height'], result['state'], result['progress']), (4, expected, 1), 'fresh replay, same image')
+    attempt, = result['attempts']
+    selector.check(attempt, raw, 4, original['receivedAt'], blocked['owner'][1])
+    same(result['monetary']['historicalSources'], [sha(raw)], 'original historical source on selected spine')
+    return dict(height=4, tip=result['tip'], rank=rank, issued=result['issued'])
+
+
 def selection_action(legacy, exchange):
     # The genuine H603 Orchard withdrawal is bound to this predecessor and
     # this H599 ledger, not to the separate funded crossing fixture.
@@ -654,13 +703,13 @@ def guarded_launch(out, role, paths):
     executable = paths['native' if role == 'historical' else role]
     wrapper = out / ('relay-' + role)
     command = [sys.executable, '-I', '-S', '-B', str(ROOT / 'tools/nu8_local_sapling_provider.py'),
-               role, str(executable), str(out / 'providers.jsonl'), '--refuse', '--refuse-action']
+               role, str(executable), str(out / 'providers.jsonl'), '--refuse', '--refuse-action', '--refuse-sprout']
     wrapper.write_text('#!/bin/sh\nexec ' + shlex.join(command) + ' "$@"\n')
     wrapper.chmod(0o755)
     return wrapper
 
 
-def provider_checks(out, deployment, covered, local_recovery=False):
+def provider_checks(out, deployment, covered, local_recovery=False, *, proofs=()):
     residual_calls = set()
     for row in fixtures.lines(out / 'providers.jsonl'):
         need(not row.get('blocked'), 'covered authorization reached guarded provider')
@@ -668,24 +717,30 @@ def provider_checks(out, deployment, covered, local_recovery=False):
             if row.get('command') == 'execute':
                 need(not any(k in ACTION_AUTHORIZATION_KINDS for k in row['kinds']),
                      'native Action request in historical provider log')
+                need(5 not in row['kinds'], 'native Sprout proof request in historical provider log')
             residual_calls.add(row.get('mode'))
         else:
             same(row['exit'], 0, 'unrelated shielded provider failed')
             for q in row['request']:
                 need(not covered_shielded(q, True, True), 'native authorization left the local worker')
                 residual_calls.add(q.get('recovery'))
-    need({'--sapling-tree-lines', '--note-tree-lines'} <= residual_calls, 'independent tree providers were not exercised')
-    same('ironwood-v3' in residual_calls, not local_recovery, 'wrong recovery provider selection')
+    if covered:
+        need({'--sapling-tree-lines', '--note-tree-lines'} <= residual_calls, 'independent tree providers were not exercised')
+        same('ironwood-v3' in residual_calls, not local_recovery, 'wrong recovery provider selection')
     # Historical execution can consume a replay receipt rather than spawn a
     # primitive process. Verify the actual installed trace at covered sites too.
     expected = {wire(job) for job in covered}
-    reached = set()
+    reached, checked = set(), []
     for row in fixtures.lines(out / 'stderr.log'):
+        if proofs and row.get('finished'):
+            same(row['sproutGroth16Mode'], 'local', 'selected historical proof owner')
+            checked.extend((row['height'], proof) for proof in row['sproutGroth16Proofs'])
+            need(not any(j['kind'] == 5 for j in row['receiptJobs']), 'Sprout proof leaked to residual jobs')
         if row.get('ironwoodProofMode') != MODES[0][2:]:
             continue
         same(row['finished'], True, 'historical local gate did not finish')
         for job in row['receiptJobs']:
-            need(not covered_historical(job, True, True),
+            need(not covered_historical(job, True, True, True),
                  'historical authorization reappeared as a native verdict')
         for site in row['localAction']:
             job = site['job']
@@ -700,6 +755,7 @@ def provider_checks(out, deployment, covered, local_recovery=False):
                  (*expected_site, 'local-redpallas'), 'historical Action evidence was not full local for its era')
             reached.add(wire(job))
     same(reached, expected, 'startup/retained historical authorization evidence')
+    same(checked, list(proofs), 'complete ordered startup and retained proof occurrences')
 
 
 def authorization_options(role, worker, profile, log):
@@ -710,6 +766,10 @@ def authorization_options(role, worker, profile, log):
         ([MODES[0], '--local-redpallas'], conflict),
         ([MODES[0], MODES[0]], conflict),
         ([MODES[1], '--local-redjubjub'], conflict),
+        ([MODES[2], '--compare-sprout-groth16'], conflict),
+        ([MODES[2], MODES[2]], conflict),
+        ([MODES[2], MODES[1]], conflict),
+        ([*deploy, MODES[2]], conflict),
         (['--local-ironwood'], 'unsupported Action proof mode for NU8'),
         (['--compare-ironwood'], 'unsupported Action proof mode for NU8'),
         (['--local-groth16'], 'unsupported Sapling authorization mode'),
@@ -758,7 +818,7 @@ def parallel_recovery(root, invalid, exchange):
 
 
 def run_worker(out, role, paths, fixture, tape, timeout, schedule, *, legacy_h600=False, height=505,
-               conditional=False, local_recovery=False, native_auth=False):
+               conditional=False, local_recovery=False, native_auth=False, retained_proofs=()):
     out.mkdir()
     accept = role == 'acceptance'
     if native_auth:
@@ -767,7 +827,7 @@ def run_worker(out, role, paths, fixture, tape, timeout, schedule, *, legacy_h60
                 f.write((fixture / source).read_bytes())
         native, shielded = paths['native'], paths['shielded']
     else:
-        deployment, covered = prefix(fixture, tape, out / 'prefix.jsonl', height)
+        deployment, covered, proofs = prefix(fixture, tape, out / 'prefix.jsonl', height)
         native = guarded_launch(out, 'historical', paths)
         shielded = guarded_launch(out, 'shielded', paths)
     options = (['--parallel', '2', '--spend-batch', 'audit', '4', '2', '2'] if accept else
@@ -780,42 +840,22 @@ def run_worker(out, role, paths, fixture, tape, timeout, schedule, *, legacy_h60
             str(paths['sha']), str(paths['blake']), str(native), str(paths['pq']), seal(paths['pq'])['sha256'],
             seal(ROOT / LOCK)['sha256'], str(shielded), *([] if accept else [str(height)])]
     fixtures.save(out / 'launch.json', {'argv': argv})
-    with ExitStack() as stack:
-        requests = stack.enter_context((out / 'requests.jsonl').open('xb'))
-        replies = stack.enter_context((out / 'replies.jsonl').open('xb'))
-        err = stack.enter_context((out / 'stderr.log').open('xb'))
-        process = subprocess.Popen(argv, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=err, start_new_session=True, env=dict(os.environ, LEAN_NUM_THREADS='2'))
-        try:
-            pipe = Pipe(process, replies, timeout)
+    with (out / 'requests.jsonl').open('xb') as sent, Session(
+            argv, cwd=ROOT, env=dict(os.environ, LEAN_NUM_THREADS='2'), timeout=None, step_timeout=timeout,
+            stdout_path=out / 'replies.jsonl', stderr_path=out / 'stderr.log') as worker:
+        def exchange(request=None):
+            return worker.receive() if request is None else worker.exchange_json(request, capture=sent)
 
-            def exchange(request=None):
-                if request is not None:
-                    raw = wire(request)
-                    requests.write(raw)
-                    requests.flush()
-                    process.stdin.write(raw)
-                    process.stdin.flush()
-                return pipe.read()
-
-            result = schedule(exchange)
-            same(pipe.finish(), 0, f'{role} worker exit')
-        finally:
-            if process.poll() is None:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                process.wait()
-            process.stdout.close()
-            process.stdin.close()
+        result = schedule(exchange)
+        worker.finish()
     # Funded fork receipts are replacement input, not its startup prefix.
     if not accept and not legacy_h600:
         covered.extend(entry['job'] for family in ('light', 'heavy')
                        for row in fixtures.lines(fixture / f'{family}.jsonl') for b in row['blocks']
                        for entry in b['finalize']['receipts'] if original_action(entry['job']))
     if not native_auth:
-        provider_checks(out, deployment, covered, local_recovery)
+        proofs.extend(retained_proofs)
+        provider_checks(out, deployment, covered, local_recovery, proofs=proofs)
     return result
 
 
@@ -826,8 +866,8 @@ def main():
     source = parser.add_mutually_exclusive_group()
     source.add_argument('--controls', type=lambda s: Path(s).resolve())
     source.add_argument('--miner', type=lambda s: Path(s).resolve(), help='existing nu8-suffix-miner executable')
-    schedules = ('acceptance', 'selection', 'selection-action')
-    parser.add_argument('--role', choices=schedules, help='run only this worker schedule (default: all three)')
+    schedules = ('acceptance', 'selection', 'selection-action', 'selection-sprout')
+    parser.add_argument('--role', choices=schedules, help='run only the selected schedule')
     parser.add_argument('--recovery-negative', type=Path, help='funded live-h602-invalid-note.raw for both schedules')
     parser.add_argument('--prepare-only', action='store_true')
     parser.add_argument('--timeout', type=float, default=1200)
@@ -884,6 +924,20 @@ def main():
                 args.output / 'selection-action', 'selection', paths, legacy, 'advance.jsonl',
                 args.timeout, lambda exchange: selection_action(legacy, exchange),
                 legacy_h600=True, height=599, conditional=True)
+        if 'selection-sprout' in schedules:
+            early = args.output / 'early.jsonl'
+            original = iter(fixtures.lines(legacy / 'advance.jsonl'))
+            with early.open('xb') as tape:
+                for _ in range(3):
+                    tape.write(wire(next(original)))
+            candidate, = next(original)['blocks']
+            # One retained validation and one fresh callback during publication.
+            proofs = list(sprout_inventory(candidate))
+            same(len(proofs), 1, 'nonempty historical verification')
+            result['selection-sprout'] = run_worker(
+                args.output / 'selection-sprout', 'selection', paths, legacy, early, args.timeout,
+                lambda exchange: selection_sprout(candidate, exchange), legacy_h600=True, height=3,
+                retained_proofs=proofs * 2)
         fixtures.save(args.output / 'result.json', result)
     sys.stdout.buffer.write(wire(result))
 

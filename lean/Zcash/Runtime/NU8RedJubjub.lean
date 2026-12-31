@@ -36,22 +36,27 @@ structure Observers where
 /-- The legacy fields/native operation remain unchanged. The opaque echo
 additionally binds every reached job to this session/generation, physical
 source and entire resolver row, for both native successes and refusals. -/
-def request (session : Nat) (p : MixedShielded.Plan) (limits : Limits) (i : Nat)
-    (j : MixedShielded.Job) : Except String Json := do
-  let r ← requestJob limits p.prepared j
+def prepareRequest (session : Nat) (p : MixedShielded.Plan) (limits : Limits) (i : Nat)
+    (j : MixedShielded.Job) : Except String (Unit → Json) := do
+  let s ← schema p.prepared j
+  if s.items ≥ limits.itemBound then throw "unsupported"
   let (tx,version) := transaction j
   let some original := p.prepared.block.view.transactions[tx]? | throw "association"
   let some resolved := p.prepared.proposal.rows[tx]? | throw "association"
-  let c := original.source
-  let owner := Json.mkObj [
-    ("session",toJson session),("generation",toJson p.prepared.request.parameters.job),
-    ("block",.str p.prepared.block.headerId.displayHex),("fingerprint",.str p.prepared.block.fingerprint.displayHex),
-    ("cut",TypedCoinReport.renderCut p.prepared.request.parent.economics.cut),
-    ("jobIndex",toJson i),("transaction",toJson tx),("version",toJson version),
-    ("original",.str (encodeHex (c.bytes.extract c.position c.limit))),
-    ("spent",TypedCoinReport.renderSpent resolved)]
-  let scope ← r.getObjVal? "scope"
-  return r.setObjVal! "scope" (scope.setObjVal! "owner" owner)
+  return fun _ =>
+    let c := original.source
+    let owner := Json.mkObj [
+      ("session",toJson session),("generation",toJson p.prepared.request.parameters.job),
+      ("block",.str p.prepared.block.headerId.displayHex),("fingerprint",.str p.prepared.block.fingerprint.displayHex),
+      ("cut",TypedCoinReport.renderCut p.prepared.request.parent.economics.cut),
+      ("jobIndex",toJson i),("transaction",toJson tx),("version",toJson version),
+      ("original",.str (encodeHex (c.bytes.extract c.position c.limit))),
+      ("spent",TypedCoinReport.renderSpent resolved)]
+    s.payload (some owner)
+
+def request (session : Nat) (p : MixedShielded.Plan) (limits : Limits) (i : Nat)
+    (j : MixedShielded.Job) : Except String Json :=
+  (prepareRequest session p limits i j).map (· ())
 
 private def code : Failure → String
   | .rejected _ => "invalid"
@@ -83,7 +88,7 @@ private def debit (limits : Limits) (used : Nat) (packet : Packet) : Option Nat 
   match packet with
   | .error _ => some used
   | .ok s => let n := used + s.utf8ByteSize
-             if n > limits.outputBytes then none else some n
+             if NU8Framing.permits limits.outputBytes n then some n else none
 
 private def frame (request : Json) (packet : Packet) (rows : Array Json) :
     Array Json × Except String MixedShielded.Evidence :=

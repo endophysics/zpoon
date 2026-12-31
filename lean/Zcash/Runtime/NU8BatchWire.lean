@@ -10,21 +10,42 @@ namespace Zcash.Runtime.NU8BatchWire
 open Lean Zcash.Experimental.NU8 Acceptance NU8MixedShieldedWire
 open Parallel.SpendBatch
 
-/-- Freeze one row per physical job. Ineligible jobs always retain the full
-provider operation, even when their curve, keys or messages match Ironwood. -/
+/-- Freeze the occurrence and group, not a fully encoded JSON request.
+Ineligible jobs retain the full provider operation. -/
 structure Request (p : Parallel.Plan) where
   job : MixedShielded.Job
   position : Nat
-  packet : Option Json
+  emit : Option (Unit → Json)
   group : Option (Batch.Group p)
+
+def Request.packet (r : Request p) : Option Json := r.emit.map (· ())
+
+def Request.native (r : Request p) : Except String Json :=
+  match r.packet with
+  | none => .error "provider"
+  | some q => .ok q
+
+def nativeReplyCapacity (requests : List (Request p)) : Nat :=
+  retainedNeed Request.native requests
+
+/-- Global process completion, cardinality and echoes are checked before
+any owner attempt can run. Requests are rendered and offered individually;
+only the ordered, associated response inventory crosses this barrier. -/
+def collectNative (limits : Limits) (native : String) (requests : List (Request p))
+    (trace : IO.Ref (List Json)) : IO (Except String (List Json)) := do
+  match ← collectChecked limits native requests Request.native Except.ok trace with
+  | .error e => return .error e.detail
+  | .ok (.error _) => return .error "provider"
+  | .ok (.ok packets) => return .ok packets
 
 private def request (p : Parallel.Plan) (limits : Limits) (localSapling : Bool)
     (job : MixedShielded.Job × Nat) : Except String (Request p) := do
   let (j,i) := job
   if localSapling && j.pool == .sapling then return ⟨j,i,none,none⟩
-  let packet ← NU8RedJubjub.request p.owner.session p.mixed limits i j
+  let emit ← NU8RedJubjub.prepareRequest p.owner.session p.mixed limits i j
   let group := (select p i).filter Batch.eligible
-  return ⟨j,i,some (if group.isSome then packet.setObjVal! "skipSpendAuth" (toJson true) else packet),group⟩
+  let emit := if group.isSome then fun u => (emit u).setObjVal! "skipSpendAuth" (toJson true) else emit
+  return ⟨j,i,some emit,group⟩
 
 private abbrev wireError := NU8LocalSapling.wireFailure
 
@@ -70,7 +91,7 @@ private def receive (limits : Limits) (native : String) (trace : IO.Ref (List Js
     IO (Except Failure (Json × Nat × Array Json)) := do
   let raw ← process limits native (NU8Framing.line q)
   let used := used + raw.toOption.elim 0 String.utf8ByteSize
-  if used > limits.outputBytes then return .error (wireError "limit")
+  unless NU8Framing.permits limits.outputBytes used do return .error (wireError "limit")
   let read := frames [q] raw
   let reached := read.rows.foldl Array.push reached
   trace.set reached.toList
@@ -85,7 +106,7 @@ private def bulk (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p)
   | [], _ => pure (.ok acc.toList)
   | _ :: _, [] => pure (.error (wireError "cardinality"))
   | r :: rs, packet :: packets => do
-    let some _ := r.packet | return .error (wireError "cardinality")
+    let some _ := r.emit | return .error (wireError "cardinality")
     match ← visit h live full residual r packet with
     | .error f => return .error f
     | .ok row => bulk h live full residual (acc.push row) rs packets
@@ -118,14 +139,13 @@ def run (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p) (limits : Limi
     IO (Except Acceptance.Failure (List (Batch.Reply p))) := do
   let .ok requests := p.shielded.zipIdx.mapM (request p limits localSapling.isSome)
     | return .error (wireError "unsupported")
-  let nativeRequests := requests.filterMap (·.packet)
   match localSapling with
   | none =>
-    match ← collectWithTrace limits native nativeRequests trace with
+    match ← collectNative limits native requests trace with
     | .error e => return .error (wireError e)
     | .ok packets => bulk h live checkFull checkResidual #[] requests packets
   | some gate =>
-    unless NU8ParallelWire.admit limits.requestBytes 0 nativeRequests do
+    unless NU8ParallelWire.admitFrom limits.requestBytes Request.packet requests do
       return .error (wireError "limit")
     incremental h live limits native trace checkFull checkResidual (localVisit gate) requests 0 #[] #[]
 
@@ -176,7 +196,7 @@ def runLocalAction (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p) (li
     (observe : NU8LocalAction.Observer) : IO (Except Failure (List (Batch.Reply p))) := do
   let .ok requests := p.shielded.zipIdx.mapM (requestLocalAction p limits sapling.isSome)
     | return .error (wireError "unsupported")
-  unless NU8ParallelWire.admit limits.requestBytes 0 (requests.filterMap (·.packet)) do
+  unless NU8ParallelWire.admitFrom limits.requestBytes Request.packet requests do
     return .error (wireError "limit")
   incremental h live limits native trace checkFull checkResidual
     (visitLocalAction h live check observe sapling) requests 0 #[] #[]

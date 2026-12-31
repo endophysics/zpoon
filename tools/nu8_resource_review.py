@@ -1,5 +1,6 @@
 """Issue or reconsume retained resource observations, never rebuild or launch an actor."""
 import argparse
+from contextlib import closing
 from pathlib import Path
 
 import nu8_resource_readback as reader
@@ -7,6 +8,7 @@ import nu8_resource_script as scripts
 import nu8_resource_wire as framing
 import review_transport as transport
 from bonsai_session import MAX_FRAME
+from nu8_reports import report_file
 from nu8_selection_scenarios import wire
 from observations import sha256, source_digest
 from v7_digest_json import load
@@ -19,6 +21,7 @@ GROUPS = {'mixed': ('native-r', 'local-r'), 'current': ('current-native', 'curre
           'timeouts': ('native', 'local', 'funded', 'retained', 'shared', 'unshared')}
 READERS = ['nu8_resource_' + s + '.py' for s in ('review', 'readback', 'counts', 'campaign', 'instrument',
                                                 'audit', 'script', 'wire', 'old', 'schedule', 'frames')]
+READERS += ['bonsai_session.py', 'nu8_reports.py']
 
 
 def readers():
@@ -118,9 +121,9 @@ def failures(folder, key, run):
     raw = folder / key / '0-probed'
     reader.need(not (raw / 'sample.json').exists(), 'unexpected success receipt')
     commands = list(reader.samples(raw / 'requests.jsonl'))
-    replies = list(reader.samples(raw / 'responses.jsonl'))
+    replies = list(report_file(raw / 'responses.jsonl'))
     reader.same(len(replies), len(commands) + 1, 'last complete failure')
-    last = replies[-1][0]
+    last = replies[-1].body
     reader.same(last['status'], 'blocked' if key == 'retained' else 'operational', 'operational class')
     a = last['attempts'][-1]
     reader.same((a['status'], a['reason']), ('operational', 'shielded timeout'), 'shielded deadline')
@@ -136,8 +139,8 @@ def supplied_state_volume(folder):
     # fixed-width hash to make 2^18 distinct outpoints; all character widths
     # are invariant. Count one comma per row instead of materializing 64 MiB.
     path = folder / 'current-native/0-plain/responses.jsonl'
-    with path.open('rb') as f:
-        entry = reader.loads(f.readline())['observed']['entries'][0]
+    with closing(report_file(path)) as reports:
+        entry = next(reports).body['observed']['entries'][0]
     width = len(wire(entry))
     n = 1 << 18
     for i in (1, n):

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from bonsai_session import Session
+from nu8_reports import report_file
 from nu8_funded_prefix_mine import decode
 import nu8_acceptance_projection as projection
 import nu8_parallel_model as demand
@@ -20,8 +21,8 @@ LOCK = Path('crates/bonsai-native/Cargo.lock')
 
 
 def lines(path):
-    with path.open('rb') as f:
-        yield from map(json.loads, f)
+    for report in report_file(path):
+        yield report.body
 
 
 def meta(state):
