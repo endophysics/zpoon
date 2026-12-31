@@ -27,6 +27,17 @@ retained contenders under the existing tie policy. An interruption may retire
 an owner without installing a prefix. Spool and output availability are not
 consensus predicates. A logical bound is not an allocator or latency guarantee.
 
+`Selection.publish_recorded_source` applies the actual saved-command
+and budget checks to an itinerary beginning at the checked predecessor.
+It prices the retained book, the canonical request, each reached modern
+worker, and each attempt spool at its own cut. `covered_publication_money`
+combines this result with the selected opening and charged-history laws.
+A historical-only edge still uses the separate historical checker. This is
+not a theorem that every host or provider can service every legal block.
+`WorkerCollectors` requires the reached Script, shielded and recovery
+services; `ModernRun` requires available, fresh tree rounds. The conditional
+batch and individual validator proofs are separate.
+
 | Control | Effect on the live route |
 |---|---|
 | `--frame-bytes`, default 32 MiB | Caller-selected per-command record limit. Stage switches; budget a single encoded record including hex and framing. An undersized frame is operational. |
@@ -34,6 +45,8 @@ consensus predicates. A logical bound is not an allocator or latency guarantee.
 | 16 MiB per invocation and 8 MiB diagnostic accumulation | Optional detail only. Inspect omission metadata. Attempt identity, refusal, charges and mandatory authorization evidence are separate. |
 | SpendAuth cap 1,024; width 1–16 | Conditional security policy, not transport capacity. A chunk is not an extra coefficient draw. No refund on failure, cancellation or rewind. |
 | Native ABI and provider formats | Session/site coordinates must be representable. Each mixed vector count is below 65,536. `SupportedSource.native_of_coordinates` derives V7 counts from checked allocations. For older jobs `Transport.OldCoordinates.of_windows` uses the actual counted component and an enclosing wire window within the original block (at most 2,000,000 bytes). This is a source-coordinate obligation, not a premise about a JSON packet fitting. |
+| Historical Script primitive interface | Individual hash/verify calls still use the shared 40 MiB frame with 256 KiB request headroom. Local V5/V6 signing does not send its spent-script preimage through this interface. The event-frame guard remains a separate service limitation; the logical envelope is not a proof of native admission. |
+| Native tree primitive interface | Reached requests and their representable job and round indices determine the wire reservation. The shared 16 KiB compressed-frame guard still applies. Neither this guard nor the Script guard has a universal schema-fit proof; native capacity completeness is partial at these boundaries. |
 | Provider deadlines and diagnostics | Time and process availability remain host obligations. Budget the reply echo plus the selected proof or signature result and all retained records. A short reply or a dead provider cannot authorize the next operation. |
 | Legacy 64 MiB response / 256 MiB session | Archived single-frame reader only. The streamed reader requires spool space for retained logical bytes, not a session-sized string. |
 
@@ -46,6 +59,15 @@ The separate supplied-state client reached 2,011,920 bytes of spent-script
 preimages in 202 successful signing and Script jobs. A supplied-state report
 with twelve 1 MiB scripts delivered 75,568,540 logical bytes with a peak
 8,279-byte frame. Neither supplied case establishes accepted ancestry.
+
+In `tools/nu8_local_action_routes.py --role selection-action --session-growth`,
+the failed H600–H603 suffix paid tickets 2 and 3. A stale ticket did no new
+work. Fresh publication paid tickets 4 and 5, then 203 complete observations
+of the installed H603 snapshot returned 269,050,922 logical bytes including
+LF (peak physical frame 8,280 bytes). This crosses the former **cumulative**
+256 MiB limit, not a single-frame limit. Independently, the supplied-parent
+V5 signing control reached a 16,792,562-byte preimage in a 69,248-byte
+transaction and rejected a different parent vector on replay.
 
 The provider caller also sent and checked 520 ordered records (33,818,610
 request bytes and 33,824,850 reply bytes). Its reached request and reply
@@ -217,10 +239,11 @@ including event data, not a count of signatures or a block-size guess. This
 requires constructing the typed schemas (including each hex expansion);
 it is not a preallocation bound. `NU8Compact.width` walks them to depth 128,
 charges the actual decimal formatter, quotes, delimiters and key widths,
-and allows one spare comma per nonempty container. It excludes strings
-outside printable ASCII or requiring quote/backslash escapes. Those values
-still use the original printer at runtime. There is no universal
-canonical-equivalence theorem for `Json.compress`.
+and allows one spare comma per nonempty container. Printable ASCII without
+escapes uses the fast path; other strings and keys use the actual JSON
+string encoder for both quoting and width. A deeper record falls back to
+the standard renderer. There is no universal canonical-equivalence theorem
+for `Json.compress`.
 
 `Selected.mono` allows larger vector, request and retention capacities with
 the same jobs and provider behavior. `deliver` covers `NU8Framing.pack`
@@ -233,6 +256,10 @@ against the reference printer at exact capacity and one byte short. Examples
 PQ20 632,351 / 632,373; two mixed requests 65,777 / 65,798 including LF.
 These are schema witnesses from the measured runs, not machine-checked
 source-admission derivations for the raw blocks.
+
+The following measurements and limits describe the **archived single-frame
+workers**, not today's streamed defaults. See [live controls](#capacity-on-the-streamed-workers)
+for current behavior.
 
 | Scope and interface | Unit | Required capacity | Runtime limit | Maximum observed or reconstructed | Owner | Conditions and residual |
 |---|---|---|---|---|---|---|
@@ -366,10 +393,11 @@ retained paths and failed prefixes; persistent sharing does not remove JSON copi
 
 Hex costs two characters per byte plus JSON scaffolding, decimal fields and LF.
 The reader checks actual serialized requests, replies and complete output sizes.
-Mixed shielded demand peaked at 65,767 in / 86,391 out against 32/64 MiB,
-with fewer than 65,536 items per checked vector. PQ observation retention is
-16 MiB; native bindings repeat source data. The harness limits one LF reply to
-64 MiB and a session to 256 MiB stdout / 16 MiB stderr. Largest mixed reply:
+In the archived campaign mixed shielded demand peaked at 65,767 in /
+86,391 out against 32/64 MiB, with fewer than 65,536 items per checked
+vector. PQ observation retention was 16 MiB; native bindings repeat source
+data. The old harness limited one LF reply to 64 MiB and a session to
+256 MiB stdout / 16 MiB stderr. Largest mixed reply:
 6,872,361 bytes. **Supplied serialization witness only:** replacing the first
 H599 typed entry's 64-digit hash with distinct fixed-width values for 262,144
 entries already costs 67,371,009 array bytes, before the enclosing state. This

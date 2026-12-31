@@ -1,4 +1,4 @@
-import Zcash.Runtime.NU8WorkerCapacity
+import Zcash.Runtime.NU8SelectedSource
 import Zcash.Experimental.NU8.Monetary.PublicationSelection
 
 namespace Zcash.Runtime.NU8Capacity
