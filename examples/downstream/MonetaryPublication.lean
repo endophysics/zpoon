@@ -37,7 +37,7 @@ theorem full_local_selected
       (∀ block ∈ source.trace.drop prior.length, selection.Chosen block.selected ∧
         ∃ member, FullLocalSelected (extract block.edge member) block.selected) ∧
       (∀ block ∈ source.trace, ReplaySelected block.selected) ∧
-      CutAgreement base.state (Inventory.initial notes) result.book.current.active.state live (skippedValue (prior ++ fresh)) ∧
+      PoolAgreement base.state (Inventory.initial notes) result.book.current.active.state live (skippedValue (prior ++ fresh)) ∧
       assetValue result.book.current.active.state live + skippedValue (prior ++ fresh) =
         assetValue base.state (Inventory.initial notes) + scheduledIssuance base.state result.book.current.active.state +
           seedCredit base.state result.book.current.active.state := by

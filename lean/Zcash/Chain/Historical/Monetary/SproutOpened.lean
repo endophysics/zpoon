@@ -34,6 +34,55 @@ private theorem block_sum (start : Nat) (txs : List Transaction) :
   | cons tx rest ih =>
     simp [semanticAllJoinSplits.go, List.map_append, List.sum_append, transaction_sum, delta_sum, ih]
 
+private theorem no_semantic_rows {txs : List Transaction}
+    (empty : ∀ tx ∈ txs, tx.joinSplits = []) (start : Nat) :
+    semanticAllJoinSplits.go start txs = [] := by
+  induction txs generalizing start with
+  | nil => rfl
+  | cons tx rest ih =>
+    rw [semanticAllJoinSplits.go, empty tx List.mem_cons_self]
+    exact ih (fun item mem => empty item (List.mem_cons_of_mem _ mem)) (start + 1)
+
+/-- The freeze constrains original bytes, not just the signed net. The
+semantic and physical manifests are both empty on this actual edge. -/
+theorem SproutFrozen.noSites {p : Branch.Interpreters} {script : ScriptLocal.Profile}
+    {path : Branch.Path} {edge : Branch.Edge}
+    (empty : SproutFrozen edge.result.commitments.projection.block)
+    (history : Branch.SproutHistory p script path) (member : edge ∈ path.records) :
+    edge.sproutSites = [] := by
+  have source := (history.edgeSource member).1
+  obtain ⟨_, plan, _⟩ := source.construction
+  have triples := plan.triples
+  change edge.sproutSites.map SproutSource.Occurrence.triple =
+    semanticAllJoinSplits edge.result.prepared.block.transactions at triples
+  have block : edge.result.prepared.block = edge.result.commitments.projection.block := source.prepared.binding.2.1
+  rw [block, semanticAllJoinSplits, no_semantic_rows empty] at triples
+  exact List.length_eq_zero_iff.mp (by simpa using congrArg List.length triples)
+
+/-- The installed balance counts each original JoinSplit exactly once in its
+source order, with the signed public values checked during preparation. -/
+theorem installedSproutDelta {p : Branch.Interpreters} {script : ScriptLocal.Profile}
+    {path : Branch.Path} {edge : Branch.Edge}
+    (history : Branch.SproutHistory p script path) (member : edge ∈ path.records) :
+    edge.after.sprout.valueBalance - edge.before.sprout.valueBalance =
+      (edge.sproutSites.map (fun x => x.description.fields.vpubOld - x.description.fields.vpubNew)).sum := by
+  have source := (history.edgeSource member).1
+  have installed := history.edgeFold member
+  obtain ⟨_, plan, _⟩ := source.construction
+  have triples := congrArg (fun js : List (Nat × Nat × Zcash.Pools.Sprout.JoinSplit) =>
+    (js.map fun j => j.2.2.vpubOld - j.2.2.vpubNew).sum) plan.triples
+  change ((edge.sproutSites.map SproutSource.Occurrence.triple).map
+      (fun j => j.2.2.vpubOld - j.2.2.vpubNew)).sum = _ at triples
+  simp only [List.map_map, Function.comp_def, SproutSource.Occurrence.triple] at triples
+  change _ = ((semanticAllJoinSplits edge.result.prepared.block.transactions).map
+    (fun j => j.2.2.vpubOld - j.2.2.vpubNew)).sum at triples
+  have block : edge.result.prepared.block = edge.result.commitments.projection.block := source.prepared.binding.2.1
+  rw [block, semanticAllJoinSplits, block_sum] at triples
+  have balance := installed.balance
+  change edge.after.sprout.valueBalance = _ at balance
+  rw [← triples] at balance
+  omega
+
 /-- Outside the frozen scope, a block's Sprout coordinate still has a
 conditional hidden delta. The list consists of every original JoinSplit's
 one chosen assignment; supplying proof-system/setup extraction remains a
@@ -48,8 +97,6 @@ theorem sproutOpenedDelta {p : Branch.Interpreters} {script : ScriptLocal.Profil
         a.call.edge = edge ∧ a.call.row.site = site ∧ opened[i]? = some a.witness) :
     edge.after.sprout.valueBalance = edge.before.sprout.valueBalance + (opened.map Witness.hiddenDelta).sum := by
   have edgeMem := List.mem_reverse.mp (List.mem_of_getElem? edgeAt)
-  have source := (history.edgeSource edgeMem).1
-  have installed := source.installed_fold (history.edgeBeforeInvariant edgeMem)
   have read : opened.map Witness.hiddenDelta =
       edge.sproutSites.map (fun x => x.description.fields.vpubOld - x.description.fields.vpubNew) := by
     apply List.ext_getElem (by simpa only [List.length_map] using size)
@@ -58,16 +105,8 @@ theorem sproutOpenedDelta {p : Branch.Interpreters} {script : ScriptLocal.Profil
     obtain ⟨a, _, same, found⟩ := selected i edge.sproutSites[i] (List.getElem?_eq_getElem bound)
     obtain ⟨_, value⟩ := List.getElem?_eq_some_iff.mp found
     simpa only [List.getElem_map, value, same] using (a.effects history).hiddenDelta
-  obtain ⟨_, model, _⟩ := source.construction
-  have triples := congrArg (fun js : List (Nat × Nat × Zcash.Pools.Sprout.JoinSplit) =>
-    (js.map fun j => j.2.2.vpubOld - j.2.2.vpubNew).sum) model.triples
-  have summed := block_sum 0 edge.result.commitments.projection.block.transactions
-  rw [source.prepared.binding.2.1, semanticAllJoinSplits] at triples
-  simp only [List.map_map, Function.comp_def, SproutSource.Occurrence.triple] at triples
-  change (edge.sproutSites.map (fun x => x.description.fields.vpubOld - x.description.fields.vpubNew)).sum =
-    ((semanticAllJoinSplits.go 0 edge.result.commitments.projection.block.transactions).map
-      fun j => j.2.2.vpubOld - j.2.2.vpubNew).sum at triples
-  change edge.result.after.sprout.valueBalance = _
-  rw [installed.balance, read, triples, summed]
+  have installed := installedSproutDelta history edgeMem
+  rw [read]
+  omega
 
 end Zcash.Chain.Historical.Monetary

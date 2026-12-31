@@ -70,6 +70,7 @@ NU8_IRONWOOD_LEGACY = frozenset({
 LEGACY_PROOF_CLIENTS = {
     'LocalStatePublication': 'Zcash.Runtime.Historical.StateRecoveryPublication',
     'MonetaryPublication': 'Zcash.Runtime.Historical.MonetaryPublication',
+    'ActiveSproutMonetary': 'Zcash.Runtime.Historical.MonetaryPublication',
 }
 
 

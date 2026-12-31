@@ -17,7 +17,6 @@ supplied by the opening adapters; a balance agreement is not a premise. -/
 structure Step (edge : Edge) (inventory : Inventory) (batch : Batch) : Prop where
   installation : Installation edge
   era : ActionEra edge.result.prepared
-  frozen : SproutFrozen edge.result.commitments.projection.block
   saplingDelta : edge.after.sapling.valueBalance = edge.before.sapling.valueBalance + batch.delta .sapling
   orchardDelta : edge.after.orchard.valueBalance = edge.before.orchard.valueBalance + batch.delta .orchard
   ironwoodDelta : edge.after.ironwood.valueBalance = edge.before.ironwood.valueBalance + batch.delta .ironwood
@@ -27,7 +26,7 @@ structure Step (edge : Edge) (inventory : Inventory) (batch : Batch) : Prop wher
 
 theorem Step.agreement {edge inventory batch} (step : Step edge inventory batch)
     (prior : inventory.Valid) :
-    CutAgreement edge.before inventory edge.after (inventory.advance batch)
+    PoolAgreement edge.before inventory edge.after (inventory.advance batch)
       (skippedOutputValue edge.result.commitments.projection.block) := by
   have h := step.installation
   have s := step.consumption.value_change prior .sapling
@@ -36,12 +35,21 @@ theorem Step.agreement {edge inventory batch} (step : Step edge inventory batch)
   have hs := step.saplingDelta
   have ho := step.orchardDelta
   have hi := step.ironwoodDelta
-  exact ⟨transparent_step h.binding h.fold h.fresh h.completed,
-    by omega, by omega, by omega, (step.frozen.installed h.binding.1 h.fold h.completed).1⟩
+  exact ⟨transparent_step h.binding h.fold h.fresh h.completed, by omega, by omega, by omega⟩
 
-/-- The local conservation law includes the same stored reserve delta and
-coinbase claim used by source accounting. Sprout is unchanged, and there
-is no compensating adjustment between individual pool inventories. -/
+theorem Installation.frozen_ofNu7 {edge : Edge} (step : Installation edge)
+    (era : edge.result.prepared.era = .nu7) :
+    SproutFrozen edge.result.commitments.projection.block :=
+  SproutFrozen.ofNu7 (era ▸ step.admission)
+
+theorem Installation.frozenBalance {edge : Edge} (step : Installation edge)
+    (frozen : SproutFrozen edge.result.commitments.projection.block) :
+    edge.after.sprout.valueBalance = edge.before.sprout.valueBalance :=
+  (frozen.installed step.binding.1 step.fold step.completed).1
+
+/-- The public-reservoir projection includes the same stored reserve delta
+and coinbase claim used by source accounting. The public Sprout delta is
+counted once; the opened result replaces it with the note inventory. -/
 theorem Step.conservation {edge inventory batch} (step : Step edge inventory batch)
     (prior : inventory.Valid) :
     assetValue edge.after (inventory.advance batch) +

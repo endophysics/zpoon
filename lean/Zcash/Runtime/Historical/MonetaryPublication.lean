@@ -1,8 +1,10 @@
 -- The selected concrete Action verifier is an opt-in legacy import.
 import Zcash.Chain.Historical.Monetary
 import Zcash.Chain.Historical.Monetary.ActionLocal
+import Zcash.Chain.Historical.SproutLifecycle.AssignmentLocal
 import Zcash.Runtime.Historical.LocalPublication
 import Zcash.Runtime.Historical.StateRecoveryPublication
+import Zcash.Runtime.Historical.SproutPublication
 
 namespace Zcash.Runtime.Historical.BranchProbe
 
@@ -122,6 +124,8 @@ namespace Zcash.Chain.Historical.Monetary
 
 open Branch Selection PoolLedger
 open Zcash.Validation.Historical Zcash.Validation.Historical.Ironwood
+open Zcash.Primitives Zcash.Primitives.Historical
+open Zcash.Pools.Sprout.Statement
 open Zcash.Runtime.Historical.BranchProbe
 
 /-- Full-local checker evidence contains no native authorization verdict for
@@ -135,6 +139,28 @@ theorem FullLocalObserved.installation {p keys e} (observed : FullLocalObserved 
     (prior : StateInvariant e.before) : Installation e := by
   obtain ⟨out,same,done,_⟩ := observed
   exact Installation.ofLocalObserved ⟨out,same,done⟩ prior
+
+open Zcash.Primitives.Historical Zcash.Validation.Historical.MixedBlockValidation in
+/-- Native tree writers are opaque. To use the persistent Sprout theorem
+on that route, require only exact agreement of the two reached tree/trace
+results with the independently constructed original-source result. -/
+def NativeSproutTrees (edge : Edge) : Prop :=
+  ∃ ready : SproutReady edge.result.checked.scope,
+    selectSprout (some ready) edge.result.completion = .ok edge.result.completion
+
+open Zcash.Primitives.Historical Zcash.Validation.Historical.MixedBlockValidation in
+theorem nativeSproutReplaySource {p script edge}
+    (seen : Observed p.sha p.blake p.sinsemilla p.pedersen edge)
+    (nativeTrees : NativeSproutTrees edge) (scriptOff : script.enabled = false) :
+    SproutReplaySource p script edge := by
+  obtain ⟨ready, trees⟩ := nativeTrees
+  have observed := seen.note.observation
+  obtain ⟨_, prepared, _⟩ := observed.source
+  obtain ⟨_, _, scope, rows, source, finished⟩ := observed.noteCompletion
+  have scopeEq := (finish_success_steps p.blake scope rows edge.result finished).2.1
+  subst scope
+  exact ⟨finishFor_sprout_source source prepared (finishWithMatchingSprout finished trees),
+    by simp [ScriptLocal.Profile.check, scriptOff]⟩
 
 /-- Authorization provenance of a fresh native block, associated with its
 one source-exact family rather than a second accounting witness choice. -/
@@ -379,5 +405,255 @@ theorem publishSelectedRefused {p primitives authority providers realize limit b
   generalize result.book.current.active = current at same ⊢
   cases same
   exact ⟨incumbent, rfl, old⟩
+
+open Zcash.Primitives.Historical Zcash.Validation.Historical.MixedBlockValidation in
+/-- The selected native proof and native transaction signature from this
+exact accepted occurrence are independently interpreted. This is a
+call-specific premise about the reached provider, not a second proof check. -/
+structure NativeSproutOpening {p : Interpreters} {path i j} (native : HistoricalPrimitives)
+    (circuit : JoinSplitPlan.CircuitModel) (sha512 : Zcash.Pools.Sprout.Statement.Ed25519.Sha512)
+    (call : SproutProofAt p.blake path i j) : Prop where
+  provider : JoinSplitProvider native call.edge.before call.edge.source.raw call.edge.result
+  signature : ∃ adapter, call.tx.authorization.AdapterMeaning native adapter sha512
+  extracts : call.row.Extracts native circuit
+  correspondence : call.row.CircuitCorrespondence circuit
+
+open Zcash.Primitives.Historical Zcash.Validation.Historical.MixedBlockValidation in
+theorem SproutReplayRoute.nativeProofs {p script native circuit sha512 book key result}
+    (seen : ∀ e, ReplayScope book key result e → SproutReplaySource p script e)
+    (meaning : ∀ {i j} (call : SproutProofAt p.blake result.book.current.active i j),
+      ReplayScope book key result call.edge → NativeSproutOpening (p := p) native circuit sha512 call) :
+    SproutReplayRoute p script native circuit sha512 book key result := by
+  refine ⟨seen, ?_⟩
+  intro i j call ready reached
+  have law := meaning call reached
+  obtain ⟨adapter, signature⟩ := law.signature
+  obtain ⟨sig, proof⟩ := call.checked.native ready.1 (by simpa using law.provider)
+  exact call.assign proof law.extracts law.correspondence (signature sig)
+
+/-- The native worker's particular returned trace supplies all fresh source
+observations. Only the exact native tree/trace correspondence and reached
+proof and signature meanings are supplied separately. -/
+theorem nativeSproutReplayRoute {p providers realize limit book key result native circuit sha512}
+    (laws : NativeIOExchanges p providers (replayBackend providers realize))
+    (ran : Returned (publishRetained providers limit realize book key) result) (success : result.status = .published)
+    (trees : ∀ e, ReplayScope book key result e → NativeSproutTrees e)
+    (meaning : ∀ {i j} (call : SproutProofAt p.blake result.book.current.active i j),
+      ReplayScope book key result call.edge → NativeSproutOpening (p := p) native circuit sha512 call) :
+    SproutReplayRoute p providers.script native circuit sha512 book key result := by
+  obtain ⟨tip, common, fresh, _, owned, _, rewound, suffix, _, seen, _⟩ :=
+    publishM_returned (fun _ _ _ done => attemptWith_native_observed laws done)
+      (publishRetained_returned.mp ran) success
+  exact SproutReplayRoute.nativeProofs (fun e mem =>
+    nativeSproutReplaySource (seen e (mem.on_suffix owned rewound suffix)) (trees e mem) laws.scriptNative) meaning
+
+/-- All five pools on the actual native worker path. The historical cut and
+its already fixed Sprout family are restored before fresh extraction. -/
+theorem publishNativeOpened
+    {p providers realize limit book key result base primitives notes witnesses subsequent priorEdges priorInventory
+      native circuit sha512 initialSprout incumbentSprout}
+    (laws : NativeIOExchanges p providers (replayBackend providers realize))
+    (_nativeProofs : providers.sproutGroth16.mode = .native)
+    (_nativeSignatures : providers.joinSplitSignatures = none)
+    (pedersen : p.pedersen = Zcash.Primitives.Pedersen.Protocol.tree)
+    (cut : CertifiedCut p primitives base notes witnesses)
+    (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) book.current.active priorEdges priorInventory)
+    (old : ∀ block ∈ incumbent.trace, ReplaySelected block.selected)
+    (contenders : ∀ tip ∈ eligible book, SourceTotal tip.path (score tip))
+    (withinCut : book.current.active.records.length - key.ancestor ≤ priorEdges.length)
+    (ran : Returned (publishRetained providers limit realize book key) result) (success : result.status = .published)
+    (extract : ∀ e, ReplayScope book key result e → NativeOpeningSecurity p primitives e)
+    (selection : ExtractionChoice p primitives (NativeReplay extract))
+    (security : ∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result selection e)
+    {ctx : SproutInventoryContext p providers.script native circuit sha512 book.current.active}
+    (sprout : SproutInventory.History ctx base initialSprout book.current.active incumbentSprout)
+    (trees : ∀ e, ReplayScope book key result e → NativeSproutTrees e)
+    (meaning : ∀ {i j} (call : SproutProofAt p.blake result.book.current.active i j),
+      ReplayScope book key result call.edge → NativeSproutOpening (p := p) native circuit sha512 call)
+    (sproutSecurity : ReplaySproutSecurity ctx (nativeSproutReplayRoute laws ran success trees meaning) base initialSprout) :
+    PublishedOpened key result incumbent sprout (nativeSproutReplayRoute laws ran success trees meaning)
+      ReplaySelected selection.Chosen := by
+  have published := publishNative laws pedersen cut incumbent old contenders withinCut ran success extract selection security
+  exact published.opened cut sprout (nativeSproutReplayRoute laws ran success trees meaning) sproutSecurity
+
+/-- Extraction and setup correspondence depend on the exact Groth16 call.
+There is no PHGR extraction premise for this admitted Action-era route. -/
+structure LocalSproutExtraction {p : Interpreters} {path i j}
+    (circuit : JoinSplitPlan.CircuitModel) (call : SproutProofAt p.blake path i j) : Prop where
+  groth16 : call.row.LocalExtracts circuit
+  correspondence : call.row.CircuitCorrespondence circuit
+
+/-- Authorization is transaction-level and independent of proof selection;
+the adapter and signing transcript are those of this exact call. -/
+def ReplaySproutSignature (p : Interpreters) (sha512 : Ed25519.Sha512)
+    (book : Book) (key : Ticket) (result : Result) : Prop :=
+  ∀ {i j} (call : SproutProofAt p.blake result.book.current.active i j),
+    ReplayScope book key result call.edge →
+    ∃ adapter : JoinSplitPlan.Ed25519Adapter, adapter.Valid sha512 call.tx.authorization.input
+
+open Zcash.Validation.Historical.MixedBlockValidation in
+theorem nativeReplaySproutSignature {p native sha512 book key result}
+    (meaning : ∀ e, ReplayScope book key result e →
+      JoinSplitSignatureProvider native e.before e.source.raw e.result)
+    (interpret : ∀ {i j} (call : SproutProofAt p.blake result.book.current.active i j),
+      ReplayScope book key result call.edge →
+      ∃ adapter, call.tx.authorization.AdapterMeaning native adapter sha512) :
+    ReplaySproutSignature p sha512 book key result := by
+  intro i j call reached
+  obtain ⟨adapter, adapterLaw⟩ := interpret call reached
+  exact ⟨adapter, adapterLaw (call.checked.nativeSignature (meaning call.edge reached))⟩
+
+open Zcash.Validation.Historical.MixedBlockValidation in
+theorem localReplaySproutSignature {p deployment book key result}
+    (checked : ∀ e, ReplayScope book key result e → LocalJoinSplitAuthorization deployment p.blake e.result) :
+    ReplaySproutSignature p Ed25519.concreteSha512 book key result := by
+  intro i j call reached
+  exact ⟨_, call.checked.localAuthorization (checked call.edge reached)⟩
+
+/-- On a covered original Groth16 row only the equation from the worker is
+used. No native acceptance premise for that row enters this route. -/
+theorem SproutReplayRoute.localGroth16 {p script native circuit sha512 book key result}
+    (seen : ∀ e, ReplayScope book key result e → SproutReplaySource p script e)
+    (domain : ∀ e, ReplayScope book key result e → ActionEra e.result.prepared)
+    (checked : ∀ {i j} (call : SproutProofAt p.blake result.book.current.active i j),
+      ReplayScope book key result call.edge → call.row.input.revision = .groth16 → call.row.LocalGroth16)
+    (signature : ReplaySproutSignature p sha512 book key result)
+    (extract : ∀ {i j} (call : SproutProofAt p.blake result.book.current.active i j),
+      ReplayScope book key result call.edge → LocalSproutExtraction (p := p) circuit call) :
+    SproutReplayRoute p script native circuit sha512 book key result := by
+  refine ⟨seen, ?_⟩
+  intro i j call source reached
+  have law := extract call reached
+  have revision := actionEraSproutGroth16 source.1 (domain call.edge reached) call.checked
+  obtain ⟨adapter, signed⟩ := signature call reached
+  obtain ⟨selected, bound, _⟩ := call.assignFromGroth16 (checked call reached revision)
+    law.groth16 law.correspondence signed
+  exact ⟨selected, bound⟩
+
+private theorem actualReplay {providers realize limit book key result} {seen : Edge → Prop}
+    (checked : ∀ c x (ok : Checked c x),
+      Returned (attemptWith providers limit (replayBackend providers realize) c x) (.ok ok) → seen (recorded ok))
+    (ran : Returned (publishRetained providers limit realize book key) result) (success : result.status = .published) :
+    ∀ e, ReplayScope book key result e → seen e := by
+  obtain ⟨_, _, _, _, owned, _, rewound, suffix, _, observe, _⟩ :=
+    publishM_returned checked (publishRetained_returned.mp ran) success
+  exact fun e member => observe e (member.on_suffix owned rewound suffix)
+
+/-- Read local Ed25519 authorization of the exact accepted transaction from
+the same retained replay as the local Groth16 and tree observations. -/
+theorem localReplaySproutSignatureOfReturned {p providers realize limit book key result mode}
+    (laws : StateIOExchanges p providers (replayBackend providers realize))
+    (_selected : providers.joinSplitSignatures = some mode)
+    (owns : ∀ b, Returned (backend providers) b → JoinSplitSignatureAuthorizer mode.deployment (realize b))
+    (ran : Returned (publishRetained providers limit realize book key) result)
+    (success : result.status = .published) :
+    ReplaySproutSignature p Ed25519.concreteSha512 book key result :=
+  localReplaySproutSignature (actualReplay (fun _ _ _ done =>
+    attemptWith_joinsplitAuthorization laws (fun b issued =>
+      replayBackend_signatureAuthorizer (owns b issued)) done) ran success)
+
+open Zcash.Validation.Historical.MixedBlockValidation in
+/-- The independently selected native proof composes with the worker's local
+tree result and either authorization adapter. In local-signature mode the
+native meaning quantifies only over proof jobs. -/
+theorem localTreeNativeSproutReplayRoute {p providers realize limit book key result native circuit sha512}
+    (laws : StateIOExchanges p providers (replayBackend providers realize))
+    (trees : providers.localSprout = true) (_nativeProofs : providers.sproutGroth16.mode = .native)
+    (ran : Returned (publishRetained providers limit realize book key) result) (success : result.status = .published)
+    (proof : ∀ e, ReplayScope book key result e → JoinSplitProofProvider native e.before e.source.raw e.result)
+    (signature : ReplaySproutSignature p sha512 book key result)
+    (extract : ∀ {i j} (call : SproutProofAt p.blake result.book.current.active i j),
+      ReplayScope book key result call.edge → call.row.Extracts native circuit ∧ call.row.CircuitCorrespondence circuit) :
+    SproutReplayRoute p providers.script native circuit sha512 book key result := by
+  refine ⟨actualReplay (fun _ _ _ done => attemptWith_sproutSource laws trees done) ran success, ?_⟩
+  intro i j call source reached
+  have accepted := call.checked.nativeProof source.1 (by simpa using proof call.edge reached)
+  obtain ⟨adapter, signed⟩ := signature call reached
+  obtain ⟨extracts, correspondence⟩ := extract call reached
+  exact call.assign accepted extracts correspondence signed
+
+/-- The selected tree and concrete proof observations are both read from
+the worker's fresh replay. Use local or native signature readback at the
+same transaction without changing which proof the occurrence uses. -/
+theorem localGroth16SproutReplayRoute {p providers realize limit book key result native circuit sha512}
+    (laws : StateIOExchanges p providers (replayBackend providers realize))
+    (trees : providers.localSprout = true)
+    (ownsProof : ∀ b, Returned (backend providers) b → JoinSplitProofAuthorizer providers (replayBackend providers realize b))
+    (hash : p.blake = Blake2b256.hash)
+    (ran : Returned (publishRetained providers limit realize book key) result) (success : result.status = .published)
+    (domain : ∀ e, ReplayScope book key result e → ActionEra e.result.prepared)
+    (signature : ReplaySproutSignature p sha512 book key result)
+    (extract : ∀ {i j} (call : SproutProofAt p.blake result.book.current.active i j),
+      ReplayScope book key result call.edge → LocalSproutExtraction (p := p) circuit call) :
+    SproutReplayRoute p providers.script native circuit sha512 book key result := by
+  have sources : ∀ e, ReplayScope book key result e → SproutReplaySource p providers.script e :=
+    actualReplay (fun _ _ _ done => attemptWith_sproutSource laws trees done) ran success
+  have verified := actualReplay (fun _ _ _ done => attemptWith_groth16_installed laws ownsProof done) ran success
+  refine SproutReplayRoute.localGroth16 sources domain (fun call member revision => ?_) signature extract
+  exact (verified call.edge member).checkedLocal (by simpa only [hash] using call.checked) revision
+
+/-- All five pools on the actual local Action/Sapling and local Sprout proof
+worker path. The signature readback is independent; in local mode it is
+provided by `localReplaySproutSignature`, not by a native receipt premise. -/
+theorem publishFullLocalGroth16Opened
+    {p providers realize limit book key result keys base primitives notes witnesses subsequent priorEdges priorInventory
+      native circuit sha512 initialSprout incumbentSprout}
+    (laws : LocalIOExchanges p providers (replayBackend providers realize) .fullLocal)
+    (trees : providers.localSprout = true)
+    (_proofs : providers.sproutGroth16.mode ≠ .native)
+    (ownsProof : ∀ b, Returned (backend providers) b → JoinSplitProofAuthorizer providers (replayBackend providers realize b))
+    (keysSelected : providers.localSapling = some keys)
+    (pedersen : p.pedersen = Zcash.Primitives.Pedersen.Protocol.tree)
+    (hash : p.blake = Blake2b256.hash)
+    (cut : CertifiedCut p primitives base notes witnesses)
+    (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) book.current.active priorEdges priorInventory)
+    (old : ∀ block ∈ incumbent.trace, ReplaySelected block.selected)
+    (before : RetainedProofs p LocalDecision.check .fullLocal providers.localSapling book.current.active)
+    (contenders : ∀ tip ∈ eligible book, RetainedProofs p LocalDecision.check .fullLocal providers.localSapling tip.path)
+    (withinCut : book.current.active.records.length - key.ancestor ≤ priorEdges.length)
+    (ran : Returned (publishRetained providers limit realize book key) result) (success : result.status = .published)
+    (extract : ∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e)
+    (selection : ExtractionChoice p primitives (FullLocalReplay extract))
+    (security : ∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result selection e)
+    {ctx : SproutInventoryContext p providers.script native circuit sha512 book.current.active}
+    (sprout : SproutInventory.History ctx base initialSprout book.current.active incumbentSprout)
+    (signature : ReplaySproutSignature p sha512 book key result)
+    (sproutExtract : ∀ {i j} (call : SproutProofAt p.blake result.book.current.active i j),
+      ReplayScope book key result call.edge → LocalSproutExtraction (p := p) circuit call)
+    (sproutSecurity : ReplaySproutSecurity ctx
+      (localGroth16SproutReplayRoute ⟨laws.resources, laws.preparation, laws.completion⟩ trees ownsProof
+        hash ran success (fun e mem => (security e mem).era) signature sproutExtract) base initialSprout) :
+    PublishedOpened key result incumbent sprout
+      (localGroth16SproutReplayRoute ⟨laws.resources, laws.preparation, laws.completion⟩ trees ownsProof
+        hash ran success (fun e mem => (security e mem).era) signature sproutExtract)
+      ReplaySelected selection.Chosen := by
+  have published := publishFullLocal laws keysSelected pedersen hash cut incumbent old before contenders
+    withinCut ran success extract selection security
+  exact published.opened cut sprout _ sproutSecurity
+
+/-- Failed private replay and stale selection preserve both exact ghost
+inventories and the assignment family. A healthy retry can apply the same
+publication theorem using these transported incumbent objects. -/
+theorem publishOpenedRefused {p primitives authority script native circuit sha512 providers realize limit book key result
+    base initial initialSprout edges live liveSprout}
+    (incumbent : ExtractedSuffix p primitives authority base initial book.current.active edges live)
+    (ctx : SproutInventoryContext p script native circuit sha512 book.current.active)
+    (sprout : SproutInventory.History ctx base initialSprout book.current.active liveSprout)
+    (ran : Returned (publishRetained providers limit realize book key) result) (failed : result.status ≠ .published) :
+    ∃ same : result.book.current.active = book.current.active,
+      let kept : ExtractedSuffix p primitives authority base initial result.book.current.active edges live :=
+        same.symm ▸ incumbent
+      let keptCtx : SproutInventoryContext p script native circuit sha512 result.book.current.active := same.symm ▸ ctx
+      kept.trace = incumbent.trace ∧
+        OpenedHistory keptCtx base initial initialSprout edges live liveSprout ∧
+        result.book.tips = book.tips := by
+  obtain ⟨same, tips⟩ := publishRetained_refused ran failed
+  refine ⟨same, ?_⟩
+  generalize book.current.active = previous at incumbent ctx sprout same
+  generalize result.book.current.active = current at same ⊢
+  cases same
+  exact ⟨rfl, ⟨incumbent.history, sprout⟩, tips⟩
 
 end Zcash.Chain.Historical.Monetary
