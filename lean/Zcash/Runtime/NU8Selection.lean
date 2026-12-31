@@ -274,24 +274,34 @@ def observedModernPrepare (old : BranchProbe.Providers) (modern : NU8Acceptance.
         ("status",toJson (match result with | .ok _ => "ok" | .error e => (NU8Acceptance.failure e).1))]
   return (result,⟨row,← extra.get⟩)
 
+/-- Historical preparation returns the exact row for this invocation. The
+separate append still decides whether the result can leave the selector. -/
+def observedHistoricalPrepare (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
+    (action : Option NU8Acceptance.ActionCheck) (exchange : NU8Acceptance.ExchangeMap)
+    (tree : TreeControl) (memo : Option (IO.Ref Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla.Memo))
+    (budget session : Nat) (c : Branch.Controller) (x : Branch.Candidate) :
+    IO (Except Branch.Failure (Branch.Checked c x) × NU8Report.AttemptRecord) := do
+  let traces ← IO.mkRef #[]
+  let result ← (authorizedValidators old modern action traces exchange tree memo budget).historical session c x
+  let rows ← traces.get
+  let row := match rows.back? with
+    | some row => row
+    | none =>
+      let raw := LegacyIdentity.encodeHex (Zcash.Experimental.NU8.Acceptance.Digest.sha x.source.raw).val
+      .mkObj [("session",toJson session),("generation",toJson c.generation),
+        ("height",toJson (c.active.state.height + 1)),("parent",toJson c.active.state.tip.displayHex),
+        ("receivedAt",toJson x.source.receivedAt),("profile",toJson c.active.state.profile.profileSha256),
+        ("raw",toJson raw),("status",toJson (match result with | .ok _ => "ok" | .error e => BranchProbe.code e))]
+  return (result,⟨row,[]⟩)
+
 private def observedValidators (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
     (action : Option NU8Acceptance.ActionCheck) (attempts : NU8Report.Attempts)
     (exchange : NU8Acceptance.ExchangeMap) (tree : TreeControl)
     (memo : Option (IO.Ref Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla.Memo))
     (budget : Nat) : Validators IO :=
   { historical := fun session c x => do
-      let traces ← IO.mkRef #[]
-      let result ← (authorizedValidators old modern action traces exchange tree memo budget).historical session c x
-      let rows ← traces.get
-      let row := match rows.back? with
-        | some row => row
-        | none =>
-          let raw := LegacyIdentity.encodeHex (Zcash.Experimental.NU8.Acceptance.Digest.sha x.source.raw).val
-          .mkObj [("session",toJson session),("generation",toJson c.generation),
-            ("height",toJson (c.active.state.height + 1)),("parent",toJson c.active.state.tip.displayHex),
-            ("receivedAt",toJson x.source.receivedAt),("profile",toJson c.active.state.profile.profileSha256),
-            ("raw",toJson raw),("status",toJson (match result with | .ok _ => "ok" | .error e => BranchProbe.code e))]
-      if ← attempts.record ⟨row,[]⟩ then return result
+      let (result,row) ← observedHistoricalPrepare old modern action exchange tree memo budget session c x
+      if ← attempts.record row then return result
       return .error .resource
     modern := fun session q => do
       -- A budget refusal retires the owner, but reaches no validator.

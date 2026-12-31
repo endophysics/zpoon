@@ -95,13 +95,16 @@ private theorem recorded_historical {old p check memo attempts limit session c x
   obtain ⟨s,t,ran⟩ := ran
   unfold recordedValidators NU8Selection.observedValidators at ran
   dsimp only at ran
-  obtain ⟨traces,u,_,ran⟩ := returned_bind ran
-  obtain ⟨result,v,entered,ran⟩ := returned_bind ran
-  obtain ⟨_,_,_,ran⟩ := returned_bind ran
+  obtain ⟨pair,_,prepared,ran⟩ := returned_bind ran
+  unfold NU8Selection.observedHistoricalPrepare at prepared
+  obtain ⟨traces,u,_,prepared⟩ := returned_bind prepared
+  obtain ⟨result,v,entered,prepared⟩ := returned_bind prepared
+  obtain ⟨_,_,_,prepared⟩ := returned_bind prepared
+  have paired := (EST.Out.ok.inj prepared).1
+  subst pair
   obtain ⟨saved,_,_,ran⟩ := returned_bind ran
   cases saved <;> cases ran
   exact historical_returned (session := session) (traces := traces) ⟨u,v,entered⟩
-
 /-- A successful report splice returns the same result as its one entered
 worker. Recover the selected authorization mode from that worker, not from
 the spool, and do not replay the owner call. -/

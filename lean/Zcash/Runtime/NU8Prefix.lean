@@ -41,14 +41,19 @@ def decodeProfile (bytes : ByteArray) : Except String Zcash.Network.Historical.P
     ← j.getObjVal? "consensus" >>= Protocol.decodeConsensus,
     ← network.getObjValAs? Bool "zebraCompatible"⟩
 
+structure ReplaySetup where
+  initial : State
+  consensus : Json
+  deployment : Zcash.Network.Historical.Profile
+  last : Nat
+  providers : BranchProbe.Providers
+
 /-- Only the explicitly selected, byte-pinned original regression has an
 external schedule. Never overlay a generic or already scheduled profile. -/
-def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
-    (supervision : Option NoteTree.Supervision := none) (localSinsemilla := false)
-    (localPedersen := false) (script : ScriptLocal.Profile := {})
-    (localSapling : Option SaplingGroth16.Keys := none)
-    (actions : Option BranchProbe.ActionPolicy := none)
-    (sprout : JoinSplitPlan.Groth16Route := .native) : IO Replay := do
+def prepareReplay (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
+    (supervision : Option NoteTree.Supervision) (localPedersen : Bool)
+    (script : ScriptLocal.Profile) (localSapling : Option SaplingGroth16.Keys)
+    (sprout : JoinSplitPlan.Groth16Route) : IO ReplaySetup := do
   let bytes ← IO.FS.readBinFile input.profile
   let profile ← IO.ofExcept (decodeProfile bytes)
   let line ← IO.FS.readFile input.initPath
@@ -87,35 +92,64 @@ def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
   let p : BranchProbe.Providers := ⟨input.sha, input.blake, ← History.Backend.create input.blake,
     trees (← NoteTree.Backend.create input.native), trees (← NoteTree.Backend.createSapling input.native),
     true, ← IO.mkRef 0, script, none, {}, none, localSapling, sprout⟩
+  return ⟨initial, consensus, deployment, last, p⟩
+
+abbrev HistoricalUse := Backend BranchProbe.Transport → Backend BranchProbe.Transport
+
+def historicalUse (localSinsemilla localPedersen : Bool) : IO HistoricalUse := do
+  let action ← if localSinsemilla then pure (NU8ProtocolSinsemilla.historical (← IO.mkRef .empty)) else pure id
+  return if localPedersen then NU8ProtocolPedersen.historical none ∘ action else action
+
+/-- Decode one original line using the current controller's generation. -/
+def decodeAdvance (h generation : Nat) (row : String) : Except String Candidate := do
+  let frame ← Json.parse row
+  unless (frame.getObj?).toOption.any (·.size == 4) &&
+      (frame.getObjValAs? String "op").toOption == some "advance" &&
+      (frame.getObjValAs? Bool "observe").isOk &&
+      (frame.getObjValAs? Nat "generation").toOption == some generation do
+    throw s!"invalid command at height {h}"
+  let rows ← frame.getObjValAs? (List Json) "blocks"
+  let [row] := rows | throw s!"invalid block count at height {h}"
+  BranchProbe.candidate row
+
+private def replayStep (file : IO.FS.Handle) (p : BranchProbe.Providers) (use : HistoricalUse)
+    (actions : Option BranchProbe.ActionPolicy) (h : Nat) (c : Controller) : IO Controller := do
+  let row ← file.getLine
+  let block ← IO.ofExcept (decodeAdvance h c.generation row)
+  let result ← switchM (BranchProbe.attemptWith p (c.generation + 1) use (actions := actions)) c [] [block]
+  if let some failure := result.failure then
+    throw (IO.userError s!"historical replay refused height {h}: {BranchProbe.code failure}")
+  let next := result.published
+  unless next.active.state.height == h do throw (IO.userError s!"wrong replay height {h}")
+  return next
+
+def replayFile (setup : ReplaySetup) (file : IO.FS.Handle) (use : HistoricalUse)
+    (actions : Option BranchProbe.ActionPolicy) : IO Replay := do
+  let mut c : Controller := ⟨⟨setup.initial, []⟩, 0⟩
+  for h in [1:setup.last + 1] do
+    c ← replayStep file setup.providers use actions h c
+  unless (← file.getLine).isEmpty do throw (IO.userError "extra replay commands")
+  unless c.active.state.height == setup.last && decide (c.active.state.profile = setup.deployment) do
+    throw (IO.userError "wrong historical cut")
+  return ⟨setup.initial, setup.consensus, c⟩
+
+def stopReplay (p : BranchProbe.Providers) (supervision : Option NoteTree.Supervision) : IO Unit := do
+  try p.note.stop finally
+    try p.sapling.stop finally p.history.stop
+  if let some s := supervision then s.confirm
+
+def replayTo (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
+    (supervision : Option NoteTree.Supervision := none) (localSinsemilla := false)
+    (localPedersen := false) (script : ScriptLocal.Profile := {})
+    (localSapling : Option SaplingGroth16.Keys := none)
+    (actions : Option BranchProbe.ActionPolicy := none)
+    (sprout : JoinSplitPlan.Groth16Route := .native) : IO Replay := do
+  let setup ← prepareReplay input legacyH600 cut supervision localPedersen script localSapling sprout
   try
     let file ← IO.FS.Handle.mk input.advance .read
-    let mut c : Controller := ⟨⟨initial, []⟩, 0⟩
-    let action ← if localSinsemilla then pure (NU8ProtocolSinsemilla.historical (← IO.mkRef .empty)) else pure id
-    let use := if localPedersen then NU8ProtocolPedersen.historical none ∘ action else action
-    for h in [1:last + 1] do
-      let row ← file.getLine
-      let frame ← IO.ofExcept (Json.parse row)
-      unless (frame.getObj?).toOption.any (·.size == 4) &&
-          (frame.getObjValAs? String "op").toOption == some "advance" &&
-          (frame.getObjValAs? Bool "observe").isOk &&
-          (frame.getObjValAs? Nat "generation").toOption == some c.generation do
-        throw (IO.userError s!"invalid command at height {h}")
-      let rows ← IO.ofExcept (frame.getObjValAs? (List Json) "blocks")
-      let [row] := rows | throw (IO.userError s!"invalid block count at height {h}")
-      let block ← IO.ofExcept (BranchProbe.candidate row)
-      let result ← switchM (BranchProbe.attemptWith p (c.generation + 1) use (actions := actions)) c [] [block]
-      if let some failure := result.failure then
-        throw (IO.userError s!"historical replay refused height {h}: {BranchProbe.code failure}")
-      c := result.published
-      unless c.active.state.height == h do throw (IO.userError s!"wrong replay height {h}")
-    unless (← file.getLine).isEmpty do throw (IO.userError "extra replay commands")
-    unless c.active.state.height == last && decide (c.active.state.profile = deployment) do
-      throw (IO.userError "wrong historical cut")
-    return ⟨initial, consensus, c⟩
-  finally
-    try p.note.stop finally
-      try p.sapling.stop finally p.history.stop
-    if let some s := supervision then s.confirm
+    let use ← historicalUse localSinsemilla localPedersen
+    replayFile setup file use actions
+  finally stopReplay setup.providers supervision
 
 /-- The modern-only worker cannot opt into a partial prefix. -/
 def replay (input : Inputs) (legacyH600 := false) (localSinsemilla := false) (localPedersen := false)
