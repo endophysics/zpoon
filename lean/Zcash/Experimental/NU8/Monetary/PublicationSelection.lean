@@ -272,19 +272,30 @@ def publicationInputs (book : Selection.Book) : List Request :=
   | .ok tip => Selection.replacement book.current.active tip.path
   | .error _ => []
 
-/-- Historical laws apply only to this replay's original input list, not
-every other legal historical success the validator could return. -/
+/-- Both routes open only nominated replay inputs. A modern return uses
+the creator lookup and modern stack selected by its predecessor. -/
 structure SelectionLaws {m p} (b : Boundary m p) (v : Validators IO) (sources : List Request) : Prop where
   pedersen : m.pedersen = tree
   historical : ∀ {c : Controller} {x : Request} {edges live}, x ∈ sources →
       ∀ (prior : b.Prefix c.active.image.past edges live) (ok : Branch.Checked (Selection.historicalParent c) x.block),
       Acceptance.Returned (v.historical c.session (Selection.historicalParent c) x.block) (.ok ok) →
       HistoricalOpenRule b prior (Branch.recorded ok)
-  modern : ∀ {c : Controller} {x : Request} {edges initial} (_prior : b.Prefix c.active.image.past edges initial)
-      (ok : Acceptance.Ready (Selection.modernScope c x)),
+  modern : ∀ {c : Controller} {x : Request} {edges initial recent live}, x ∈ sources →
+      ∀ (historical : b.Prefix c.active.image.past edges initial)
+        (prior : RetainedOpenings m p c.active.image.past initial b.choice b.authority
+          c.active.image.suffix recent live (historic := historical.extracted.openingAt))
+        (ok : Acceptance.Ready (Selection.modernScope c x)),
       Acceptance.Returned (v.modern c.session (Selection.modernScope c x)) (.ok ok) →
       ¬ TranscriptBad ok.batch →
-      ModernOpenRule m p c.active.image.past initial b.choice b.authority ok
+      OpenedReturn prior.selected ok
+
+/-- Rewinding without a replacement has no fresh authorizations or
+openings to interpret, regardless of what other requests could succeed. -/
+theorem SelectionLaws.empty {m p} {b : Boundary m p} {v : Validators IO}
+    (pedersen : m.pedersen = tree) : SelectionLaws b v [] where
+  pedersen := pedersen
+  historical := fun member => (List.not_mem_nil member).elim
+  modern := fun member => (List.not_mem_nil member).elim
 
 private theorem ImageOpenings.onHistorical {m p b image live} (before : @ImageOpenings m p b image live)
     (empty : image.recent = []) : ∃ edges, ∃ h : b.Prefix image.past edges live,
@@ -354,7 +365,7 @@ theorem ImageOpenings.advance {m p b v c x after live sources} (before : @ImageO
         rw [← lookup]
         simpa only [Selection.Image.suffix,Selection.Image.phase,empty,Boundary.authority] using
           RetainedOpenings.origin start (prior.extracted.fidelity b.cut atActivation)
-      obtain ⟨fresh,⟨opened⟩⟩ := initial.openReadyOf out (rules.modern prior out returned outside)
+      obtain ⟨fresh,⟨opened⟩⟩ := initial.openReady out (rules.modern member prior initial out returned outside)
       exact ⟨_,.crossed prior atActivation (by simp [Selection.extend]) opened,.modern fresh,
         freshRaw (prior := c.active.image.suffix) (out := out) opened,
         by
@@ -362,7 +373,7 @@ theorem ImageOpenings.advance {m p b v c x after live sources} (before : @ImageO
           simp only [ImageOpenings.trace,List.reverse_cons,List.reverse_nil,List.nil_append,
             List.map_cons,List.map_nil] <;> rfl⟩
     · obtain ⟨_,_,_,prior,activation,⟨current⟩,trace⟩ := before.onModern later.1
-      obtain ⟨fresh,⟨opened⟩⟩ := current.openReadyOf out (rules.modern prior out returned outside)
+      obtain ⟨fresh,⟨opened⟩⟩ := current.openReady out (rules.modern member prior current out returned outside)
       exact ⟨_,.crossed prior activation (by simp [Selection.extend]) opened,.modern fresh,
         freshRaw (prior := c.active.image.suffix) (out := out) opened,
         by
@@ -589,21 +600,18 @@ structure PublicationReplay {m p} {b : Boundary m p} (v : Validators IO)
         out.spine.trace = common.trace ++ fresh ∧
         (fresh.map (OpenedEdge.batch b.choice)).foldl Inventory.advance common.tip.1 = out.live
 
-/-- Certified state of the returned winner and of each contender, indexed
-by its own checked path. `Matches` compares the actual published replay to
-the selected checked candidate; no sibling's inventory enters its sum. -/
-theorem selectedPublication {m p b v book key result s t}
+/-- The actual published replay and its accounting stand alone: even the
+retained opening certificates of unrelated contenders are not required. -/
+theorem selectedWinner {m p b v book key result s t}
     (rules : @SelectionLaws m p b v (publicationInputs book))
     (current : SelectedSpine b book.current.session book.current.active)
-    (contenders : ∀ tip ∈ Selection.eligible book, Nonempty (SelectedSpine b book.current.session tip.path))
     (run : Selection.publishM v book key s = .ok result t)
     (success : result.status = .published)
     (safe : ¬ TranscriptBad ((Selection.LiveBook.entries book result).map OwnedEntry.observation)) :
     (∃ tip, Selection.nominate book = .ok tip ∧ key = Selection.ticket book tip ∧
       Selection.Matches result.book.current.active tip.path) ∧
     (∃ out : SelectedReadback b result.book.current.session result.book.current.active,
-      PublicationReplay v book key result current out) ∧
-    ∀ tip ∈ Selection.eligible book, Nonempty (SelectedReadback b book.current.session tip.path) := by
+      PublicationReplay v book key result current out) := by
   obtain ⟨tip,base,next,selected,keyEq,cut,replayed,installed,agrees,_⟩ := Selection.publishIO run success
   obtain ⟨common,kept⟩ := current.rewindTo cut
   have finalSafe : ¬ TranscriptBad result.book.current.active.image.batch := by
@@ -628,7 +636,7 @@ theorem selectedPublication {m p b v book key result s t}
   let transported : SelectedSpine b book.current.session result.book.current.active := active ▸ final
   let out : SelectedReadback b result.book.current.session result.book.current.active := ⟨session.symm ▸ transported⟩
   refine ⟨⟨tip,selected,keyEq,agrees⟩,⟨out,⟨session,tip,base,next,selected,keyEq,cut,replayed,installed,common,
-    kept,?_,fresh,originals,?_,?_⟩⟩, ?_⟩
+    kept,?_,fresh,originals,?_,?_⟩⟩⟩
   · have eq : (session ▸ out.spine : SelectedSpine b book.current.session result.book.current.active) =
         transported := SelectedSpine.session_roundTrip session.symm transported
     rw [eq]
@@ -647,9 +655,26 @@ theorem selectedPublication {m p b v book key result s t}
       (Inventory.initial b.choice.boundary) = final.tip.1 at inventory
     rw [extended,List.map_append,List.foldl_append] at inventory
     exact common.tip.2.trace_inventory ▸ inventory
-  · intro candidate member
-    obtain ⟨spine⟩ := contenders candidate member
-    exact ⟨⟨spine⟩⟩
+
+/-- Add independently certified contender readbacks when the consumer also
+requests accounting for those branches. No fresh opening is needed there. -/
+theorem selectedPublication {m p b v book key result s t}
+    (rules : @SelectionLaws m p b v (publicationInputs book))
+    (current : SelectedSpine b book.current.session book.current.active)
+    (contenders : ∀ tip ∈ Selection.eligible book, Nonempty (SelectedSpine b book.current.session tip.path))
+    (run : Selection.publishM v book key s = .ok result t)
+    (success : result.status = .published)
+    (safe : ¬ TranscriptBad ((Selection.LiveBook.entries book result).map OwnedEntry.observation)) :
+    (∃ tip, Selection.nominate book = .ok tip ∧ key = Selection.ticket book tip ∧
+      Selection.Matches result.book.current.active tip.path) ∧
+    (∃ out : SelectedReadback b result.book.current.session result.book.current.active,
+      PublicationReplay v book key result current out) ∧
+    ∀ tip ∈ Selection.eligible book, Nonempty (SelectedReadback b book.current.session tip.path) := by
+  obtain ⟨winner,replay⟩ := selectedWinner rules current run success safe
+  refine ⟨winner,replay,?_⟩
+  intro candidate member
+  obtain ⟨spine⟩ := contenders candidate member
+  exact ⟨⟨spine⟩⟩
 
 /-- Rejected, blocked, stale and unsuccessful comparisons cannot install
 any alternative monetary state; the same spine is transported unchanged. -/

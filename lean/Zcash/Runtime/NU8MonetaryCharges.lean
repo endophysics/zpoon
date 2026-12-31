@@ -11,83 +11,98 @@ open NU8LocalAction (ActionWorker ActionVisitCharges ActionVisitFrames LocalExec
 
 /-- The native selected route supplies transport contracts, the designated
 extractor, and witness/link laws, but no second historical acceptance. -/
-structure NativeHistoricalLaws {m p d book} (b : Boundary m p) (i : Invocation) where
+structure NativeHistoricalLaws {m p providers book} (b : Boundary m p) (i : Invocation) where
   pedersen : m.pedersen = Zcash.Primitives.Pedersen.Protocol.tree
-  exchanges : NativeHistoricalExchanges m d i
-  domain : HistoricalDomain b (i.validators d book) (publicationInputs book)
-  extract : NativeHistoricalExtraction m p (i.validators d book) (publicationInputs book)
-  openings : HistoricalOfferLaws b (i.validators d book) domain (nativeHistoricalReader exchanges extract)
+  exchanges : NativeHistoricalExchanges m providers i
+  domain : HistoricalDomain b (nativeSelectionValidators i providers book) (publicationInputs book)
+  extract : NativeHistoricalExtraction m p (nativeSelectionValidators i providers book) (publicationInputs book)
+  openings : HistoricalOfferLaws b (nativeSelectionValidators i providers book) domain (nativeHistoricalReader exchanges extract)
 
 /-- Local keys and the extractor are fixed on the actual joint route. Its
 historical transport contracts are those of the joint publication itself. -/
-structure JointHistoricalLaws {m p} {d : Deployment} {check : NU8Acceptance.ActionCheck} {book : Selection.Book} (i : Invocation)
-    (laws : NU8LocalAction.PublicationLaws i.old d.providers check m i.memo)
-    (b : Boundary (NU8LocalAction.selectedMeaning d.providers check m) p) where
+structure JointHistoricalLaws {m p} {providers : NU8Acceptance.Providers} {check : NU8Acceptance.ActionCheck}
+    {book : Selection.Book} (i : Invocation)
+    (laws : NU8LocalAction.PublicationLaws i.old providers check m i.memo)
+    (b : Boundary (NU8LocalAction.selectedMeaning providers check m) p) where
   pedersen : m.pedersen = Zcash.Primitives.Pedersen.Protocol.tree
   checker : check = Zcash.Validation.Historical.Ironwood.LocalDecision.check
   keys : Zcash.Validation.Historical.SaplingGroth16.Keys
-  configured : d.providers.localSapling = some keys
-  domain : HistoricalDomain b (i.actionValidators d check book) (publicationInputs book)
-  extract : JointHistoricalExtraction keys p (i.actionValidators d check book) (publicationInputs book)
-  openings : HistoricalOfferLaws b (i.actionValidators d check book) domain
+  configured : providers.localSapling = some keys
+  domain : HistoricalDomain b (jointSelectionValidators i providers check book) (publicationInputs book)
+  extract : JointHistoricalExtraction keys p (jointSelectionValidators i providers check book) (publicationInputs book)
+  openings : HistoricalOfferLaws b (jointSelectionValidators i providers check book) domain
     (jointHistoricalReader laws checker configured extract)
 
 abbrev SelectedReader (m : Meaning) (v : Selection.Validators IO) :=
   ∀ {session q out}, Returned (v.modern session q) (.ok out) →
     Fidelity m q.before → (¬ TranscriptBad out.batch) → ReachedSource m out
 
-noncomputable def nativeSelectedReader {d book m} {i : Invocation} (laws : WorkerExchanges d.providers m) :
-    SelectedReader m (i.validators d book) :=
-  fun {session} {q} {out} seen =>
-    workerSource (session := session) (traces := i.log) (q := q) (out := out) (by
-      obtain ⟨s,t,ran⟩ := seen
-      obtain ⟨u,worker⟩ := selected_modern (old := i.old) (memo := i.memo) (book := book) (budget := i.budget) ran
-      exact ⟨s,u,worker⟩) laws
+noncomputable def nativeSelectedReader {providers book m} {i : Invocation} (laws : WorkerExchanges providers m) :
+    SelectedReader m (nativeSelectionValidators i providers book) :=
+  fun seen => workerSource (nativeModernEntered seen) laws
 
-noncomputable def actionSelectedReader {d check book m} {i : Invocation}
-    (laws : NU8LocalAction.Exchanges d.providers check m) :
-    SelectedReader (NU8LocalAction.selectedMeaning d.providers check m) (i.actionValidators d check book) :=
-  fun {session} {q} {out} seen =>
-    actionWorkerSource (session := session) (traces := i.log) (q := q) (out := out) (by
-      obtain ⟨s,t,ran⟩ := seen
-      obtain ⟨u,worker⟩ := i.action_modern_returned (d := d) (check := check) (b := book) ran
-      exact ⟨s,u,worker⟩) laws
+noncomputable def actionSelectedReader {providers check book m} {i : Invocation}
+    (laws : NU8LocalAction.Exchanges providers check m) :
+    SelectedReader (NU8LocalAction.selectedMeaning providers check m) (jointSelectionValidators i providers check book) :=
+  fun seen => actionWorkerSource (jointModernEntered seen) laws
 
 /-- Per-offer interpretation and creator links use the fixed reader of
 that selected return, not a supplied transition or parallel acceptance check. -/
 abbrev SelectedOpeningLaws {m p} (b : Boundary m p) (v : Selection.Validators IO)
-    (read : SelectedReader m v) : Prop :=
-  ∀ {c : Selection.Controller} {x : Selection.Request} {edges initial}
-    (_prior : b.Prefix c.active.image.past edges initial)
-    (ok : Ready (Selection.modernScope c x))
-    (seen : Returned (v.modern c.session (Selection.modernScope c x)) (.ok ok)),
-    AcceptedOpeningLaws m p c.active.image.past initial b.choice b.authority ok (read seen)
+    (sources : List Selection.Request) (read : SelectedReader m v) : Prop :=
+  ∀ {c : Selection.Controller} {x : Selection.Request} {edges initial recent live}, x ∈ sources →
+    ∀ (historical : b.Prefix c.active.image.past edges initial)
+      (prior : RetainedOpenings m p c.active.image.past initial b.choice b.authority c.active.image.suffix recent live
+        (historic := historical.extracted.openingAt))
+      (ok : Ready (Selection.modernScope c x))
+      (seen : Returned (v.modern c.session (Selection.modernScope c x)) (.ok ok)),
+      AcceptedOpeningLaws prior.selected ok (read seen)
 
-theorem workerSelectionLaws {d book m p} {b : Boundary m p} {i : Invocation}
-    (history : NativeHistoricalLaws (d := d) (book := book) b i)
-    (laws : WorkerExchanges d.providers m)
-    (openings : SelectedOpeningLaws b (i.validators d book) (nativeSelectedReader laws)) :
-    SelectionLaws b (i.validators d book) (publicationInputs book) := by
+theorem workerSelectionLaws {providers book m p} {b : Boundary m p} {i : Invocation}
+    (history : NativeHistoricalLaws (providers := providers) (book := book) b i)
+    (laws : WorkerExchanges providers m)
+    (openings : SelectedOpeningLaws b (nativeSelectionValidators i providers book) (publicationInputs book)
+      (nativeSelectedReader laws)) :
+    SelectionLaws b (nativeSelectionValidators i providers book) (publicationInputs book) := by
   refine ⟨history.pedersen,?_,?_⟩
   · intro c x edges live member prior ok seen
     exact HistoricalOfferLaws.historical (domain := history.domain)
       (read := nativeHistoricalReader history.exchanges history.extract) history.openings member prior ok seen
-  · intro c x edges initial prior out seen safe
-    exact ModernOpenRule.ofReached _ safe (openings prior out seen)
+  · intro c x edges initial recent live member historical prior out seen safe
+    exact OpenedReturn.ofReached prior.selected _ safe (openings member historical prior out seen)
 
-theorem actionSelectionLaws {d check book m p} {b : Boundary (NU8LocalAction.selectedMeaning d.providers check m) p}
-    {i : Invocation}
-    (laws : NU8LocalAction.PublicationLaws i.old d.providers check m i.memo)
+theorem actionSelectionLaws {providers check book m p}
+    {b : Boundary (NU8LocalAction.selectedMeaning providers check m) p} {i : Invocation}
+    (laws : NU8LocalAction.PublicationLaws i.old providers check m i.memo)
     (history : JointHistoricalLaws (book := book) i laws b)
-    (openings : SelectedOpeningLaws b (i.actionValidators d check book) (actionSelectedReader laws.modern)) :
-    SelectionLaws b (i.actionValidators d check book) (publicationInputs book) := by
+    (openings : SelectedOpeningLaws b (jointSelectionValidators i providers check book) (publicationInputs book)
+      (actionSelectedReader laws.modern)) :
+    SelectionLaws b (jointSelectionValidators i providers check book) (publicationInputs book) := by
   refine ⟨history.pedersen,?_,?_⟩
   · intro c x edges live member prior ok seen
     exact HistoricalOfferLaws.historical (domain := history.domain)
       (read := jointHistoricalReader laws history.checker history.configured history.extract)
       history.openings member prior ok seen
-  · intro c x edges initial prior out seen safe
-    exact ModernOpenRule.ofReached _ safe (openings prior out seen)
+  · intro c x edges initial recent live member historical prior out seen safe
+    exact OpenedReturn.ofReached prior.selected _ safe (openings member historical prior out seen)
+
+/-- Exchange contracts for a joint-local selector with no batch owner.
+The charged collector need not be interpreted on this route. -/
+structure OrdinaryJointExchanges (providers : NU8Acceptance.Providers) (check : NU8Acceptance.ActionCheck)
+    (m : Meaning) (i : Invocation) : Prop where
+  ordinary : ∀ session q out (r : NU8LocalAction.IndividualReturn providers check session q out),
+    ActionLocal.IOContext m r.run.backend q ∧
+      NU8LocalAction.ResidualExchanges providers.localSapling m r.run.backend.build
+        (MixedShielded.jobs r.run.work.plan) r.run.answers
+  historical : ∀ action sapling, Historical.BranchProbe.LocalIOExchanges
+    (Selection.primitives (NU8LocalAction.selectedMeaning providers check m))
+    {i.old with localSapling := providers.localSapling}
+    (NU8LocalAction.historicalTrees i.memo providers.localPedersen action sapling) .fullLocal
+
+theorem OrdinaryJointExchanges.publication {providers check m i}
+    (laws : OrdinaryJointExchanges providers check m i) (unowned : providers.batch = none) :
+    NU8LocalAction.PublicationLaws i.old providers check m i.memo :=
+  ⟨⟨laws.ordinary, fun _ _ _ _ _ owned => by simp [unowned] at owned⟩, laws.historical⟩
 
 /-- Both the returned winner and the eligible comparison paths carry their
 own retained inventory. The winning certificate is reusable in a new replay. -/
@@ -98,6 +113,42 @@ structure SelectedMonetary {m p} {b : Boundary m p} (v : Selection.Validators IO
     PublicationReplay v book key result current out
   contenders : ∀ tip ∈ Selection.eligible book, Nonempty (SelectedReadback b book.current.session tip.path)
 
+/-- Monetary publication by the actual native selector. For `batch = none`,
+`WorkerExchanges.unowned` requires only the configured ordinary exchanges. -/
+theorem nativeSelection {providers m p book key result s t} {boundary : Boundary m p}
+    (i : Invocation) (ran : Selection.publishM (nativeSelectionValidators i providers book) book key s = .ok result t)
+    (history : NativeHistoricalLaws (providers := providers) (book := book) boundary i)
+    (exchanges : WorkerExchanges providers m)
+    (openings : SelectedOpeningLaws boundary (nativeSelectionValidators i providers book) (publicationInputs book)
+      (nativeSelectedReader exchanges))
+    (current : SelectedSpine boundary book.current.session book.current.active)
+    (contenders : ∀ tip ∈ Selection.eligible book, Nonempty (SelectedSpine boundary book.current.session tip.path))
+    (success : result.status = .published)
+    (safe : ¬ TranscriptBad ((Selection.LiveBook.entries book result).map OwnedEntry.observation)) :
+    SelectedMonetary (nativeSelectionValidators i providers book) book key result current := by
+  obtain ⟨_,selected,eligible⟩ :=
+    selectedPublication (workerSelectionLaws history exchanges openings) current contenders ran success safe
+  exact ⟨selected,eligible⟩
+
+/-- Monetary publication by the actual joint-local selector, including
+the ordinary `batch = none` route via `OrdinaryJointExchanges.publication`. -/
+theorem jointSelection {providers check m p book key result s t}
+    {boundary : Boundary (NU8LocalAction.selectedMeaning providers check m) p}
+    (i : Invocation)
+    (ran : Selection.publishM (jointSelectionValidators i providers check book) book key s = .ok result t)
+    (laws : NU8LocalAction.PublicationLaws i.old providers check m i.memo)
+    (history : JointHistoricalLaws (book := book) i laws boundary)
+    (openings : SelectedOpeningLaws boundary (jointSelectionValidators i providers check book) (publicationInputs book)
+      (actionSelectedReader laws.modern))
+    (current : SelectedSpine boundary book.current.session book.current.active)
+    (contenders : ∀ tip ∈ Selection.eligible book, Nonempty (SelectedSpine boundary book.current.session tip.path))
+    (success : result.status = .published)
+    (safe : ¬ TranscriptBad ((Selection.LiveBook.entries book result).map OwnedEntry.observation)) :
+    SelectedMonetary (jointSelectionValidators i providers check book) book key result current := by
+  obtain ⟨_,selected,eligible⟩ :=
+    selectedPublication (actionSelectionLaws laws history openings) current contenders ran success safe
+  exact ⟨selected,eligible⟩
+
 abbrev NativeMonetaryCallFrame (i : Invocation) (d : Deployment) (m : Meaning) (book : Selection.Book)
     (call : Selection.LiveBook.Call) (a w : World) (ran : call.Returns (i.validators d book) a w) : Prop :=
   match call, ran with
@@ -106,7 +157,7 @@ abbrev NativeMonetaryCallFrame (i : Invocation) (d : Deployment) (m : Meaning) (
 
 private theorem nativeMonetaryCallLaw {i : Invocation} {d : Deployment} {m} {book : Selection.Book}
     {call : Selection.LiveBook.Call} {a w} {ran : call.Returns (i.validators d book) a w}
-    (truth : NativeHistoricalExchanges m d i) (modern : NativeMonetaryCallFrame i d m book call a w ran) :
+    (truth : NativeHistoricalExchanges m d.providers i) (modern : NativeMonetaryCallFrame i d m book call a w ran) :
     i.Laws d m book call a w ran := by
   cases call with
   | historical => exact nativeHistoricalObserved truth ⟨a,w,ran⟩
@@ -124,9 +175,9 @@ theorem chargedSelection {d m root p book xs u s t vs key result}
     (calls : ∀ call a w
       (hit : Selection.LiveBook.PublishCall (invocation.validators d book) book key s t call a w),
       NativeMonetaryCallFrame invocation d m book call a w hit.returns)
-    (history : NativeHistoricalLaws (d := d) (book := book) boundary invocation)
+    (history : NativeHistoricalLaws (providers := d.providers) (book := book) boundary invocation)
     (exchanges : WorkerExchanges d.providers m)
-    (openings : SelectedOpeningLaws boundary (invocation.validators d book) (nativeSelectedReader exchanges))
+    (openings : SelectedOpeningLaws boundary (invocation.validators d book) (publicationInputs book) (nativeSelectedReader exchanges))
     (current : SelectedSpine boundary book.current.session book.current.active)
     (contenders : ∀ tip ∈ Selection.eligible book, Nonempty (SelectedSpine boundary book.current.session tip.path))
     (success : result.status = .published)
@@ -139,10 +190,9 @@ theorem chargedSelection {d m root p book xs u s t vs key result}
       (d.lock.state u).Charges (d.lock.state t) cs ∧
       ∀ charge ∈ cs, ∃ entry : OwnedEntry, path.entries[charge.ticket.sequence]? = some entry ∧
         entry.request = charge.request := by
-  obtain ⟨_,selected,eligible⟩ :=
-    selectedPublication (workerSelectionLaws history exchanges openings) current contenders ran success safe
+  have money := nativeSelection invocation ran history exchanges openings current contenders success safe
   have laws := fun call a w hit => nativeMonetaryCallLaw history.exchanges (calls call a w hit)
-  exact ⟨prior.authorized invocation frame ran laws success safe,⟨selected,eligible⟩,
+  exact ⟨prior.authorized invocation frame ran laws success safe,money,
     (prior.publish invocation frame ran laws).charges closed frames remaining⟩
 
 /-- The selected joint-local worker, its monetary replay and its cumulative
@@ -159,7 +209,8 @@ theorem chargedActionSelection {d check m root p book xs u s t vs key result}
       (hit : Selection.LiveBook.PublishCall (i.actionValidators d check book) book key s t call a w),
       NU8LocalAction.CallFrame d check i book call a w hit.returns)
     (history : JointHistoricalLaws (book := book) i laws boundary)
-    (openings : SelectedOpeningLaws boundary (i.actionValidators d check book) (actionSelectedReader laws.modern))
+    (openings : SelectedOpeningLaws boundary (i.actionValidators d check book) (publicationInputs book)
+      (actionSelectedReader laws.modern))
     (current : SelectedSpine boundary book.current.session book.current.active)
     (contenders : ∀ tip ∈ Selection.eligible book, Nonempty (SelectedSpine boundary book.current.session tip.path))
     (success : result.status = .published)
@@ -172,10 +223,9 @@ theorem chargedActionSelection {d check m root p book xs u s t vs key result}
       (d.lock.state u).Charges (d.lock.state t) cs ∧
       ∀ charge ∈ cs, ∃ entry : OwnedEntry, path.entries[charge.ticket.sequence]? = some entry ∧
         entry.request = charge.request := by
-  obtain ⟨_,selected,eligible⟩ :=
-    selectedPublication (actionSelectionLaws laws history openings) current contenders ran success safe
+  have money := jointSelection i ran laws history openings current contenders success safe
   rcases i with ⟨old,log,memo,budget⟩
-  exact ⟨prior.authorized log budget frame ran laws calls success safe,⟨selected,eligible⟩,
+  exact ⟨prior.authorized log budget frame ran laws calls success safe,money,
     (prior.publish log budget frame ran laws calls).charges closed frames remaining⟩
 
 /-- Cancelled/rejected work can leave the monetary spine unchanged and still
@@ -225,27 +275,29 @@ theorem chargedActionRefusal {d check m root old memo p past initial choice auth
 
 /-- A healthy joint-local replacement starts from the actual controller
 returned by refusal, with its unchanged opening spine and advanced owner.
-Both command traces survive in the cumulative charges. -/
+Each command has its own trace reference; both contribute to cumulative charges. -/
 theorem chargedActionRetry {d check m root old memo p past initial choice authority historic c xs u s v w t vs
     failedKeys failedInputs failed retryKeys retryInputs accepted recent live}
     {owner : OwnedSession cap} {path : owner.Coordinates}
     (prior : LocalExecution d check m root old memo (.acceptance c) xs u s vs)
-    (log : IO.Ref (Array Lean.Json))
-    (first : Retained.switchM (actionCheck d check log) c failedKeys failedInputs s = .ok failed v)
+    (failedLog retryLog : IO.Ref (Array Lean.Json))
+    (first : Retained.switchM (actionCheck d check failedLog) c failedKeys failedInputs s = .ok failed v)
     (refused : failed.failure ≠ none) (between : OwnerContinues d v w)
-    (retry : Retained.switchM (actionCheck d check log) failed.published retryKeys retryInputs w = .ok accepted t)
+    (retry : Retained.switchM (actionCheck d check retryLog) failed.published retryKeys retryInputs w = .ok accepted t)
     (success : accepted.failure = none)
     (laws : NU8LocalAction.Exchanges d.providers check m)
     (reached : ∀ hit ∈ (LivePath.switch_trace retry).choose, ActionInterpreted (d := d) hit.returned)
     (incumbent : RetainedOpenings (NU8LocalAction.selectedMeaning d.providers check m) p past initial choice authority
       (historic := historic) c.active recent live)
-    (openings : ∀ hit ∈ (LivePath.switch_trace retry).choose,
-      AcceptedOpeningLaws (NU8LocalAction.selectedMeaning d.providers check m) p past initial choice authority hit.ready
-        (actionWorkerSource (session := d.handle.session) (traces := log) ⟨hit.before,hit.after,hit.returned⟩ laws))
+    (openings :
+      let unchanged := (LivePath.switch_trace first).choose_spec.refusal refused
+      AcceptedCommandOpenings (c := failed.published) (unchanged.symm ▸ incumbent) retryKeys
+        (LivePath.switch_trace retry).choose (fun returned =>
+          actionWorkerSource (session := d.handle.session) (traces := retryLog) returned laws))
     (safe : ¬ TranscriptBad (LivePath.batch accepted.published.active))
     (closed : Closed d path)
-    (frames : ActionVisitFrames ((vs ++ workerSwitchVisits d (ActionWorker d check) log c failedKeys failedInputs s) ++
-      workerSwitchVisits d (ActionWorker d check) log failed.published retryKeys retryInputs w))
+    (frames : ActionVisitFrames ((vs ++ workerSwitchVisits d (ActionWorker d check) failedLog c failedKeys failedInputs s) ++
+      workerSwitchVisits d (ActionWorker d check) retryLog failed.published retryKeys retryInputs w))
     (remaining : OwnerContinues d t d.last) :
     failed.published.active = c.active ∧
     Nonempty (RetainedOpenings (NU8LocalAction.selectedMeaning d.providers check m) p past initial choice authority
@@ -253,25 +305,25 @@ theorem chargedActionRetry {d check m root old memo p past initial choice author
     (∃ next opened, Nonempty (RetainedOpenings (NU8LocalAction.selectedMeaning d.providers check m) p past initial choice
       authority (historic := historic) accepted.published.active next opened)) ∧
     NU8LocalAction.AcceptanceValid d check m root accepted.published.active ∧
-    (∃ cs, ActionVisitCharges d check ((vs ++ workerSwitchVisits d (ActionWorker d check) log c failedKeys failedInputs s) ++
-        workerSwitchVisits d (ActionWorker d check) log failed.published retryKeys retryInputs w) cs ∧
+    (∃ cs, ActionVisitCharges d check ((vs ++ workerSwitchVisits d (ActionWorker d check) failedLog c failedKeys failedInputs s) ++
+        workerSwitchVisits d (ActionWorker d check) retryLog failed.published retryKeys retryInputs w) cs ∧
       (d.lock.state u).Charges (d.lock.state t) cs ∧
       ∀ charge ∈ cs, ∃ entry : OwnedEntry, path.entries[charge.ticket.sequence]? = some entry ∧
         entry.request = charge.request) ∧
     ∃ cs₁ cs₂,
-      ActionVisitCharges d check (workerSwitchVisits d (ActionWorker d check) log c failedKeys failedInputs s) cs₁ ∧
-      ActionVisitCharges d check (workerSwitchVisits d (ActionWorker d check) log failed.published retryKeys retryInputs w) cs₂ ∧
+      ActionVisitCharges d check (workerSwitchVisits d (ActionWorker d check) failedLog c failedKeys failedInputs s) cs₁ ∧
+      ActionVisitCharges d check (workerSwitchVisits d (ActionWorker d check) retryLog failed.published retryKeys retryInputs w) cs₂ ∧
       ∀ a ∈ cs₁, ∀ b ∈ cs₂, a.ticket.sequence < b.ticket.sequence := by
-  obtain ⟨same,refusal⟩ := prior.refusedSwitch log first laws refused
+  obtain ⟨same,refusal⟩ := prior.refusedSwitch failedLog first laws refused
   have kept : RetainedOpenings (NU8LocalAction.selectedMeaning d.providers check m) p past initial choice authority
       (historic := historic) failed.published.active recent live := same.symm ▸ incumbent
-  have finished := (refusal.gap between).change log retry laws reached
+  have finished := (refusal.gap between).change retryLog retry laws reached
   have valid := (finished.supported (x := .acceptance accepted.published) (by simp [issued,success])).2 safe
   obtain ⟨firstCharges,retryCharges,chargedFirst,chargedRetry,ordered,_⟩ :=
     NU8LocalAction.action_retry_charges (check := check) closed
-      (worker_switch_timeline d (worker := ActionWorker d check) first)
+      (worker_switch_timeline d (worker := ActionWorker d check) (log := failedLog) first)
       (fun visit mem => frames visit (List.mem_append_left _ (List.mem_append_right _ mem)))
-      between (worker_switch_timeline d (worker := ActionWorker d check) retry)
+      between (worker_switch_timeline d (worker := ActionWorker d check) (log := retryLog) retry)
       (fun visit mem => frames visit (List.mem_append_right _ mem)) remaining
   exact ⟨same,⟨kept⟩,actionAcceptance (LivePath.switch_trace retry).choose_spec kept laws openings safe,valid,
     finished.charges closed frames remaining,firstCharges,retryCharges,chargedFirst,chargedRetry,ordered⟩

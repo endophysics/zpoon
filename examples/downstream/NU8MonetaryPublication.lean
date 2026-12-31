@@ -16,9 +16,10 @@ example {m p base notes initialWitness subsequent past historicalEdges atActivat
     (prior : RetainedOpenings m p past atActivation choice
       (Zcash.Chain.Historical.Monetary.cutAuthority notes initialWitness subsequent)
       (historic := history.openingAt) c.active recent live)
-    (rules : ∀ hit ∈ (LivePath.switch_trace ran).choose,
-      ModernOpenRule m p past atActivation choice
-        (Zcash.Chain.Historical.Monetary.cutAuthority notes initialWitness subsequent) hit.ready) :
+    (rules : OpeningAt (m := m) (choice := choice) (historic := history.openingAt)
+      (authority := Zcash.Chain.Historical.Monetary.cutAuthority notes initialWitness subsequent)
+      (past := past) (initial := atActivation) (CommandSite c keys (LivePath.switch_trace ran).choose)
+      (fun parent ok _ => OpenedReturn parent.selected ok)) :
     ∃ opened,
       assetValue out.published.active.state.view opened +
           (Zcash.Chain.Historical.Monetary.skippedValue historicalEdges + retainedSkipped out.published.active.records) =
@@ -49,6 +50,35 @@ example {m p v book key result s t} (boundary : Boundary m p)
     selectedPublication rules current competitors ran success safe
   obtain ⟨competing⟩ := retained other eligible
   exact ⟨⟨winner,agreement⟩,⟨published,trace,published.accounting⟩,⟨competing.live,competing.accounting⟩⟩
+
+/-- Empty replacement installs only the certified common ancestor; no
+opening law for either worker route or for any sibling is needed. -/
+example {m p book key result s t} {v : Selection.Validators IO} (boundary : Boundary m p)
+    (pedersen : m.pedersen = Zcash.Primitives.Pedersen.Protocol.tree)
+    (current : SelectedSpine boundary book.current.session book.current.active)
+    (empty : publicationInputs book = [])
+    (ran : Selection.publishM v book key s = .ok result t)
+    (published : result.status = .published)
+    (safe : ¬ TranscriptBad ((Selection.LiveBook.entries book result).map OwnedEntry.observation)) :
+    ∃ out : SelectedReadback boundary result.book.current.session result.book.current.active,
+      ImageAccounting boundary result.book.current.active.image out.live := by
+  obtain ⟨out,_⟩ := (selectedWinner (empty.symm ▸ SelectionLaws.empty pedersen) current ran published safe).2
+  exact ⟨out,out.accounting⟩
+
+/-- Only the single reached replacement source needs openings; a sibling
+can be eligible without its opening certificate being an input. -/
+example {m p v book key result s t chosen} (boundary : Boundary m p)
+    (current : SelectedSpine boundary book.current.session book.current.active)
+    (winnerInputs : publicationInputs book = [chosen])
+    (chosenLaws : SelectionLaws boundary v [chosen])
+    (ran : Selection.publishM v book key s = .ok result t)
+    (published : result.status = .published)
+    (safe : ¬ TranscriptBad ((Selection.LiveBook.entries book result).map OwnedEntry.observation)) :
+    ∃ out : SelectedReadback boundary result.book.current.session result.book.current.active,
+      PublicationReplay v book key result current out ∧
+        ImageAccounting boundary result.book.current.active.image out.live := by
+  obtain ⟨out,replay⟩ := (selectedWinner (winnerInputs.symm ▸ chosenLaws) current ran published safe).2
+  exact ⟨out,replay,out.accounting⟩
 
 section HistoricalSelection
 open Zcash.Chain.Historical.Monetary (SaplingFamily SelectedFamily)
@@ -220,10 +250,9 @@ section WorkerMonetary
 open Zcash.Runtime.NU8BatchPublication
 open Zcash.Runtime.NU8LocalAction
 
-/-- Install one actual default-worker success, so the accepted command has
-one reached call rather than an optionally empty trace. The native SHA law
-comes from the configured backend; only reached header, answer, and tree
-laws and the original source openings are supplied. -/
+/-- Open one actual default-worker success at its certified predecessor.
+The native SHA law comes from the configured backend; only reached header,
+answer, and tree laws and the original source openings are supplied. -/
 example {providers m p base initialWitness subsequent past historicalEdges atActivation choice c session log
     source s t recent live} {ready : Ready (scope c.active.state.view c.generation source)}
     (unowned : providers.batch = none) (unmodified : providers.redpallas = none) (sha : m.sha = Digest.sha)
@@ -235,8 +264,7 @@ example {providers m p base initialWitness subsequent past historicalEdges atAct
     (prior : RetainedOpenings m p past atActivation choice
       (Zcash.Chain.Historical.Monetary.cutAuthority choice.boundary initialWitness subsequent)
       (historic := history.openingAt) c.active recent live)
-    (openings : AcceptedOpeningLaws m p past atActivation choice
-      (Zcash.Chain.Historical.Monetary.cutAuthority choice.boundary initialWitness subsequent) ready
+    (openings : AcceptedOpeningLaws prior.selected ready
       (workerSource (session := session) (traces := log) ⟨s,t,ran⟩
         (WorkerExchanges.unowned unowned (OrdinaryExchanges.native sha unmodified native)))) :
     ∃ opened, AccountingResult (embed base.state) (Inventory.initial choice.boundary) ready.after opened
@@ -245,13 +273,87 @@ example {providers m p base initialWitness subsequent past historicalEdges atAct
       (Zcash.Chain.Historical.Monetary.permittedLoss historicalEdges)
       (Zcash.Chain.Historical.storedNsmSeedCredit base.state.profile.consensus ready.after.height -
         Zcash.Chain.Historical.storedNsmSeedCredit base.state.profile.consensus base.state.height) := by
-  let published := RetainedCore.install (c := c) (x := source) ready
-  let hit : LivePath.CheckReturn (selectedAttempt providers session log) := ⟨_,ready,s,t,ran⟩
-  have reached : LivePath.Command (selectedAttempt providers session log) c [] [source] s t
-      ⟨published,none,1⟩ [hit] := .accepted rfl (.cons ready ran .nil) rfl rfl rfl
-  obtain ⟨_,opened,⟨used⟩⟩ := defaultAcceptance reached prior unowned (OrdinaryExchanges.native sha unmodified native)
-    (by intro seen mem; cases List.mem_singleton.mp mem; exact openings)
-  exact ⟨opened,used.accounting cut history activation⟩
+  obtain ⟨_,⟨used⟩⟩ := prior.openReady ready
+    (defaultWorkerOpenRule prior.selected ⟨s,t,ran⟩ unowned (OrdinaryExchanges.native sha unmodified native) openings)
+  exact ⟨_,used.accounting cut history activation⟩
+
+private def selectedCut {m p} {book : Selection.Book} (boundary : Boundary m p)
+    (start : book.current.active = ⟨⟨boundary.base,[]⟩,[]⟩) :
+    SelectedSpine boundary book.current.session book.current.active :=
+  start.symm ▸ .start (.historical (Boundary.Prefix.here boundary))
+
+private theorem crossedHistory {m p session path} {boundary : Boundary m p}
+    (used : SelectedReadback boundary session path)
+    (extended : path.image.past ≠ boundary.base) (modern : path.image.recent ≠ []) :
+    (∃ historical, historical ≠ [] ∧ Zcash.Chain.Historical.Branch.Suffix boundary.base historical path.image.past) ∧
+      AtActivation path.image.past := by
+  obtain ⟨historical,suffix,_⟩ := used.accounting.totals
+  have emptySuffix {base edges tip} (h : Zcash.Chain.Historical.Branch.Suffix base edges tip)
+      (empty : edges = []) : tip = base := by
+    cases h with
+    | here => rfl
+    | next _ => simp at empty
+  exact ⟨⟨historical,fun empty => extended (emptySuffix suffix empty),suffix⟩,used.activation modern⟩
+
+/-- The actual native/default `publishM` call uses an ordinary worker, not
+a batch deployment. Its nonempty historical suffix and activation crossing
+are read from the returned monetary spine. -/
+example {providers : Zcash.Runtime.NU8Acceptance.Providers} {m p book key result s t}
+    (i : Invocation) (boundary : Boundary m p)
+    (unowned : providers.batch = none) (ordinary : OrdinaryExchanges providers m)
+    (ran : Selection.publishM
+      (Zcash.Runtime.NU8Selection.authorizedValidators i.old providers none i.log id (fun _ => none) i.memo
+        (book.current.generation + i.budget)) book key s = .ok result t)
+    (history : NativeHistoricalLaws (providers := providers) (book := book) boundary i)
+    (openings : SelectedOpeningLaws boundary (nativeSelectionValidators i providers book) (publicationInputs book)
+      (nativeSelectedReader (WorkerExchanges.unowned unowned ordinary)))
+    (start : book.current.active = ⟨⟨boundary.base,[]⟩,[]⟩)
+    (extended : result.book.current.active.image.past ≠ boundary.base)
+    (modern : result.book.current.active.image.recent ≠ [])
+    (contenders : ∀ tip ∈ Selection.eligible book, Nonempty (SelectedSpine boundary book.current.session tip.path))
+    (published : result.status = .published)
+    (safe : ¬ TranscriptBad ((Selection.LiveBook.entries book result).map OwnedEntry.observation)) :
+    ∃ installed : SelectedReadback boundary result.book.current.session result.book.current.active,
+      PublicationReplay (nativeSelectionValidators i providers book) book key result (selectedCut boundary start) installed ∧
+      ImageAccounting boundary result.book.current.active.image installed.live ∧
+      (∃ historical, historical ≠ [] ∧ Zcash.Chain.Historical.Branch.Suffix boundary.base historical
+        result.book.current.active.image.past) ∧
+      AtActivation result.book.current.active.image.past := by
+  rw [← nativeSelectionValidators_authorized i providers book] at ran
+  have selected := nativeSelection i ran history (WorkerExchanges.unowned unowned ordinary)
+    openings (selectedCut boundary start) contenders published safe
+  obtain ⟨installed,replay⟩ := selected.winner
+  exact ⟨installed,replay,installed.accounting,crossedHistory installed extended modern⟩
+
+/-- The receipt-free Action/Sapling route also crosses from the actual
+historical worker into the ordinary NU8 worker, with no batch owner and
+no second validation or transition supplied by the caller. -/
+example {providers : Zcash.Runtime.NU8Acceptance.Providers} {check m p book key result s t} (i : Invocation)
+    (boundary : Boundary (selectedMeaning providers check m) p)
+    (unowned : providers.batch = none) (ordinary : OrdinaryJointExchanges providers check m i)
+    (ran : Selection.publishM
+      (Zcash.Runtime.NU8Selection.authorizedValidators i.old providers (some check) i.log id (fun _ => none) i.memo
+        (book.current.generation + i.budget)) book key s = .ok result t)
+    (history : JointHistoricalLaws (book := book) i (ordinary.publication unowned) boundary)
+    (openings : SelectedOpeningLaws boundary (jointSelectionValidators i providers check book) (publicationInputs book)
+      (actionSelectedReader (ordinary.publication unowned).modern))
+    (start : book.current.active = ⟨⟨boundary.base,[]⟩,[]⟩)
+    (extended : result.book.current.active.image.past ≠ boundary.base)
+    (modern : result.book.current.active.image.recent ≠ [])
+    (contenders : ∀ tip ∈ Selection.eligible book, Nonempty (SelectedSpine boundary book.current.session tip.path))
+    (published : result.status = .published)
+    (safe : ¬ TranscriptBad ((Selection.LiveBook.entries book result).map OwnedEntry.observation)) :
+    ∃ installed : SelectedReadback boundary result.book.current.session result.book.current.active,
+      PublicationReplay (jointSelectionValidators i providers check book) book key result (selectedCut boundary start) installed ∧
+      ImageAccounting boundary result.book.current.active.image installed.live ∧
+      (∃ historical, historical ≠ [] ∧ Zcash.Chain.Historical.Branch.Suffix boundary.base historical
+        result.book.current.active.image.past) ∧
+      AtActivation result.book.current.active.image.past := by
+  rw [← jointSelectionValidators_authorized i providers check book] at ran
+  have selected := jointSelection i ran (ordinary.publication unowned) history
+    openings (selectedCut boundary start) contenders published safe
+  obtain ⟨installed,replay⟩ := selected.winner
+  exact ⟨installed,replay,installed.accounting,crossedHistory installed extended modern⟩
 
 /-- A published branch crosses from the certified cut, through a nonempty
 historical suffix, into the locally authorized NU8 worker. Historical
@@ -267,7 +369,8 @@ example {d check m root p book xs u s t vs key result}
       (hit : Selection.LiveBook.PublishCall (i.actionValidators d check book) book key s t call a w),
       CallFrame d check i book call a w hit.returns)
     (history : JointHistoricalLaws (book := book) i laws boundary)
-    (openings : SelectedOpeningLaws boundary (i.actionValidators d check book) (actionSelectedReader laws.modern))
+    (openings : SelectedOpeningLaws boundary (i.actionValidators d check book) (publicationInputs book)
+      (actionSelectedReader laws.modern))
     (start : book.current.active = ⟨⟨boundary.base,[]⟩,[]⟩)
     (extended : result.book.current.active.image.past ≠ boundary.base)
     (contenders : ∀ tip ∈ Selection.eligible book, Nonempty (SelectedSpine boundary book.current.session tip.path))
@@ -277,8 +380,7 @@ example {d check m root p book xs u s t vs key result}
     (safe : ¬ TranscriptBad (Publication.events (.selection book key result)))
     {ordinal : Nat} {edge : RetainedCore.Edge}
     (site : result.book.current.active.image.recent[ordinal]? = some edge) :
-    let current : SelectedSpine boundary book.current.session book.current.active :=
-      start.symm ▸ .start (.historical (Boundary.Prefix.here boundary))
+    let current := selectedCut boundary start
     (∃ installed : SelectedReadback boundary result.book.current.session result.book.current.active,
       ImageAccounting boundary result.book.current.active.image installed.live ∧
       PublicationReplay (i.actionValidators d check book) book key result current installed) ∧
@@ -293,32 +395,26 @@ example {d check m root p book xs u s t vs key result}
   obtain ⟨valid,money,cs,visits,charged,_⟩ :=
     chargedActionSelection i prior frame ran laws calls history openings current contenders success closed frames remaining safe
   obtain ⟨installed,replay⟩ := money.winner
-  obtain ⟨historical,suffix,_⟩ := installed.accounting.totals
-  have emptySuffix {base edges tip} (h : Zcash.Chain.Historical.Branch.Suffix base edges tip)
-      (empty : edges = []) : tip = base := by
-    cases h with
-    | here => rfl
-    | next _ => simp at empty
-  have nonempty : historical ≠ [] := fun empty => extended (emptySuffix suffix empty)
   have modern : result.book.current.active.image.recent ≠ [] := by
     intro empty
     simp [empty] at site
   obtain ⟨_,_,_,_,facts,_⟩ := valid
   obtain ⟨_,_,_,source⟩ := facts.edge site
   obtain ⟨_,_,work,replies,_,_,_,_,action,_,sapling,_⟩ := source
-  exact ⟨⟨installed,installed.accounting,replay⟩,⟨historical,nonempty,suffix⟩,installed.activation modern,
+  obtain ⟨crossed,activation⟩ := crossedHistory installed extended modern
+  exact ⟨⟨installed,installed.accounting,replay⟩,crossed,activation,
     ⟨work.plan,replies.shielded,action,history.configured ▸ sapling⟩,cs,visits,charged⟩
 
-/-- Refusal preserves the incumbent exactly. The next actual switch extends
-its retained openings and uses later tickets on the same closed owner. -/
+/-- Refusal preserves the incumbent exactly. The next switch uses its own
+trace reference and later tickets on the same closed owner. -/
 example {d check m root old memo p base initialWitness subsequent past historicalEdges atActivation choice
     c xs u s v w t vs failedKeys failedInputs failed retryKeys retryInputs accepted recent live}
     {owner : OwnedSession cap} {path : owner.Coordinates}
     (prior : LocalExecution d check m root old memo (.acceptance c) xs u s vs)
-    (log : IO.Ref (Array Lean.Json))
-    (first : Retained.switchM (actionCheck d check log) c failedKeys failedInputs s = .ok failed v)
+    (failedLog retryLog : IO.Ref (Array Lean.Json))
+    (first : Retained.switchM (actionCheck d check failedLog) c failedKeys failedInputs s = .ok failed v)
     (refused : failed.failure ≠ none) (between : OwnerContinues d v w)
-    (retry : Retained.switchM (actionCheck d check log) failed.published retryKeys retryInputs w = .ok accepted t)
+    (retry : Retained.switchM (actionCheck d check retryLog) failed.published retryKeys retryInputs w = .ok accepted t)
     (success : accepted.failure = none) (laws : Exchanges d.providers check m)
     (reached : ∀ hit ∈ (LivePath.switch_trace retry).choose, ActionInterpreted (d := d) hit.returned)
     (cut : Zcash.Chain.Historical.Monetary.CertifiedCut (Selection.primitives (selectedMeaning d.providers check m))
@@ -329,13 +425,14 @@ example {d check m root old memo p base initialWitness subsequent past historica
     (incumbent : RetainedOpenings (selectedMeaning d.providers check m) p past atActivation choice
       (Zcash.Chain.Historical.Monetary.cutAuthority choice.boundary initialWitness subsequent)
       (historic := history.openingAt) c.active recent live)
-    (openings : ∀ hit ∈ (LivePath.switch_trace retry).choose,
-      AcceptedOpeningLaws (selectedMeaning d.providers check m) p past atActivation choice
-        (Zcash.Chain.Historical.Monetary.cutAuthority choice.boundary initialWitness subsequent) hit.ready
-        (actionWorkerSource (session := d.handle.session) (traces := log) ⟨hit.before,hit.after,hit.returned⟩ laws))
+    (openings :
+      let unchanged := (LivePath.switch_trace first).choose_spec.refusal refused
+      AcceptedCommandOpenings (c := failed.published) (unchanged.symm ▸ incumbent) retryKeys
+        (LivePath.switch_trace retry).choose (fun returned =>
+          actionWorkerSource (session := d.handle.session) (traces := retryLog) returned laws))
     (safe : ¬ TranscriptBad (LivePath.batch accepted.published.active)) (closed : Closed d path)
-    (frames : ActionVisitFrames ((vs ++ workerSwitchVisits d (ActionWorker d check) log c failedKeys failedInputs s) ++
-      workerSwitchVisits d (ActionWorker d check) log failed.published retryKeys retryInputs w))
+    (frames : ActionVisitFrames ((vs ++ workerSwitchVisits d (ActionWorker d check) failedLog c failedKeys failedInputs s) ++
+      workerSwitchVisits d (ActionWorker d check) retryLog failed.published retryKeys retryInputs w))
     (remaining : OwnerContinues d t d.last) :
     failed.published.active = c.active ∧
     (∃ opened, AccountingResult (embed base.state) (Inventory.initial choice.boundary)
@@ -346,11 +443,12 @@ example {d check m root old memo p base initialWitness subsequent past historica
         Zcash.Chain.Historical.storedNsmSeedCredit base.state.profile.consensus base.state.height)) ∧
     (∃ cs, (d.lock.state u).Charges (d.lock.state t) cs) ∧
     ∃ cs₁ cs₂,
-      ActionVisitCharges d check (workerSwitchVisits d (ActionWorker d check) log c failedKeys failedInputs s) cs₁ ∧
-      ActionVisitCharges d check (workerSwitchVisits d (ActionWorker d check) log failed.published retryKeys retryInputs w) cs₂ ∧
+      ActionVisitCharges d check (workerSwitchVisits d (ActionWorker d check) failedLog c failedKeys failedInputs s) cs₁ ∧
+      ActionVisitCharges d check (workerSwitchVisits d (ActionWorker d check) retryLog failed.published retryKeys retryInputs w) cs₂ ∧
       ∀ a ∈ cs₁, ∀ b ∈ cs₂, a.ticket.sequence < b.ticket.sequence := by
   obtain ⟨same,_,⟨_,opened,⟨used⟩⟩,_,⟨cs,_,charged,_⟩,ordered⟩ :=
-    chargedActionRetry prior log first refused between retry success laws reached incumbent openings safe closed frames remaining
+    chargedActionRetry prior failedLog retryLog first refused between retry success laws reached incumbent openings safe closed
+      frames remaining
   exact ⟨same,⟨opened,used.accounting cut history activation⟩,⟨cs,charged⟩,ordered⟩
 
 end WorkerMonetary

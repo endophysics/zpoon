@@ -82,30 +82,29 @@ def RetainedOpenings.origin {m p past initial choice authority}
 earlier creator need not be assumed live, nor even a member of the
 inventory: the selected spine resolves membership, and freshness proves
 unspentness. -/
-def PositiveLinks {p : Zcash.Pools.Orchard.Statement.Primitives} (m : Acceptance.Meaning)
-    (past : Branch.Path) (recent : List SuffixOccurrence) (choice : OpeningChoices p)
-    (authority : Historical.Monetary.Occurrence → InitialWitness)
-    {historic : OpeningLookup p Zcash.Primitives.Blake2b256.Model.hash} (e : SuffixOccurrence) : Prop :=
+def PositiveLinks {p m past initial authority recent live} {choice : OpeningChoices p}
+    {historic : OpeningLookup p Zcash.Primitives.Blake2b256.Model.hash} (e : SuffixOccurrence)
+    (_prior : InventoryHistory m past initial choice authority (historic := historic) recent e.request.before live) : Prop :=
   ∀ x ∈ (choice.batch e).spends, 0 < x.value → ∃ n,
     SpendLink m past recent choice choice.boundary historic authority e x n
 
 /-- Extraction and creator links refer to the transition that actually
 returned this ticket, rather than all proofs of a transition to its state. -/
-def OpenedReturn {p : Zcash.Pools.Orchard.Statement.Primitives} (m : Acceptance.Meaning)
-    (past : Branch.Path) (recent : List SuffixOccurrence) (choice : OpeningChoices p)
-    (authority : Historical.Monetary.Occurrence → InitialWitness)
-    {historic : OpeningLookup p Zcash.Primitives.Blake2b256.Model.hash} {q : Scope} (ready : Ready q) : Prop :=
+def OpenedReturn {p m past initial authority recent live} {choice : OpeningChoices p}
+    {historic : OpeningLookup p Zcash.Primitives.Blake2b256.Model.hash} {q : Scope}
+    (prior : InventoryHistory m past initial choice authority (historic := historic) recent q.before live)
+    (ready : Ready q) : Prop :=
   ∃ build c w r a trees mmr, ∃ step : Transition m q ready.after build c w r a trees mmr,
     ready.skippedOutputs = skippedOutputValue c.prepared.proposal.rows ∧
     (∃ family, choice.Realized (SuffixOccurrence.ofTransition q c w r ready.after) family) ∧
-    PositiveLinks m past recent choice authority (historic := historic) (SuffixOccurrence.ofTransition q c w r ready.after)
+    PositiveLinks (SuffixOccurrence.ofTransition q c w r ready.after) prior
 
 /-- The sealed return and its ordered resolution extend the same inventory
 as the original before-image. -/
 theorem RetainedOpenings.openReady {m p past initial choice authority historic path recent live issued source}
     (prior : RetainedOpenings m p past initial choice authority (historic := historic) path recent live)
     (ok : Ready (Acceptance.scope path.state.view issued source))
-    (seen : OpenedReturn m past recent choice authority (historic := historic) ok) :
+    (seen : OpenedReturn prior.selected ok) :
     ∃ fresh, Nonempty (RetainedOpenings m p past initial choice authority (historic := historic)
       ⟨.modern ok.after, ⟨issued,source,path.state,ok⟩ :: path.records⟩ (fresh :: recent) (live.advance (choice.batch fresh))) := by
   obtain ⟨build,c,w,r,a,trees,mmr,transition,skip,openings,links⟩ := seen

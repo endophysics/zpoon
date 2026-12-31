@@ -129,34 +129,55 @@ theorem strictActionSource {p check m session handle q out} (owner : p.batch = s
 
 /-- Compose the actual native worker's returned transition with its
 accepted-slot opening and creator laws. No other transition is needed. -/
-theorem workerOpenRule {providers m session log p past initial choice authority q} {out : Ready q}
+theorem workerOpenRule {providers m session log p past initial choice authority historic recent live q} {out : Ready q}
+    (prior : InventoryHistory (p := p) m past initial choice authority (historic := historic) recent q.before live)
     (ran : Returned (selectedAttempt providers session log q) (.ok out))
     (laws : WorkerExchanges providers m)
     (safe : ¬ TranscriptBad out.batch)
-    (openings : AcceptedOpeningLaws m p past initial choice authority out (workerSource ran laws)) :
-    ModernOpenRule m p past initial choice authority out :=
-  ModernOpenRule.ofReached (workerSource ran laws) safe openings
+    (openings : AcceptedOpeningLaws prior out (workerSource ran laws)) :
+    OpenedReturn prior out :=
+  OpenedReturn.ofReached prior (workerSource ran laws) safe openings
+
+/-- An owner-free ordinary check has no batch observation to discharge. -/
+theorem defaultWorkerOpenRule {providers m session log p past initial choice authority historic recent live q}
+    {out : Ready q}
+    (prior : InventoryHistory (p := p) m past initial choice authority (historic := historic) recent q.before live)
+    (ran : Returned (selectedAttempt providers session log q) (.ok out))
+    (unowned : providers.batch = none) (ordinary : OrdinaryExchanges providers m)
+    (openings : AcceptedOpeningLaws prior out (workerSource ran (WorkerExchanges.unowned unowned ordinary))) :
+    OpenedReturn prior out := by
+  rcases worker_readback ran with plain | ⟨_,selected,_,_⟩
+  · obtain ⟨_,_,attempt⟩ := plain
+    obtain ⟨issued⟩ := ordinary_read attempt
+    have safe : ¬ TranscriptBad out.batch := by
+      simp [Ready.batch, Assurance.batch, issued.deterministic, Assurance.individual, TranscriptBad]
+    exact workerOpenRule prior ran (WorkerExchanges.unowned unowned ordinary) safe openings
+  · simp [unowned] at selected
 
 /-- The selected Action-local interpretation includes whichever Sapling
 route was configured, and the same conditional observations as this return. -/
-theorem actionWorkerOpenRule {providers check m session log p past initial choice authority q} {out : Ready q}
+theorem actionWorkerOpenRule {providers check m session log p past initial choice authority historic recent live q}
+    {out : Ready q}
+    (prior : InventoryHistory (p := p) (ActionLocal.meaning check providers.localSapling m)
+      past initial choice authority (historic := historic) recent q.before live)
     (ran : Returned (NU8LocalAction.selectedActionAttempt providers check session log q) (.ok out))
     (laws : NU8LocalAction.Exchanges providers check m)
     (safe : ¬ TranscriptBad out.batch)
-    (openings : AcceptedOpeningLaws (ActionLocal.meaning check providers.localSapling m) p past initial choice authority out
-      (actionWorkerSource ran laws)) :
-    ModernOpenRule (ActionLocal.meaning check providers.localSapling m) p past initial choice authority out :=
-  ModernOpenRule.ofReached (actionWorkerSource ran laws) safe openings
+    (openings : AcceptedOpeningLaws prior out (actionWorkerSource ran laws)) :
+    OpenedReturn prior out :=
+  OpenedReturn.ofReached prior (actionWorkerSource ran laws) safe openings
 
 /-- Strict audit discharges the observation condition internally. -/
-theorem strictActionOpenRule {providers check m session h p past initial choice authority q} {out : Ready q}
+theorem strictActionOpenRule {providers check m session h p past initial choice authority historic recent live q}
+    {out : Ready q}
+    (prior : InventoryHistory (p := p) (ActionLocal.meaning check providers.localSapling m)
+      past initial choice authority (historic := historic) recent q.before live)
     (owner : providers.batch = some h)
     {a : BatchReadback providers session h q out (some (check,.strict))} (ran : Reached a)
     (laws : NU8LocalAction.Exchanges providers check m)
-    (openings : AcceptedOpeningLaws (ActionLocal.meaning check providers.localSapling m) p past initial choice authority out
-      (strictActionReader owner ran laws)) :
-    ModernOpenRule (ActionLocal.meaning check providers.localSapling m) p past initial choice authority out :=
-  ModernOpenRule.ofReached (strictActionReader owner ran laws) (by simp [ran.audit_empty, TranscriptBad]) openings
+    (openings : AcceptedOpeningLaws prior out (strictActionReader owner ran laws)) :
+    OpenedReturn prior out :=
+  OpenedReturn.ofReached prior (strictActionReader owner ran laws) (by simp [ran.audit_empty, TranscriptBad]) openings
 
 -- Successful replay keeps every installed observation. A refused command
 -- has no retained calls, even if its owner still recorded worker charges.
@@ -193,8 +214,9 @@ theorem switched {m p past initial choice authority historic c keys inputs s t o
     {check : Retained.Checker IO}
     (ran : Retained.switchM check c keys inputs s = .ok out t)
     (prior : RetainedOpenings m p past initial choice authority (historic := historic) c.active recent live)
-    (rules : ∀ hit ∈ (LivePath.switch_trace ran).choose,
-      ModernOpenRule m p past initial choice authority hit.ready) :
+    (rules : OpeningAt (m := m) (choice := choice) (historic := historic) (authority := authority)
+      (past := past) (initial := initial) (CommandSite c keys (LivePath.switch_trace ran).choose)
+      (fun parent ok _ => OpenedReturn parent.selected ok)) :
     (∃ next opened, Nonempty (RetainedOpenings m p past initial choice authority (historic := historic)
       out.published.active next opened)) ∧
       (out.failure ≠ none → out.published.active = c.active ∧ Nonempty
@@ -207,8 +229,9 @@ theorem resumed {m p past initial choice authority historic c pending session ge
     {check : Retained.Checker IO}
     (ran : Retained.resumeM check c pending session generation source s = .ok out t)
     (prior : RetainedOpenings m p past initial choice authority (historic := historic) c.active recent live)
-    (rules : ∀ hit ∈ (LivePath.resume_trace ran).choose,
-      ModernOpenRule m p past initial choice authority hit.ready) :
+    (rules : OpeningAt (m := m) (choice := choice) (historic := historic) (authority := authority)
+      (past := past) (initial := initial) (CommandSite c [] (LivePath.resume_trace ran).choose)
+      (fun parent ok _ => OpenedReturn parent.selected ok)) :
     (∃ next opened, Nonempty (RetainedOpenings m p past initial choice authority (historic := historic)
       out.published.active next opened)) ∧
       (out.failure ≠ none → out.published.active = c.active ∧ Nonempty
@@ -221,13 +244,14 @@ theorem workerAcceptance {providers m p past initial choice authority historic s
     (ran : LivePath.Command (selectedAttempt providers session log) c keys inputs s t out calls)
     (prior : RetainedOpenings m p past initial choice authority (historic := historic) c.active recent live)
     (laws : WorkerExchanges providers m)
-    (openings : ∀ hit ∈ calls, AcceptedOpeningLaws m p past initial choice authority hit.ready
-      (workerSource (session := session) (traces := log) ⟨hit.before,hit.after,hit.returned⟩ laws))
+    (openings : AcceptedCommandOpenings prior keys calls (fun returned =>
+      workerSource (session := session) (traces := log) returned laws))
     (safe : ¬ TranscriptBad (LivePath.batch out.published.active)) :
     ∃ next opened, Nonempty (RetainedOpenings m p past initial choice authority (historic := historic)
       out.published.active next opened) :=
-  (acceptancePublication ran prior fun hit mem =>
-    workerOpenRule ⟨hit.before,hit.after,hit.returned⟩ laws (retainedCallSafe ran safe hit mem) (openings hit mem)).1
+  (acceptancePublication ran prior fun parent ready before after returned site =>
+    workerOpenRule parent.selected ⟨before,after,returned⟩ laws
+      (retainedCallSafe ran safe _ site.mem) (openings parent ready before after returned site)).1
 
 /-- Without an owner, every reached check is ordinary. There is no
 probabilistic hypothesis, including on an already certified incumbent. -/
@@ -236,22 +260,13 @@ theorem defaultAcceptance {providers m p past initial choice authority historic 
     (prior : RetainedOpenings m p past initial choice authority (historic := historic) c.active recent live)
     (unowned : providers.batch = none)
     (ordinary : OrdinaryExchanges providers m)
-    (openings : ∀ hit ∈ calls, AcceptedOpeningLaws m p past initial choice authority hit.ready
-      (workerSource (session := session) (traces := log) ⟨hit.before,hit.after,hit.returned⟩
-        (WorkerExchanges.unowned unowned ordinary))) :
+    (openings : AcceptedCommandOpenings prior keys calls (fun returned =>
+      workerSource (session := session) (traces := log) returned (WorkerExchanges.unowned unowned ordinary))) :
     ∃ next opened, Nonempty (RetainedOpenings m p past initial choice authority (historic := historic)
-      out.published.active next opened) := by
-  refine (acceptancePublication ran prior ?_).1
-  intro hit mem
-  rcases worker_readback (p := providers) (session := session) (traces := log)
-      ⟨hit.before,hit.after,hit.returned⟩ with plain | ⟨_,selected,_,_⟩
-  · obtain ⟨_,_,attempt⟩ := plain
-    obtain ⟨issued⟩ := ordinary_read attempt
-    have safe : ¬ TranscriptBad hit.ready.batch := by
-      simp [Ready.batch, Assurance.batch, issued.deterministic, Assurance.individual, TranscriptBad]
-    exact workerOpenRule ⟨hit.before,hit.after,hit.returned⟩ (WorkerExchanges.unowned unowned ordinary) safe
-      (openings hit mem)
-  · simp [unowned] at selected
+      out.published.active next opened) :=
+  (acceptancePublication ran prior fun parent ready before after returned site =>
+    defaultWorkerOpenRule parent.selected ⟨before,after,returned⟩ unowned ordinary
+      (openings parent ready before after returned site)).1
 
 /-- Both switch and resume of the joint-local checker use this consequence of
 their returned command, without rechecking the Action or Sapling cases. -/
@@ -260,13 +275,13 @@ theorem actionAcceptance {providers check m p past initial choice authority hist
     (prior : RetainedOpenings (ActionLocal.meaning check providers.localSapling m) p past initial choice authority
       (historic := historic) c.active recent live)
     (laws : NU8LocalAction.Exchanges providers check m)
-    (openings : ∀ hit ∈ calls,
-      AcceptedOpeningLaws (ActionLocal.meaning check providers.localSapling m) p past initial choice authority hit.ready
-        (actionWorkerSource (session := session) (traces := log) ⟨hit.before,hit.after,hit.returned⟩ laws))
+    (openings : AcceptedCommandOpenings prior keys calls (fun returned =>
+      actionWorkerSource (session := session) (traces := log) returned laws))
     (safe : ¬ TranscriptBad (LivePath.batch out.published.active)) :
     ∃ next opened, Nonempty (RetainedOpenings (ActionLocal.meaning check providers.localSapling m) p past initial choice
       authority (historic := historic) out.published.active next opened) :=
-  (acceptancePublication ran prior fun hit mem =>
-    actionWorkerOpenRule ⟨hit.before,hit.after,hit.returned⟩ laws (retainedCallSafe ran safe hit mem) (openings hit mem)).1
+  (acceptancePublication ran prior fun parent ready before after returned site =>
+    actionWorkerOpenRule parent.selected ⟨before,after,returned⟩ laws
+      (retainedCallSafe ran safe _ site.mem) (openings parent ready before after returned site)).1
 
 end Zcash.Runtime.NU8MonetaryPublication

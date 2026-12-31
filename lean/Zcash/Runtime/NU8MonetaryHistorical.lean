@@ -53,10 +53,10 @@ theorem HistoricalOfferLaws.historical {m p v sources} {b : Boundary m p}
 
 /-- Native historical authorization at the actual tree/transport configuration.
 The laws interpret only exchanges of the backend created by that worker. -/
-abbrev NativeHistoricalExchanges (m : Meaning) (d : Deployment) (i : Invocation) : Prop :=
+abbrev NativeHistoricalExchanges (m : Meaning) (providers : NU8Acceptance.Providers) (i : Invocation) : Prop :=
   ∀ action sapling, BranchProbe.NativeIOExchanges (Selection.primitives m)
-    {i.old with localSapling := d.providers.localSapling}
-    (NU8LocalAction.historicalTrees i.memo d.providers.localPedersen action sapling)
+    {i.old with localSapling := providers.localSapling}
+    (NU8LocalAction.historicalTrees i.memo providers.localPedersen action sapling)
 
 abbrev NativeHistoricalExtraction (m : Meaning) (p : Primitives) (v : Selection.Validators IO)
     (sources : List Selection.Request) :=
@@ -64,27 +64,27 @@ abbrev NativeHistoricalExtraction (m : Meaning) (p : Primitives) (v : Selection.
     x ∈ sources → Returned (v.historical c.session (Selection.historicalParent c) x.block) (.ok ok) →
     NativeOpeningSecurity (Selection.primitives m) p (recorded ok)
 
-theorem nativeHistoricalObserved {m : Meaning} {d : Deployment} {i : Invocation} {book : Selection.Book}
+theorem nativeHistoricalObserved {m : Meaning} {providers : NU8Acceptance.Providers} {i : Invocation} {book : Selection.Book}
     {session c x} {ok : Checked c x}
-    (exchanges : NativeHistoricalExchanges m d i)
-    (seen : Returned ((i.validators d book).historical session c x) (.ok ok)) :
+    (exchanges : NativeHistoricalExchanges m providers i)
+    (seen : Returned ((nativeSelectionValidators i providers book).historical session c x) (.ok ok)) :
     Observed m.sha (Selection.primitives m).blake m.sinsemilla m.pedersen (recorded ok) := by
   obtain ⟨a,s,returned⟩ := nativeHistoricalEntered seen
   exact BranchProbe.attemptWith_native_observed (exchanges a s) returned
 
-noncomputable def nativeHistoricalReader {m p d i book sources}
-    (exchanges : NativeHistoricalExchanges m d i)
-    (extract : NativeHistoricalExtraction m p (i.validators d book) sources) :
-    HistoricalReader m p (i.validators d book) sources :=
+noncomputable def nativeHistoricalReader {m p providers i book sources}
+    (exchanges : NativeHistoricalExchanges m providers i)
+    (extract : NativeHistoricalExtraction m p (nativeSelectionValidators i providers book) sources) :
+    HistoricalReader m p (nativeSelectionValidators i providers book) sources :=
   fun member seen parent _ =>
     let actual := nativeHistoricalObserved exchanges seen
     let used := Classical.choice (authorizedFamily_of_native actual parent (extract member seen))
     ⟨.native actual,⟨_,_,used⟩⟩
 
-theorem nativeHistoricalReader_selected {m p d i book sources} {c : Selection.Controller} {x : Selection.Request}
+theorem nativeHistoricalReader_selected {m p providers i book sources} {c : Selection.Controller} {x : Selection.Request}
     {ok : Checked (Selection.historicalParent c) x.block}
-    (exchanges : NativeHistoricalExchanges m d i) (extract : NativeHistoricalExtraction m p (i.validators d book) sources)
-    (member : x ∈ sources) (seen : Returned ((i.validators d book).historical c.session (Selection.historicalParent c) x.block)
+    (exchanges : NativeHistoricalExchanges m providers i) (extract : NativeHistoricalExtraction m p (nativeSelectionValidators i providers book) sources)
+    (member : x ∈ sources) (seen : Returned ((nativeSelectionValidators i providers book).historical c.session (Selection.historicalParent c) x.block)
       (.ok ok)) (parent domain) :
     NativeSelected (extract member seen) (nativeHistoricalReader exchanges extract member seen parent domain).family :=
   ⟨nativeHistoricalObserved exchanges seen,_,rfl⟩
@@ -108,18 +108,18 @@ structure JointHistoricalReturn (m : Meaning) (keys : SaplingGroth16.Keys)
     ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt
   full : out.FullActions x.source.raw (some keys)
 
-theorem jointHistoricalObserved {d : Deployment} {check : NU8Acceptance.ActionCheck} {m : Meaning}
+theorem jointHistoricalObserved {providers : NU8Acceptance.Providers} {check : NU8Acceptance.ActionCheck} {m : Meaning}
     {i : Invocation} {book : Selection.Book} {keys session c x} {ok : Checked c x}
-    (laws : NU8LocalAction.PublicationLaws i.old d.providers check m i.memo)
+    (laws : NU8LocalAction.PublicationLaws i.old providers check m i.memo)
     (checker : check = LocalDecision.check)
-    (configured : d.providers.localSapling = some keys)
-    (seen : Returned ((i.actionValidators d check book).historical session c x) (.ok ok))
+    (configured : providers.localSapling = some keys)
+    (seen : Returned ((jointSelectionValidators i providers check book).historical session c x) (.ok ok))
     (parent : StateInvariant c.active.state) :
-    Nonempty (JointHistoricalReturn (NU8LocalAction.selectedMeaning d.providers check m) keys ok) := by
+    Nonempty (JointHistoricalReturn (NU8LocalAction.selectedMeaning providers check m) keys ok) := by
   subst check
   obtain ⟨a,s,returned⟩ := jointHistoricalEntered seen
   obtain ⟨out,same,sapling,action,done,_⟩ := BranchProbe.attemptWithLocalAction_completed (laws.historical a s) returned
-  change out.Completed .fullLocal d.providers.localSapling _ _ _ _ _ _ _ at done
+  change out.Completed .fullLocal providers.localSapling _ _ _ _ _ _ _ at done
   rw [configured] at done
   exact ⟨⟨out,same,sapling,action,done,done.source.authorizedActions parent⟩⟩
 
@@ -128,13 +128,13 @@ private theorem concreteHistoricalHash (m : Meaning) :
   funext p bytes
   exact (Zcash.Primitives.Blake2b256.hash_eq_model p bytes).symm
 
-noncomputable def jointHistoricalReader {m p} {d : Deployment} {i : Invocation}
+noncomputable def jointHistoricalReader {m p} {providers : NU8Acceptance.Providers} {i : Invocation}
     {check : NU8Acceptance.ActionCheck} {book : Selection.Book} {keys sources}
-    (laws : NU8LocalAction.PublicationLaws i.old d.providers check m i.memo)
+    (laws : NU8LocalAction.PublicationLaws i.old providers check m i.memo)
     (checker : check = LocalDecision.check)
-    (configured : d.providers.localSapling = some keys)
-    (extract : JointHistoricalExtraction keys p (i.actionValidators d check book) sources) :
-    HistoricalReader (NU8LocalAction.selectedMeaning d.providers check m) p (i.actionValidators d check book) sources :=
+    (configured : providers.localSapling = some keys)
+    (extract : JointHistoricalExtraction keys p (jointSelectionValidators i providers check book) sources) :
+    HistoricalReader (NU8LocalAction.selectedMeaning providers check m) p (jointSelectionValidators i providers check book) sources :=
   fun member seen parent domain =>
     let actual := Classical.choice (jointHistoricalObserved laws checker configured seen parent)
     let used := Classical.choice (authorizedFamily_of_fullLocal (p := Selection.primitives _) actual.same
@@ -144,19 +144,19 @@ noncomputable def jointHistoricalReader {m p} {d : Deployment} {i : Invocation}
 
 /-- Each packed family names the same local inventories that were retained
 in `ok`, including their original proof and signing sites. -/
-theorem jointHistoricalReader_selected {m p} {d : Deployment} {i : Invocation}
+theorem jointHistoricalReader_selected {m p} {providers : NU8Acceptance.Providers} {i : Invocation}
     {check : NU8Acceptance.ActionCheck} {book : Selection.Book} {keys sources} {c : Selection.Controller} {x : Selection.Request}
     {ok : Checked (Selection.historicalParent c) x.block}
-    (laws : NU8LocalAction.PublicationLaws i.old d.providers check m i.memo)
+    (laws : NU8LocalAction.PublicationLaws i.old providers check m i.memo)
     (checker : check = LocalDecision.check)
-    (configured : d.providers.localSapling = some keys)
-    (extract : JointHistoricalExtraction keys p (i.actionValidators d check book) sources)
+    (configured : providers.localSapling = some keys)
+    (extract : JointHistoricalExtraction keys p (jointSelectionValidators i providers check book) sources)
     (member : x ∈ sources)
-    (seen : Returned ((i.actionValidators d check book).historical c.session (Selection.historicalParent c) x.block)
+    (seen : Returned ((jointSelectionValidators i providers check book).historical c.session (Selection.historicalParent c) x.block)
       (.ok ok)) (parent domain) :
-    ∃ actual : JointHistoricalReturn (NU8LocalAction.selectedMeaning d.providers check m) keys ok,
+    ∃ actual : JointHistoricalReturn (NU8LocalAction.selectedMeaning providers check m) keys ok,
       ∃ authorized : AuthorizedFamily (recorded ok) Zcash.Primitives.Pallas.group p
-          (Selection.primitives (NU8LocalAction.selectedMeaning d.providers check m)).blake
+          (Selection.primitives (NU8LocalAction.selectedMeaning providers check m)).blake
           (JointSaplingSite actual.out keys (recorded ok) (extract member seen).sapling)
           (JointActionSite actual.out (recorded ok) p (extract member seen)),
         (jointHistoricalReader laws checker configured extract member seen parent domain).family = ⟨_,_,authorized⟩ := by

@@ -160,22 +160,27 @@ binding openings for the actual offers, and agreement with the creators
 of positive spends. The concrete local Action bridge is the opt-in
 `Zcash.Experimental.NU8.Monetary.ActionLocal` import.
 
-`selectedPublication` returns the winning inventory and its replay from
-the common ancestor. Use the returned `SelectedReadback.spine` for the
-next replacement. Rechecking an original occurrence gets a fresh owner,
-not fresh opening choices. No opening agreement is required at nonexistent
-transaction indices.
+For a selector without a batch owner, use `nativeSelection` or
+`jointSelection` with the configured providers. Both consume the returned
+publication, including its historical suffix. `selectedPublication` is
+the underlying replay theorem. Its `SelectedReadback.spine` carries the
+winning inventory into the next replacement. The opening obligations
+concern the selected inputs and their retained predecessors, not
+unrequested siblings. Rechecking an original occurrence gets a fresh
+owner, not fresh opening choices.
 
 `chargedSelection` and `chargedRefusal` cover the ordinary worker.
 `chargedActionSelection` and `chargedActionRetry` use the joint-local
-worker's actual visits, including unsuccessful work. A branch switch
-does not reset the budget. A conditional positive still needs the
+worker's actual visits, including unsuccessful work. A retry gets a new
+command log but keeps the same owner budget. A conditional positive still needs the
 transcript bad-event exclusion and the owner, entropy and transport
 hypotheses.
 
-`monetary` reports the active tip and activation predecessor, typed coin
-sum, **public** pool ledgers, both lockboxes, reserve, source skips and
-ordered edge deltas. Selection reports these with full observations and
+`monetary` reports the active tip, typed coin sum, **public** pool ledgers,
+both lockboxes, reserve, source skips and ordered edge deltas.
+`activationPredecessor` is null until that path reaches the last historical
+block before activation. It then identifies that block, including after
+replacement. Selection reports these with full observations and
 on each checked tip; `inspect` returns `detailMonetary` alongside `detail`.
 The report contains no extracted witnesses. Public pool balances are not
 an observation of the private inventory or its initial discrepancy.
