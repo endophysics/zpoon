@@ -476,7 +476,7 @@ _DOWNSTREAM_IMPORTS = {
     ),
 }
 _HISTORICAL_PROOFS = {
-    "Branch": ("Zcash.Chain.Historical.BranchSourceProofs", "Zcash.Runtime.Historical.WorkerSelected",
+    "Branch": ("Zcash.Chain.Historical.BranchSourceProofs", "Zcash.Runtime.Historical.WorkerServed",
                "Zcash.Chain.Historical.Monetary"),
     "CrossPoolComposition": ("Zcash.Proofs", "Zcash.Chain.Historical.Monetary"),
     "SaplingCircuit": "Zcash.Chain.Historical.SaplingSelectedCircuit",

@@ -1895,13 +1895,13 @@ private theorem receiptHashes_refl (receipts : List Receipt) :
       change VM.instBEqEvent.beq _ _ = true
       simp [VM.instBEqEvent.beq]
 
-/-- With no foreign input transcript, the unchanged concrete-profile capture
-passes the exact HASH160 association guard. Diagnostic transcript changes are
-not covered by this equality. -/
+/-- Only unchanged rows need clean input attachments. The actual capture
+overwrites the prior transcript on reached Script rows before the HASH160
+association check. -/
 theorem capture_shaBound {profile : ScriptLocal.Profile} {localSha : Bool}
     (inventory : ReceiptInventory (VMFact sha raw projection prepared prim job profile localSha)
       projection prepared failed original receipts replies hashes)
-    (originalClean : ∀ r ∈ original, r.scriptExecution = none) (run : ScriptTrace.Capture)
+    (clean : inventory.SurvivorsClean) (run : ScriptTrace.Capture)
     (exactReceipts : run.receipts = receipts) (exactSHA : run.localSha = (localSha || profile.enabled))
     (exactHashes : run.hash160 = hashes) :
     ((localSha || profile.enabled) && !run.shaBound run.receipts) = false := by
@@ -1909,7 +1909,12 @@ theorem capture_shaBound {profile : ScriptLocal.Profile} {localSha : Bool}
   | false => rfl
   | true =>
     unfold ScriptTrace.Capture.shaBound
-    rw [exactSHA, exactReceipts, exactHashes, receipt_inventory_hashes inventory enabled originalClean]
+    have erased := inventory.replaceOriginalScripts (fun _ => none) clean
+    have erasedClean : ∀ r ∈ original.map (fun r => { r with scriptExecution := none }), r.scriptExecution = none := by
+      intro r mem
+      obtain ⟨_, _, rfl⟩ := List.mem_map.mp mem
+      rfl
+    rw [exactSHA, exactReceipts, exactHashes, receipt_inventory_hashes erased enabled erasedClean]
     simp only [enabled, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
     change (true && !(receipts.flatMap receiptHashes == receipts.flatMap receiptHashes)) = false
     rw [receiptHashes_refl]

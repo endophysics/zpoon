@@ -153,7 +153,7 @@ private theorem boundReceipts {mode send history notes sapling job noteJob scope
     (ran : Returns (MixedBlockValidation.finishBoundM mode send history notes sapling job noteJob scope receipts sprout)
       (.ok bound)) :
     bound.val.receipts = receipts ∧ ExactNativeReceiptShapes scope.prepared (mode.jobs scope) receipts := by
-  unfold MixedBlockValidation.finishBoundM at ran
+  unfold MixedBlockValidation.finishBoundM MixedBlockValidation.withHistoryPlanM at ran
   obtain ⟨checked,_,ran⟩ := stageBind ran
   obtain ⟨tree,_,ran⟩ := stageBind ran
   obtain ⟨computed,_,ran⟩ := stageBind ran

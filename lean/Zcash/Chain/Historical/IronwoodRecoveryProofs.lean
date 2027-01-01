@@ -112,7 +112,8 @@ theorem refusal_retains {scope : MixedBlockValidation.Prepared} {receipts : List
   · have mapId {α β : Type} (f : α → β) (value : Id α) : f <$> value = f value := rfl
     change MixedBlockValidation.planNotesFor .native scope receipts = .error error at failed
     cases h : MixedBlockValidation.checkHeaderM (m := Id) exchange job scope <;>
-      simp only [finishM, MixedBlockValidation.finishForM, MixedBlockValidation.finishBoundM, h,
+      simp only [finishM, MixedBlockValidation.finishForM, MixedBlockValidation.finishBoundM,
+        MixedBlockValidation.withHistoryPlanM, h,
         bind, pure, ExceptT.mk, ExceptT.run, ExceptT.bind, ExceptT.bindCont, mapId] <;> try rfl
     cases sent : SaplingTreeStaged.run (m := Id) saplingExchange (MixedBlockValidation.saplingContext noteJob scope)
         (SaplingTreeValidation.plan scope.prepared scope.commitments.projection) with

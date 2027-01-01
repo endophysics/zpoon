@@ -2,6 +2,7 @@ module
 
 public import Zcash.Runtime.Historical.Frames
 public import Zcash.Runtime.SignatureDigest.Blake2b
+import Zcash.Runtime.Historical.ScriptBackendSchema
 public import Zcash.Validation.Historical.HistoryExec
 public import Zcash.Validation.Historical.ConcreteBlakeExec
 public import Zcash.Validation.Historical.HistoryStaged
@@ -14,9 +15,10 @@ open Lean Zcash.Types Zcash.Validation.Historical
 open Zcash.Commitments.History (HashCall)
 open Zcash.Primitives.Blake2b256.Batch (Reply Request)
 open Zcash.Primitives.Historical (Receipt)
+open ScriptBackend (Wire)
 
 def childConfig : IO.Process.StdioConfig := ⟨.piped, .piped, .inherit⟩
-private def maxFrameBytes : Nat := 2048
+def maxFrameBytes : Nat := 2048
 
 structure Session where private mk ::
   child : IO.Process.Child childConfig
@@ -68,27 +70,44 @@ private def record (trace : IO.Ref (Array Json)) (call : HashCall) (request : Js
     ("format", toJson (formatNumber call.epoch.format)), ("branchId", toJson call.epoch.branch.toNat),
     ("request", request), ("replies", .arr replies)]))
 
-/-- Same checked singleton and phase trace, without access to any worker. -/
+private def wireFields (request : Request) : List (String × Wire) :=
+  [("job", .nat request.job), ("occurrence", .nat request.occurrence),
+   ("stage", .symbol (SignatureDigest.stageName request.stage)), ("index", .nat request.index),
+   ("personalization", .hex request.personalization.val), ("input", .hex request.input)] ++
+    (request.signingRequest.toList.map fun n => ("request", .nat n)) ++
+    (request.version.toList.map fun n => ("version", .nat n))
+
+private def requestWire (request : Request) : Wire := .object (wireFields request)
+
+private def replyWire (reply : Reply) : Wire :=
+  .object (wireFields reply.request ++ [("digest", .hex reply.digest)])
+
+def requestLine (request : Request) : String := Wire.line [requestWire request]
+
+def replyLine (reply : Reply) : String := Wire.line [replyWire reply]
+
+/-- Same checked singleton and phase trace, without access to any worker.
+The line guard excludes the terminating LF, as does the native worker. -/
 def concreteExchange (trace : IO.Ref (Array Json))
     (call : HashCall) (request : Request) : IO (Except HistoryStaged.Error (List Reply)) := do
-  let wire := Zcash.Runtime.SignatureDigest.requestJson request
-  if (Json.arr #[wire]).compress.utf8ByteSize > maxFrameBytes then return .error .requestLimit
+  let wire := requestWire request
+  if (Wire.line [wire]).utf8ByteSize > maxFrameBytes + 1 then return .error .requestLimit
   match ConcreteBlake.historyExchange call request with
   | .error error => return .error error
   | .ok replies =>
-    let rows := replies.toArray.map Zcash.Runtime.SignatureDigest.replyJson
-    if (Json.arr rows).compress.utf8ByteSize > maxFrameBytes then return .error .requestLimit
-    record trace call wire rows
+    let rows := replies.map replyWire
+    if (Wire.line rows).utf8ByteSize > maxFrameBytes + 1 then return .error .requestLimit
+    record trace call wire.json (rows.toArray.map (·.json))
     return .ok replies
 
 def Backend.exchange (backend : Backend) (trace : IO.Ref (Array Json))
     (call : HashCall) (request : Request) : IO (Except HistoryStaged.Error (List Reply)) := do
-  let requestJson := Zcash.Runtime.SignatureDigest.requestJson request
-  let line := (Json.arr #[requestJson]).compress
-  if line.utf8ByteSize > maxFrameBytes then return .error .requestLimit
+  let wire := requestWire request
+  let line := Wire.line [wire]
+  if line.utf8ByteSize > maxFrameBytes + 1 then return .error .requestLimit
   let response : Except HistoryStaged.Error (Array Json) ← try
     let session ← openSession backend
-    session.child.stdin.putStr (line ++ "\n")
+    session.child.stdin.putStr line
     session.child.stdin.flush
     match ← session.replies.readFrame with
     | .error _ => pure (.error .malformedReply)
@@ -102,7 +121,7 @@ def Backend.exchange (backend : Backend) (trace : IO.Ref (Array Json))
   match decoded with
   | .error error => return .error error
   | .ok (rows, replies) =>
-    record trace call requestJson rows
+    record trace call wire.json rows
     return .ok replies.toList
 
 private def constructionReason : Zcash.Commitments.History.Error → String

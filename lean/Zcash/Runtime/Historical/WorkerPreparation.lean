@@ -1,8 +1,11 @@
 module
 
 public import Zcash.Runtime.Historical.BranchStagedIO
+public import Zcash.Runtime.Historical.WorkerWorld
 public import Zcash.Validation.Historical.MixedBlockCommitmentsStagedProofs
 public import Zcash.Validation.Historical.MixedBlockValidationProofs
+import all Zcash.Runtime.LegacyIdentity.Sha256
+import all Zcash.Runtime.SignatureDigest.Blake2b
 import all Zcash.Validation.Historical.MixedBlockCommitmentsStagedProofs
 import all Zcash.Validation.Historical.MixedBlockValidationExec
 import all Init.System.ST
@@ -14,44 +17,91 @@ namespace Zcash.Runtime.Historical.BranchProbe.WorkerPreparation
 open Zcash.Chain.Historical.Branch Zcash.Validation.Historical
 open Zcash.Primitives Zcash.Commitments Zcash.Transaction.Digest.V5
 open MixedBlockCommitments.Staged
+open WorkerReplay (World)
 
-/-- Total reached source bytes and calls, with maximum request batch width.
-These axes refer to primitive input, not to bytes of a JSON envelope. The
-separate endpoint limits and output storage retain their own units. -/
+/-- Work counts and peak physical request width are different units. Zero
+wire bytes mean that the empty batch does not enter the native exchange. -/
 structure Traffic where
   calls : Nat := 0
   bytes : Nat := 0
   width : Nat := 0
+  wire : Nat := 0
+  blakeInput : Nat := 0
 
 def Traffic.serial (a b : Traffic) : Traffic :=
-  ⟨a.calls + b.calls, a.bytes + b.bytes, max a.width b.width⟩
+  ⟨a.calls + b.calls, a.bytes + b.bytes, max a.width b.width, max a.wire b.wire,
+    max a.blakeInput b.blakeInput⟩
 
-/-- The expected values determine only the reached continuation. Availability
-is checked at primitive turns, with no premise on the whole preparation. -/
+def Traffic.Fits (need capacity : Traffic) : Prop :=
+  need.calls ≤ capacity.calls ∧ need.bytes ≤ capacity.bytes ∧ need.width ≤ capacity.width ∧
+    need.wire ≤ capacity.wire ∧ need.blakeInput ≤ capacity.blakeInput
+
+theorem Traffic.Fits.tail {first rest capacity : Traffic} (h : (first.serial rest).Fits capacity) :
+    rest.Fits capacity :=
+  ⟨(Nat.le_add_left ..).trans h.1, (Nat.le_add_left ..).trans h.2.1,
+    (Nat.le_max_right ..).trans h.2.2.1, (Nat.le_max_right ..).trans h.2.2.2.1,
+    (Nat.le_max_right ..).trans h.2.2.2.2⟩
+
+/-- Each primitive records its own wire-domain check and its exact expected
+result. Neither a different input nor an arbitrary repeat is demanded. -/
+structure Turn where
+  traffic : Traffic
+  coordinates : Prop
+  run : World → World → Prop
+
+def Turn.total : List Turn → Traffic
+  | [] => {}
+  | next :: rest => next.traffic.serial (total rest)
+
+def Turn.deliver : List Turn → World → (World → Prop) → Prop
+  | [], s, post => post s
+  | next :: rest, s, post => ∃ t, next.run s t ∧ deliver rest t post
+
+private theorem deliver_append (first rest : List Turn) (s : World) (post : World → Prop) :
+    Turn.deliver (first ++ rest) s post ↔ Turn.deliver first s (fun t => Turn.deliver rest t post) := by
+  induction first generalizing s with
+  | nil => rfl
+  | cons h t ih => simp only [List.cons_append, Turn.deliver, ih]
+
+/-- Expected answers select the primitive schedule along the original source
+path, rather than all branches of the effectful decoder. -/
 structure Schedule (α : Type) where
   value : α
-  traffic : Traffic
-  needs : ST.Internal.Void IO.RealWorld → (ST.Internal.Void IO.RealWorld → Prop) → Prop
+  turns : List Turn
 
 instance : Monad Schedule where
-  pure a := ⟨a, {}, fun s post => post s⟩
-  bind x f := ⟨(f x.value).value, x.traffic.serial (f x.value).traffic,
-    fun s post => x.needs s (fun t => (f x.value).needs t post)⟩
+  pure a := ⟨a, []⟩
+  bind x f := ⟨(f x.value).value, x.turns ++ (f x.value).turns⟩
 
-abbrev TransportAt (act : Transport α) (expected : α) (s : ST.Internal.Void IO.RealWorld)
-    (post : ST.Internal.Void IO.RealWorld → Prop) :=
+def Schedule.traffic (schedule : Schedule α) : Traffic := Turn.total schedule.turns
+
+def Schedule.needs (schedule : Schedule α) : World → (World → Prop) → Prop :=
+  Turn.deliver schedule.turns
+
+abbrev TransportAt (act : Transport α) (expected : α) (s : World)
+    (post : World → Prop) :=
   ∃ t, act.run s = .ok (.ok expected) t ∧ post t
 
-def turn (act : Transport α) (expected : α) (traffic : Traffic) : Schedule α :=
-  ⟨expected, traffic, fun s post => TransportAt act expected s post⟩
+def turn (act : Transport α) (expected : α) (traffic : Traffic) (coordinates : Prop) : Schedule α :=
+  ⟨expected, [⟨traffic, coordinates, fun s t => act.run s = .ok (.ok expected) t⟩]⟩
+
+@[no_expose] def shaWireBytes (req : List Sha256.Batch.Request) : Nat :=
+  if req.isEmpty then 0 else (Lean.toJson (req.map LegacyIdentity.requestJson)).compress.utf8ByteSize
+
+@[no_expose] def blakeWireBytes (req : List Blake2b256.Batch.Request) : Nat :=
+  if req.isEmpty then 0 else (Lean.toJson (req.map SignatureDigest.requestJson)).compress.utf8ByteSize
+
+@[no_expose] def blakeCoordinates (req : List Blake2b256.Batch.Request) : Prop :=
+  req.all SignatureDigest.requestInRange = true
 
 def shaTurn (p : Interpreters) (b : Backend Transport) (req : List Sha256.Batch.Request) :=
   turn (b.sha req) (Sha256.Batch.ideal p.sha req)
-    ⟨1, req.foldl (fun n r => n + r.input.size) 0, req.length⟩
+    ⟨1, req.foldl (fun n r => n + r.input.size) 0, req.length, shaWireBytes req, 0⟩ True
 
 def blakeTurn (p : Interpreters) (b : Backend Transport) (req : List Blake2b256.Batch.Request) :=
   turn (b.blake req) (Blake2b256.Batch.ideal p.blake req)
-    ⟨1, req.foldl (fun n r => n + r.input.size) 0, req.length⟩
+    ⟨1, req.foldl (fun n r => n + r.input.size) 0, req.length, blakeWireBytes req,
+      req.foldl (fun n r => max n r.input.size) 0⟩ (blakeCoordinates req)
 
 /-- The pure interpretation, primitive demand and live implementation have
 the same control flow. World preservation is threaded through each turn. -/
@@ -61,8 +111,8 @@ def Tracks (act : Transport α) (p : Schedule α) (expected : Id α) : Prop :=
 theorem Tracks.pure (a : α) : Tracks (pure a) (pure a) (pure a) :=
   ⟨rfl, fun s _ h => ⟨s,rfl,h⟩⟩
 
-theorem Tracks.turn (act : Transport α) (expected : α) (traffic : Traffic) :
-    Tracks act (WorkerPreparation.turn act expected traffic) expected := ⟨rfl, fun _ _ h => h⟩
+theorem Tracks.turn (act : Transport α) (expected : α) (traffic : Traffic) (coordinates : Prop) :
+    Tracks act (WorkerPreparation.turn act expected traffic coordinates) expected := ⟨rfl, fun _ _ h => h⟩
 
 theorem Tracks.bind {act : Transport α} {plan : Schedule α} {value : Id α}
     {f : α → Transport β} {g : α → Schedule β} {k : α → Id β}
@@ -71,7 +121,8 @@ theorem Tracks.bind {act : Transport α} {plan : Schedule α} {value : Id α}
   obtain ⟨rfl,delivery⟩ := first
   refine ⟨(rest plan.value).1,?_⟩
   intro s post needs
-  obtain ⟨u,run,tail⟩ := delivery s (fun u => (g plan.value).needs u post) needs
+  obtain ⟨u,run,tail⟩ := delivery s (fun u => (g plan.value).needs u post)
+    ((deliver_append plan.turns (g plan.value).turns s post).mp needs)
   obtain ⟨t,result,final⟩ := (rest plan.value).2 u post tail
   refine ⟨t,?_,final⟩
   change EST.bind act.run (ExceptT.bindCont f) s = _
@@ -81,10 +132,10 @@ theorem Tracks.bind {act : Transport α} {plan : Schedule α} {value : Id α}
 variable (p : Interpreters) (b : Backend Transport)
 
 private theorem sha_track (r) : Tracks (b.sha r) (shaTurn p b r) (Sha256.Batch.ideal p.sha r) :=
-  Tracks.turn _ _ _
+  Tracks.turn _ _ _ _
 
 private theorem blake_track (r) : Tracks (b.blake r) (blakeTurn p b r) (Blake2b256.Batch.ideal p.blake r) :=
-  Tracks.turn _ _ _
+  Tracks.turn _ _ _ _
 
 private theorem fingerprint (job plan) :
     Tracks (fingerprintM b.sha job plan) (fingerprintM (shaTurn p b) job plan)

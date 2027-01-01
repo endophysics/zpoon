@@ -341,32 +341,41 @@ private def checkV4ForM [Monad m] (mode : ReceiptMode)
   if mode.localSapling then pure (checkNoAttachment Receipt.saplingV4Authorization receipts)
   else SaplingV4.checkM exchange job scope.prepared scope.commitments.projection receipts
 
+private def withHistoryPlanM [Monad m] (mode : ReceiptMode) (exchange : List Request → m (List Reply))
+    (noteExchange : NoteTreeStaged.Request → m (Except NoteTreeStaged.Error (List NoteTreeStaged.Reply)))
+    (saplingExchange : SaplingTreeStaged.Request → m (Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply)))
+    (job noteJob : Nat) (scope : Prepared) (receipts : List Receipt)
+    (sprout : Option (SproutReady scope))
+    (runHistory : HeaderChecked → Completion → Plan (Plan (Except CheckedHistory.Error State)) → ExceptT Error m α) :
+    ExceptT Error m α := do
+  let checked ← ExceptT.mk (checkHeaderM exchange job scope)
+  let tree ← ExceptT.mk ((·.mapError Error.saplingTreeTransport) <$>
+    SaplingTreeStaged.run saplingExchange (saplingContext noteJob scope)
+      (SaplingTreeValidation.plan scope.prepared scope.commitments.projection))
+  let computed ← ExceptT.mk (pure (tree.mapError Error.saplingTree))
+  let notes ← ExceptT.mk (pure (planNotesFor mode scope receipts))
+  let _ ← ExceptT.mk ((·.mapError Error.saplingInputs) <$> checkModernForM mode exchange job scope receipts)
+  let _ ← ExceptT.mk ((·.mapError Error.scriptExecution) <$>
+    ScriptExecution.checkM exchange job scope.commitments.projection scope.prepared receipts)
+  let _ ← ExceptT.mk ((·.mapError Error.saplingV4Inputs) <$> checkV4ForM mode exchange job scope receipts)
+  let _ ← ExceptT.mk ((·.mapError Error.joinSplitInputs) <$>
+    JoinSplitPlan.checkM (fun requests => pure (joinSplitSha requests)) exchange job scope.prepared
+      scope.commitments.projection receipts)
+  let built ← ExceptT.mk ((·.mapError Error.noteTreeTransport) <$>
+    NoteTreeStaged.run noteExchange (noteContext noteJob scope) (NoteTreeValidation.plan notes.inputs notes.native))
+  let modern ← ExceptT.mk (pure (built.mapError Error.noteTree))
+  let compared ← ExceptT.mk (pure (compareSapling modern computed))
+  let completed ← ExceptT.mk (pure (selectSprout sprout compared))
+  let parent ← ExceptT.mk (pure (planHistory checked notes completed))
+  runHistory checked completed parent
+
 private def finishBoundM [Monad m] (mode : ReceiptMode) (exchange : List Request → m (List Reply))
     (historyExchange : HashCall → Request → m (Except HistoryStaged.Error (List Reply)))
     (noteExchange : NoteTreeStaged.Request → m (Except NoteTreeStaged.Error (List NoteTreeStaged.Reply)))
     (saplingExchange : SaplingTreeStaged.Request → m (Except SaplingTreeStaged.Error (List SaplingTreeStaged.Reply)))
     (job noteJob : Nat) (scope : Prepared) (receipts : List Receipt)
     (sprout : Option (SproutReady scope)) : m (Except Error (BoundAccepted scope)) :=
-  (do
-    let checked ← ExceptT.mk (checkHeaderM exchange job scope)
-    let tree ← ExceptT.mk ((·.mapError Error.saplingTreeTransport) <$>
-      SaplingTreeStaged.run saplingExchange (saplingContext noteJob scope)
-        (SaplingTreeValidation.plan scope.prepared scope.commitments.projection))
-    let computed ← ExceptT.mk (pure (tree.mapError Error.saplingTree))
-    let notes ← ExceptT.mk (pure (planNotesFor mode scope receipts))
-    let _ ← ExceptT.mk ((·.mapError Error.saplingInputs) <$> checkModernForM mode exchange job scope receipts)
-    let _ ← ExceptT.mk ((·.mapError Error.scriptExecution) <$>
-      ScriptExecution.checkM exchange job scope.commitments.projection scope.prepared receipts)
-    let _ ← ExceptT.mk ((·.mapError Error.saplingV4Inputs) <$> checkV4ForM mode exchange job scope receipts)
-    let _ ← ExceptT.mk ((·.mapError Error.joinSplitInputs) <$>
-      JoinSplitPlan.checkM (fun requests => pure (joinSplitSha requests)) exchange job scope.prepared
-        scope.commitments.projection receipts)
-    let built ← ExceptT.mk ((·.mapError Error.noteTreeTransport) <$>
-      NoteTreeStaged.run noteExchange (noteContext noteJob scope) (NoteTreeValidation.plan notes.inputs notes.native))
-    let modern ← ExceptT.mk (pure (built.mapError Error.noteTree))
-    let compared ← ExceptT.mk (pure (compareSapling modern computed))
-    let completed ← ExceptT.mk (pure (selectSprout sprout compared))
-    let parent ← ExceptT.mk (pure (planHistory checked notes completed))
+  (withHistoryPlanM mode exchange noteExchange saplingExchange job noteJob scope receipts sprout fun checked completed parent => do
     let next ← ExceptT.mk ((·.mapError Error.historyTransport) <$> HistoryStaged.run historyExchange job .parent parent)
     let installed ← ExceptT.mk ((·.mapError Error.historyTransport) <$> HistoryStaged.run historyExchange job .next next)
     let after ← ExceptT.mk (pure (installed.mapError historyFailure))

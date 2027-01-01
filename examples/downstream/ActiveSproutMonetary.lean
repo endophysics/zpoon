@@ -430,8 +430,13 @@ open Zcash.Runtime.ReportRefinement
 /-- The selected source, its reached services and the storage supplied before
 publication determine the book first. Conditional openings then refer to that
 book and only its fresh suffix. No successful publication is an input. -/
-theorem conservation_on_streamed_replay {p root providers equihash live context spool failed run tip final s frame outcome}
+theorem conservation_on_streamed_replay {p root providers equihash live} {context : AttemptContext} {spool failed} {run : SelectionProbe.Session}
+    {tip final s frame job priorBytes quota} {actor : Actor} {ref : IO.Ref Actor} {sink snapshot} {line : String} {ceiling : Nat}
     (c : CertifiedCircuit)
+    (wire : Lean.Json.parse line = .ok frame) (funded : line.utf8ByteSize ≤ ceiling)
+    (current : actor.controller = run.book.current) (opened : actor.selection = some run)
+    (op : context.operation = some "workPublish")
+    (owner : context.owner = [run.book.current.generation,run.book.revision])
     (command : PublishCommand run frame (ticket run.book tip) none)
     (registry : Registry p root run.book) (selected : nominate run.book = .ok tip)
     (history : Certified p run.book.current.active)
@@ -439,26 +444,28 @@ theorem conservation_on_streamed_replay {p root providers equihash live context 
       Itinerary (LocalSource p providers equihash true) base.state (replacement run.book tip) final)
     (agrees : ConsensusEq final tip.path.state)
     (services : LocalServices p providers equihash true live)
-    (storage : AttemptStorage live context spool failed)
-    (decisionStorage : ∀ result t row, live t → result.status = .published →
-      selectionEvidence run.book.current (some run) (some "workPublish") outcome
-        (publishTransition (ticket run.book tip) result) = some row →
-      ∃ u bytes, (failed.get : IO Bool) t = .ok false u ∧ MandatoryAppendAvailable spool row u bytes)
-    (initial : live s) :
-    let realize := worker providers equihash
-    let wrap := persistAttempt context spool failed
-    let choose := chooseRetained providers realize wrap
+    (storage : AttemptStorage (live .ready) (fun input => live (.checked input))
+      (fun limit => attemptWith providers limit (replayBackend providers (configured providers equihash false)))
+      context spool failed quota)
+    (decisionStorage : WorkerSelected.SelectedDecisionStorage (LocalLive live quota .ready) spool failed quota run (ticket run.book tip)
+      (historicalOutcome context.invocation context.owner context.operation)
+      (chooseRetained providers (configured providers equihash false) (persistAttempt context spool failed)
+        (run.book.current.generation + (replacement run.book tip).length) run.book (ticket run.book tip)))
+    (initial : live .ready (replacement run.book tip) job priorBytes s)
+    (issuances : (replacement run.book tip).length ≤ WorkerResources.availableJobs HistoryStaged.jobBound job)
+    (space : priorBytes ≤ quota)
+    (output : WorkerServed.Output sink snapshot ref actor context spool failed (line.utf8ByteSize + 1) (WorkerServed.observed frame)
+      (WorkerServed.dispatch providers equihash context spool failed run frame) (ticket run.book tip) s) :
+    let choose := chooseRetained providers (worker providers equihash) (persistAttempt context spool failed)
     let limit := run.book.current.generation + (replacement run.book tip).length
-    let decode := candidateWith providers.joinSplitSignatures
-    let evidence := selectionEvidence run.book.current (some run) (some "workPublish") outcome
-    WorkerReplay.At (sealSelected spool failed
-      (Zcash.Runtime.Historical.SelectionProbe.operate decode (fun n => wrap (attemptWith providers n realize)) choose
-        run.book.current (some run) frame) evidence) s (fun sealed _ =>
-        ∃ result, sealed = (publishTransition (ticket run.book tip) result,true) ∧
-          Returned (choose limit run.book (ticket run.book tip)) result ∧
+    let select := WorkerServed.dispatch providers equihash context spool failed run frame
+    let key := ticket run.book tip
+    WorkerReplay.At (selectedCommand sink snapshot ref actor context spool failed (line.utf8ByteSize + 1)
+      (WorkerServed.observed frame) select) s (fun _ t =>
+        ∃ result u, Returned (choose limit run.book key) result ∧
           result.status = .published ∧ Matches result.book.current.active tip.path ∧
-          (selectedInstall run.book.current (some run) sealed.1 sealed.2).controller = result.book.current ∧
-          (selectedInstall run.book.current (some run) sealed.1 sealed.2).selection = some ⟨result.book,none⟩ ∧
+          WorkerActor.Delivered sink snapshot ref actor context spool (line.utf8ByteSize + 1)
+            (WorkerServed.observed frame) key result u t ∧
           let book := run.book
           let key := ticket book tip
           ∀ {keys base primitives notes witnesses subsequent oldEdges oldInventory native initialSprout
@@ -486,14 +493,14 @@ theorem conservation_on_streamed_replay {p root providers equihash live context 
             ∃ route : SproutReplayRoute p providers.script native
               (selectedCircuit c.artifact) Ed25519.concreteSha512 book key result,
               PublishedOpened key result incumbent sprout route ReplaySelected selection.Chosen) := by
-  have reached := WorkerSelected.local_selected_from_source command registry selected history route agrees services
-    storage decisionStorage initial
+  obtain ⟨_,_,_,_,reached⟩ := WorkerServed.serve_local_original wire funded current opened op owner
+    command registry selected history route agrees services storage decisionStorage initial issuances space output
   have same : configured providers equihash false = worker providers equihash := by
     cases equihash <;> rfl
   simp only [same] at reached
   apply reached.weaken
-  rintro sealed t ⟨result,eq,ran,published,matched,installed,next⟩
-  refine ⟨result,eq,ran,published,matched,installed,next,?_⟩
+  rintro _ t ⟨result,u,published,⟨ran,matched⟩,delivered⟩
+  refine ⟨result,u,ran,published,matched,delivered,?_⟩
   intro book key keys base primitives notes witnesses subsequent oldEdges oldInventory native initialSprout cutOpenings
     incumbentSprout mode laws trees proofs keysSelected pedersen hash cut incumbent old before contenders withinCut
     extract selection security ctx sprout modeSelected sproutKnowledge sproutSecurity

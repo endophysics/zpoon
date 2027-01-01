@@ -23,8 +23,10 @@ import all Zcash.Chain.Historical.ShieldedCheckedTreeProofs
 import all Zcash.Chain.Historical.ShieldedHistoryProofs
 import all Zcash.Chain.Historical.ShieldedHistorySpec
 import all Zcash.Chain.Historical.ShieldedMixedProofs
+import all Zcash.Runtime.Historical.CompactJson
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
+import all Zcash.Runtime.Historical.ScriptBackendSchema
 import all Zcash.Runtime.Historical.ShieldedPublicationProofs
 import all Zcash.Runtime.LegacyIdentity.Sha256
 import all Zcash.Runtime.SignatureDigest.Blake2b

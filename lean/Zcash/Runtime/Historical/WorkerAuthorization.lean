@@ -182,7 +182,7 @@ inductive CaptureSupply (p : Providers) (job : Nat) (scope : MixedBlockValidatio
       (selected : source.fact = VMFact sha raw scope.commitments.projection scope.prepared prim job p.script false)
       (entered : live s)
       (nonvacant : ScriptTrace.vacantPlan scope.commitments.projection scope.prepared rows = false)
-      (clean : ∀ r ∈ rows, r.scriptExecution = none)
+      (clean : source.inventory.SurvivorsClean)
       (continued : ∀ (capture : ScriptTrace.Capture) (t : World),
         capture.receipts = source.receipts → capture.replies = source.replies →
         capture.concrete = p.localHash →
@@ -190,6 +190,7 @@ inductive CaptureSupply (p : Providers) (job : Nat) (scope : MixedBlockValidatio
         service.cells.Holds .mismatch capture.mismatch false t → live t → post capture t) :
       CaptureSupply p job scope rows s post
 
+open WorkerScriptCapture WorkerScriptVM in
 theorem CaptureSupply.available {p job scope rows s post} (supply : CaptureSupply p job scope rows s post) :
     CaptureAt p job scope rows s post := by
   cases supply with
@@ -197,8 +198,13 @@ theorem CaptureSupply.available {p job scope rows s post} (supply : CaptureSuppl
   | @scripted live sha raw prim source service selected entered nonvacant clean continued =>
     obtain ⟨run,t,ran,receipts,replies,concrete,localSha,hashes,cursor,flag,alive⟩ :=
       service.capture s entered nonvacant
-    have inventory := source.inventory
-    rw [selected] at inventory
+    have vm : ∃ inventory : ReceiptInventory
+        (VMFact sha raw scope.commitments.projection scope.prepared prim job p.script false)
+        scope.commitments.projection scope.prepared false rows source.receipts source.replies source.hash160,
+        inventory.SurvivorsClean := by
+      rw [← selected]
+      exact ⟨source.inventory, clean⟩
+    obtain ⟨inventory, clean⟩ := vm
     have associated := WorkerScriptVM.capture_shaBound inventory clean run.val receipts localSha hashes
     exact ⟨run,t,ran,by simpa using associated,continued run.val t receipts replies concrete cursor flag alive⟩
 
@@ -385,5 +391,80 @@ theorem configured_authorize_from_source {p b scope original proof signed s post
     obtain ⟨packet,bound,done⟩ := woven calls t ready
     refine ⟨stateCalls p.state calls packet.receipts,t,stateAt on made selected bound,?_,done⟩
     cases trees : p.state.trees <;> simpa only [stateCalls,trees,Bool.false_eq_true,↓reduceIte] using abi
+
+open Zcash.Chain.Historical.Selection (Book Tip replacement)
+open WorkerScriptCapture WorkerScriptVM
+
+/-- The selected coinbase row has an empty input inventory but is still
+rewritten; preceding non-Script rows appear verbatim on both sides. -/
+def retainedCoinbaseSource {projection prepared jobs leading original enriched replies hashes fact}
+    {r : Receipt} {tx : ScriptDigest.TxView}
+    (exact : ExactSuccessfulReceipts jobs (leading ++ r :: original))
+    (quiet : ∀ row ∈ leading, ScriptExecution.selected projection prepared row.job = none)
+    (chosen : ScriptExecution.selected projection prepared r.job = some tx)
+    (admission : ScriptExecution.admitted prepared tx = true)
+    (index : r.job.txIndex = 0) (coins : r.job.previousOutputs = [])
+    (tail : ReceiptInventory fact projection prepared false original enriched replies hashes) :
+    CaptureSource projection prepared (leading ++ r :: original) jobs :=
+  CaptureSource.ofInventory exact
+    ((ReceiptInventory.selected chosen admission (InputInventory.coinbase index coins) tail).prependUnselected quiet)
+
+/-- A retained replacement position with an existing empty coinbase transcript
+takes the scripted path in the real configured authorizer. With native
+JoinSplit schedules and external state, its returned receipts contain the
+fresh coinbase association, even though no coinbase input drives are needed.
+The other rows keep their own independently supplied capture inventory. -/
+theorem retained_coinbase_authorize {p b scope equihash live sha raw prim s}
+    {book : Book} {tip : Tip} (edge : Fin (replacement book tip).length)
+    {leading original enriched replies hashes} {r : Receipt} {tx : ScriptDigest.TxView}
+    {oldVersion oldBranch}
+    (retained : suppliedRows p true (replacement book tip)[edge].receipts =
+      leading ++ { r with scriptExecution := some ⟨r.job, oldVersion, oldBranch, []⟩ } :: original)
+    (issued : Returned (backend p) b)
+    (gate : equihash = true → ConcreteEquihash.checkCandidate scope
+      (suppliedRows p true (replacement book tip)[edge].receipts) = .ok ())
+    (proofMode : p.sproutGroth16.mode = .native) (signatureMode : p.joinSplitSignatures = none)
+    (stateMode : p.state.enabled = false) (challenge : p.scriptChallenge = none)
+    (exact : ExactSuccessfulReceipts (externalJobs p.state (p.receiptMode.jobs scope))
+      (leading ++ { r with scriptExecution := some ⟨r.job, oldVersion, oldBranch, []⟩ } :: original))
+    (quiet : ∀ row ∈ leading, ScriptExecution.selected scope.commitments.projection scope.prepared row.job = none)
+    (prefixClean : ∀ row ∈ leading, row.scriptExecution = none)
+    (chosen : ScriptExecution.selected scope.commitments.projection scope.prepared r.job = some tx)
+    (admission : ScriptExecution.admitted scope.prepared tx = true)
+    (index : r.job.txIndex = 0) (coins : r.job.previousOutputs = [])
+    (tail : ReceiptInventory (VMFact sha raw scope.commitments.projection scope.prepared prim b.job p.script false)
+      scope.commitments.projection scope.prepared false original enriched replies hashes)
+    (restClean : tail.SurvivorsClean)
+    (services : ∃ noteJob u v,
+      TreeAllocation p.note s noteJob u ∧ TreeAllocation p.sapling u noteJob v ∧ live v ∧
+      Nonempty (CaptureService live p.note.path b.job scope.commitments.projection scope.prepared
+        (leading ++ { r with scriptExecution := some ⟨r.job, oldVersion, oldBranch, []⟩ } :: original)
+        p.localHash false p.script (externalJobs p.state (p.receiptMode.jobs scope))
+        (retainedCoinbaseSource exact quiet chosen admission index coins tail)))
+    (rounds : ∀ t, live t → ∃ (cell : IO.Ref (Array Lean.Json)) (w : World),
+      IO.mkRef (#[] : Array Lean.Json) t = .mk cell w) :
+    ∃ calls t, ((configured p equihash true b).authorize scope (replacement book tip)[edge].receipts).run s =
+      .ok (.ok calls) t ∧ calls.noteJob < NoteTree.Wire.jobBound ∧
+      calls.receipts = leading ++ { r with scriptExecution := some ⟨r.job, ScriptExecution.version tx, tx.branch, []⟩ } :: enriched := by
+  let row := { r with scriptExecution := some ⟨r.job, oldVersion, oldBranch, []⟩ }
+  let supplied := leading ++ row :: original
+  let fresh := leading ++ { r with scriptExecution := some ⟨r.job, ScriptExecution.version tx, tx.branch, []⟩ } :: enriched
+  have signatures : SignatureSource p scope supplied supplied := .native signatureMode supplied
+  have positive : supplied.all (·.ok) = true := (ordered_successful exact).1
+  refine configured_authorize_from_source (prior := fun calls _ => calls.receipts = fresh)
+    issued gate ?_ signatures.complete ?_ positive (.external stateMode)
+  · simp only [proofRows, proofMode, ↓reduceIte, retained, supplied, row]
+  · intro base route
+    have same : b = base := by simpa only [withSproutGroth16, proofMode, ↓reduceIte] using route
+    subst base
+    obtain ⟨noteJob,u,v,note,sapling,ready,⟨service⟩⟩ := services
+    refine ⟨challenge,noteJob,u,v,note,sapling,.scripted service rfl ready ?_ ?_ ?_⟩
+    · exact nonvacant_of_selected (r := row) (by simp [supplied]) chosen
+    · exact ReceiptInventory.SurvivorsClean.prependUnselected
+        (ReceiptInventory.Survivors.selected (r := row) (chosen := chosen) (allowed := admission)
+          (inputs := InputInventory.coinbase (j := row.job) index coins) restClean) quiet prefixClean
+    · intro capture t captured _ _ _ _ ready
+      obtain ⟨cell,w,allocated⟩ := rounds t ready
+      exact ⟨cell,w,allocated,captured⟩
 
 end Zcash.Runtime.Historical.BranchProbe.WorkerAuthorization

@@ -154,6 +154,88 @@ inductive ReceiptInventory (fact : DriveFact) (projection : MixedBlockProjection
         ({ r with scriptExecution := some ⟨r.job, version tx, tx.branch, rows⟩ } :: enriched)
         (rs ++ replies) (hs ++ hashes)
 
+/-- Conditions on the original rows that capture copies verbatim. A reached
+selected row is not a survivor, even when it has no inputs or rejects an input. -/
+inductive ReceiptInventory.Survivors {fact projection prepared} (keep : Receipt → Prop) :
+    ∀ {failed original enriched replies hashes},
+      ReceiptInventory fact projection prepared failed original enriched replies hashes → Prop where
+  | nil : Survivors keep (.nil (failed := failed))
+  | skipped {original enriched replies hashes} {r : Receipt}
+      {tail : ReceiptInventory fact projection prepared true original enriched replies hashes}
+      (head : keep r) (rest : Survivors keep tail) : Survivors keep (.skipped (r := r) tail)
+  | unselected {original enriched replies hashes} {r : Receipt}
+      {tail : ReceiptInventory fact projection prepared false original enriched replies hashes}
+      {chosen : ScriptExecution.selected projection prepared r.job = none}
+      (head : keep r) (rest : Survivors keep tail) : Survivors keep (.unselected chosen tail)
+  | selected {failed original enriched replies hashes} {r : Receipt} {tx rows rs hs}
+      {tail : ReceiptInventory fact projection prepared failed original enriched replies hashes}
+      {chosen : ScriptExecution.selected projection prepared r.job = some tx}
+      {allowed : admitted prepared tx = true}
+      {inputs : InputInventory fact r.job tx 0 (spends tx r.job.txIndex) r.job.previousOutputs rows rs hs failed}
+      (rest : Survivors keep tail) : Survivors keep (.selected chosen allowed inputs tail)
+
+abbrev ReceiptInventory.SurvivorsClean
+    (inventory : ReceiptInventory fact projection prepared failed original enriched replies hashes) : Prop :=
+  inventory.Survivors (fun r => r.scriptExecution = none)
+
+/-- Substituting arbitrary prior Script attachments on replaced rows leaves
+the fresh output, signing replies and HASH160 observations exactly unchanged. -/
+theorem ReceiptInventory.replaceOriginalScripts
+    {inventory : ReceiptInventory fact projection prepared failed original enriched replies hashes}
+    (replace : Receipt → Option ScriptTranscript)
+    (survivors : inventory.Survivors (fun r => r.scriptExecution = replace r)) :
+    ReceiptInventory fact projection prepared failed
+      (original.map (fun r => { r with scriptExecution := replace r })) enriched replies hashes := by
+  induction survivors with
+  | nil => exact .nil
+  | @skipped _ _ _ _ r _ head _ ih =>
+    have unchanged : { r with scriptExecution := replace r } = r := by rw [← head]
+    simpa only [List.map_cons, unchanged] using ReceiptInventory.skipped (r := r) ih
+  | @unselected _ _ _ _ r _ chosen head _ ih =>
+    have unchanged : { r with scriptExecution := replace r } = r := by rw [← head]
+    simpa only [List.map_cons, unchanged] using ReceiptInventory.unselected chosen ih
+  | @selected _ _ _ _ _ r _ _ _ _ _ chosen allowed inputs _ ih =>
+    exact .selected (r := { r with scriptExecution := replace r }) chosen allowed inputs ih
+
+theorem ReceiptInventory.survivorsClean_of_clean
+    (inventory : ReceiptInventory fact projection prepared failed original enriched replies hashes)
+    (clean : ∀ r ∈ original, r.scriptExecution = none) : inventory.SurvivorsClean := by
+  induction inventory with
+  | nil => exact Survivors.nil
+  | skipped _ ih => exact Survivors.skipped (clean _ (by simp)) (ih fun r hr => clean r (by simp [hr]))
+  | unselected chosen _ ih =>
+    exact Survivors.unselected (chosen := chosen) (clean _ (by simp)) (ih fun r hr => clean r (by simp [hr]))
+  | selected chosen allowed inputs _ ih =>
+    exact Survivors.selected (chosen := chosen) (allowed := allowed) (inputs := inputs)
+      (ih fun r hr => clean r (by simp [hr]))
+
+theorem ReceiptInventory.prependUnselected
+    (inventory : ReceiptInventory fact projection prepared false original enriched replies hashes)
+    (quiet : ∀ r ∈ leading, ScriptExecution.selected projection prepared r.job = none) :
+    ReceiptInventory fact projection prepared false (leading ++ original) (leading ++ enriched) replies hashes := by
+  induction leading with
+  | nil => exact inventory
+  | cons r rs ih =>
+    exact .unselected (quiet r (by simp)) (ih fun row mem => quiet row (by simp [mem]))
+
+theorem ReceiptInventory.SurvivorsClean.prependUnselected {leading : List Receipt}
+    {inventory : ReceiptInventory fact projection prepared false original enriched replies hashes}
+    (clean : inventory.SurvivorsClean)
+    (quiet : ∀ r ∈ leading, ScriptExecution.selected projection prepared r.job = none)
+    (prefixClean : ∀ r ∈ leading, r.scriptExecution = none) :
+    (inventory.prependUnselected quiet).SurvivorsClean := by
+  induction leading with
+  | nil => exact clean
+  | cons r rs ih =>
+    exact Survivors.unselected (chosen := quiet r (by simp)) (prefixClean r (by simp))
+      (ih (fun row mem => quiet row (by simp [mem])) (fun row mem => prefixClean row (by simp [mem])))
+
+theorem InputInventory.coinbase
+    (index : j.txIndex = 0) (coins : j.previousOutputs = []) :
+    InputInventory fact j tx 0 (spends tx j.txIndex) j.previousOutputs [] #[] #[] false := by
+  rw [index, coins]
+  exact .nil
+
 theorem ReceiptInventory.originalFields
     (inventory : ReceiptInventory fact projection prepared failed original enriched replies hashes) :
     enriched.map (fun r => { r with scriptExecution := none }) =

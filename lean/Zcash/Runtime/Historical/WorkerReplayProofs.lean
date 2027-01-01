@@ -18,33 +18,67 @@ inductive Itinerary (source : State → Candidate → State → Prop) : State �
   | here : Itinerary source state [] state
   | next : source before x after → Itinerary source after xs final → Itinerary source before (x :: xs) final
 
-/-- The per-occurrence delivery lemma is solved by the selected backend's
-primitive and storage contracts. The driver asks only about entered inputs
-at the actual parent and world, never about a successful overall replay. -/
-def EdgeDelivery (live : World → Prop) (source : State → Candidate → State → Prop)
+/-- Remaining original occurrences, last issued job, and acknowledged bytes. -/
+abbrev ReplayState := List Candidate → Nat → Nat → World → Prop
+
+/-- An empty replay issues no job. Otherwise its last issuance must fit
+the ABI, including when that issuance lands exactly one below the bound. -/
+def JobRoom (bound : Nat) (remaining : List Candidate) (job : Nat) : Prop :=
+  remaining = [] ∨ job + remaining.length < bound
+
+theorem JobRoom.next {bound x tail job} (room : JobRoom bound (x :: tail) job) :
+    job + 1 < bound ∧ JobRoom bound tail (job + 1) := by
+  rcases room with empty | fits
+  · cases empty
+  · simp only [List.length_cons] at fits
+    exact ⟨by omega, Or.inr (by omega)⟩
+
+theorem JobRoom.last {bound job x} (last : job + 2 = bound) :
+    JobRoom bound [x] job ∧ job + 1 < bound ∧ ¬ JobRoom bound [x] (job + 1) := by
+  simp [JobRoom]
+  omega
+
+/-- The actual phase predicate and both finite resources travel together. -/
+def Live (phase : ReplayState) (jobBound spoolQuota : Nat) : ReplayState :=
+  fun remaining job bytes s => phase remaining job bytes s ∧ JobRoom jobBound remaining job ∧ bytes ≤ spoolQuota
+
+/-- One successful check consumes an issuance but has not acknowledged the
+document. The checked phase cannot issue from this world. -/
+def CheckedDelivery (ready : ReplayState) (checked : Candidate → ReplayState) (source : State → Candidate → State → Prop)
     (observed : Edge → Prop) (checker : Nat → Checker IO) : Prop :=
-  ∀ c x after s limit, source c.active.state x after → live s → c.generation < limit →
-    ∃ (ok : Checked c x) (t : World), checker limit c x s = .ok (.ok ok) t ∧ live t ∧
-      (install ok).active.state = after ∧ observed (recorded ok)
+  ∀ c x tail after s job bytes limit, source c.active.state x after →
+    ready (x :: tail) job bytes s → c.generation < limit →
+    ∃ (ok : Checked c x) (t : World), checker limit c x s = .ok (.ok ok) t ∧
+      checked x tail (job + 1) bytes t ∧ (install ok).active.state = after ∧ observed (recorded ok)
+
+/-- A delivered occurrence advances to its exact tail, the next issuance
+counter and the new acknowledged prefix. Only this phase may issue again. -/
+def EdgeDelivery (ready : ReplayState) (source : State → Candidate → State → Prop)
+    (observed : Edge → Prop) (checker : Nat → Checker IO) : Prop :=
+  ∀ c x tail after s job bytes limit, source c.active.state x after →
+    ready (x :: tail) job bytes s → c.generation < limit →
+    ∃ (ok : Checked c x) (t : World) (nextBytes : Nat), checker limit c x s = .ok (.ok ok) t ∧
+      ready tail (job + 1) nextBytes t ∧ (install ok).active.state = after ∧ observed (recorded ok)
 
 /-- Installation and chronology are derived by following the real replay
 binds. One allowance is used for each entered block; undo and empty suffixes
 require no checker call. -/
-theorem Itinerary.rebuild {source live observed checker c blocks final s limit progress}
+theorem Itinerary.rebuild {source ready observed checker c blocks final s job bytes limit progress}
     (route : Itinerary source c.active.state blocks final)
-    (deliver : EdgeDelivery live source observed checker) (initial : live s)
+    (deliver : EdgeDelivery ready source observed checker) (initial : ready blocks job bytes s)
     (room : c.generation + blocks.length ≤ limit) :
-    At (rebuildM (checker limit) c progress blocks) s (fun out t => live t ∧
+    At (rebuildM (checker limit) c progress blocks) s (fun out t =>
+      (∃ nextBytes, ready [] (job + blocks.length) nextBytes t) ∧
       ∃ (next : Controller) (fresh : List Edge), out = .ok next ∧ Suffix c.active fresh next.active ∧
         fresh.map Edge.source = blocks.map Candidate.source ∧ next.active.state = final ∧
         next.generation = c.generation + blocks.length ∧ ∀ edge ∈ fresh, observed edge) := by
   generalize parent : c.active.state = before at route
-  induction route generalizing c s progress with
+  induction route generalizing c s job bytes progress with
   | here =>
     apply At.pure
-    exact ⟨initial,c,[],rfl,.here,rfl,parent,by simp,by simp⟩
+    exact ⟨⟨bytes, by simpa using initial⟩,c,[],rfl,.here,rfl,parent,by simp,by simp⟩
   | @next before x after xs final sourceStep rest ih =>
-    obtain ⟨ok,u,ran,alive,child,seen⟩ := deliver c x after s limit
+    obtain ⟨ok,u,_,ran,alive,child,seen⟩ := deliver c x xs after s job bytes limit
       (parent.symm ▸ sourceStep) initial (by simp only [List.length_cons] at room; omega)
     have stepRoom : (install ok).generation + xs.length ≤ limit := by
       change c.generation + 1 + xs.length ≤ limit
@@ -54,8 +88,9 @@ theorem Itinerary.rebuild {source live observed checker c blocks final s limit p
     rw [rebuildM]
     apply bind_at ran
     refine later.weaken ?_
-    rintro _ _ ⟨alive,next,fresh,rfl,suffix,originals,final,generation,view⟩
-    refine ⟨alive,next,recorded ok :: fresh,rfl,?_,?_,final,?_,?_⟩
+    rintro _ _ ⟨⟨bytes,ended⟩,next,fresh,rfl,suffix,originals,final,generation,view⟩
+    refine ⟨⟨bytes,?_⟩,next,recorded ok :: fresh,rfl,?_,?_,final,?_,?_⟩
+    · simpa only [List.length_cons, Nat.add_assoc, Nat.add_comm 1] using ended
     · have join {base previous ending} {edges : List Edge} (first : Suffix base previous (install ok).active)
           (tail : Suffix (install ok).active edges ending) : Suffix base (previous ++ edges) ending := by
         induction tail with
@@ -90,12 +125,13 @@ theorem suffix_originals {base fresh tip} (h : Suffix base fresh tip) :
 
 /-- Completion of the actual switch after the independent retained rewind.
 The zero-block retirement is still the executable `settle` decision. -/
-theorem switch_from_source {source live observed checker c keys blocks base final s budget}
+theorem switch_from_source {source ready observed checker c keys blocks base final s job bytes budget}
     (cut : rewind c.generation c.active keys = .ok base)
     (route : Itinerary source base.state blocks final)
-    (deliver : EdgeDelivery live source observed checker) (initial : live s)
+    (deliver : EdgeDelivery ready source observed checker) (initial : ready blocks job bytes s)
     (allowance : blocks.length ≤ budget) :
-    At (switchM (checker (c.generation + budget)) c keys blocks) s (fun out t => live t ∧
+    At (switchM (checker (c.generation + budget)) c keys blocks) s (fun out t =>
+      (∃ nextBytes, ready [] (job + blocks.length) nextBytes t) ∧
       out.failure = none ∧ out.progress = blocks.length ∧ out.published.active.state = final ∧
       out.published.generation = c.generation + max blocks.length 1 ∧
       ∃ fresh, Suffix base fresh out.published.active ∧
@@ -106,7 +142,7 @@ theorem switch_from_source {source live observed checker c keys blocks base fina
     route.rebuild (c := ⟨base,c.generation⟩) (progress := 0) deliver initial (Nat.add_le_add_left allowance _)
   apply bind_at run
   apply At.pure
-  change live t ∧ _
+  change (∃ nextBytes, ready [] (job + blocks.length) nextBytes t) ∧ _
   refine ⟨alive,rfl,rfl,?_,?_,fresh,?_,originals,seen⟩
   · change (if blocks.length = 0 then retire next else next).active.state = final
     split <;> exact after
@@ -118,14 +154,15 @@ theorem switch_from_source {source live observed checker c keys blocks base fina
 
 /-- Default staged commits are funded by the entered block count, with no
 whole-switch success or separate capacity check assumed. -/
-theorem staged_from_source {source live observed checker c owner u b undo blocks keys base final s stage}
+theorem staged_from_source {source ready observed checker c owner u b undo blocks keys base final s job bytes stage}
     (entered : WorkerStage.Stage.Source stage owner u b b undo blocks)
     (same : c.generation = owner.generation) (undoCount : undo.length = u) (blockCount : blocks.length = b)
     (handles : selectHandles c.generation c.active.records undo = .ok keys)
     (cut : rewind c.generation c.active keys = .ok base)
     (route : Itinerary source base.state blocks final)
-    (deliver : EdgeDelivery live source observed checker) (initial : live s) :
-    At (WorkerStage.commitStaged checker c owner.wire stage) s (fun out t => live t ∧
+    (deliver : EdgeDelivery ready source observed checker) (initial : ready blocks job bytes s) :
+    At (WorkerStage.commitStaged checker c owner.wire stage) s (fun out t =>
+      (∃ nextBytes, ready [] (job + blocks.length) nextBytes t) ∧
       out.failure = none ∧ out.progress = blocks.length ∧ out.published.active.state = final ∧
       ∃ fresh, Suffix base fresh out.published.active ∧
         fresh.map Edge.source = blocks.map Candidate.source ∧ ∀ edge ∈ fresh, observed edge) := by
@@ -138,14 +175,15 @@ theorem staged_from_source {source live observed checker c owner u b undo blocks
 an actual publication. `ConsensusEq` compares the itinerary's independently
 specified final state to the selected contender, not to an IO result. The
 book retains all comparison entries and its own revision. -/
-theorem publish_from_source {source live observed checker p book tip final s}
+theorem publish_from_source {source ready observed checker p book tip final s job bytes}
     (selected : nominate book = .ok tip) (history : Certified p book.current.active)
     (route : ∀ base, rewind book.current.generation book.current.active (handles book tip) = .ok base →
       Itinerary source base.state (replacement book tip) final)
     (agrees : ConsensusEq final tip.path.state)
-    (deliver : EdgeDelivery live source observed checker) (initial : live s) :
+    (deliver : EdgeDelivery ready source observed checker) (initial : ready (replacement book tip) job bytes s) :
     At (publishM (checker (book.current.generation + (replacement book tip).length)) book (ticket book tip)) s
-      (fun result t => live t ∧ result.status = .published ∧ Matches result.book.current.active tip.path ∧
+      (fun result t => (∃ nextBytes, ready [] (job + (replacement book tip).length) nextBytes t) ∧
+        result.status = .published ∧ Matches result.book.current.active tip.path ∧
         result.progress = (replacement book tip).length ∧
         result.book.current.generation = book.current.generation + max (replacement book tip).length 1 ∧
         result.book.tips = book.tips ∧

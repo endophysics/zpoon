@@ -1,6 +1,6 @@
 -- Opt in to the legacy Action verifier and historical setup proofs together.
 import Zcash.Runtime.Historical.MonetaryPublication
-import Zcash.Runtime.Historical.WorkerSelected
+import Zcash.Runtime.Historical.WorkerServed
 import Zcash.Chain.Historical.SproutSelectedCircuit
 
 namespace Zcash.Chain.Historical.Monetary

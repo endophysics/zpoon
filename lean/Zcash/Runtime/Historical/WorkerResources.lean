@@ -3,12 +3,76 @@ module
 public import Zcash.Runtime.Historical.WorkerPreparation
 public import Zcash.Runtime.Historical.WorkerStageProofs
 public import Zcash.Runtime.Historical.Frames
+public import Zcash.Runtime.Historical.WorkerReplayProofs
 
 @[expose] public section
 
 namespace Zcash.Runtime.Historical.BranchProbe.WorkerResources
 
 open Zcash.Chain.Historical.Branch Zcash.Chain.Historical.Selection Zcash.Validation.Historical
+open WorkerPreparation WorkerReplay
+
+/-- The selected SHA and ordinary BLAKE exchanges use this physical request
+limit, irrespective of how much primitive traffic the entire command needs. -/
+def preparationWireLimit : Nat := 64 * 1024 * 1024
+
+/-- The host covers the actual plan, including the selected concrete BLAKE
+input limit when applicable. Each request is tied to a real remaining suffix
+of the plan and an indexed provider cursor, not a repeatedly callable world
+invariant. The native envelope and local input axes are independent of total
+work and of the command's input frame quota. -/
+def PreparationSupply (localHash : Bool) (plan : Schedule α) (s : World) (post : World → Prop) : Prop :=
+  ∃ (capacity : Traffic) (cursor : List Turn → World → Prop),
+    plan.traffic.Fits capacity ∧ capacity.wire ≤ preparationWireLimit ∧
+    (localHash = true → capacity.blakeInput ≤ Zcash.Primitives.Blake2b256.Batch.maxInputBytes) ∧
+    (∀ step ∈ plan.turns, step.coordinates) ∧ cursor plan.turns s ∧
+    (∀ earlier step tail w, earlier ++ step :: tail = plan.turns →
+      cursor (step :: tail) w → (Turn.total (step :: tail)).Fits capacity →
+      step.traffic.wire ≤ preparationWireLimit →
+      (localHash = true → step.traffic.blakeInput ≤ Zcash.Primitives.Blake2b256.Batch.maxInputBytes) →
+      step.coordinates →
+      ∃ t, step.run w t ∧ cursor tail t) ∧
+    (∀ t, cursor [] t → post t)
+
+theorem PreparationSupply.needs {localHash α} {plan : Schedule α} {s post}
+    (service : PreparationSupply localHash plan s post) : plan.needs s post := by
+  obtain ⟨capacity, cursor, covered, wire, localInput, coordinates, initial, step, done⟩ := service
+  change Turn.deliver plan.turns s post
+  have deliver (remaining earlier) (w : World) (suffix : earlier ++ remaining = plan.turns)
+      (ready : cursor remaining w) (funded : (Turn.total remaining).Fits capacity) :
+      Turn.deliver remaining w post := by
+    induction remaining generalizing earlier w with
+    | nil => exact done w ready
+    | cons turn tail ih =>
+      have domain : turn.coordinates := coordinates turn (by
+        rw [← suffix]
+        exact List.mem_append_right _ (List.mem_cons_self ..))
+      rw [Turn.total] at funded
+      obtain ⟨t, ran, next⟩ := step earlier turn tail w suffix ready funded
+        ((Nat.le_max_left ..).trans (funded.2.2.2.1.trans wire))
+        (fun localMode => (Nat.le_max_left ..).trans (funded.2.2.2.2.trans (localInput localMode))) domain
+      exact ⟨t, ran, ih (earlier ++ [turn]) t (by simpa only [List.append_assoc, List.singleton_append] using suffix)
+        next funded.tail⟩
+  exact deliver plan.turns [] s rfl initial covered
+
+/-- `backendCore` increments before returning the job. Empty workloads fit
+even after the last admissible job has been used. -/
+def availableJobs (bound lastIssued : Nat) : Nat := bound - (lastIssued + 1)
+
+theorem initialLive {phase bound quota blocks job bytes s}
+    (initial : phase blocks job bytes s) (issuances : blocks.length ≤ availableJobs bound job)
+    (space : bytes ≤ quota) : Live phase bound quota blocks job bytes s := by
+  refine ⟨initial, ?_, space⟩
+  cases blocks with
+  | nil => exact Or.inl rfl
+  | cons x xs =>
+    simp only [List.length_cons, availableJobs] at issuances
+    exact Or.inr (by simp only [List.length_cons]; omega)
+
+theorem last_available_job {bound job} (last : job + 2 = bound) :
+    availableJobs bound job = 1 ∧ availableJobs bound (job + 1) = 0 := by
+  unfold availableJobs
+  omega
 
 /-- `readMeasured`'s payload quota excludes the LF. A staged logical command
 has one demand per segment, not a physical limit on the sum. -/

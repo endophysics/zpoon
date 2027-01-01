@@ -1,7 +1,7 @@
 module
 
 public import Zcash.Chain.Historical.BranchSourceProofs
-public import Zcash.Runtime.Historical.WorkerSelected
+public import Zcash.Runtime.Historical.WorkerServed
 public import Zcash.Chain.Historical.Monetary
 
 @[expose] public section
@@ -101,8 +101,8 @@ theorem opened_value
 
 /-- A source itinerary drives the selected parser arm and both mandatory
 spool gates before the actor receives the exact installed book. -/
-abbrev selected_from_original := @WorkerSelected.local_selected_from_source
+abbrev selected_from_original := @WorkerServed.serve_local_original
 
-abbrev staged_from_original := @WorkerSelected.local_staged_from_source
+abbrev staged_from_original := @WorkerServed.staged_decision_from_source
 
 end Downstream.Branch

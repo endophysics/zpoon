@@ -892,7 +892,7 @@ private theorem finishForM_proofInputs (mode : ReceiptMode)
     | error e => simp [finishForM, staged, Except.map] at accepted
     | ok bound =>
       exact ⟨bound, rfl, Except.ok.inj (by simpa only [finishForM, mapId, staged, Except.map] using accepted)⟩
-  simp only [finishBoundM, bind, ExceptT.bind, ExceptT.mk, ExceptT.run, ExceptT.bindCont,
+  simp only [finishBoundM, withHistoryPlanM, bind, ExceptT.bind, ExceptT.mk, ExceptT.run, ExceptT.bindCont,
     ExceptT.pure, pure, mapId, Except.mapError] at finished
   cases header : checkHeaderM (m := Id) exchange job scope with
   | error e => simp [header] at finished
@@ -1034,7 +1034,7 @@ theorem finishForM_success_truthful (mode : ReceiptMode) (blake : Zcash.Primitiv
     (Zcash.Primitives.Sha256.Batch.ideal_truthful _) truth job _ _ _ inventory jsPass
   have truthfulHeader := checkHeaderM_truthful blake exchange truth job scope
   have mapId {α β : Type} (f : α → β) (value : Id α) : f <$> value = f value := rfl
-  simp only [finishForM, finishBoundM, bind, ExceptT.bind, ExceptT.mk, ExceptT.run, ExceptT.bindCont,
+  simp only [finishForM, finishBoundM, withHistoryPlanM, bind, ExceptT.bind, ExceptT.mk, ExceptT.run, ExceptT.bindCont,
     ExceptT.pure, pure, mapId, truthfulHeader, modernPass, v4Pass, jsPass] at accepted
   cases header : checkHeader blake scope with
   | error error => simp [header] at accepted

@@ -796,7 +796,7 @@ private theorem finishBound {send history note sapling hash sinsemilla tree}
     Success (MixedBlockValidation.finishBoundM mode send history note sapling j n scope rows sprout)
       (MixedBlockValidation.finishBoundM (m := Id) mode (Blake2b256.Batch.ideal hash) (historyExchange hash)
         (NoteTreeStaged.idealExchange sinsemilla) (SaplingTreeStaged.idealExchange tree) j n scope rows sprout) := by
-  unfold MixedBlockValidation.finishBoundM
+  unfold MixedBlockValidation.finishBoundM MixedBlockValidation.withHistoryPlanM
   apply liftedStage (checkHeader blake _ _)
   intro checked
   apply liftedStage (map_error (saplingRun pedersen _ _) _)
