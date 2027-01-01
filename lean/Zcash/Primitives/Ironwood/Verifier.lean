@@ -1,5 +1,6 @@
 import Ironwood.Snark.Soundness.Main
 import Ironwood.Arithmetic.FastMsm
+import Zcash.Primitives.Ironwood.KeyDigestFast
 
 /-! Executable decision procedure for the upstream single-bundle predicate.
 There is no second proof parser, transcript, query assembler or group equation. -/
@@ -48,7 +49,7 @@ def Accepts (k : Parameters) (n : Nat) (rows : RawInstances (k.shape n) Fp)
 
 private def typed (k : Parameters) (n : Nat)
     (commitments : Fin n → Nat → VestaG) (ps : ProofString (k.shape n) Fp VestaG) : Bool :=
-  let challenges := deriveChallengesForStatement halo2Transcript (keyDigest k.description)
+  let challenges := deriveChallengesForStatement halo2Transcript (keyDigestLinear k.description)
     commitments ps
   match assemble? k.vk commitments ps challenges with
   | none => false
@@ -62,6 +63,7 @@ private theorem typed_iff (k : Parameters) (n : Nat) (commitments : Fin n → Na
       DeployedAccepts (k.shape n) k.urs k.domain k.vk commitments ps
         (deriveChallengesForStatement halo2Transcript (keyDigest k.description) commitments ps) := by
   unfold typed DeployedAccepts
+  rw [keyDigestLinear_eq]
   dsimp only
   cases assemble? k.vk commitments ps
       (deriveChallengesForStatement halo2Transcript (keyDigest k.description) commitments ps) with
