@@ -2405,10 +2405,14 @@ import all Zcash.Primitives.Jubjub.GroupHash.SignatureBases
 import all Zcash.Primitives.PHGR.Curve
 import all Zcash.Primitives.PHGR.Encoding
 import all Zcash.Primitives.PHGR.Field
+import all Zcash.Primitives.PHGR.FieldLaws
 import all Zcash.Primitives.PHGR.Key
 import all Zcash.Primitives.PHGR.Pairing
+import all Zcash.Primitives.PHGR.Primes
 import all Zcash.Primitives.PHGR.SelectedBytes
 import all Zcash.Primitives.PHGR.Target
+import all Zcash.Primitives.PHGR.TargetField
+import all Zcash.Primitives.PHGR.TargetLaws
 import all Zcash.Primitives.PHGR.Verifier
 import all Zcash.Primitives.Pallas
 import all Zcash.Primitives.Pallas.Concrete
@@ -2728,13 +2732,15 @@ run_cmd do
   -- dispatch, checker, receipt reuse and the atomic publication path.
   let calls ← closure env ``Zcash.Runtime.Historical.BranchProbe.run true
   for required in [``Zcash.Runtime.Historical.SelectionProbe.operate,
+      ``Zcash.Runtime.Historical.SelectionProbe.perform,
       ``Zcash.Runtime.Historical.BranchProbe.selectedCommand,
       ``Zcash.Runtime.Historical.BranchProbe.WorkerPublication.chooseRetained,
       ``Zcash.Runtime.Historical.BranchProbe.WorkerPublication.persistAttempt,
       ``Zcash.Runtime.Historical.BranchProbe.WorkerPublication.sealSelected,
       ``Zcash.Runtime.Historical.BranchProbe.WorkerPublication.persistPublication,
       ``Zcash.Runtime.Historical.BranchProbe.replayBackend,
-      ``Zcash.Runtime.Historical.JoinSplitSignatures.replayReceipts, ``receive, ``register,
+      ``Zcash.Runtime.Historical.JoinSplitSignatures.replayReceipts, ``receiveWith,
+      ``Zcash.Block.Supported.decodeExact, ``register,
       ``completeM, ``checkedAt, ``plan, ``nominate, ``winner, ``eligible, ``score, ``choose,
       ``publishM, ``ticket, ``handles, ``replacement, ``Edge.result, ``MixedBlockValidation.Accepted.receipts,
       ``switchM, ``rewindKnown, ``validateM, ``classify, ``AttemptFor, ``headerChecks,

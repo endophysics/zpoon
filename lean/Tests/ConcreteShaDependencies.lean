@@ -2363,10 +2363,14 @@ import all Zcash.Primitives.Jubjub.GroupHash.SignatureBases
 import all Zcash.Primitives.PHGR.Curve
 import all Zcash.Primitives.PHGR.Encoding
 import all Zcash.Primitives.PHGR.Field
+import all Zcash.Primitives.PHGR.FieldLaws
 import all Zcash.Primitives.PHGR.Key
 import all Zcash.Primitives.PHGR.Pairing
+import all Zcash.Primitives.PHGR.Primes
 import all Zcash.Primitives.PHGR.SelectedBytes
 import all Zcash.Primitives.PHGR.Target
+import all Zcash.Primitives.PHGR.TargetField
+import all Zcash.Primitives.PHGR.TargetLaws
 import all Zcash.Primitives.PHGR.Verifier
 import all Zcash.Primitives.Pallas.Concrete
 import all Zcash.Primitives.Pallas.Decode
