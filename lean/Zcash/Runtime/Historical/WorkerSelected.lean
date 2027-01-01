@@ -90,11 +90,13 @@ set_option maxHeartbeats 600000 in
 from original source transitions, normalized provider schedules, and
 concrete mandatory storage provision. The retained allowance and the fact
 that the final decision is mandatory are derived, not operator premises. -/
-theorem local_selected_from_source {p root providers equihash live context spool failed run tip final s frame outcome
+theorem local_selected_from_source {p providers equihash live context spool failed run tip final s frame outcome
     job priorBytes rows}
     (command : PublishCommand run frame (ticket run.book tip) none)
-    (registry : Registry p root run.book) (selected : nominate run.book = .ok tip)
-    (history : Certified p run.book.current.active)
+    (unique : ∀ t ∈ run.book.tips, t.rank = tip.rank → t = tip)
+    (contenders : ∀ t ∈ eligible run.book, SourceTotal t.path (score t))
+    (selected : nominate run.book = .ok tip)
+    (history : ∃ start edges, Suffix ⟨start, []⟩ edges run.book.current.active)
     (route : ∀ base, rewind run.book.current.generation run.book.current.active (handles run.book tip) = .ok base →
       Itinerary (LocalSource p providers equihash true) base.state (replacement run.book tip) final)
     (agrees : ConsensusEq final tip.path.state)
@@ -127,6 +129,7 @@ theorem local_selected_from_source {p root providers equihash live context spool
           Returned (choose limit run.book (ticket run.book tip)) result ∧
           result.status = .published ∧ Matches result.book.current.active tip.path ∧
           Greatest run.book.tips run.book.limits run.book.current.active tip ∧
+          result.progress = (replacement run.book tip).length ∧
           (∃ base fresh, rewind run.book.current.generation run.book.current.active (handles run.book tip) = .ok base ∧
             Suffix base fresh result.book.current.active ∧ fresh.map Edge.source = (replacement run.book tip).map Candidate.source) ∧
           (selectedInstall run.book.current (some run) sealed.1 sealed.2).controller = result.book.current ∧
@@ -141,14 +144,14 @@ theorem local_selected_from_source {p root providers equihash live context spool
       (attemptWith providers origin.limit (replayBackend providers (configured providers equihash false))) :=
     localDelivery services
   refine (sealed_default_from_source (context := context) (decode := candidateWith providers.joinSplitSignatures)
-    command registry selected history route agrees (CheckedDelivery.persisted dispatch storage measured)
+    command unique selected history route agrees (CheckedDelivery.persisted dispatch storage measured)
     (fun _ retired => selectedEvidence_some retired) decisionStorage.supply
     (fun base cut => WorkerResources.initialLive (initial base cut) issuances (rows.initial_le priorBytes))
     measured).weaken ?_
-  rintro _ _ ⟨result,rfl,ran,published,matched,_,_,⟨base,fresh,cut,suffix,originals,_⟩,acknowledged⟩
+  rintro _ _ ⟨result,rfl,ran,published,matched,progress,_,⟨base,fresh,cut,suffix,originals,_⟩,acknowledged⟩
   obtain ⟨installed,session,_⟩ := selectedInstall_exact (run := run) (key := ticket run.book tip) published
-  exact ⟨result,rfl,ran,published,matched,greatest registry (nomination selected).1,
-    ⟨base,fresh,cut,suffix,originals⟩,installed,session,acknowledged⟩
+  exact ⟨result,rfl,ran,published,matched,greatest_of_eligible_work contenders (nomination selected).1,
+    progress,⟨base,fresh,cut,suffix,originals⟩,installed,session,acknowledged⟩
 
 /-- The selected non-replay local worker spends the allowance of this
 stage and persists each entered answer. Raising an adequate allowance

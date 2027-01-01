@@ -46,15 +46,17 @@ def Output (sink : String → IO Unit) (snapshot : State → IO Document) (ref :
 excluded by the actual byte classifier. The selected actor writes the same
 book before the first frame and after the last; `Returned` is for the exact
 wrapped replay that selected it, allowing downstream conservation readback. -/
-theorem serve_local_original {p root providers equihash live} {context : AttemptContext} {spool failed} {run : SelectionProbe.Session}
+theorem serve_local_original {p providers equihash live} {context : AttemptContext} {spool failed} {run : SelectionProbe.Session}
     {tip final s frame job} {actor : Actor} {ref : IO.Ref Actor} {sink snapshot} {line : String} {ceiling : Nat}
     (wire : Lean.Json.parse line = .ok frame) (funded : line.utf8ByteSize ≤ ceiling)
     (current : actor.controller = run.book.current) (opened : actor.selection = some run)
     (op : context.operation = some "workPublish")
     (owner : context.owner = [run.book.current.generation,run.book.revision])
     (command : PublishCommand run frame (ticket run.book tip) none)
-    (registry : Registry p root run.book) (selected : nominate run.book = .ok tip)
-    (history : Certified p run.book.current.active)
+    (unique : ∀ t ∈ run.book.tips, t.rank = tip.rank → t = tip)
+    (contenders : ∀ t ∈ eligible run.book, SourceTotal t.path (score t))
+    (selected : nominate run.book = .ok tip)
+    (history : ∃ start edges, Suffix ⟨start, []⟩ edges run.book.current.active)
     (route : ∀ base, rewind run.book.current.generation run.book.current.active (handles run.book tip) = .ok base →
       Itinerary (LocalSource p providers equihash true) base.state (replacement run.book tip) final)
     (agrees : ConsensusEq final tip.path.state)
@@ -98,6 +100,7 @@ theorem serve_local_original {p root providers equihash live} {context : Attempt
       (fun _ t => ∃ result u, result.status = .published ∧
         (Returned (choose origin.limit run.book key) result ∧ Matches result.book.current.active tip.path ∧
           Greatest run.book.tips run.book.limits run.book.current.active tip ∧
+          result.progress = (replacement run.book tip).length ∧
           (∃ base fresh, rewind run.book.current.generation run.book.current.active (handles run.book tip) = .ok base ∧
             Suffix base fresh result.book.current.active ∧ fresh.map Edge.source = (replacement run.book tip).map Candidate.source) ∧
           SelectedAcknowledged origin rows checker context spool failed run key
@@ -116,18 +119,19 @@ theorem serve_local_original {p root providers equihash live} {context : Attempt
     apply selectedCommand_served (key := ticket run.book tip) (meaning := fun result t =>
       Returned choose result ∧ Matches result.book.current.active tip.path ∧
         Greatest run.book.tips run.book.limits run.book.current.active tip ∧
+        result.progress = (replacement run.book tip).length ∧
         (∃ base fresh, rewind run.book.current.generation run.book.current.active (handles run.book tip) = .ok base ∧
           Suffix base fresh result.book.current.active ∧ fresh.map Edge.source = (replacement run.book tip).map Candidate.source) ∧
         SelectedAcknowledged origin rows checker context spool failed run (ticket run.book tip)
           (historicalOutcome context.invocation context.owner context.operation) choose result t)
-    · have derivation := local_selected_from_source command registry selected history route agrees services storage
+    · have derivation := local_selected_from_source command unique contenders selected history route agrees services storage
         decisionStorage initial issuances measured
       rw [current,opened,op]
       rw [op] at derivation
       exact derivation.weaken (by
-        rintro _ _ ⟨result,eq,ran,published,matched,greatest,fresh,_,_,acknowledged⟩
-        exact ⟨result,eq,published,ran,matched,greatest,fresh,acknowledged⟩)
-    · exact fun result u published meaning sealed => output result u published sealed meaning.2.2.2.2
+        rintro _ _ ⟨result,eq,ran,published,matched,greatest,progress,fresh,_,_,acknowledged⟩
+        exact ⟨result,eq,published,ran,matched,greatest,progress,fresh,acknowledged⟩)
+    · exact fun result u published meaning sealed => output result u published sealed meaning.2.2.2.2.2
 
 @[no_expose] def outputFailureNotice (sink : String → IO Unit) (o : Report.Outcome) : IO Unit :=
   try sink (frameError o) catch _ => pure ()

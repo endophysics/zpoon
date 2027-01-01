@@ -1,8 +1,10 @@
 -- The selected Action verifier and its publication certificates are opt-in.
+import Zcash.Chain.Historical.SourceAuthority
 import Zcash.Runtime.Historical.StatePublication
 import Zcash.Runtime.Historical.WorkerConcreteCompletion
 import Zcash.Runtime.Historical.WorkerPreparationResources
 import Zcash.Runtime.Historical.WorkerInventory
+import Zcash.Runtime.Historical.WorkerPhgr
 
 namespace Zcash.Runtime.Historical.BranchProbe.WorkerLocalExecution
 
@@ -74,9 +76,10 @@ open Zcash.Chain.Historical.Selection WorkerPublication in
 /-- Derive the selected retained publication from its actual spool-wrapped
 return. Both state and authorization are on the newly issued suffix with
 the original replacement inputs, not the contender's earlier proof records. -/
-theorem configured_retained {p root providers equihash limit context spool failed book key result}
+theorem configured_retained {p providers equihash limit context spool failed book key result}
     (selection : LocalSelection p providers) (sprout : providers.localSprout = true)
-    (registry : Registry p root book)
+    (contenders : ∀ tip ∈ eligible book,
+      RetainedProofs p LocalDecision.check .fullLocal providers.localSapling tip.path)
     (ran : Returned
       (chooseRetained providers (configured providers equihash false) (persistAttempt context spool failed)
         limit book key) result)
@@ -88,9 +91,13 @@ theorem configured_retained {p root providers equihash limit context spool faile
       result.progress = (replacement book tip).length ∧
       ∀ e ∈ fresh, LocalProofObserved p LocalDecision.check .fullLocal providers.localSapling e ∧
         LocalStateObserved p providers.state providers.receiptMode e := by
-  have enabled : providers.state.enabled = true := by simp [LocalState.Mode.enabled, selection.trees]
-  exact streamed_state_local registry (configuredLocalIO selection equihash true)
-    (fun b => configuredStateAuthorizer (b := b) (equihash := equihash) (replay := false) enabled)
-    (fun _ => sprout) ran published
+  obtain ⟨tip,base,fresh,picked,owned,matched,cut,suffix,sources,seen,progress⟩ :=
+    publishM_returned (observed := fun e =>
+      LocalProofObserved p LocalDecision.check .fullLocal providers.localSapling e ∧
+        LocalStateObserved p providers.state providers.receiptMode e)
+      (fun _ _ _ done => configured_attempt (equihash := equihash) (replay := true)
+        selection sprout (persistAttempt_readback done)) ran published
+  exact ⟨tip,base,fresh,owned,greatest_of_eligible_work (fun t mem => (contenders t mem).work)
+    (nomination picked).1,matched,cut,suffix,sources,progress,seen⟩
 
 end Zcash.Runtime.Historical.BranchProbe.WorkerLocalExecution

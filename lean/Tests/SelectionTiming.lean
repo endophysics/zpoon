@@ -20,6 +20,12 @@ example : classify (.prepare (.prepare (.rejected .prepare .headerTime))) = .rej
 example : classify (.finish (.sproutConstruction (.unknownAnchor 1 0))) = .rejected := rfl
 example : classify (.finish (.sproutConstruction (.anchorCache 1 0))) = .blocked := rfl
 
+-- A definite local negative is not missing evidence or a disagreement.
+example (input : JoinSplitPlan.SignatureInput) :
+    classify (.finish (.joinSplitInputs (.localSignatureInvalid 1 "sodium1015" input))) = .rejected ∧
+    classify (.finish (.joinSplitInputs (.localSignatureDisagreement 1 "sodium1015" input))) = .blocked ∧
+    classify (.finish (.joinSplitInputs (.localSignatureUnsupported 1))) = .unsupported := ⟨rfl,rfl,rfl⟩
+
 -- Exercise workCheck's actual transition. Both retire their owner and
 -- preserve the incumbent; only the definite equation failure is invalid.
 open Zcash.Chain.Historical.Branch in

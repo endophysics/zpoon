@@ -66,6 +66,8 @@ private def controls (key : SelectedKey) (inputs : List Nat) (proof : ByteArray)
   expect key "noncanonical G2 coordinate q²" inputs big (.error (.proof .coordinate))
   let swapped := proof.extract 33 66 ++ proof.extract 0 33 ++ proof.extract 66 proofSize
   expect key "swapped A/A′" inputs swapped (.error .commitmentA)
+  expect key "negated B′" inputs (proof.set! 131 (proof[131]! ^^^ 1)) (.error .commitmentB)
+  expect key "negated C′" inputs (proof.set! 197 (proof[197]! ^^^ 1)) (.error .commitmentC)
   expect key "short strong-IC input" ns proof (.error .arity)
   expect key "explicit constant added" (1 :: inputs) proof (.error .arity)
   expect key "noncanonical scalar n+r" ((n + r) :: ns) proof (.error .scalar)

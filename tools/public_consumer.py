@@ -481,7 +481,7 @@ _HISTORICAL_PROOFS = {
     "SourceAuthority": "Zcash.Chain.Historical.SourceAuthority",
     "Branch": ("Zcash.Chain.Historical.BranchSourceProofs", "Zcash.Runtime.Historical.WorkerServed",
                "Zcash.Chain.Historical.Monetary"),
-    "HistoricalPhgr": ("Zcash.Runtime.Historical.SproutPublication",
+    "HistoricalPhgr": ("Zcash.Primitives.PHGR.VerifierLaws", "Zcash.Runtime.Historical.WorkerPhgr",
                        "Zcash.Runtime.Historical.RedJubjub.CoveredExecution"),
     "CrossPoolComposition": ("Zcash.Proofs", "Zcash.Chain.Historical.Monetary"),
     "SaplingCircuit": "Zcash.Chain.Historical.SaplingSelectedCircuit",

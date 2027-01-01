@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Chain.Historical.BranchLedgerProofs
+public import Zcash.Chain.Historical.Ironwood.LocalRetained
 public import Zcash.Chain.Historical.ReserveInstallation
 public import Zcash.Validation.Historical.ModernPresence
 
@@ -58,6 +59,18 @@ theorem Edge.sourceAuthorityWith {mode sha hash} {edge : Edge}
       .ok edge.result.prepared) :
     InstalledDeferred edge.before edge.result.prepared edge.after ∧ EdgeModernPresence edge :=
   edge.sourceAuthority source.1 ready source.2.2.2.2
+
+/-- The selected finisher gives the exact filtered receipt mode, original
+preparation and installation. No native observation of an omitted job is
+required on a locally authorized replacement. -/
+theorem LocalProofObserved.sourceAuthority {p check mode keys edge}
+    (observed : LocalProofObserved p check mode keys edge) :
+    InstalledDeferred edge.before edge.result.prepared edge.after ∧ EdgeModernPresence edge := by
+  obtain ⟨out,same,done⟩ := observed
+  have selected := done.source.selected
+  have ready := done.source.prepareBlock
+  rw [same] at selected ready
+  exact edge.sourceAuthorityWith selected ready
 
 /-- Fresh checked replacement edges use the same authorities as arrival-order
 validation. The original source and actual parent are those of each rebuilt

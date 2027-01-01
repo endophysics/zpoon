@@ -208,9 +208,15 @@ private def run (sha blake : String) (plan : HistoryPlan)
     IO UInt32 := do
   let state := plan.authorization.state
   let standalone := match plan.joinSplitSignatures with | some (.standalone _) => true | _ => false
-  let sproutGroth16 ← JoinSplitProofs.initializeRoute plan.authorization.sproutGroth16
-  let sproutPhgr ← JoinSplitProofs.initializePhgrRoute plan.authorization.sproutPhgr
-  let proofs : JoinSplitPlan.ProofRoute := ⟨sproutGroth16, sproutPhgr⟩
+  let selected ← plan.config.mapM fun config => do
+    let keys ← JoinSplitProofs.loadCoveredKeys config
+    pure (⟨config, keys⟩ : (config : ExecutionConfig) × JoinSplitProofs.CoveredKeys config)
+  let proofs ← match selected with
+    | some ⟨_, keys⟩ => pure keys.route
+    | none => do
+      let groth16 ← JoinSplitProofs.initializeRoute plan.authorization.sproutGroth16
+      let phgr ← JoinSplitProofs.initializePhgrRoute plan.authorization.sproutPhgr
+      pure (⟨groth16, phgr⟩ : JoinSplitPlan.ProofRoute)
   -- The covered finisher does not hold a native provider. These legacy
   -- handles are inert and do not even receive the ignored executable paths.
   let history ← History.Backend.create (if state.verdicts then "" else blake)
@@ -223,7 +229,7 @@ private def run (sha blake : String) (plan : HistoryPlan)
         redJubjub plan.equihash (if plan.localSaplingTree then some pedersen else none)
         (plan.recovery.map fun selected => (selected.name, fun scope rows receiptMode => selected.recover scope rows receiptMode))
         plan.profile plan.sprout plan.joinSplitSignatures
-        (plan.authorization.sapling == .compareProofs) localAuth state sproutGroth16 sproutPhgr plan.config initialized
+        (plan.authorization.sapling == .compareProofs) localAuth state proofs.groth16 proofs.phgr selected initialized
       return 0
     finally
       notes.stop

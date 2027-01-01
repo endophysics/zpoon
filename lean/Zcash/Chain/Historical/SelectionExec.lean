@@ -59,10 +59,12 @@ def receive (s : Book) (n : Notice) : Except Status (Book × Nat) := do
 justify consensus rejection. Only definite validator refusals are so labelled. -/
 def classify : Failure → Status
   | .prepare (.prepare (.unsupported _)) | .prepare (.policy _) | .signatureDeployment => .unsupported
+  | .finish (.joinSplitInputs (.localSignatureUnsupported _)) => .unsupported
   | .prepare (.prepare .localFuture) => .timeDeferred
   | .prepare (.prepare (.rejected _ .parent)) => .unknownParent
   | .prepare (.prepare (.rejected _ .receipt)) => .blocked
   | .prepare (.prepare (.rejected ..)) | .prepare .transactionRoot | .prepare .headerCommitment
+  | .finish (.joinSplitInputs (.localSignatureInvalid ..))
   | .finish (.joinSplitInputs (.localGroth16Invalid ..))
   | .finish (.joinSplitInputs (.localPhgrInvalid ..))
   | .finish (.scriptExecution (.script ..)) => .rejected

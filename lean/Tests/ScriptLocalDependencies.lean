@@ -2557,7 +2557,6 @@ import all Zcash.Validation.Historical.JoinSplitMeaning
 import all Zcash.Validation.Historical.JoinSplitPlan.BytesProofs
 import all Zcash.Validation.Historical.JoinSplitPlan.Ed25519
 import all Zcash.Validation.Historical.JoinSplitPlan.Groth16Mode
-import all Zcash.Validation.Historical.JoinSplitPlan.Groth16Schedule
 import all Zcash.Validation.Historical.JoinSplitPlan.LocalAuthorization
 import all Zcash.Validation.Historical.JoinSplitPlan.LocalGroth16
 import all Zcash.Validation.Historical.JoinSplitPlan.LocalPhgr

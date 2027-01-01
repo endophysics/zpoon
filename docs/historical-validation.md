@@ -417,8 +417,11 @@ corollary. Supplied headers and configured deployments are not public ancestry.
 and JoinSplit signature deployment for the invocation. In
 `Zcash.Runtime.Historical.LocalStartup`, `BranchProbe.startLocal` checks the
 original genesis before constructing the worker. Use `LocalExecution` for
-an external caller of the retained endpoint and the indexed publication
-result, and `HistoricalPhgr` for original-site readback on both workers.
+the retained endpoint. `LocalExecution.retained_phgr` obtains the chronological
+fresh edges from the spool-wrapped publication. `HistoricalPhgr.retained_equation`
+uses a replacement ordinal and a JoinSplit ordinal to select the original wire
+proof. `HistoricalPhgr.sequential_equation` reads the corresponding result
+from a sequential return.
 
 ```sh
 historical_branch_probe --local-validator GENESIS.raw INIT --signature-deployment modern
@@ -605,7 +608,10 @@ requirements. See [the proof boundaries](public-api.md#historical-joinsplit-sign
 
 ### Historical Sprout proof ownership
 
-Import `Zcash.Primitives.PHGR.Verifier` for `checkProof_iff` and
+Import `Zcash.Primitives.PHGR.VerifierLaws` for `checkProof_iff_historical`
+(exact original point admission, represented input sum and five separate
+left/right pairing equalities). `Zcash.Primitives.PHGR.Verifier` contains
+the executable checker without the proof-only curve dependencies. Use
 `Zcash.Validation.Historical.JoinSplitPlan.ProofSchedule` for original-site
 checking. `Zcash.Chain.Historical.SproutPhgrInstalled` exposes
 `LocalSproutPhgr.atOccurrence`. The selected key is byte-checked against the

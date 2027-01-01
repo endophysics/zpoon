@@ -18,15 +18,58 @@ open Zcash.Chain.Historical.Branch Zcash.Validation.Historical
 private theorem transport_bind_raw (act : Transport α) (next : α → Transport β) (s : WorkerReplay.World) :
     (act >>= next) s = EST.bind act.run (ExceptT.bindCont next) s := rfl
 
+/-- Separating Canopy boundary: the selected checker without the entry gate
+would reject this prepared candidate's unknown anchor. The retained attempt
+instead returns the legacy deployment refusal without entering that checker. -/
+theorem attemptWith_canopy_unknownAnchor {p limit realize c x b s t scope tx joinSplit policy config}
+    (room : c.generation < limit) (selected : p.config = some config)
+    (legacy : config.deployment = .legacy)
+    (next : MixedBlockValidation.selectNextPolicy c.active.state = .ok policy)
+    (canopy : policy.era = .canopy)
+    (localProofs : (p.actionMode != .native || p.localSapling.isSome) = true)
+    (localSprout : p.localSprout = true)
+    (prepared : (prepareM (realize b) c x.source).run s = .ok (.ok (.ok scope)) t)
+    (anchor : MixedBlockValidation.prepareSprout scope =
+      .error (.sproutConstruction (.unknownAnchor tx joinSplit))) :
+    attemptWith p limit realize c x = pure (.error .signatureDeployment) ∧
+      (selectedChecker p (realize b) c x).run s =
+        .ok (.ok (.error (.finish (.sproutConstruction (.unknownAnchor tx joinSplit))))) t := by
+  constructor
+  · apply attemptWith_unsupportedEra room
+    simp [Providers.rejectsNextEra, selected, next, canopy, ExecutionConfig.supportsEra, legacy,
+      JoinSplitPlan.Ed25519Deployment.supports, JoinSplitPlan.signatureRevision] <;> rfl
+  · simp only [selectedChecker, localProofs, ↓reduceIte]
+    change prepareM (realize b) c x.source s = _ at prepared
+    unfold validateLocalProofsM
+    change EST.bind _ _ s = _
+    simp only [EST.bind, prepared, ExceptT.bindCont, localSprout, ↓reduceIte,
+      anchor, Functor.map, Except.map] <;> rfl
+
+private theorem nextEra_of_preparation {p : Providers} {sha blake parent cursor receivedAt scope}
+    (prepared : MixedBlockValidation.prepare sha blake parent cursor receivedAt = .ok scope)
+    (allowed : p.checkEra scope = .ok ()) : p.rejectsNextEra parent = false := by
+  have source := MixedBlockValidation.prepare_success_source _ _ _ _ _ _ prepared
+  have next : MixedBlockValidation.selectNextPolicy parent = .ok scope.selected := by
+    simp [MixedBlockValidation.selectNextPolicy, source.selectedPolicy]
+  have era : scope.selected.era = scope.prepared.era :=
+    (congrArg (·.era) source.effectivePolicy).symm
+  cases configured : p.config with
+  | none => simp [Providers.rejectsNextEra, configured]
+  | some config =>
+    cases supported : config.supportsEra scope.prepared.era with
+    | false => simp [Providers.checkEra, configured, supported] at allowed
+    | true => simp [Providers.rejectsNextEra, configured, next, era, supported]
+
 /-- Issuance, the named mode dispatch and diagnostic delivery are consecutive
-operations of the actual worker. The capacity guard is tested *before* any
-of them. This is not a statement about a second validation run. -/
+operations of the actual worker, after its budget and deployment checks.
+This is not a statement about a second validation run. -/
 theorem attempt_at {p realize c x limit b s u v w} {ok : Checked c x}
-    (room : c.generation < limit) (issued : backend p s = .ok b u)
+    (room : c.generation < limit) (era : p.rejectsNextEra c.active.state = false)
+    (issued : backend p s = .ok b u)
     (checked : (selectedChecker p (realize b) c x).run u = .ok (.ok (.ok ok)) v)
     (diagnostic : reportAttempt p c ok v = .ok () w) :
     attemptWith p limit realize c x s = .ok (.ok ok) w := by
-  simp only [attemptWith, Nat.not_le_of_lt room, ↓reduceIte]
+  simp only [attemptWith, Nat.not_le_of_lt room, era, Bool.false_eq_true, ↓reduceIte]
   simp only [bind, instMonadEIO._aux_13, EST.bind, tryCatch, tryCatchThe, MonadExceptOf.tryCatch,
     instMonadExceptOfEIO._aux_3, EST.tryCatch, issued, checked, diagnostic, EarlyReturn.runK, EarlyReturnT.return, EST.pure]
   rfl
@@ -283,7 +326,7 @@ theorem localDelivery {p providers equihash replay live quota limit}
       obtain ⟨ok,checked,same,_,_⟩ := local_at ready source.sprouted authorized supplied script finished inspected
       exact ⟨ok,y,by simpa only [selectedChecker,selected,↓reduceIte] using checked, same.symm.trans resultEq,next⟩
   obtain ⟨_,t,diagnostic,alive⟩ := services.diagnostic c x ok tail (job + 1) bytes y alive
-  exact ⟨ok,t,attempt_at room host checked diagnostic,⟨alive,more,space⟩,
+  exact ⟨ok,t,attempt_at room (nextEra_of_preparation source.prepared source.era) host checked diagnostic,⟨alive,more,space⟩,
     by simpa only [install,same] using source.after_eq,trivial⟩
 
 end Zcash.Runtime.Historical.BranchProbe.WorkerAttempt

@@ -170,6 +170,45 @@ def retained(binary, output, timeout, tips, cases, states, bad):
         accepted(final.body, 103)
 
 
+def selection(binary, output, timeout, tips):
+    """Use the genuine mined signature negative, not an earlier header failure."""
+    bad = (CORPUS / 'controls/bad-joinsplit-signature.raw').read_bytes()
+    equal(sha256(bad).hexdigest(), 'e596306a3755fef2aa11d1f820f1d9585777505f9784e6b87c4c9404ef8867d6',
+          'wrong signature control')
+    init = json.loads((output / 'initialize.jsonl').read_bytes())
+    with HistoricalTranscript(output / 'selection', command(binary, output), env=ENV, timeout=timeout).open() as actor:
+        local_mode(actor.ask())
+        for h in range(1, 101):
+            reply = actor.report(dict(op='advance', generation=h - 1, blocks=[block(h, h)], observe=False))
+            require(reply.commitment and reply.body['tip'] == tips[h], f'H{h}: wrong installed parent')
+        generation, revision = reply.body['generation'], 0
+
+        def ask(op, status, **fields):
+            nonlocal generation, revision
+            report = actor.report(dict(op=op, generation=generation, revision=revision, observe=True, **fields))
+            row = report.body
+            equal([row['status'], report.commitment], [status, status == 'published'], op)
+            generation, revision = row['generation'], row['revision']
+            return row
+
+        opened = ask('workOpen', 'checked', profile=init['profileId'], digest=LEGACY_PROFILE, genesis=tips[0],
+                     policy=dict(anchor='research', retainedFrom=0, maxUndo=None))
+        for source, status in ((bad, 'rejected'), (original(101), 'checked')):
+            wire = source_frame(source, generation + 1, f'signature-{status}', frame('finalize', receipts=[]))
+            rank = ask('workReceive', 'pending', parent=0, receivedAt=wire['receivedAt'], sourceHex=source.hex())['rank']
+            before = generation
+            checked = ask('workCheck', status, rank=rank, block=wire, budget=1)
+            equal([generation, checked['state'], checked['tip']], [before + 1, opened['state'], tips[100]],
+                  'private check must retire exactly one owner without installing')
+            if status == 'rejected':
+                failure = checked['failure']
+                equal([failure['stage'], failure['reason'], failure['detail']['txIndex'], failure['detail']['adapter']],
+                      ['finish', 'joinsplit-signature', 1, 'sodium1015'], 'not the original signature negative')
+        equal(ask('workPlan', 'checked')['rank'], rank, 'not the healthy retry')
+        published = ask('workPublish', 'published', owner=[generation, revision], budget=1)
+        equal([published['tip'], published['height'], published['progress']], [tips[101], 101, 1], 'wrong continuation')
+
+
 def comparison(binary, output, timeout, tips, cases, states, bad, packet):
     """Consume genuine pinned Strict replies, not the modern SDK skip or reconstructed positives."""
     sealed = manifest(packet, 'sprout')
@@ -233,7 +272,7 @@ def comparison(binary, output, timeout, tips, cases, states, bad, packet):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('route', choices=('sequential', 'retained', 'comparison'))
+    parser.add_argument('route', choices=('sequential', 'retained', 'selection', 'comparison'))
     parser.add_argument('output', type=Path)
     parser.add_argument('--reference', type=Path, help='retained qualification inputs with sprout/manifest.json')
     parser.add_argument('--timeout', type=int, default=180)
@@ -242,6 +281,11 @@ def main():
     output.mkdir(exist_ok=True, parents=True)
     inputs = load_inputs(output)
     binary = ROOT / 'lean/.lake/build/bin'
+    if args.route == 'selection':
+        selection(binary / 'historical_branch_probe', output, args.timeout, inputs[0])
+        print(json.dumps(dict(route=args.route, profileSha256=LEGACY_PROFILE, rejected='joinsplit-signature',
+                              verified=[101], finalHeight=101)))
+        return
     if args.route == 'comparison':
         if not args.reference:
             parser.error('comparison requires --reference')

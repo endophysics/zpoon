@@ -43,12 +43,33 @@ theorem historicalCovered_genesis {profile raw state}
       simpa [historicalCoveredGenesis, localGenesis, initialized, Except.mapError] using ran
     exact same ▸ LocalHeader.initializeGenesis_sound initialized
 
-private def coveredRoute (check : Zcash.Primitives.Ironwood.Input → Ironwood.LocalAuthorization.Verdict) (f : LiveFrame) (keys : SaplingGroth16.Keys) : LocalRoute :=
+private structure CoveredFrame where
+  cursor : Zcash.Encoding.Fields.Cursor
+  receivedAt : Nat
+  started : Nat
+  job : Nat
+  wire : HistoryWire
+  preparation : Except Refusal MixedBlockValidation.Prepared
+  inputs : ReplayInputs
+  readback : IO.Ref AuthorizationReadback
+
+private def LiveFrame.covered (f : LiveFrame) : CoveredFrame :=
+  ⟨f.cursor, f.receivedAt, f.started, f.job, f.wire, f.preparation, f.inputs, f.readback⟩
+
+private def coveredRoute (check : Zcash.Primitives.Ironwood.Input → Ironwood.LocalAuthorization.Verdict) (f : CoveredFrame) (keys : SaplingGroth16.Keys) : LocalRoute :=
   some (useLocal check .fullLocal (some keys), f.readback)
 
-private def coveredAdmission (check : Zcash.Primitives.Ironwood.Input → Ironwood.LocalAuthorization.Verdict) (f : LiveFrame) (keys : SaplingGroth16.Keys) :=
+private def coveredAdmission (check : Zcash.Primitives.Ironwood.Input → Ironwood.LocalAuthorization.Verdict)
+    (f : CoveredFrame) (keys : SaplingGroth16.Keys) :=
   admitCoveredHistory f.wire coveredMode (scheduleHistory (coveredRoute check f keys) coveredMode f.preparation)
     (Zcash.Runtime.Historical.JoinSplitSignatures.decodeJson f.wire.joinSplitSignatures f.wire.finalize)
+
+private def coveredStep (check : Zcash.Primitives.Ironwood.Input → Ironwood.LocalAuthorization.Verdict)
+    (keys : SaplingGroth16.Keys) (before : State) (f : CoveredFrame)
+    (otherReplay : Except Refusal MixedBlockValidation.Accepted → IO (Option Lean.Json)) :
+    IO (HistoricalResult check .fullLocal (some keys)) :=
+  coveredHistoryStep before f.cursor f.receivedAt f.started f.job f.inputs
+    (coveredAdmission check f keys) otherReplay
 
 /-- The selected checked-history step, independent of the retained branch
 probe. The caller supplies the same bounded input, preparation and replay
@@ -57,8 +78,7 @@ noncomputable def historicalCoveredStep
     (check : Zcash.Primitives.Ironwood.Input → Ironwood.LocalAuthorization.Verdict) (keys : SaplingGroth16.Keys) (before : State) (frame : HistoricalFrame) :
     IO (HistoricalResult check .fullLocal (some keys)) :=
   let f : LiveFrame := frame
-  coveredHistoryStep before f.cursor f.receivedAt f.started f.job f.inputs
-    (coveredAdmission check f keys) f.otherReplay
+  coveredStep check keys before f.covered f.otherReplay
 
 def historicalCoveredPlan (scope : MixedBlockValidation.Prepared) : LocalState.Plan :=
   ⟨coveredMode, coveredReceipts, scope⟩
@@ -341,6 +361,57 @@ private theorem coveredIdeal {check keys f job}
       _ (noteTruth _) _ (treeTruth _)
       (BranchStagedIO.finishLocalProofs blake history note sapling _ _ _ job job _ _ _ _ staged)
 
+private theorem covered_published {check keys before f replayAction step out sha}
+    (ran : Returned (coveredStep check keys before f replayAction) step)
+    (success : step.finished = some out)
+    (prepare : ∀ scope, f.preparation = .ok scope →
+      MixedBlockValidation.PreparedSource sha Blake2b256.hash before f.cursor f.receivedAt scope ∧
+        prepareBlock before scope.commitments.projection.block f.receivedAt = .ok scope.prepared) :
+    step.installed = out.result.after ∧
+      (∃ direct, step.replay = some direct ∧ HistoricalReplayAgrees out.result direct.result) ∧
+      out.Completed .fullLocal (some keys) sha Blake2b256.hash Zcash.Primitives.Sinsemilla.tree tree
+        before f.cursor f.receivedAt ∧
+      ∃ (scope : MixedBlockValidation.Prepared),
+        let plan := historicalCoveredPlan scope
+        ∃ (wire residual : List Receipt) (packet : LocalState.Materialized plan),
+          JoinSplitSignatures.decodeJson f.wire.joinSplitSignatures f.wire.finalize = .ok wire ∧
+          wire.map Receipt.job = f.wire.jobs plan.residualJobs ∧
+          f.wire.rows scope plan.residualJobs wire = .ok residual ∧
+          StateOperations.collect plan residual = .ok packet ∧ LocalState.Installed plan packet out.result ∧
+          prepareBlock before scope.commitments.projection.block f.receivedAt = .ok scope.prepared ∧
+          f.preparation = .ok scope := by
+  have success := staged_ok success
+  obtain ⟨published, entered, replayed⟩ := step_trace ran
+  rw [success] at published entered
+  cases admission : coveredAdmission check f keys with
+  | error e => simp [admission, StageReturned, Except.map] at entered
+  | ok entry =>
+    have ranStage : Returned (finishCovered f.job entry).run (.ok out) := by
+      simp only [admission, Except.map, StageReturned] at entered
+      exact entered
+    have done := coveredIdeal ranStage
+    have mapped : (coveredAdmission check f keys).map HistoryAdmission.admitted =
+        .ok entry.admitted := by simp [admission, Except.map]
+    obtain ⟨direct, _, replayEq, replayRan⟩ :=
+      replayed (useLocal check .fullLocal (some keys)) entry.admitted out rfl mapped success
+    obtain ⟨prepared, originalRows, residual, packet, decoded, wireJobs, normalized, collected, sprout, rows⟩ :=
+      coveredAdmission_packet admission
+    obtain ⟨source, bound⟩ := prepare entry.admitted.1 prepared
+    refine ⟨published, ⟨direct, replayEq, (replay_returned replayRan).1⟩,
+      Ironwood.finishLocalProofs_completed source bound done,
+      entry.admitted.1, originalRows, residual, packet, decoded, ?_⟩
+    let plan : LocalState.Plan := ⟨coveredMode, coveredReceipts, entry.admitted.1⟩
+    change StateOperations.collect plan residual = .ok packet at collected
+    obtain ⟨made, woven⟩ := collected_woven collected
+    have installed : LocalState.Installed plan packet out.result :=
+      LocalState.install_of_finish made woven (fun t found => by
+        rw [sprout, LocalState.Produced.sprout, found]; rfl)
+        (rows ▸ (Ironwood.finishLocalProofs_success done).1)
+    have residualEq := (LocalState.Plan.materialize_source woven).2.1
+    have suppliedPositive := historyNormalization_positive (p := plan) normalized
+      (residualEq ▸ exactPositive installed.residual)
+    exact ⟨checkedResidual_exact wireJobs suppliedPositive, normalized, collected, installed, bound, prepared⟩
+
 /-- An actual checked-history publication has the exact original finalize
 rows, typed local producers, and installed state. No covered result owes a
 native meaning or any extra provider contract. The source premise concerns
@@ -359,40 +430,11 @@ theorem historicalCovered_published {check keys before frame step out sha raw}
           frame.coveredWireRows wire ∧ wire.map Receipt.job = frame.coveredReceiptJobs scope ∧
           frame.coveredNormalizedRows scope wire residual ∧
           StateOperations.collect plan residual = .ok packet ∧ LocalState.Installed plan packet out.result := by
-  let f : LiveFrame := frame
-  have success := staged_ok success
-  obtain ⟨published, entered, replayed⟩ := step_trace ran
-  rw [success] at published entered
-  cases admission : coveredAdmission check (show LiveFrame from frame) keys with
-  | error e => simp [admission, StageReturned, Except.map] at entered
-  | ok entry =>
-    have ranStage : Returned (finishCovered (show LiveFrame from frame).job entry).run (.ok out) := by
-      simp only [admission, Except.map, StageReturned] at entered
-      exact entered
-    have done := coveredIdeal ranStage
-    have mapped : (coveredAdmission check (show LiveFrame from frame) keys).map HistoryAdmission.admitted =
-        .ok entry.admitted := by simp [admission, Except.map]
-    obtain ⟨direct, _, replayEq, replayRan⟩ :=
-      replayed (useLocal check .fullLocal (some keys)) entry.admitted out rfl mapped success
-    obtain ⟨prepared, originalRows, residual, packet, decoded, wireJobs, normalized, collected, sprout, rows⟩ :=
-      coveredAdmission_packet admission
-    obtain ⟨source, bound⟩ := prepare entry.admitted.1 prepared
-    change f.cursor = ⟨raw, 0, raw.size⟩ at original
-    rw [original] at source
-    refine ⟨published, ⟨direct, replayEq, (replay_returned replayRan).1⟩,
-      Ironwood.finishLocalProofs_completed source bound done,
-      entry.admitted.1, originalRows, residual, packet, decoded, ?_⟩
-    let plan : LocalState.Plan := ⟨coveredMode, coveredReceipts, entry.admitted.1⟩
-    change StateOperations.collect plan residual = .ok packet at collected
-    obtain ⟨made, woven⟩ := collected_woven collected
-    have installed : LocalState.Installed plan packet out.result :=
-      LocalState.install_of_finish made woven (fun t found => by
-        rw [sprout, LocalState.Produced.sprout, found]; rfl)
-        (rows ▸ (Ironwood.finishLocalProofs_success done).1)
-    have residualEq := (LocalState.Plan.materialize_source woven).2.1
-    have suppliedPositive := historyNormalization_positive (p := plan) normalized
-      (residualEq ▸ exactPositive installed.residual)
-    exact ⟨checkedResidual_exact wireJobs suppliedPositive, normalized, collected, installed⟩
+  obtain ⟨published, replay, completed, scope, wire, residual, packet, decoded, listed, normalized, collected,
+    installed, _⟩ := covered_published ran success prepare
+  change (show LiveFrame from frame).cursor = ⟨raw, 0, raw.size⟩ at original
+  exact ⟨published, replay, original ▸ completed, scope, wire, residual, packet, decoded, listed, normalized,
+    collected, installed⟩
 
 /-- The PHGR equation for the actually installed sequential scope can be read
 with only source preparation and local ownership, not a native PHGR verdict.
@@ -431,14 +473,19 @@ theorem historicalCovered_orchard {check keys before frame step out sha raw inde
   exact ⟨published, installed.orchardAt atJob (kind.symm ▸ (rfl :
     (historicalCoveredPlan scope).mode.owner .orchardCoinbaseRecovery = .orchardRecovery))⟩
 
-/-- A returned refusal never installs a partial covered packet. -/
-theorem historicalCovered_refused {check keys before frame step}
-    (ran : Returned (historicalCoveredStep check keys before frame) step)
+private theorem covered_refused {check keys before f otherReplay step}
+    (ran : Returned (coveredStep check keys before f otherReplay) step)
     (refused : step.finished = none) : step.installed = before := by
   have publish := (step_trace ran).1
   change (step : LiveResult check .fullLocal (some keys)).staged.toOption = none at refused
   cases stage : (step : LiveResult check .fullLocal (some keys)).staged with
   | error => simpa only [HistoricalResult.installed, stage, Except.map, MixedBlockValidation.publishState] using publish
   | ok => simp [stage, Except.toOption] at refused
+
+/-- A returned refusal never installs a partial covered packet. -/
+theorem historicalCovered_refused {check keys before frame step}
+    (ran : Returned (historicalCoveredStep check keys before frame) step)
+    (refused : step.finished = none) : step.installed = before :=
+  covered_refused ran refused
 
 end Zcash.Runtime.Historical.RedJubjub

@@ -59,8 +59,9 @@ def withState (mode : LocalState.Mode) (authorization : MixedBlockValidation.Rec
         (Failure.finish ∘ LocalState.Error.validation)))
       return stateExchanges mode calls packet.receipts }
 
-/-- The startup selection is checked against every newly prepared era before
-the selected state and proof producers consume the original occurrences. -/
+/-- Bind direct uses of the state authorizer to the deployment of the supplied
+prepared scope. The retained attempt checks its parent's next era earlier,
+before entering the checker or issuing its backend. -/
 def withSelectedState (p : Providers) (base : Backend Transport) : Backend Transport :=
   let state := withState p.state p.receiptMode base
   if p.config.isNone then state else

@@ -62,6 +62,14 @@ public def Providers.wireJobs (p : Providers) (jobs : List Job) : List Job :=
 public def Providers.checkEra (p : Providers) (scope : MixedBlockValidation.Prepared) : Except Failure Unit := do
   if p.config.any (fun config => !config.supportsEra scope.prepared.era) then throw .signatureDeployment
 
+/-- Only check the selected deployment against an actual successor policy.
+Policy and cutoff refusals still come from the historical preparation. -/
+public def Providers.rejectsNextEra (p : Providers) (parent : State) : Bool :=
+  p.config.any fun config =>
+    match MixedBlockValidation.selectNextPolicy parent with
+    | .error _ => false
+    | .ok policy => !config.supportsEra policy.era
+
 public def Providers.configurationFields (p : Providers) : List (String × Json) :=
   let hash := if p.localHash then "local" else "native"
   [("shaMode", .str hash), ("blakeMode", .str hash)] ++
@@ -255,6 +263,7 @@ provider, authorizer, job allocation or historical issuance path. -/
 public def attemptWith (p : Providers) (limit : Nat)
     (realize : Backend Transport → Backend Transport) : Checker IO := fun c input => do
   if c.generation ≥ limit then return .error .resource
+  if p.rejectsNextEra c.active.state then return .error .signatureDeployment
   try
     let active := realize (← backend p)
     match ← (selectedChecker p active c input).run with

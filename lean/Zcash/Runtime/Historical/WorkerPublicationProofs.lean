@@ -442,13 +442,14 @@ private theorem findTip_of_unique {book : Book} {tip : Tip}
       · exact fun t mem eq => unique t (List.mem_cons_of_mem _ mem) eq
 
 /-- The actual command default consumes one allowance per replay occurrence.
-The stored ticket identifies the nominated registry rank and retained cut. -/
-theorem publishAllowance_default {p root book tip}
-    (registry : Registry p root book) (selected : nominate book = .ok tip) :
+Only uniqueness at the nominated rank is needed to look up that ticket. -/
+theorem publishAllowance_default {book tip}
+    (unique : ∀ t ∈ book.tips, t.rank = tip.rank → t = tip)
+    (selected : nominate book = .ok tip) :
     SelectionProbe.publishAllowance book (ticket book tip) none = (replacement book tip).length := by
   have best := choose_best (work := score) (rank := Tip.rank) (xs := eligible book) (nomination selected).1
   have known := (eligible_iff.mp best.1).1
-  have found := findTip_of_unique known fun t here rank => registry.unique t here tip known rank
+  have found := findTip_of_unique known unique
   simp [SelectionProbe.publishAllowance, ticket, found, replacement]
 
 /-- The selected command frame reads the owner and budget of the current
@@ -502,8 +503,9 @@ set_option maxHeartbeats 600000 in
 /-- At the selected default the operator need not supply a separate capacity
 inequality. `publish_from_source` executes the spool-wrapped checker on the
 runtime-selected original suffix and keeps the existing comparison book. -/
-theorem chooseRetained_from_source {source ready observed p providers realize context spool failed book tip final s job bytes}
-    (selected : nominate book = .ok tip) (history : Certified p book.current.active)
+theorem chooseRetained_from_source {source ready observed providers realize context spool failed book tip final s job bytes}
+    (selected : nominate book = .ok tip)
+    (history : ∃ start edges, Suffix ⟨start, []⟩ edges book.current.active)
     (route : ∀ base, rewind book.current.generation book.current.active (handles book tip) = .ok base →
       Itinerary source base.state (replacement book tip) final)
     (agrees : Zcash.Chain.Historical.Branch.ConsensusEq final tip.path.state)
@@ -557,11 +559,12 @@ set_option maxHeartbeats 600000 in
 derived default and acknowledges the private result before actor
 installation. Every dynamic occupancy and sink obligation is scoped to
 either a reached attempt or this final publication record. -/
-theorem sealed_default_from_source {source ready observed p root providers realize context spool failed run tip final s frame
+theorem sealed_default_from_source {source ready observed providers realize context spool failed run tip final s frame
     evidence decode job bytes bound rows}
     (command : PublishCommand run frame (ticket run.book tip) none)
-    (registry : Registry p root run.book) (selected : nominate run.book = .ok tip)
-    (history : Certified p run.book.current.active)
+    (unique : ∀ t ∈ run.book.tips, t.rank = tip.rank → t = tip)
+    (selected : nominate run.book = .ok tip)
+    (history : ∃ start edges, Suffix ⟨start, []⟩ edges run.book.current.active)
     (route : ∀ base, rewind run.book.current.generation run.book.current.active (handles run.book tip) = .ok base →
       Itinerary source base.state (replacement run.book tip) final)
     (agrees : ConsensusEq final tip.path.state)
@@ -620,7 +623,7 @@ theorem sealed_default_from_source {source ready observed p root providers reali
     ⟨t,priorBytes,row,cursor,chosen,prior,record,persisted,document,exactCharge,
       (prior.exact_and_short (rows := rows) positive).2⟩⟩
   apply sealSelected_at _ record persisted
-  rw [operate_publish command, publishAllowance_default registry selected]
+  rw [operate_publish command, publishAllowance_default unique selected]
   simp only [io_bind_apply, EST.bind, chosen, io_pure_apply]
 
 end Zcash.Runtime.Historical.BranchProbe.WorkerPublication

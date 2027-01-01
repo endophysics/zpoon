@@ -63,43 +63,54 @@ theorem cut_bounds (a b : Path) : cut a b ≤ a.records.length ∧ cut a b ≤ b
   · simpa [cut, originals] using shared_le_left (originals a) (originals b)
   · simpa [cut, originals] using shared_le_right (originals a) (originals b)
 
-private theorem rewind_take {p : Interpreters} {tip : Path} (history : Certified p tip)
-    (generation n : Nat) (bound : n ≤ tip.records.length) :
-    ∃ base old, rewind generation tip ((tip.records.take n).map (handle generation)) = .ok base ∧
-      Extension p base old tip ∧ base.records = tip.records.drop n := by
-  induction history generalizing n with
-  | genesis init =>
-    have : n = 0 := by simp at bound; omega
+/-- A certified path has a connected, newest-first spine. This projection
+does not depend on the kind of authorization used to traverse the spine. -/
+theorem _root_.Zcash.Chain.Historical.Branch.Certified.spine {p : Interpreters} {tip : Path}
+    (history : Certified p tip) : ∃ start edges, Suffix ⟨start, []⟩ edges tip := by
+  induction history with
+  | genesis => exact ⟨_, [], .here⟩
+  | step _ _ ih =>
+    obtain ⟨start, edges, path⟩ := ih
+    exact ⟨start, _, .next path⟩
+
+private theorem rewind_take {root tip : Path} {edges : List Edge} (spine : Suffix root edges tip)
+    (empty : root.records = []) (generation n : Nat) (bound : n ≤ tip.records.length) :
+    ∃ base, rewind generation tip ((tip.records.take n).map (handle generation)) = .ok base ∧
+      base.records = tip.records.drop n := by
+  induction spine generalizing n with
+  | here =>
+    have : n = 0 := by simpa [empty] using bound
     subst n
-    exact ⟨_, [], rfl, .here, by simp⟩
-  | @step parent issued source result prior observed ih =>
+    exact ⟨_, rfl, by simp⟩
+  | @next earlier parent issued source result _ ih =>
     cases n with
-    | zero => exact ⟨_, [], rfl, .here, by simp⟩
+    | zero => exact ⟨_, rfl, by simp⟩
     | succ n =>
       have bound' : n ≤ parent.records.length := by simpa using bound
-      obtain ⟨base, old, restored, ext, records⟩ := ih n bound'
-      refine ⟨base, old ++ [⟨issued, source, parent.state, result⟩], ?_, .next ext observed, ?_⟩
-      · have applies : applicable generation result.after ⟨issued, source, parent.state, result⟩
-            (handle generation ⟨issued, source, parent.state, result⟩) = true :=
-          applicable_self generation _
-        simp only [List.take_succ_cons, List.map_cons, rewind, undo]
-        rw [ite_eq_left applies]
-        exact restored
-      · simpa using records
+      obtain ⟨base, restored, records⟩ := ih n bound'
+      refine ⟨base, ?_, by simpa using records⟩
+      have applies : applicable generation result.after ⟨issued, source, parent.state, result⟩
+          (handle generation ⟨issued, source, parent.state, result⟩) = true :=
+        applicable_self generation _
+      simp only [List.take_succ_cons, List.map_cons, rewind, undo]
+      rw [ite_eq_left applies]
+      exact restored
 
-theorem common_cut {p : Interpreters} {s : Book} (history : Certified p s.current.active)
-    (t : Tip) : ∃ base old,
-    rewind s.current.generation s.current.active (handles s t) = .ok base ∧
-    Extension p base old s.current.active ∧
-    base.records.length = cut s.current.active t.path ∧
-    originals base ++ (replacement s t).map Candidate.source = originals t.path := by
+/-- Selecting the common cut uses the actual parent links and original
+occurrences, not the authorization protocol that produced those links. -/
+theorem common_cut_of_spine {s : Book}
+    (history : ∃ start edges, Suffix ⟨start, []⟩ edges s.current.active) (t : Tip) :
+    ∃ base, rewind s.current.generation s.current.active (handles s t) = .ok base ∧
+      base.records.length = cut s.current.active t.path ∧
+      originals base ++ (replacement s t).map Candidate.source = originals t.path := by
   let a := s.current.active
   let b := t.path
   let k := cut a b
   have bound : k ≤ a.records.length := (cut_bounds a b).1
-  obtain ⟨base, old, restored, ext, records⟩ :=
-    rewind_take history s.current.generation (a.records.length - k) (by dsimp [a]; omega)
-  refine ⟨base, old, ?_, ext, ?_, ?_⟩
+  obtain ⟨_, _, spine⟩ := history
+  obtain ⟨base, restored, records⟩ :=
+    rewind_take spine rfl s.current.generation (a.records.length - k) (by dsimp [a]; omega)
+  refine ⟨base, ?_, ?_, ?_⟩
   · simpa [handles, a, b, k] using restored
   · rw [records, List.length_drop]
     dsimp [a, b, k] at *
@@ -117,6 +128,16 @@ theorem common_cut {p : Interpreters} {s : Book} (history : Certified p s.curren
     change (originals a).take k ++ (originals b).drop k = originals b
     rw [commonPrefix]
     exact List.take_append_drop k (originals b)
+
+theorem common_cut {p : Interpreters} {s : Book} (history : Certified p s.current.active)
+    (t : Tip) : ∃ base old,
+    rewind s.current.generation s.current.active (handles s t) = .ok base ∧
+    Extension p base old s.current.active ∧
+    base.records.length = cut s.current.active t.path ∧
+    originals base ++ (replacement s t).map Candidate.source = originals t.path := by
+  obtain ⟨base, restored, length, sources⟩ := common_cut_of_spine history.spine t
+  obtain ⟨_, old, ext, _⟩ := rewind_cut history restored
+  exact ⟨base, old, restored, ext, length, sources⟩
 
 /-- Both sides agree on the entire selected chronological prefix. -/
 theorem cut_prefix (a b : Path) :

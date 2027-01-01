@@ -539,6 +539,15 @@ def checked_history(archive, work, evidence, actor_path, timeout, *, residual=Fa
             residual_jobs = [r['job'] for r in receipts(wire)]
             header = one(receipts(frame), 0)['job']
             same(header['parentHash'], installed['tip'], f'H{height}: checked original linkage')
+            if height == 1 and not residual:
+                # V1 locktime is the last four bytes. Keep the entire header,
+                # including its Equihash solution and committed root, unchanged.
+                changed = bytearray(raw(wire))
+                changed[-4] ^= 1
+                negative = submit(wire | {'request': wire['request'] | {'sourceHex': changed.hex()}}, None)
+                same([negative[k] for k in ('status', 'kind', 'code', 'retained', 'installed', 'modern')],
+                     ['refused', 'prepare', 'transaction-root', True, installed, modern],
+                     'H1: changed transaction bytes must fail root preparation without installing')
             if residual and height == last:
                 signature = one(receipts(frame), 2, tx=1)['job']
                 same(residual_jobs, [signature], 'H4: original JoinSplit signature is the sole residual')

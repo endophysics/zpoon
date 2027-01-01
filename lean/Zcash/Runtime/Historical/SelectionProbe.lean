@@ -5,6 +5,7 @@ public import Zcash.Runtime.LegacyIdentity.Sha256
 public import Zcash.Runtime.ReportSeries
 import Zcash.Runtime.Historical.Ironwood
 import Zcash.Runtime.Historical.BranchDiagnostics
+import Zcash.Runtime.Historical.JoinSplitSignatures
 
 public section
 
@@ -42,7 +43,11 @@ private def failureDetail (e : Branch.Failure) : Document :=
     | .prepare (.prepare (.rejected _ .difficulty)) => ("prepare", "difficulty")
     | .prepare (.prepare (.rejected _ .parent)) => ("prepare", "parent")
     | .prepare (.prepare (.unsupported .nu8)) => ("capability", "nu8")
+    | .prepare .transactionRoot => ("prepare", "transaction-root")
     | .prepare _ => ("prepare", "validation")
+    | .finish (.joinSplitInputs (.localSignatureUnsupported _)) => ("capability", "joinsplit-signature")
+    | .finish (.joinSplitInputs (.localSignatureInvalid ..)) => ("finish", "joinsplit-signature")
+    | .finish (.joinSplitInputs (.localSignatureDisagreement ..)) => ("provider", "joinsplit-signature-disagreement")
     | .signatureDeployment => ("capability", "joinsplit-signature")
     | .finish (.joinSplitInputs (.localGroth16Invalid ..)) => ("finish", "sprout-groth16")
     | .finish (.joinSplitInputs (.localGroth16Disagreement ..)) => ("provider", "sprout-groth16-disagreement")
@@ -65,6 +70,9 @@ private def failureDetail (e : Branch.Failure) : Document :=
     | .stale | .unavailable => ("operational", "context")
     | .record => ("input", "record")
   let fields := match e with
+    | .finish (.joinSplitInputs (.localSignatureInvalid tx adapter input))
+    | .finish (.joinSplitInputs (.localSignatureDisagreement tx adapter input)) =>
+      [("detail", json (JoinSplitSignatures.signatureDetail tx adapter input))]
     | .finish (.joinSplitInputs (.localGroth16Invalid tx js reason)) =>
       [("detail", object [("txIndex", value tx), ("joinSplitIndex", value js), ("checkError", value reason)])]
     | .finish (.joinSplitInputs (.localGroth16Disagreement tx js)) =>

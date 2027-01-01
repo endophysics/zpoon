@@ -473,7 +473,7 @@ theorem reuse_cut_after_stream_refusal {p primitives authority script native cir
 /-- The selected source, its reached services and the storage supplied before
 publication determine the book first. Conditional openings then refer to that
 book and only its fresh suffix. No successful publication is an input. -/
-theorem conservation_on_streamed_replay {p root providers equihash live} {context : AttemptContext} {spool failed} {run : SelectionProbe.Session}
+theorem conservation_on_streamed_replay {p providers equihash live} {context : AttemptContext} {spool failed} {run : SelectionProbe.Session}
     {tip final s frame job} {actor : Actor} {ref : IO.Ref Actor} {sink snapshot} {line : String} {ceiling : Nat}
     (c : CertifiedCircuit)
     (wire : Lean.Json.parse line = .ok frame) (funded : line.utf8ByteSize ≤ ceiling)
@@ -481,8 +481,10 @@ theorem conservation_on_streamed_replay {p root providers equihash live} {contex
     (op : context.operation = some "workPublish")
     (owner : context.owner = [run.book.current.generation,run.book.revision])
     (command : PublishCommand run frame (ticket run.book tip) none)
-    (registry : Registry p root run.book) (selected : nominate run.book = .ok tip)
-    (history : Certified p run.book.current.active)
+    (unique : ∀ t ∈ run.book.tips, t.rank = tip.rank → t = tip)
+    (contenders : ∀ t ∈ eligible run.book, RetainedProofs p LocalDecision.check .fullLocal providers.localSapling t.path)
+    (selected : nominate run.book = .ok tip)
+    (history : RetainedProofs p LocalDecision.check .fullLocal providers.localSapling run.book.current.active)
     (route : ∀ base, rewind run.book.current.generation run.book.current.active (handles run.book tip) = .ok base →
       Itinerary (OwnedSource p providers true) base.state (replacement run.book tip) final)
     (agrees : ConsensusEq final tip.path.state)
@@ -539,8 +541,6 @@ theorem conservation_on_streamed_replay {p root providers equihash live} {contex
             (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
               base (Inventory.initial notes) book.current.active oldEdges oldInventory)
             (old : ∀ block ∈ incumbent.trace, ReplaySelected block.selected)
-            (before : RetainedProofs p LocalDecision.check .fullLocal providers.localSapling book.current.active)
-            (contenders : ∀ tip ∈ eligible book, RetainedProofs p LocalDecision.check .fullLocal providers.localSapling tip.path)
             (withinCut : book.current.active.records.length - key.ancestor ≤ oldEdges.length)
             (extract : ∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e)
             (selection : ExtractionChoice p primitives (FullLocalReplay extract))
@@ -557,22 +557,23 @@ theorem conservation_on_streamed_replay {p root providers equihash live} {contex
               (∀ e, ReplayScope book key result e → LocalStateObserved p providers.state providers.receiptMode e) ∧
               PublishedOpened key result incumbent sprout route ReplaySelected selection.Chosen) := by
   obtain ⟨_,_,_,_,reached⟩ := WorkerServed.serve_local_original wire funded current opened op owner
-    command registry selected history (fun base cut => owned_itinerary (route base cut) equihash) agrees services
+    command unique (fun t mem => (contenders t mem).work) selected history.spine
+    (fun base cut => owned_itinerary (route base cut) equihash) agrees services
     rows storage decisionStorage initial issuances measured output
   apply reached.weaken
-  rintro _ t ⟨result,u,published,⟨ran,matched,greatest,_,acknowledged⟩,delivered⟩
+  rintro _ t ⟨result,u,published,⟨ran,matched,greatest,_,_,acknowledged⟩,delivered⟩
   refine ⟨result,u,ran,published,matched,greatest,acknowledged,delivered,?_⟩
   intro book key keys base primitives notes witnesses subsequent oldEdges oldInventory native initialSprout cutOpenings
-    incumbentSprout mode localMode trees proofs keysSelected cut incumbent old before contenders withinCut
+    incumbentSprout mode localMode trees proofs keysSelected cut incumbent old withinCut
     extract selection security ctx sprout modeSelected sproutKnowledge sproutSecurity
   let laws := configuredLocalIO localMode equihash true
   obtain ⟨sproutRoute, monetary⟩ := streamedFullLocalOpened laws trees
     (fun _ issued => replayBackend_sproutAuthorizer (workerProof equihash proofs issued))
     modeSelected (fun _ issued => workerSignature equihash modeSelected issued)
-    keysSelected localMode.pedersen localMode.blake cut incumbent old before contenders withinCut ran published extract selection security
+    keysSelected localMode.pedersen localMode.blake cut incumbent old history contenders withinCut ran published extract selection security
     sprout sproutKnowledge.extract sproutSecurity
   obtain ⟨_, _, _, owned, _, _, rewound, suffix, _, _, seen⟩ :=
-    configured_retained localMode trees registry ran published
+    configured_retained localMode trees contenders ran published
   exact ⟨sproutRoute, (fun e fresh => (seen e (fresh.on_suffix owned rewound suffix)).2), monetary⟩
 
 #print axioms conservation_on_streamed_replay

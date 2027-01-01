@@ -376,8 +376,15 @@ theorem withEquihash_signatureAuthorizer {deployment base} (owned : JoinSplitSig
     JoinSplitSignatureAuthorizer deployment (withEquihash base) :=
   fun scope rows calls ran => owned scope rows calls (withEquihash_authorize_returned ran)
 
+/-- An inapplicable deployment returns before touching the backend or
+running any checks on the candidate. -/
+theorem attemptWith_unsupportedEra {p limit realize c x}
+    (room : c.generation < limit) (unsupported : p.rejectsNextEra c.active.state = true) :
+    attemptWith p limit realize c x = pure (.error .signatureDeployment) := by
+  simp only [attemptWith, Nat.not_le_of_lt room, unsupported, ↓reduceIte]
+
 /-- Read the issued backend and the named selector from the same attempt.
-Neither a caught IO exception nor an exhausted budget creates a child. -/
+Neither a caught IO exception nor a failed entry guard creates a child. -/
 theorem attemptWith_returned {p limit realize c x ok}
     (ran : Returned (attemptWith p limit realize c x) (.ok ok)) :
     ∃ original, Returned (backend p) original ∧
@@ -387,7 +394,12 @@ theorem attemptWith_returned {p limit realize c x ok}
   by_cases blocked : c.generation ≥ limit
   · simp only [blocked, ↓reduceIte] at ran
     cases ran
-  · simp only [blocked, ↓reduceIte] at ran
+  · have applicable : p.rejectsNextEra c.active.state = false := by
+      cases h : p.rejectsNextEra c.active.state
+      · rfl
+      · simp only [blocked, h, ↓reduceIte] at ran
+        cases ran
+    simp only [blocked, applicable, Bool.false_eq_true, ↓reduceIte] at ran
     obtain ⟨ret,_,ran,done⟩ := returned_bind ran
     have eq : ret = .error (.ok ok) ∨ ret = .ok (.ok ok) := by
       cases ret <;> cases (EST.Out.ok.inj done).1 <;> simp

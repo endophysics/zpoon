@@ -181,12 +181,13 @@ theorem staged_from_source {source ready observed checker c owner u b undo block
     rintro _ _ ⟨alive,ok,count,after,_,fresh⟩
     exact ⟨alive,ok,count,after,fresh⟩)
 
-/-- The selected ticket, certified incumbent cut and source itinerary yield
+/-- The selected ticket, connected incumbent spine and source itinerary yield
 an actual publication. `ConsensusEq` compares the itinerary's independently
 specified final state to the selected contender, not to an IO result. The
 book retains all comparison entries and its own revision. -/
-theorem publish_from_source {source ready observed checker p book tip final s job bytes}
-    (selected : nominate book = .ok tip) (history : Certified p book.current.active)
+theorem publish_from_source {source ready observed checker book tip final s job bytes}
+    (selected : nominate book = .ok tip)
+    (history : ∃ start edges, Suffix ⟨start, []⟩ edges book.current.active)
     (route : ∀ base, rewind book.current.generation book.current.active (handles book tip) = .ok base →
       Itinerary source base.state (replacement book tip) final)
     (agrees : ConsensusEq final tip.path.state)
@@ -205,7 +206,7 @@ theorem publish_from_source {source ready observed checker p book tip final s jo
         ∃ base fresh, rewind book.current.generation book.current.active (handles book tip) = .ok base ∧
           Suffix base fresh result.book.current.active ∧
           fresh.map Edge.source = (replacement book tip).map Candidate.source ∧ ∀ edge ∈ fresh, observed edge) := by
-  obtain ⟨base,_,cut,_,_,sources⟩ := common_cut history tip
+  obtain ⟨base,cut,_,sources⟩ := common_cut_of_spine history tip
   obtain ⟨out,t,run,alive,good,progress,after,generation,fresh,path,sourceOrder,seen⟩ :=
     switch_from_source cut (route base cut) deliver (initial base cut) (Nat.le_refl _)
   have matched : Matches out.published.active tip.path :=

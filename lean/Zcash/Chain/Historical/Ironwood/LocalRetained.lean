@@ -89,6 +89,14 @@ inductive RetainedProofs (p : Interpreters) (check : Zcash.Primitives.Ironwood.I
       LocalProofObserved p check mode keys ⟨issued, source, parent.state, result⟩ →
       RetainedProofs p check mode keys ⟨result.after, ⟨issued, source, parent.state, result⟩ :: parent.records⟩
 
+theorem RetainedProofs.spine {p check mode keys path} (retained : RetainedProofs p check mode keys path) :
+    ∃ start edges, Suffix ⟨start, []⟩ edges path := by
+  induction retained with
+  | common history => exact history.spine
+  | step _ _ ih =>
+    obtain ⟨start, edges, spine⟩ := ih
+    exact ⟨start, _, .next spine⟩
+
 theorem RetainedProofs.rewind {p check mode keys path generation handles base}
     (retained : RetainedProofs p check mode keys path) (success : rewind generation path handles = .ok base) :
     RetainedProofs p check mode keys base := by
@@ -214,13 +222,8 @@ contender's score is derived from its accepted header ancestry; tie-breaking
 is over the declared eligible set. -/
 theorem greatest_of_work {s : Book} {t : Tip}
     (stored : ∀ u ∈ s.tips, SourceTotal u.path u.path.state.chainWork)
-    (selected : winner s = some t) : Greatest s.tips s.limits s.current.active t := by
-  have best := choose_best (work := score) (rank := Tip.rank) (xs := eligible s) selected
-  obtain ⟨mem, allowed⟩ := eligible_iff.mp best.1
-  refine ⟨mem, allowed, score t, stored t mem, ?_⟩
-  intro u known policy w total
-  rw [total_unique total (stored u known)]
-  exact best.2 u (eligible_iff.mpr ⟨known, policy⟩)
+    (selected : winner s = some t) : Greatest s.tips s.limits s.current.active t :=
+  greatest_of_eligible_work (fun _ mem => stored _ (eligible_iff.mp mem).1) selected
 
 /-- Actual successful publication uses the selected contender's parent, exact
 chronological replacement and newly checked proof inventories. It neither

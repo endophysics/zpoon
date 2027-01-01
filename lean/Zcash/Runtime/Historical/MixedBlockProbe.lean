@@ -1485,6 +1485,10 @@ private structure HistoryWire where
 private def HistoryWire.proofRoute (wire : HistoryWire) : JoinSplitPlan.ProofRoute :=
   ⟨wire.sproutGroth16, wire.sproutPhgr⟩
 
+private def HistoryWire.configured (config : ExecutionConfig) (keys : JoinSplitProofs.CoveredKeys config)
+    (finalize : Json) : HistoryWire :=
+  ⟨finalize, some config.signatureMode, false, keys.route.groth16, keys.route.phgr⟩
+
 private def HistoryWire.decode (wire : HistoryWire) :=
   JoinSplitSignatures.decode wire.joinSplitSignatures wire.finalize.compress
 
@@ -1666,6 +1670,29 @@ private structure ReplayInputs where
   localSha : Bool
   localSprout : Bool
 
+private def ReplayInputs.configured (recorder : Option SaplingTreePureReplay.Recorder)
+    (trace : IO.Ref (List Json)) : ReplayInputs :=
+  ⟨recorder, some Zcash.Primitives.Sinsemilla.tree, some Zcash.Primitives.Pedersen.Protocol.tree,
+    trace, true, true, true⟩
+
+private def replayJoinSplitSignatures (mode : JoinSplitPlan.LocalSignatureMode)
+    (scope : MixedBlockValidation.Prepared) (jobs : List Job)
+    (accepted : MixedBlockValidation.Accepted) : IO Unit := do
+  let supplied := JoinSplitSignatures.replayReceipts mode accepted.receipts
+  let .ok signed := MixedBlockValidation.localSignatureReceipts mode scope supplied jobs
+    | throw (IO.userError "pure JoinSplit authorization refused")
+  unless signed = accepted.receipts do throw (IO.userError "pure JoinSplit receipts differ")
+
+private def configuredReplayAction (config : ExecutionConfig) (admitted : Except Refusal Admission)
+    (result : Except Refusal MixedBlockValidation.Accepted) : IO (Option Json) := do
+  match admitted, result with
+  | .ok ⟨scope, _, jobs, _⟩, .ok accepted =>
+    unless ScriptLocal.combined.check accepted.receipts do throw (IO.userError "pure Script primitive disagreement")
+    replayJoinSplitSignatures config.signatureMode scope jobs accepted
+    return none
+  | _, .error _ => return some (Json.mkObj [("status", toJson "staged-refused")])
+  | _, _ => return none
+
 private def replayLocal (route : LocalAuthorization) (inputs : ReplayInputs) (before : State)
     (cursor : Cursor) (received : Nat) (a : Admission) (finished : route.Evidence) :
     IO (route.Evidence × Json) := do
@@ -1738,6 +1765,14 @@ private def coveredHistoryStep {route : LocalRoute} {state : LocalState.Mode}
     (match admission with | .error e => throw e | .ok entry => finishCovered job entry)
     otherReplay
 
+private def configuredHistoryStep {route : LocalRoute} {state : LocalState.Mode}
+    (config : ExecutionConfig) (before : State) (cursor : Cursor) (received started job : Nat)
+    (recorder : Option SaplingTreePureReplay.Recorder) (trace : IO.Ref (List Json))
+    (admission : Except Refusal (HistoryAdmission route state)) :
+    IO (HistoryStep (route.map Prod.fst)) :=
+  coveredHistoryStep before cursor received started job (ReplayInputs.configured recorder trace) admission
+    (configuredReplayAction config (admission.map HistoryAdmission.admitted))
+
 /-- Bounded live raw history. Only genesis can enter externally; every other
 state is the publication result of this actor's raw prepare/checked finish. -/
 private def serveCheckedHistory (sha blake : String) (history : History.Backend) (notes : TreeBackends)
@@ -1749,8 +1784,11 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     (joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode := none)
     (compareSaplingProofs : Bool := false) (localAuth : Option LocalAuthorization := none)
     (stateMode : LocalState.Mode := {}) (sproutGroth16 : JoinSplitPlan.Groth16Route := .native)
-    (sproutPhgr : JoinSplitPlan.PhgrRoute := .native) (config : Option ExecutionConfig := none)
+    (sproutPhgr : JoinSplitPlan.PhgrRoute := .native)
+    (selected : Option ((config : ExecutionConfig) × JoinSplitProofs.CoveredKeys config) := none)
     (initialized : Option (State × Json) := none) : IO Unit := do
+  let config := selected.map Sigma.fst
+  let stateMode := if config.isSome then AuthorizationMode.covered.state else stateMode
   let covered := stateMode.verdicts
   let localSha := covered || mode == "--concrete-sha-history"
   let concrete := localSha || mode == "--concrete-blake-history"
@@ -1822,8 +1860,10 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
         source.cursor.position == 0 && source.cursor.limit == source.cursor.bytes.size do
       throw (IO.userError "raw history requires an exact original block and fresh sequential job")
     let finalize ← ioResult (frame.getObjVal? "finalize")
-    let wire : HistoryWire := ⟨finalize, joinSplitSignatures, !covered && localEquihash.isSome, sproutGroth16, sproutPhgr⟩
-    let finalizeDecode := if covered then JoinSplitSignatures.decodeJson joinSplitSignatures finalize else wire.decode
+    let wire : HistoryWire := match selected with
+      | some ⟨config, keys⟩ => HistoryWire.configured config keys finalize
+      | none => ⟨finalize, joinSplitSignatures, !covered && localEquihash.isSome, sproutGroth16, sproutPhgr⟩
+    let finalizeDecode := if covered then JoinSplitSignatures.decodeJson wire.joinSplitSignatures finalize else wire.decode
     if let .error (.malformed reason) := finalizeDecode then
       unless covered || wire.localEquihash do throw (IO.userError reason)
     let before := state
@@ -1894,11 +1934,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
             throw (IO.userError "pure Sapling recovery differs from staged result")
         -- Recompute the authorization on the enriched receipts, then run
         -- the selected pure validator, including its original-cursor checks.
-        if let some mode := joinSplitSignatures then
-          let supplied := JoinSplitSignatures.replayReceipts mode accepted.receipts
-          let .ok signed := MixedBlockValidation.localSignatureReceipts mode scope supplied jobs
-            | throw (IO.userError "pure JoinSplit authorization refused")
-          unless signed = accepted.receipts do throw (IO.userError "pure JoinSplit receipts differ")
+        if let some mode := joinSplitSignatures then replayJoinSplitSignatures mode scope jobs accepted
         if localAuth.isSome then return none
         let compareResult := compareReplay accepted
         if let some ready := sprout then
@@ -1952,7 +1988,9 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       | _, _, _ => pure none
     let inputs : ReplayInputs :=
       ⟨replay, localNotes.map (·.meaning), localSapling.map (·.meaning), trace, concrete, localSha, localSprout⟩
-    let step ← if covered then
+    let step ← if let some config := config then
+        configuredHistoryStep config before source.cursor received started source.job replay trace admission
+      else if covered then
         coveredHistoryStep before source.cursor received started source.job inputs admission replayAction
       else
         checkedHistoryStep (localReadback.map Prod.fst) before source.cursor received started

@@ -145,15 +145,21 @@ theorem incumbent (h : Managed p root s)
   obtain ⟨u, mem, same⟩ := h.represented
   exact ⟨u, eligible_iff.mpr ⟨mem, (permitted_match same).mp ok⟩, same, same.2.2.2.2.1.symm⟩
 
-theorem greatest (h : Registry p root s) (selected : winner s = some t) :
-    Greatest s.tips s.limits s.current.active t := by
+/-- The selected score is greatest among permitted contenders with work from
+their retained headers, independently of their authorization mode. -/
+theorem greatest_of_eligible_work (stored : ∀ u ∈ eligible s, SourceTotal u.path (score u))
+    (selected : winner s = some t) : Greatest s.tips s.limits s.current.active t := by
   have best := choose_best (work := score) (rank := Tip.rank) (xs := eligible s) selected
   obtain ⟨mem, allowed⟩ := eligible_iff.mp best.1
-  refine ⟨mem, allowed, score t, stored_total (h.certified mem), ?_⟩
+  refine ⟨mem, allowed, score t, stored t best.1, ?_⟩
   intro u known policy w total
-  have eq : w = score u := total_unique total (stored_total (h.certified known))
-  rw [eq]
-  exact best.2 u (eligible_iff.mpr ⟨known, policy⟩)
+  have eligible := eligible_iff.mpr ⟨known, policy⟩
+  rw [total_unique total (stored u eligible)]
+  exact best.2 u eligible
+
+theorem greatest (h : Registry p root s) (selected : winner s = some t) :
+    Greatest s.tips s.limits s.current.active t :=
+  greatest_of_eligible_work (fun _ mem => stored_total (h.certified (eligible_iff.mp mem).1)) selected
 
 /-- Stronger domain: promote the entire comparison set to source acceptance.
 These are independent obligations for rivals, not consequences of the
