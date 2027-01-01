@@ -382,15 +382,34 @@ supplies recovered outputs, even for an unselected pool. The generic
 `Branch.guardRecoveryKeys` only vetoes ordinary successes: a checker that
 already failed cannot supply its prepared receipts to that adapter.
 
+### Historical deployment choices
+
+The selections below concern the original occurrence and its admitted parent.
+They do not change the pinned specification, repair an SDK or resolve an upstream issue.
+
+| Decision | Installed rule and comparison boundary |
+|---|---|
+| [Prohibited signing demand](../decisions/script-prohibited-message.json) | A reached V5/V6 digest demand with a prohibited suffix or missing SINGLE output stops before ECDSA. An ordinary false verification can be negated; a missing message cannot. The pinned callback's substitute is not the selected result. |
+| [NU5 branch](../decisions/protocol-nu5-branch-literal.json) | Use ZIP 252's `0xc2d6d0b4`, not the conflicting protocol literal. Even original V4 at NU5 uses the containing upgrade for its ZIP 243 branch. |
+| [Short histories](../decisions/historical-short-history-difficulty.json) and [NU7](../decisions/nu7-short-window-threshold.json) | The checked history includes the retained genesis and uses the deployed averaging window. Through height `W` select the limit; then use the contextual rule. This is not universal agreement with Zebra's short-history or window-change threshold. |
+| [NU6.1 debit](../decisions/nu61-predecessor-debit-order.json) | Check the installed deferred balance `D + (C − L)`. On an accepted public prefix with the checked schedule, the activation predecessor has `D = L`, so debit-first agrees. At a supplied `D = 9, C = 1, L = 10` the two guards differ. |
+| [V5 input/output presence](../decisions/nu63-v5-input-output-presence.json) | At NU6.3 and later apply the rule to each original layout. V5 does not gain a V6 Ironwood input or output from another transaction in its block. |
+
+`ScriptAuthority`, `DifficultyExec` and `SourceAuthority` demonstrate these
+public projections, including a fresh replacement edge and a public-reserve
+corollary. Supplied headers and configured deployments are not public ancestry.
+
 ### Shared historical producers
 
 `LocalState.Plan.complete_from_source` and `LocalStatePublication` expose
 original header, Script, history/auth commitment and V5 Orchard recovery
-facts on the selected slots, including the exact sigops and installed
-commitment. These are shared **library** choices here, not a new switch for
-`nu8_acceptance` or `nu8_selection`. Their startup and historical replacement
-paths retain the existing header, Script, commitment and recovery providers
-where scheduled. The main branch's covered profile is not an NU8 fallback.
+facts on the selected slots. Both `nu8_acceptance` and `nu8_selection` use
+these producers with the shared `ExecutionConfig` in their [local and hybrid
+routes](nu8-consumers.md#one-selection-from-genesis-through-activation).
+`BranchProbe.selectedExchanges` derives the concrete digest and tree reply
+laws for the selected historical worker. The positional compatibility path
+still has its provider contracts. The historical-only main CLI is not a
+fallback for an experimental deployment.
 
 #### Earlier Orchard and Ironwood are distinct
 
@@ -517,6 +536,19 @@ requirements. See [the proof boundaries](public-api.md#historical-joinsplit-sign
 
 ### Historical Sprout proof ownership
 
+Import `Zcash.Primitives.PHGR.Verifier` for `checkProof_iff` and
+`Zcash.Validation.Historical.JoinSplitPlan.ProofSchedule` for original-site
+checking. `Zcash.Chain.Historical.SproutPhgrInstalled` exposes
+`LocalSproutPhgr.atOccurrence`. The selected key is byte-checked against the
+1,449-byte production encoding (SHA-256
+`4bd498dae0aacfd8e98dc306338d017d9c08dd0918ead18172bd0aec2fc5df82`).
+The verifier checks canonical points, public-input packing and the five
+pairing equations. The compatibility reference is Strict at
+`0512e9eb00f97172346e0fac854625d59771e4f7`, not an SDK which skips PHGR.
+The original component checks cover V2 and V3; editing the V2 version word
+exercises effective-V2 framing only. Verification does **not** prove PHGR
+knowledge, extraction or the backing of an inherited Sprout balance.
+
 Choose **one** of `--local-sprout-groth16` and `--compare-sprout-groth16`,
 or omit both for native proofs. This is separate from transaction signatures,
 anchor construction and all other authorization flags. The option fixes one
@@ -525,7 +557,7 @@ It neither permits JoinSplits after the configured freeze nor enables them in V7
 
 | Operation | Producer and remaining external work |
 |---|---|
-| V2/V3 PHGR proof (3) | Native only. A compatible response is not a knowledge argument. |
+| V2/V3 PHGR proof (3) | Local on the unified local route. Native on hybrid and the historical positional routes. |
 | V4 Sprout proof (5) | Native by default. Local removes just these jobs, rejects surplus receipts and verifies the original bytes. Compare keeps the ordered native statements **and** requires the local check. |
 | JoinSplit Ed25519 (2) | One per nonempty transaction, not one per proof. Native unless the separate signature mode selects local or comparison checking. |
 | Global Sprout append (4) and transaction-local trace (8) | Native unless that historical worker separately selects `--local-sprout`. Local trace roots reset between transactions. |

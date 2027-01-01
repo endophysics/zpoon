@@ -43,6 +43,46 @@ Neither key extraction nor batch soundness follows. Parallel equivalence
 requires compatible entered runs, not identical timeouts. The native work
 bound does not include local curve arithmetic.
 
+## One selection from genesis through activation
+
+```sh
+nu8_acceptance --local-validator GENESIS.raw PROFILE --signature-deployment modern ADVANCES
+nu8_selection --local-validator GENESIS.raw PROFILE --signature-deployment modern REPLAY CUT
+```
+
+`PROFILE` is the scheduled deployment document, not a successful initialization
+receipt. The worker checks the original genesis against that deployment; an
+absent activation is not a schedule. `--legacy-h600` explicitly selects only
+the pinned unscheduled fixture overlay. The acceptance worker replays to the
+predecessor. The selector can start earlier and rechecks the winner's original
+suffix against its common ancestor, including historical blocks. The selected
+era and fixed SDK determine the JoinSplit signature rule. `legacy` cannot
+validate a Canopy-or-later historical block.
+
+| Route | Authorization and remaining operations |
+|---|---|
+| `ExecutionConfig.local` | No consensus-verdict executable. Historical SHA/BLAKE, header, Script, sigops, commitments, trees, eligible recovery, Sapling, Action, PHGR, Groth16 and JoinSplit signatures are local. Modern V5/V6/V7 adds the selected local PQ, header, recovery and shielded checks. |
+| `ExecutionConfig.hybrid` / `--hybrid-validator` | Same modern producers. Historical PHGR (kind 3) alone remains external, in original order. |
+| Default individual / strict audit | Individual checks remain decisive. Audit records the comparison; an aggregate positive is not an individual verdict. |
+| Conditional SpendAuth | Only eligible groups use this owner. Preserve live entropy after freeze, budget, cumulative charges and exclusion of the charged bad event over eligible paths. Failed private work can retire a ticket without installing state. |
+| Positional native and comparison routes | Retain their requested service operations and exact associated replies. No local error can fall back to a native success. |
+
+Opening fields `executionProfile`, `joinSplitSignatureDeployment`, `shaMode`,
+`blakeMode` and `historicalLocalWork` describe the admitted prefix. Local PHGR
+also reports `sproutPhgrMode` and `historicalLocalPhgr`. Counts describe
+installed operations, not provider calls. `tools/nu8_reports.py` binds the
+spooled attempts to that selection, checks `externalJobs` against historical
+`receiptKinds` and checks modern `externalOperations`. Publication advice
+comes from the outcome frame, even when trailing diagnostics are incomplete.
+
+Use the `NU8Capacity` and `NU8MonetaryPublication` consumers for returned
+worker and accounting facts. Activation preserves the same typed coins,
+lockboxes, reserve, persistent openings and frozen Sprout discrepancy. No new
+seed or gross-turnover cap is introduced. Verification does not reveal
+private assignments or prove old PHGR knowledge. Parameters, checked source
+metadata, compiler/runtime, host resources and the existing extraction,
+initial-cut and deployment assumptions are not external verdict processes.
+
 ## Streamed worker reports
 
 Use `tools/bonsai_session.py` for live commands and `nu8_reports.report_file`
@@ -190,8 +230,15 @@ public ancestry or liveness.
 
 Use `Zcash.Experimental.NU8.Monetary` for the accounting rules and
 `Zcash.Runtime.NU8MonetaryPublication` for acceptance readback. For
-selection through the concrete historical Action checker, import
-`Zcash.Runtime.NU8CapacityMoney` from a file without a `module` header.
+selection through the concrete historical Action checker and the returned
+worker, import `Zcash.Runtime.NU8ReturnedSelection` from a file without a
+`module` header. `WorkerOpening.prepare` and `WorkerOpening.Prefix.replay`
+consume the admitted raw inputs, provisioned keys and positioned source
+turns. `SelectorFrames.lastPublication` carries the served result through
+spool cleanup, EOF and both reads of the installed cell;
+`selector_worker_local_complete` returns the session from `runWorker`.
+File delivery, coherent reference reads, output and cleanup remain host
+obligations, not additional validation verdicts.
 `Coins.AssessmentSource.complete` constructs the assessed successor from
 source economics and the resolved parent, not a supplied success or a cap
 on aggregate V7 turnover. `NU8Acceptance`, `NU8Capacity` and

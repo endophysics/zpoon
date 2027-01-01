@@ -512,6 +512,9 @@ _HISTORICAL_IMPORTS = {
     ),
 }
 _HISTORICAL_PROOFS = {
+    "ScriptAuthority": "Zcash.Chain.Historical.ScriptAuthority",
+    "DifficultyExec": "Zcash.Chain.Historical.DifficultyAuthority",
+    "SourceAuthority": "Zcash.Chain.Historical.SourceAuthority",
     "CrossPoolComposition": ("Zcash.Proofs", "Zcash.Chain.Historical.Monetary"),
     "SaplingCircuit": "Zcash.Chain.Historical.SaplingSelectedCircuit",
     "SaplingConstruction": "Zcash.Pools.Sapling.Circuit.WitnessConstruction",

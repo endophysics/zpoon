@@ -6,6 +6,16 @@ Neither changes block validity, provider deadlines, fork choice or deployment re
 
 ## Capacity on the streamed workers
 
+`Zcash.Runtime.NU8ReturnedSelection` connects the recorded selector to
+publication on the served worker. For the [unified selection](nu8-consumers.md#one-selection-from-genesis-through-activation),
+price the original prefix, new suffix, concrete digest and proof work,
+private state, owner budget, mandatory attempt spool and output. A local
+SHA or BLAKE batch has no external envelope; neither local tree completion
+nor local Script execution needs a provider reply. `HistoricalPrepareService.ofLocal`
+uses the actual issued backend. The old wire-frame hypotheses below are for
+operations that really cross that interface, not in-process calls. The raw
+block and individual message limits, memory and output availability remain.
+
 `Zcash.Experimental.NU8.Resources.RouteCapacity` separates original and
 encoded input, persistent state and retained source bytes, scratch space,
 request and reply extents, authorization records, observation, cancellation,
@@ -119,7 +129,8 @@ from prepared occurrences and original wire rows, not a successful normalizer
 premise. Native keeps the selected rows. Standalone Groth16 or JoinSplit
 signatures omit only their own jobs; comparison keeps the native observations
 and needs the matching local equations. Signature deployment selects the era
-adapter. PHGR stays native. `HistoricalAuthorizeTurns.ofSource` uses that same
+adapter. PHGR is a native slot on compatibility and hybrid routes, and an
+original-site equation on the local route. `HistoricalAuthorizeTurns.ofSource` uses that same
 inventory at capture and replay. The public `NU8Capacity` consumer fixes
 native Sapling, comparison Groth16 and modern signature comparison through
 returned publication and monetary readback.
