@@ -2,7 +2,16 @@ module
 
 public import Zcash.Runtime.Historical.WorkerPreparation
 public import Zcash.Runtime.Historical.HistoryCapacity
+public import Zcash.Runtime.Historical.WorkerCompletionSource
+public import Zcash.Runtime.Historical.WorkerCompletionTurns
+public import Zcash.Runtime.Historical.WorkerCompletionLocalAuthorizationSource
 import all Zcash.Validation.Historical.MixedBlockValidationExec
+import all Zcash.Chain.Historical.BranchExec
+import all Zcash.Chain.Historical.ScriptLocalExec
+import all Zcash.Chain.Historical.SproutExec
+import all Zcash.Runtime.Historical.NoteTreeWire
+import all Zcash.Runtime.Historical.WorkerCompletionSource
+import all Zcash.Runtime.Historical.WorkerCompletionTurns
 import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Validation.Historical.Ironwood.LocalFinish
 import all Init.System.ST
@@ -297,6 +306,54 @@ structure Turns (before after : World → Prop) (p : Interpreters) (calls : Exch
   history : ∀ sprout call q, (call, q) ∈ historyDemand p mode job calls.noteJob scope calls.receipts sprout →
     History.RequestCapacity q → Aligned after (calls.history call q) (BranchStagedIO.historyExchange p.blake call q)
 
+/-- The selected primitive sequence consumes just its reached turns, each
+at the world returned by its predecessor. -/
+def Serve (live : World → Prop) (schedule : Schedule α) : Prop :=
+  ∀ s, live s → schedule.needs s live
+
+private theorem tracked_aligned {α : Type} {live} {act : Transport α} {plan : Schedule α}
+    {expected : Id α} (tracked : Tracks act plan expected)
+    (served : Serve live plan) : Aligned live act expected :=
+  fun s hs => tracked.2 s live (served s hs)
+
+/-- Production completion's independent primitive sequences. Unlike the
+whole-stage compatibility interface, no result of a checker or tree
+scheduler may be supplied. The separate captured Script replay advances
+the before cursor to the after cursor. -/
+structure PrimitiveTurns (before after : World → Prop) (p : Interpreters) (calls : Exchanges Transport)
+    (mode : ReceiptMode) (job : Nat) (scope : MixedBlockValidation.Prepared) : Prop where
+  header : Serve before (MixedBlockValidation.checkHeaderM (Primitive.blake p.blake calls.blake) job scope)
+  sapling : Serve before (SaplingTreeStaged.run (Primitive.saplingTurn p.pedersen calls.sapling)
+    (MixedBlockValidation.saplingContext calls.noteJob scope)
+    (SaplingTreeValidation.plan scope.prepared scope.commitments.projection))
+  modern : Serve before (modernStage mode (Primitive.blake p.blake calls.blake) job scope calls.receipts)
+  legacy : Serve after (legacyStage mode (Primitive.blake p.blake calls.blake) job scope calls.receipts)
+  joinSplit : Serve after (JoinSplitPlan.checkM (fun rs => pure (MixedBlockValidation.joinSplitSha rs))
+    (Primitive.blake p.blake calls.blake) job scope.prepared scope.commitments.projection calls.receipts)
+  note : ∀ notes, notePlan mode scope calls.receipts = .ok notes →
+    Serve after (NoteTreeStaged.run (Primitive.noteTurn p.sinsemilla calls.note)
+      (MixedBlockValidation.noteContext calls.noteJob scope) (NoteTreeValidation.plan notes.inputs notes.native))
+  history : ∀ sprout call q, (call, q) ∈ historyDemand p mode job calls.noteJob scope calls.receipts sprout →
+    History.RequestCapacity q → Aligned after (calls.history call q) (BranchStagedIO.historyExchange p.blake call q)
+
+/-- Reconstruct every completion subsystem's behavior from its exact
+primitive turns and the independently derived selected Script replay. -/
+theorem PrimitiveTurns.toTurns {before after p calls mode job scope}
+    (service : PrimitiveTurns before after p calls mode job scope)
+    (script : PositiveAt before after
+      (ScriptExecution.checkM calls.blake job scope.commitments.projection scope.prepared calls.receipts)
+      (ScriptExecution.checkM (m := Id) (Blake2b256.Batch.ideal p.blake) job scope.commitments.projection
+        scope.prepared calls.receipts)) :
+    Turns before after p calls mode job scope :=
+  ⟨tracked_aligned (Primitive.header p.blake calls.blake job scope) service.header,
+    tracked_aligned (Primitive.sapling p.pedersen calls.sapling _ _) service.sapling,
+    tracked_aligned (Primitive.modern p.blake calls.blake mode job scope calls.receipts) service.modern,
+    script,
+    tracked_aligned (Primitive.legacy p.blake calls.blake mode job scope calls.receipts) service.legacy,
+    tracked_aligned (Primitive.joinSplit p.blake calls.blake job _ _ calls.receipts) service.joinSplit,
+    fun notes read => tracked_aligned (Primitive.note p.sinsemilla calls.note _ _) (service.note notes read),
+    service.history⟩
+
 private theorem Turns.finishBound {before after p calls mode job scope}
     (turns : Turns before after p calls mode job scope) (sprout : Option (MixedBlockValidation.SproutReady scope)) :
     PositiveAt before after (MixedBlockValidation.finishBoundM mode calls.blake calls.history calls.note calls.sapling
@@ -413,5 +470,148 @@ theorem Turns.finishLocal {before after p calls job scope providers}
         have finished := (turns.finishBound sprout).map (Ironwood.complete providers.actionMode sapling inventory)
           (by intro _ _ impossible; cases impossible)
         simpa only [Providers.receiptMode, id_map] using finished
+
+/-- Authorization belongs to the selected pure proof checker, before or
+after receipt completion according to its role. These witnesses have no
+ABI jobs, staged guards, or installed state. -/
+structure LocalAuthorizationSource (providers : Providers) (scope : MixedBlockValidation.Prepared) : Prop where
+  sapling : ∀ keys, providers.localSapling = some keys → SaplingGroth16.Source keys scope
+  action : providers.actionMode = .localOnly ∨ providers.actionMode = .compare →
+    Ironwood.LocalAuthorization.Source providers.checkAction false scope
+  fullAction : providers.actionMode = .fullLocal →
+    Ironwood.LocalAuthorization.Source providers.checkAction true scope
+
+/-- Preauthorization selects the exact independently justified Action
+inventory before any residual native authorization is dispatched. -/
+theorem LocalAuthorizationSource.preauthorize {providers scope}
+    (source : LocalAuthorizationSource providers scope) :
+    ∃ token, Ironwood.preauthorize providers.checkAction providers.actionMode scope = .ok token := by
+  cases mode : providers.actionMode with
+  | native | localOnly | compare => exact ⟨_, rfl⟩
+  | fullLocal =>
+    obtain ⟨inventory, checked⟩ := (source.fullAction mode).complete
+    simp only [Ironwood.preauthorize]
+    split
+    · rename_i err failed; rw [checked] at failed; cases failed
+    · exact ⟨_, rfl⟩
+
+/-- Independent accepted-source evidence, not successful staged execution,
+suffices for the exact local, comparison or native-mode model result. -/
+theorem Source.localModel_success {p providers scope rows sprout result}
+    (source : Source p providers.receiptMode scope rows sprout result)
+    (authorization : LocalAuthorizationSource providers scope) {job noteJob : Nat}
+    (jobABI : job < HistoryStaged.jobBound) (noteABI : noteJob < NoteTree.Wire.jobBound) :
+    ∃ out, localModel p providers job noteJob scope rows sprout = .ok out ∧ out.result = result := by
+  have bound : MixedBlockValidation.finishBoundM (m := Id) providers.receiptMode (Blake2b256.Batch.ideal p.blake)
+      (BranchStagedIO.historyExchange p.blake) (NoteTreeStaged.idealExchange p.sinsemilla)
+      (SaplingTreeStaged.idealExchange p.pedersen) job noteJob scope rows sprout = .ok ⟨result, source.scope_eq⟩ :=
+    by
+      have success := source.bound (noteJob := noteJob) jobABI noteABI
+      have history : HistoryStaged.idealExchange p.blake = BranchStagedIO.historyExchange p.blake := rfl
+      simpa only [boundModel, history] using success
+  have noRefuse := source.noSproutRefusal
+  have guard : Ironwood.sproutGuard providers.receiptMode scope rows sprout = .ok () := by
+    cases sprout <;> simp [Ironwood.sproutGuard, noRefuse, Except.mapError]
+  obtain ⟨sapling, saplingOk⟩ : ∃ checked, Ironwood.checkSapling providers.localSapling scope = .ok checked := by
+    cases selection : providers.localSapling with
+    | none => exact ⟨none, by simp [Ironwood.checkSapling]⟩
+    | some keys =>
+      obtain ⟨checked, existsChecked⟩ := (authorization.sapling keys selection).complete
+      exact ⟨some ⟨keys, checked⟩, by simp [Ironwood.checkSapling, existsChecked, Except.mapError,
+        Except.map]⟩
+  have selected (action : Option (Ironwood.LocalAuthorization.Inventory providers.checkAction scope))
+      (ready : Ironwood.checkAction providers.checkAction providers.actionMode scope = .ok action) :
+      localModel p providers job noteJob scope rows sprout =
+        Ironwood.complete providers.actionMode sapling action (.ok ⟨result, source.scope_eq⟩) := by
+    unfold localModel Ironwood.finishLocalProofsM Ironwood.finishWithActionM
+    simp only [Providers.receiptMode] at guard bound
+    simp only [saplingOk, ready, guard, id_map, bound]
+  cases mode : providers.actionMode with
+  | native =>
+    rw [selected none (by simp [Ironwood.checkAction, mode])]
+    simp [Ironwood.complete, mode, bind, Except.bind, pure, Except.pure, Except.mapError]
+  | localOnly =>
+    obtain ⟨checked, evidence⟩ := (authorization.action (.inl mode)).complete
+    rw [Ironwood.LocalAuthorization.runFor_proofOnly] at evidence
+    rw [selected (some checked) (by simp [Ironwood.checkAction, mode, evidence, Except.mapError])]
+    simp [Ironwood.complete, mode, bind, Except.bind, pure, Except.pure, Except.mapError]
+  | fullLocal =>
+    obtain ⟨checked, evidence⟩ := (authorization.fullAction mode).complete
+    rw [selected (some checked) (by simp [Ironwood.checkAction, mode, evidence, Except.mapError])]
+    simp [Ironwood.complete, mode, bind, Except.bind, pure, Except.pure, Except.mapError]
+  | compare =>
+    obtain ⟨checked, evidence⟩ := (authorization.action (.inr mode)).complete
+    rw [Ironwood.LocalAuthorization.runFor_proofOnly] at evidence
+    rw [selected none (by simp [Ironwood.checkAction, mode])]
+    simp [Ironwood.complete, mode, evidence, bind, Except.bind, pure, Except.pure, Except.mapError]
+
+/-- Exactly the two native finish entry points used by the selected worker. -/
+def nativeFinish (calls : Exchanges Transport) (job : Nat) (scope : MixedBlockValidation.Prepared) :
+    Option (MixedBlockValidation.SproutReady scope) → Transport (Except Error MixedBlockValidation.Accepted)
+  | none => MixedBlockValidation.finishM calls.blake calls.history calls.note calls.sapling job calls.noteJob scope calls.receipts
+  | some ready => MixedBlockValidation.finishSproutM calls.blake calls.history calls.note calls.sapling
+      job calls.noteJob scope ready calls.receipts
+
+theorem Source.nativeFinish_at {before after p calls job scope sprout result s}
+    (source : Source p .native scope calls.receipts sprout result)
+    (turns : Turns before after p calls .native job scope)
+    (jobABI : job < HistoryStaged.jobBound) (noteABI : calls.noteJob < NoteTree.Wire.jobBound)
+    (live : before s) : TransportAt (nativeFinish calls job scope sprout) (.ok result) s after := by
+  have success : model p .native job calls.noteJob scope calls.receipts sprout = .ok result :=
+    source.finishForM_ideal jobABI noteABI
+  have actual := turns.finishFor sprout result s success live
+  cases sprout with
+  | none => exact actual
+  | some ready =>
+    simpa only [nativeFinish, MixedBlockValidation.finishSproutM, MixedBlockValidation.checkSproutRefusal,
+      source.noSproutRefusal, MixedBlockValidation.finishM] using actual
+
+private theorem transport_bind_raw (act : Transport α) (next : α → Transport β) (s : World) :
+    (act >>= next) s = EST.bind act.run (ExceptT.bindCont next) s := rfl
+
+/-- The selected nonlocal branch runs the same native receipt checker, with
+optional Script profile and optional local Sprout cache construction. -/
+theorem selected_native_at {providers : Providers} {b : Backend Transport} {c : Controller} {x : Candidate}
+    {scope : MixedBlockValidation.Prepared} {calls : Exchanges Transport}
+    {sprout : Option (MixedBlockValidation.SproutReady scope)}
+    {result : MixedBlockValidation.Accepted} {s u v w z}
+    (selected : (providers.actionMode != .native || providers.localSapling.isSome) = false)
+    (prepared : (prepareM b c x.source).run s = .ok (.ok (.ok scope)) u)
+    (sprouted : (if providers.localSprout then some <$> MixedBlockValidation.prepareSprout scope else .ok none) = .ok sprout)
+    (supplied : (b.authorize scope x.receipts).run u = .ok (.ok calls) v)
+    (script : providers.script.check calls.receipts = true)
+    (finished : (nativeFinish calls b.job scope sprout).run v = .ok (.ok (.ok result)) w)
+    (inspected : (calls.inspect (.ok result)).run w = .ok (.ok ()) z) :
+    ∃ ok : Checked c x, (selectedChecker providers b c x).run s = .ok (.ok (.ok ok)) z ∧
+      ok.result = result ∧ ok.localAuthorization = none ∧ ok.localAction = none := by
+  refine ⟨Checked.mk result none none, ?_, rfl, rfl, rfl⟩
+  change prepareM b c x.source s = _ at prepared
+  change b.authorize scope x.receipts u = _ at supplied
+  change calls.inspect (.ok result) w = _ at inspected
+  cases localSprout : providers.localSprout with
+  | true =>
+    simp only [localSprout, ↓reduceIte] at sprouted
+    cases built : MixedBlockValidation.prepareSprout scope with
+    | error e => simp [built, Functor.map, Except.map] at sprouted
+    | ok ready =>
+      have same : some ready = sprout := by simpa [built, Functor.map, Except.map] using sprouted
+      subst sprout
+      change MixedBlockValidation.finishSproutM calls.blake calls.history calls.note calls.sapling b.job
+        calls.noteJob scope ready calls.receipts v = _ at finished
+      simp only [selectedChecker, selected, Bool.false_eq_true, ↓reduceIte, localSprout, validateSproutM]
+      change EST.bind _ _ s = _
+      simp only [transport_bind_raw, ExceptT.run, EST.bind, prepared, ExceptT.bindCont, built, supplied, script,
+        ↓reduceIte, finished, inspected]
+      rfl
+  | false =>
+    simp only [localSprout, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at sprouted
+    subst sprout
+    change MixedBlockValidation.finishM calls.blake calls.history calls.note calls.sapling b.job
+      calls.noteJob scope calls.receipts none v = _ at finished
+    cases profile : providers.script.enabled <;>
+      simp only [selectedChecker, selected, Bool.false_eq_true, ↓reduceIte, localSprout, profile,
+        validateM, validateScriptsM] <;> change EST.bind _ _ s = _ <;>
+      simp only [transport_bind_raw, ExceptT.run, EST.bind, prepared, ExceptT.bindCont, supplied, script,
+        ↓reduceIte, finished, inspected] <;> rfl
 
 end Zcash.Runtime.Historical.BranchProbe.WorkerCompletion

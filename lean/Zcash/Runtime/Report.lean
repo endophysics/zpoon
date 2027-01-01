@@ -49,19 +49,36 @@ private def quoted (s : String) : Document := fun write => do
     first := false
   text "}" write
 
-partial def json (j : Json) : Document :=
-  match j with
-  | .arr rows => array fun emit => do for row in rows do emit (json row)
-  | .obj fields => fun write => do
-    text "{" write
-    let mut first := true
-    for (name, val) in fields do
+mutual
+  /-- Walk the existing JSON tree. Array membership and the raw map's
+  subtrees decrease structurally; neither branch copies its container. -/
+  def json (j : Json) : Document :=
+    match j with
+    | .arr rows => array fun emit => do for h : row in rows do emit (json row)
+    | .obj ⟨⟨tree⟩⟩ => fun write => do
+      text "{" write
+      discard <| jsonFields tree true write
+      text "}" write
+    | .str s => quoted s
+    | atom => text atom.compress
+  termination_by sizeOf j
+  decreasing_by
+    · have lt := Array.sizeOf_lt_of_mem h
+      simp; omega
+    · simp; omega
+
+  private def jsonFields (tree : Std.DTreeMap.Internal.Impl String fun _ => Json)
+      (first : Bool) (write : ByteArray → IO Unit) : IO Bool := do
+    match tree with
+    | .leaf => return first
+    | .inner _ key val left right =>
+      let first ← jsonFields left first write
       unless first do text "," write
-      field name (json val) write
-      first := false
-    text "}" write
-  | .str s => quoted s
-  | atom => text atom.compress
+      field key (json val) write
+      jsonFields right false write
+  termination_by sizeOf tree
+  decreasing_by all_goals simp; omega
+end
 
 @[inline] def value [ToJson α] (a : α) : Document := json (toJson a)
 
@@ -184,8 +201,8 @@ def Attempts.recordMandatory (a : Attempts) (body : Document) : IO Bool := do
 def emptyAttempts : Document := text "[]"
 
 private def diagnosticFields (s : AttemptStats) : Document :=
-  object [("retained",value s.retained),("dropped",value s.dropped),
-    ("retainedBytes",value s.retainedBytes),("spoolBytes",value s.bytes)]
+  object [("retained",text (toJson s.retained).compress),("dropped",text (toJson s.dropped).compress),
+    ("retainedBytes",text (toJson s.retainedBytes).compress),("spoolBytes",text (toJson s.bytes).compress)]
 
 def emptyDiagnostics : Document := diagnosticFields {}
 

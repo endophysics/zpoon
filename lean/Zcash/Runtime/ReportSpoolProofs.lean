@@ -216,23 +216,49 @@ theorem SnapshotReadSupply.fragments {a start body diagnostics next cursor pages
     (FragmentLaw.text cursor "[").append
       ((snapshotPrefix_law extent empty read).append (tail.append (FragmentLaw.text cursor "]")))
 
-private def snapshotDiagnosticFields (s : AttemptStats) : List (String × Document) :=
-  [("retained",value s.retained),("dropped",value s.dropped),
-    ("retainedBytes",value s.retainedBytes),("spoolBytes",value s.bytes)]
+/-- Physical read pages may split any token. Their concatenation, including
+row separators, must be the exact ordered file bytes acknowledged on write.
+This is the host file-fidelity contract, not equality of two byte counts. -/
+def SameBytes (pages acknowledged : List ByteArray) : Prop :=
+  pages.flatMap (fun b => b.data.toList) = acknowledged.flatMap (fun b => b.data.toList)
 
-/-- The diagnostics serializer has only four scalar leaves. They must come
-from the same reached cell read as the immutable attempts document. -/
+theorem sameBytes_preserves_order :
+    ¬ SameBytes [⟨#[98,44,97]⟩] [⟨#[97]⟩, ⟨#[44]⟩, ⟨#[98]⟩] ∧
+      SameBytes [⟨#[97,44]⟩, ⟨#[98]⟩] [⟨#[97]⟩, ⟨#[44]⟩, ⟨#[98]⟩] := by
+  unfold SameBytes
+  decide
+
+def NoTornRow (a : Attempts) (start next : World) : Prop :=
+  ∀ stats, (a.stats.get : IO AttemptStats) start = .ok stats next → stats.lastFailed = none
+
+/-- Exactly the reached successful spool. A failed tail cannot be supplied
+as a successful decision by substituting a page of the same length. -/
+structure FrozenRead (a : Attempts) (start : World) (body diagnostics : Document) (next : World)
+    (cursor : World → List ByteArray → Prop) (acknowledged pages : List ByteArray) : Prop where
+  supply : SnapshotReadSupply a start body diagnostics next cursor pages []
+  faithful : SameBytes pages acknowledged
+  clean : NoTornRow a start next
+
+private def diagnosticTrace (s : AttemptStats) : ObjectTrace
+    [("retained",text (toJson s.retained).compress),("dropped",text (toJson s.dropped).compress),
+     ("retainedBytes",text (toJson s.retainedBytes).compress),("spoolBytes",text (toJson s.bytes).compress)] :=
+  .cons (by decide) [(toJson s.retained).compress.toUTF8] <|
+  .cons (by decide) [(toJson s.dropped).compress.toUTF8] <|
+  .cons (by decide) [(toJson s.retainedBytes).compress.toUTF8] <|
+  .cons (by decide) [(toJson s.bytes).compress.toUTF8] .nil
+
+/-- The immutable observation names the stats read, not serializer laws. -/
 def SnapshotDiagnosticSupply (a : Attempts) (start : World) (body diagnostics : Document) (next : World)
-    (cursor : World → List ByteArray → Prop) (fragments : List ByteArray) : Prop :=
+    (fragments : List ByteArray) : Prop :=
   ∃ stats, (a.stats.get : IO AttemptStats) start = .ok stats next ∧
     body = snapshotBody a stats.bytes stats.lastFailed ∧ diagnostics = diagnosticFields stats ∧
-    ∃ trace : ObjectTrace (snapshotDiagnosticFields stats),
-      fragments = trace.fragments ∧ trace.Leaves cursor
+    fragments = (diagnosticTrace stats).fragments
 
-theorem SnapshotDiagnosticSupply.fragments {a start body diagnostics next cursor fragments}
-    (supply : SnapshotDiagnosticSupply a start body diagnostics next cursor fragments) :
+theorem SnapshotDiagnosticSupply.fragments {a start body diagnostics next fragments}
+    (supply : SnapshotDiagnosticSupply a start body diagnostics next fragments) (cursor) :
     FragmentLaw cursor diagnostics fragments := by
-  obtain ⟨stats,_,_,rfl,trace,rfl,leaves⟩ := supply
-  exact trace.object leaves
+  obtain ⟨stats,_,_,rfl,rfl⟩ := supply
+  exact (diagnosticTrace stats).object ⟨FragmentLaw.text _ _, FragmentLaw.text _ _,
+    FragmentLaw.text _ _, FragmentLaw.text _ _, trivial⟩
 
 end Zcash.Runtime.ReportRefinement

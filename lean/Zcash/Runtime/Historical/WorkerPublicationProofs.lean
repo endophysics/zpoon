@@ -8,6 +8,8 @@ public import Zcash.Runtime.ReportRefinementMeasured
 public import Zcash.Runtime.Historical.WorkerDocumentProofs
 import all Zcash.Runtime.Historical.WorkerPublication
 import all Zcash.Runtime.Historical.SelectionProbe
+import all Zcash.Runtime.Historical.WorkerDocumentProofs
+import all Zcash.Runtime.ReportDocumentProofs
 import all Init.System.ST
 
 @[expose] public section
@@ -85,34 +87,244 @@ theorem RowPrimitives.record {spool failed quota s priorBytes bytes cursor body}
   obtain ⟨_, flag, physical⟩ := space.host
   exact persistPublication_from_storage flag (mandatoryAppendAvailable_of_primitives physical rfl document)
 
-/-- Only a checked result of the entered checker at this prefix can acquire
-storage. Its source, checked data and reached leaf serializers fix the
-record's extent. An acknowledged append alone releases the tail as ready. -/
-def AttemptStorage (ready : ReplayState) (checked : Candidate → ReplayState) (checker : Nat → Checker IO)
-    (context : AttemptContext)
-    (spool : Attempts) (failed : IO.Ref Bool) (quota : Nat) : Prop :=
-  ∀ c input tail s job priorBytes limit (ok : Checked c input) (reached : WorkerReplay.World),
-    ready (input :: tail) job priorBytes s → checker limit c input s = .ok (.ok ok) reached →
-    checked input tail (job + 1) priorBytes reached →
-    ∃ (trace : AttemptTrace context c input (.ok ok)) (cursor : WorkerReplay.World → Nat → Prop),
-      RowPrimitives spool failed quota reached priorBytes (attemptDocumentBytes trace) cursor ∧
-      trace.Leaves (appendCursor cursor (separatorBytes priorBytes) trace.fragments) ∧
+/-- Primitive operations at a single cut. The command's measured fold, not
+the host contract, supplies its byte inequality. -/
+def RowHost (spool : Attempts) (failed : IO.Ref Bool) (s : WorkerReplay.World)
+    (priorBytes bytes : Nat) (cursor : WorkerReplay.World → Nat → Prop) : Prop :=
+  ∃ t, (failed.get : IO Bool) s = .ok false t ∧
+    MandatoryAppendPrimitives spool t priorBytes (separatorBytes priorBytes + bytes) cursor
+
+/-- Ordered payload fragments, excluding the separators added by the spool.
+In particular, growing scalar fields are measured in their actual row,
+not at the original generation's width or at a fixed width per attempt. -/
+structure CommandRows where
+  attempts : List (List ByteArray)
+  decision : List ByteArray
+
+def rowCharge (priorBytes : Nat) (row : List ByteArray) : Nat :=
+  charge priorBytes (fragmentBytes row)
+
+def CommandRows.quota (rows : CommandRows) (initial : Nat) : Nat :=
+  rowCharge (rows.attempts.foldl rowCharge initial) rows.decision
+
+def CommandRows.spoolFragments (priorBytes : Nat) : List (List ByteArray) → List ByteArray
+  | [] => []
+  | row :: rest =>
+    (if priorBytes = 0 then [] else [",".toUTF8]) ++ row ++ spoolFragments (rowCharge priorBytes row) rest
+
+/-- Callback fragments of a fresh command spool, in file order. The
+read-back may be paged differently but must contain these same bytes. -/
+def CommandRows.fragments (rows : CommandRows) : List ByteArray :=
+  CommandRows.spoolFragments 0 (rows.attempts ++ [rows.decision])
+
+private theorem fragmentBytes_append (left right : List ByteArray) :
+    fragmentBytes (left ++ right) = fragmentBytes left + fragmentBytes right := by
+  induction left with
+  | nil => simp [fragmentBytes]
+  | cons h t ih => simp only [List.cons_append,fragmentBytes,ih,Nat.add_assoc]
+
+private theorem spoolFragments_extent (rows : List (List ByteArray)) (initial : Nat) :
+    initial + fragmentBytes (CommandRows.spoolFragments initial rows) = rows.foldl rowCharge initial := by
+  induction rows generalizing initial with
+  | nil => simp [CommandRows.spoolFragments,fragmentBytes]
+  | cons row rest ih =>
+    rw [List.foldl_cons, ← ih]
+    have comma : fragmentBytes (if initial = 0 then [] else [",".toUTF8]) = separatorBytes initial := by
+      by_cases h : initial = 0 <;> simp [h, fragmentBytes, separatorBytes] <;> decide
+    simp only [CommandRows.spoolFragments,fragmentBytes_append,comma,rowCharge,charge,Nat.add_assoc]
+
+theorem CommandRows.fragments_extent (rows : CommandRows) : fragmentBytes rows.fragments = rows.quota 0 := by
+  simpa only [CommandRows.fragments,CommandRows.quota,Nat.zero_add,List.foldl_append,List.foldl_cons,List.foldl_nil]
+    using spoolFragments_extent (rows.attempts ++ [rows.decision]) 0
+
+/-- A growing serialized field is charged byte-for-byte, also when a
+generation or issued height crosses a decimal boundary. -/
+theorem rowCharge_growth {priorBytes before after delta}
+    (grew : fragmentBytes after = fragmentBytes before + delta) :
+    rowCharge priorBytes after = rowCharge priorBytes before + delta := by
+  simp only [rowCharge,charge,grew,Nat.add_assoc]
+
+private theorem foldRowCharge_add (fs : List (List ByteArray)) (n delta : Nat) (positive : 0 < n) :
+    fs.foldl rowCharge (n + delta) = fs.foldl rowCharge n + delta := by
+  induction fs generalizing n with
+  | nil => rfl
+  | cons row rest ih =>
+    have shift : rowCharge (n + delta) row = rowCharge n row + delta := by
+      have n₀ : n ≠ 0 := by omega
+      have sum₀ : n + delta ≠ 0 := by omega
+      simp only [rowCharge,charge,separatorBytes,n₀,sum₀,ite_false]
+      omega
+    simpa only [List.foldl_cons, shift] using
+      ih (rowCharge n row) (positive.trans_le (Nat.le_add_right _ _))
+
+/-- When one measured attempt widens, its extra bytes survive all following
+spool cuts, including the final decision. The old attempt must be nonempty
+so both executions charge the same separators for the suffix. -/
+theorem CommandRows.quota_attempt_growth {before after : List (List ByteArray)} {small big decision : List ByteArray}
+    {initial delta : Nat} (grew : fragmentBytes big = fragmentBytes small + delta)
+    (nonempty : 0 < fragmentBytes small) :
+    (CommandRows.mk (before ++ big :: after) decision).quota initial =
+      (CommandRows.mk (before ++ small :: after) decision).quota initial + delta := by
+  let atRow := before.foldl rowCharge initial
+  have positive : 0 < rowCharge atRow small := by unfold rowCharge charge; omega
+  simp only [CommandRows.quota,List.foldl_append,List.foldl_cons]
+  rw [rowCharge_growth grew]
+  simpa only [List.foldl_append,List.foldl_cons,List.foldl_nil] using
+    foldRowCharge_add (after ++ [decision]) (rowCharge atRow small) delta positive
+
+private theorem foldRowCharge_le (fs : List (List ByteArray)) (n : Nat) : n ≤ fs.foldl rowCharge n := by
+  induction fs generalizing n with
+  | nil => exact Nat.le_refl _
+  | cons h t ih => exact (Nat.le_add_right n _).trans (ih (rowCharge n h))
+
+theorem CommandRows.initial_le (rows : CommandRows) (initial : Nat) : initial ≤ rows.quota initial :=
+  (foldRowCharge_le _ _).trans (Nat.le_add_right _ _)
+
+/-- A command starts at one incumbent, one retained rewind, one issuance
+counter and one acknowledged byte cut in one IO world. -/
+structure ReplayOrigin where
+  before : Controller
+  keys : List Handle
+  blocks : List Candidate
+  job : Nat
+  bytes : Nat
+  world : WorkerReplay.World
+
+def ReplayOrigin.selected (book : Book) (tip : Tip) (job bytes : Nat) (s : WorkerReplay.World) : ReplayOrigin :=
+  ⟨book.current,handles book tip,replacement book tip,job,bytes,s⟩
+
+def ReplayOrigin.limit (origin : ReplayOrigin) : Nat := origin.before.generation + origin.blocks.length
+
+/-- The private cursor has not performed the empty replay's retirement. -/
+def ReplayOrigin.terminal (origin : ReplayOrigin) (path : Path) : Controller := ⟨path,origin.limit⟩
+
+/-- The only ways to reach a cut are to rewind the original incumbent or
+to run, record and install the next occurrence at the preceding cut.
+Consumed rows are the ordered prefix of the command's measured payloads. -/
+inductive AttemptPrefix (origin : ReplayOrigin) (attempts : List (List ByteArray)) (checker : Checker IO)
+    (context : AttemptContext) (spool : Attempts) (failed : IO.Ref Bool) :
+    List (List ByteArray) → ReplayState where
+  | start {base} : rewind origin.before.generation origin.before.active origin.keys = .ok base →
+      AttemptPrefix origin attempts checker context spool failed attempts ⟨base,origin.before.generation⟩
+        origin.blocks origin.job origin.bytes origin.world
+  | next {c x tail job bytes s reached t pending} {ok : Checked c x}
+      (previous : AttemptPrefix origin attempts checker context spool failed (row :: pending)
+        c (x :: tail) job bytes s)
+      (ran : checker c x s = .ok (.ok ok) reached)
+      (payload : (AttemptTrace.canonical context c x (.ok ok)).fragments = row)
+      (saved : persistPublication spool failed (attemptDocument context c x (.ok ok)) reached = .ok true t) :
+      AttemptPrefix origin attempts checker context spool failed pending (install ok) tail (job + 1)
+        (rowCharge bytes row) t
+
+theorem AttemptPrefix.remaining {origin attempts checker context spool failed pending c rest job bytes s}
+    (cut : AttemptPrefix origin attempts checker context spool failed pending c rest job bytes s)
+    (measured : attempts.length = origin.blocks.length) : pending.length = rest.length := by
+  induction cut with
+  | start => exact measured
+  | next _ _ _ _ ih => simp only [List.length_cons] at ih; omega
+
+theorem AttemptPrefix.position {origin attempts checker context spool failed pending c rest job bytes s}
+    (cut : AttemptPrefix origin attempts checker context spool failed pending c rest job bytes s) :
+    c.generation + rest.length = origin.limit ∧ job + rest.length = origin.job + origin.blocks.length := by
+  induction cut with
+  | start => exact ⟨rfl,rfl⟩
+  | next _ _ _ _ ih =>
+    change _ + 1 + _ = _ ∧ _ + 1 + _ = _
+    simp only [List.length_cons] at ih
+    exact ⟨by omega,by omega⟩
+
+theorem AttemptPrefix.fold {origin attempts checker context spool failed pending c rest job bytes s}
+    (cut : AttemptPrefix origin attempts checker context spool failed pending c rest job bytes s) :
+    pending.foldl rowCharge bytes = attempts.foldl rowCharge origin.bytes := by
+  induction cut with
+  | start => rfl
+  | next _ _ _ _ ih => exact ih
+
+theorem AttemptPrefix.attempt_charge_le {origin} {rows : CommandRows} {checker context spool failed row pending c rest job bytes s}
+    (cut : AttemptPrefix origin rows.attempts checker context spool failed (row :: pending) c rest job bytes s) :
+    rowCharge bytes row ≤ rows.attempts.foldl rowCharge origin.bytes := by
+  rw [← cut.fold, List.foldl_cons]
+  exact foldRowCharge_le _ _
+
+/-- A one-byte shortage at the mandatory decision need not prevent checking
+the preceding blocks: a nonempty decision leaves all measured attempts
+within that smaller allowance. -/
+theorem AttemptPrefix.attempt_fits_short {origin} {rows : CommandRows} {checker context spool failed row pending c rest job bytes s}
+    (cut : AttemptPrefix origin rows.attempts checker context spool failed (row :: pending) c rest job bytes s)
+    (positive : 0 < fragmentBytes rows.decision) :
+    rowCharge bytes row ≤ rows.quota origin.bytes - 1 := by
+  have fits := cut.attempt_charge_le (rows := rows)
+  unfold CommandRows.quota rowCharge charge
+  unfold rowCharge charge at fits
+  omega
+
+theorem AttemptPrefix.terminal_charge {origin} {rows : CommandRows} {checker context spool failed c job bytes s}
+    (cut : AttemptPrefix origin rows.attempts checker context spool failed [] c [] job bytes s) :
+    rowCharge bytes rows.decision = rows.quota origin.bytes := by
+  have prior := cut.fold
+  exact congrArg (fun n => rowCharge n rows.decision) prior
+
+/-- A nonempty command extent fits at equality and fails at its last cut
+with a quota one byte smaller. This includes an empty replay with a
+nonempty mandatory decision. -/
+theorem AttemptPrefix.exact_and_short {origin} {rows : CommandRows} {checker context spool failed c job bytes s}
+    (cut : AttemptPrefix origin rows.attempts checker context spool failed [] c [] job bytes s)
+    (positive : 0 < fragmentBytes rows.decision) :
+    rowCharge bytes rows.decision ≤ rows.quota origin.bytes ∧
+    ¬ rowCharge bytes rows.decision ≤ rows.quota origin.bytes - 1 := by
+  have last := cut.terminal_charge (rows := rows)
+  have nonzero : 0 < rowCharge bytes rows.decision := by unfold rowCharge charge; omega
+  omega
+
+def AttemptReady (ready : ReplayState) (bound : Nat) (origin : ReplayOrigin) (rows : CommandRows)
+    (checker : Checker IO) (context : AttemptContext) (spool : Attempts) (failed : IO.Ref Bool) : ReplayState :=
+  fun c rest job bytes s =>
+    Live ready bound (rows.quota origin.bytes) c rest job bytes s ∧
+    ∃ pending, AttemptPrefix origin rows.attempts checker context spool failed pending c rest job bytes s
+
+/-- Supply only the storage operations and exact field producers for a
+checked answer from the reached cut. The provided row is the next one in
+the finite measurement for this command. -/
+def AttemptStorage (ready : ReplayState) (checked : Candidate → ReplayState)
+    (origin : ReplayOrigin) (rows : CommandRows) (checker : Checker IO)
+    (context : AttemptContext) (spool : Attempts) (failed : IO.Ref Bool) : Prop :=
+  ∀ c input tail s job bytes row pending (ok : Checked c input) (reached : WorkerReplay.World),
+    AttemptPrefix origin rows.attempts checker context spool failed (row :: pending) c (input :: tail) job bytes s →
+    ready c (input :: tail) job bytes s → checker c input s = .ok (.ok ok) reached →
+    checked input c tail (job + 1) bytes reached →
+    let trace := AttemptTrace.canonical context c input (.ok ok)
+    ∃ cursor, trace.fragments = row ∧ RowHost spool failed reached bytes (attemptDocumentBytes trace) cursor ∧
       ∀ t, persistPublication spool failed (attemptDocument context c input (.ok ok)) reached = .ok true t →
-        ready tail (job + 1) (charge priorBytes (attemptDocumentBytes trace)) t
+        ready (install ok) tail (job + 1) (rowCharge bytes row) t
 
 /-- Each entered edge charges its actual ordered callbacks once. The raw
 checker cannot issue the next edge from its unchecked storage phase. -/
-theorem CheckedDelivery.persisted {ready checked bound quota source observed checker context spool failed}
-    (step : CheckedDelivery (Live ready bound quota) (fun input => Live (checked input) bound quota)
-      source observed checker)
-    (storage : AttemptStorage ready checked checker context spool failed quota) :
-    EdgeDelivery (Live ready bound quota) source observed
-      (fun limit => persistAttempt context spool failed (checker limit)) := by
-  intro c input tail after s job priorBytes limit reached initial room
-  obtain ⟨ok,t,ran,checked,after,seen⟩ := step c input tail after s job priorBytes limit reached initial room
-  obtain ⟨trace,cursor,space,leaves,ack⟩ := storage c input tail s job priorBytes limit ok t initial.1 ran checked.1
-  obtain ⟨v,saved⟩ := space.record (fun w _ => attemptDocument_append leaves w)
-  exact ⟨ok,v,_,persistAttempt_at ran saved,⟨ack v saved,checked.2.1,space.fits⟩,after,seen⟩
+theorem CheckedDelivery.persisted {ready checked bound origin rows source observed checker context spool failed}
+    (step : CheckedDelivery (Live ready bound (rows.quota origin.bytes))
+      (fun input => Live (checked input) bound (rows.quota origin.bytes)) source observed origin.limit checker)
+    (storage : AttemptStorage ready checked origin rows checker context spool failed)
+    (measured : rows.attempts.length = origin.blocks.length) :
+    EdgeDelivery (AttemptReady ready bound origin rows checker context spool failed) source observed origin.limit
+      (persistAttempt context spool failed checker) := by
+  intro c input tail after s job bytes reached initial _
+  obtain ⟨live,pending,prior⟩ := initial
+  cases pending with
+  | nil => have := prior.remaining measured; simp at this
+  | cons row pending =>
+    have room : c.generation < origin.limit := by
+      have position := prior.position.1
+      simp only [List.length_cons] at position
+      omega
+    obtain ⟨ok,t,ran,checked,after,seen⟩ := step c input tail after s job bytes reached live room
+    obtain ⟨cursor,payload,host,ack⟩ := storage c input tail s job bytes row pending ok t prior live.1 ran checked.1
+    let trace := AttemptTrace.canonical context c input (.ok ok)
+    have fits : rowCharge bytes row ≤ rows.quota origin.bytes :=
+      (prior.attempt_charge_le (rows := rows)).trans (Nat.le_add_right _ _)
+    have space : RowPrimitives spool failed (rows.quota origin.bytes) t bytes (attemptDocumentBytes trace) cursor :=
+      ⟨by simpa only [attemptDocumentBytes,payload,rowCharge] using fits,host⟩
+    obtain ⟨v,saved⟩ := space.record (fun w _ => attemptDocument_append (trace := trace) w)
+    exact ⟨ok,v,_,persistAttempt_at ran saved,⟨⟨ack v saved,checked.2.1,fits⟩,
+      pending,.next prior ran payload saved⟩,after,seen⟩
 
 private theorem charge_le_fold (rows : List Nat) (initial : Nat) : initial ≤ rows.foldl charge initial := by
   induction rows generalizing initial with
@@ -295,12 +507,15 @@ theorem chooseRetained_from_source {source ready observed p providers realize co
     (route : ∀ base, rewind book.current.generation book.current.active (handles book tip) = .ok base →
       Itinerary source base.state (replacement book tip) final)
     (agrees : Zcash.Chain.Historical.Branch.ConsensusEq final tip.path.state)
-    (deliver : EdgeDelivery ready source observed (fun limit =>
-      persistAttempt context spool failed (attemptWith providers limit (replayBackend providers realize))))
-    (initial : ready (replacement book tip) job bytes s) :
+    (deliver : EdgeDelivery ready source observed (book.current.generation + (replacement book tip).length)
+      (persistAttempt context spool failed
+        (attemptWith providers (book.current.generation + (replacement book tip).length) (replayBackend providers realize))))
+    (initial : ∀ base, rewind book.current.generation book.current.active (handles book tip) = .ok base →
+      ready ⟨base,book.current.generation⟩ (replacement book tip) job bytes s) :
     At (chooseRetained providers realize (persistAttempt context spool failed)
       (book.current.generation + (replacement book tip).length) book (ticket book tip)) s
-      (fun result t => (∃ nextBytes, ready [] (job + (replacement book tip).length) nextBytes t) ∧
+      (fun result t => (∃ nextBytes, ready ⟨result.book.current.active,
+        book.current.generation + (replacement book tip).length⟩ [] (job + (replacement book tip).length) nextBytes t) ∧
         result.status = .published ∧ Matches result.book.current.active tip.path ∧
         result.progress = (replacement book tip).length ∧
         result.book.current.generation = book.current.generation + max (replacement book tip).length 1 ∧
@@ -315,22 +530,27 @@ theorem chooseRetained_from_source {source ready observed p providers realize co
 
 /-- Unlike attempts, the decision is provisioned at the exhausted suffix,
 after the actual selected book is available for its own serializer. -/
-def DecisionStorage (ready : ReplayState) (spool : Attempts) (failed : IO.Ref Bool) (quota : Nat)
-    (choose : IO Result) (evidence : Result → Option Document) : Prop :=
-  ∀ start result reached job priorBytes row, choose start = .ok result reached →
-    ready [] job priorBytes reached → result.status = .published → evidence result = some row →
-    ∃ fragments cursor, RowPrimitives spool failed quota reached priorBytes (fragmentBytes fragments) cursor ∧
-      FragmentLaw (appendCursor cursor (separatorBytes priorBytes) fragments) row fragments
+def DecisionStorage (ready : ReplayState) (origin : ReplayOrigin) (rows : CommandRows)
+    (spool : Attempts) (failed : IO.Ref Bool) (choose : IO Result) (evidence : Result → Option Document) : Prop :=
+  ∀ result reached priorBytes row, choose origin.world = .ok result reached →
+    ready (origin.terminal result.book.current.active) [] (origin.job + origin.blocks.length) priorBytes reached →
+    result.status = .published → evidence result = some row →
+    ∃ cursor, RowHost spool failed reached priorBytes (fragmentBytes rows.decision) cursor ∧
+      FragmentLaw (appendCursor cursor (separatorBytes priorBytes) rows.decision) row rows.decision ∧
+      0 < fragmentBytes rows.decision
 
 /-- The sealed world follows the precise final append to the actual prefix
 reached by the chosen replay; a later actor may use that extent. -/
-def DecisionAcknowledged (ready : ReplayState) (spool : Attempts) (failed : IO.Ref Bool) (quota : Nat)
-    (choose : IO Result) (evidence : Result → Option Document) (result : Result) (job : Nat)
-    (start sealed : WorkerReplay.World) : Prop :=
-  ∃ reached priorBytes row fragments cursor, choose start = .ok result reached ∧ ready [] job priorBytes reached ∧
+def DecisionAcknowledged (origin : ReplayOrigin) (rows : CommandRows) (checker : Checker IO)
+    (context : AttemptContext) (spool : Attempts) (failed : IO.Ref Bool)
+    (choose : IO Result) (evidence : Result → Option Document) (result : Result) (sealed : WorkerReplay.World) : Prop :=
+  ∃ reached priorBytes row cursor, choose origin.world = .ok result reached ∧
+    AttemptPrefix origin rows.attempts checker context spool failed [] (origin.terminal result.book.current.active)
+      [] (origin.job + origin.blocks.length) priorBytes reached ∧
     evidence result = some row ∧ persistPublication spool failed row reached = .ok true sealed ∧
-    FragmentLaw (appendCursor cursor (separatorBytes priorBytes) fragments) row fragments ∧
-    charge priorBytes (fragmentBytes fragments) ≤ quota
+    FragmentLaw (appendCursor cursor (separatorBytes priorBytes) rows.decision) row rows.decision ∧
+    rowCharge priorBytes rows.decision = rows.quota origin.bytes ∧
+    ¬ rowCharge priorBytes rows.decision ≤ rows.quota origin.bytes - 1
 
 set_option maxHeartbeats 600000 in
 /-- The CLI arm replays the runtime-nominated original suffix at its
@@ -338,22 +558,29 @@ derived default and acknowledges the private result before actor
 installation. Every dynamic occupancy and sink obligation is scoped to
 either a reached attempt or this final publication record. -/
 theorem sealed_default_from_source {source ready observed p root providers realize context spool failed run tip final s frame
-    evidence decode job bytes quota}
+    evidence decode job bytes bound rows}
     (command : PublishCommand run frame (ticket run.book tip) none)
     (registry : Registry p root run.book) (selected : nominate run.book = .ok tip)
     (history : Certified p run.book.current.active)
     (route : ∀ base, rewind run.book.current.generation run.book.current.active (handles run.book tip) = .ok base →
       Itinerary source base.state (replacement run.book tip) final)
     (agrees : ConsensusEq final tip.path.state)
-    (deliver : EdgeDelivery ready source observed (fun limit =>
-      persistAttempt context spool failed (attemptWith providers limit (replayBackend providers realize))))
+    (deliver :
+      let origin := ReplayOrigin.selected run.book tip job bytes s
+      let checker := attemptWith providers origin.limit (replayBackend providers realize)
+      EdgeDelivery (AttemptReady ready bound origin rows checker context spool failed)
+        source observed origin.limit (persistAttempt context spool failed checker))
     (finalRecord : ∀ result, run.book.current.generation < result.book.current.generation →
       ∃ row, evidence (publishTransition (ticket run.book tip) result) = some row)
-    (decisionStorage : DecisionStorage ready spool failed quota
-      (chooseRetained providers realize (persistAttempt context spool failed)
-        (run.book.current.generation + (replacement run.book tip).length) run.book (ticket run.book tip))
-      (fun result => evidence (publishTransition (ticket run.book tip) result)))
-    (initial : ready (replacement run.book tip) job bytes s) :
+    (decisionStorage :
+      let origin := ReplayOrigin.selected run.book tip job bytes s
+      let checker := attemptWith providers origin.limit (replayBackend providers realize)
+      DecisionStorage (AttemptReady ready bound origin rows checker context spool failed) origin rows spool failed
+        (chooseRetained providers realize (persistAttempt context spool failed) origin.limit run.book (ticket run.book tip))
+        (fun result => evidence (publishTransition (ticket run.book tip) result)))
+    (initial : ∀ base, rewind run.book.current.generation run.book.current.active (handles run.book tip) = .ok base →
+      Live ready bound (rows.quota bytes) ⟨base,run.book.current.generation⟩ (replacement run.book tip) job bytes s)
+    (measured : rows.attempts.length = (replacement run.book tip).length) :
     let wrap := persistAttempt context spool failed
     let choose := chooseRetained providers realize wrap
     let limit := run.book.current.generation + (replacement run.book tip).length
@@ -368,21 +595,30 @@ theorem sealed_default_from_source {source ready observed p root providers reali
           (∃ base fresh, rewind run.book.current.generation run.book.current.active (handles run.book tip) = .ok base ∧
             Suffix base fresh result.book.current.active ∧
             fresh.map Edge.source = (replacement run.book tip).map Candidate.source ∧ ∀ edge ∈ fresh, observed edge) ∧
-          DecisionAcknowledged ready spool failed quota (choose limit run.book (ticket run.book tip))
-            (fun result => evidence (publishTransition (ticket run.book tip) result))
-            result (job + (replacement run.book tip).length) s t) := by
+          DecisionAcknowledged (ReplayOrigin.selected run.book tip job bytes s) rows
+            (attemptWith providers limit (replayBackend providers realize)) context spool failed
+            (choose limit run.book (ticket run.book tip))
+            (fun result => evidence (publishTransition (ticket run.book tip) result)) result t) := by
   dsimp only
   obtain ⟨result,t,chosen,⟨priorBytes,alive⟩,published,matched,progress,retired,tips,_,_,fresh⟩ :=
-    chooseRetained_from_source selected history route agrees deliver initial
+    chooseRetained_from_source selected history route agrees deliver
+      (fun base cut => ⟨initial base cut,_,.start cut⟩)
   have generation : run.book.current.generation < result.book.current.generation := by
     rw [retired]
     have := Nat.le_max_right (replacement run.book tip).length 1
     omega
   obtain ⟨row,record⟩ := finalRecord result generation
-  obtain ⟨fragments,cursor,space,document⟩ := decisionStorage s result t _ priorBytes row chosen alive published record
+  obtain ⟨cursor,host,document,positive⟩ := decisionStorage result t priorBytes row chosen alive published record
+  obtain ⟨pending,prior⟩ := alive.2
+  have empty : pending = [] := by simpa using prior.remaining measured
+  subst pending
+  have exactCharge := prior.terminal_charge (rows := rows)
+  have space : RowPrimitives spool failed (rows.quota bytes) t priorBytes (fragmentBytes rows.decision) cursor :=
+    ⟨exactCharge.le,host⟩
   obtain ⟨v,persisted⟩ := space.record (fun w _ => document.documentAppend w)
   refine ⟨_,v,?_,result,rfl,⟨s,t,chosen⟩,published,matched,progress,tips,fresh,
-    ⟨t,priorBytes,row,fragments,cursor,chosen,alive,record,persisted,document,space.fits⟩⟩
+    ⟨t,priorBytes,row,cursor,chosen,prior,record,persisted,document,exactCharge,
+      (prior.exact_and_short (rows := rows) positive).2⟩⟩
   apply sealSelected_at _ record persisted
   rw [operate_publish command, publishAllowance_default registry selected]
   simp only [io_bind_apply, EST.bind, chosen, io_pure_apply]

@@ -121,7 +121,8 @@ acknowledged spool prefix and selected observation, not an already completed
 writer. The sink is required only at the calculated physical demand. -/
 def SelectionOutput (sink : String → IO Unit) (snapshot : State → IO Document)
     (ref : IO.Ref Actor) (actor : Actor) (context : AttemptContext) (spool : Attempts)
-    (width : Nat) (full : Bool) (step : SelectionProbe.Transition) (s : WorkerReplay.World) : Prop :=
+    (width : Nat) (full : Bool) (step : SelectionProbe.Transition) (s : WorkerReplay.World)
+    (ack : List ByteArray) : Prop :=
   let installed := selectedInstall actor.controller actor.selection step true
   let updated := actor.afterSelection step installed
   let o := selectionOutcome context step installed
@@ -129,7 +130,7 @@ def SelectionOutput (sink : String → IO Unit) (snapshot : State → IO Documen
   ∃ attempts diagnostics u stored fragments ready,
     (ref.set (updated.installed o) : IO Unit) u = .ok () stored ∧
     WorkerDocument.SelectedReplayReadSupply spool s u attempts diagnostics snapshot updated context full step true o
-      width stored fragments sink ready ∧
+      width stored fragments sink ready ack ∧
     let report := plan updated o width attempts diagnostics body
     let extent := traceExtent report fragments
     FrameService sink (reportStorage o extent) ready ∧
@@ -140,7 +141,7 @@ def SelectionOutput (sink : String → IO Unit) (snapshot : State → IO Documen
 the complete transferred book, retirement and identity in the final store. -/
 def Delivered (sink : String → IO Unit) (snapshot : State → IO Document)
     (ref : IO.Ref Actor) (actor : Actor) (context : AttemptContext) (spool : Attempts)
-    (width : Nat) (full : Bool) (key : Ticket) (result : Result) (s t : WorkerReplay.World) : Prop :=
+    (width : Nat) (full : Bool) (key : Ticket) (result : Result) (s t : WorkerReplay.World) (ack : List ByteArray) : Prop :=
   let step := publishTransition key result
   let chosen := selectedInstall actor.controller actor.selection step true
   let updated := actor.afterSelection step chosen
@@ -150,13 +151,14 @@ def Delivered (sink : String → IO Unit) (snapshot : State → IO Document)
     delivered.selection = some ⟨result.book,none⟩ ∧
     delivered.latestPublication = WorkerPublication.identity context.invocation result.book.current ∧
     ∃ attempts diagnostics u, spool.snapshot s = .ok (attempts,diagnostics) u ∧
+      (∃ cursor pages, FrozenRead spool s attempts diagnostics u cursor ack pages) ∧
       Presented ref updated o width attempts diagnostics (selectedBody snapshot updated context full step true) sink u t
 
-theorem SelectionOutput.winner {sink snapshot ref actor context spool width full key} {result : Result} {s}
-    (supply : SelectionOutput sink snapshot ref actor context spool width full (publishTransition key result) s)
+theorem SelectionOutput.winner {sink snapshot ref actor context spool width full key} {result : Result} {s ack}
+    (supply : SelectionOutput sink snapshot ref actor context spool width full (publishTransition key result) s ack)
     (published : result.status = .published) :
     At (presentSelected sink snapshot ref actor context spool width full (publishTransition key result,true)) s
-      (fun _ t => Delivered sink snapshot ref actor context spool width full key result s t) := by
+      (fun _ t => Delivered sink snapshot ref actor context spool width full key result s t ack) := by
   let step := publishTransition key result
   let chosen := selectedInstall actor.controller actor.selection step true
   let updated := actor.afterSelection step chosen
@@ -177,7 +179,7 @@ theorem SelectionOutput.winner {sink snapshot ref actor context spool width full
   obtain ⟨commit,_,_,controller,session,identity,last⟩ :=
     selection_stored (actor := actor) (context := context) (key := key) published
   have frozen := snapshot_at reads.cut
-  refine ⟨(),t,?_,commit,controller,session,last.trans identity,attempts,diagnostics,u,frozen,presented⟩
+  refine ⟨(),t,?_,commit,controller,session,last.trans identity,attempts,diagnostics,u,frozen,reads.readback,presented⟩
   simp only [presentSelected, bindIO_apply, frozen]
   exact presented.ran
 
@@ -185,19 +187,19 @@ theorem SelectionOutput.winner {sink snapshot ref actor context spool width full
 postcondition. All monetary hypotheses attached to `result` in `meaning`
 remain attached to the *same* result that produced the store and output. -/
 theorem selectedCommand_served {sink snapshot} {ref : IO.Ref Actor} {actor : Actor} {context : AttemptContext}
-    {spool failed width full select key s}
-    {meaning : Result → Prop}
+    {spool failed width full select key s ack}
+    {meaning : Result → WorkerReplay.World → Prop}
     (source : At (sealSelected spool failed select (selectionEvidence actor.controller actor.selection context.operation
-      (historicalOutcome context.invocation context.owner context.operation))) s (fun sealed _ =>
-        ∃ result, sealed = (publishTransition key result,true) ∧ result.status = .published ∧ meaning result))
-    (service : ∀ result u, result.status = .published → meaning result →
+      (historicalOutcome context.invocation context.owner context.operation))) s (fun sealed u =>
+        ∃ result, sealed = (publishTransition key result,true) ∧ result.status = .published ∧ meaning result u))
+    (service : ∀ result u, result.status = .published → meaning result u →
       sealSelected spool failed select (selectionEvidence actor.controller actor.selection context.operation
         (historicalOutcome context.invocation context.owner context.operation)) s =
         .ok (publishTransition key result,true) u →
-      SelectionOutput sink snapshot ref actor context spool width full (publishTransition key result) u) :
+      SelectionOutput sink snapshot ref actor context spool width full (publishTransition key result) u ack) :
     At (selectedCommand sink snapshot ref actor context spool failed width full select) s (fun _ t =>
-      ∃ result u, result.status = .published ∧ meaning result ∧
-        Delivered sink snapshot ref actor context spool width full key result u t) := by
+      ∃ result u, result.status = .published ∧ meaning result u ∧
+        Delivered sink snapshot ref actor context spool width full key result u t ack) := by
   obtain ⟨_,u,ran,result,rfl,published,meaning⟩ := source
   apply bind_at ran
   exact ((service result u published meaning ran).winner published).weaken (by

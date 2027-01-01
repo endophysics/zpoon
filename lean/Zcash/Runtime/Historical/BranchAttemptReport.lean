@@ -1,41 +1,34 @@
 module
 
 public import Zcash.Chain.Historical.BranchExec
-public import Zcash.Runtime.Historical.BranchReport
+public import Zcash.Runtime.Historical.BranchAuthorizationReport
 public import Zcash.Runtime.Report
 public import Zcash.Runtime.Historical.Ironwood
 public import Zcash.Runtime.Historical.JoinSplitSignatures
 public import Zcash.Runtime.Historical.JoinSplitProofs
-import all Zcash.Runtime.Historical.Ironwood
-import all Zcash.Runtime.Historical.RedJubjub.Gate
 
 namespace Zcash.Runtime.Historical.BranchProbe
 open Lean Zcash.Validation.Historical Zcash.Chain.Historical.Branch Zcash.Primitives.Historical
-open Zcash.Runtime.Report (Document value json object array text)
-
-private def saplingSitesDocument {scope : MixedBlockValidation.Prepared}
-    (inventory : Zcash.Validation.Historical.Ironwood.SaplingInventory scope) : Document :=
-  array fun emit => do
-    for site in inventory.2.sites do
-      match site with
-      | .v4 _ proof => emit (json (RedJubjub.v4Observation proof))
-      | .modern source proof => emit (json (RedJubjub.observation ⟨source, proof.signatures⟩ true true))
+open Zcash.Runtime.Report (Series Document value json object)
+open AuthorizationReport (saplingSites actionSite sproutProofs)
 
 /-- The inventories carried by this exact checked occurrence, independent of
 the optional trace sink. `null` denotes an unselected authorizer, not an
 empty selected inventory. The Action signature policy comes from each site. -/
-public def localAuthorizationDocument {c : Controller} {input : Candidate}
-    (accepted : Checked c input) : Document :=
-  object [
-    ("sapling", (accepted.localAuthorization.map saplingSitesDocument).getD (text "null")),
+public def localAuthorizationSeries {c : Controller} {input : Candidate}
+    (accepted : Checked c input) : Series :=
+  Series.object [
+    ("sapling", (accepted.localAuthorization.map saplingSites).getD (Series.text "null")),
     ("action", match accepted.localAction with
-      | none => text "null"
-      | some ⟨_, inventory⟩ => object [
-        ("fullCoverage", value inventory.fullCoverage),
-        ("sites", array fun emit => do
-          for site in inventory.val do
-            let policy := if site.signatureCheck.isSome then .fullLocal else .localOnly
-            emit (json (Zcash.Runtime.Historical.Ironwood.siteJson policy site)))])]
+      | none => Series.text "null"
+      | some ⟨_, inventory⟩ => Series.object [
+        ("fullCoverage", Series.value inventory.fullCoverage),
+        ("sites", Series.arrayList inventory.val fun site =>
+          actionSite (if site.signatureCheck.isSome then .fullLocal else .localOnly) site)])]
+
+@[expose] public def localAuthorizationDocument {c : Controller} {input : Candidate}
+    (accepted : Checked c input) : Document :=
+  (localAuthorizationSeries accepted).document
 
 /-- The legacy per-attempt stderr trace is optional. Do not turn a closed
 trace sink into a negative authorization or disturb the native sessions. -/
@@ -44,20 +37,13 @@ public def traceAttempt (mode : Zcash.Validation.Historical.Ironwood.ProofMode)
     (state : List (String × Json)) (wire : List Job → List Job) (c : Controller) {input : Candidate}
     (accepted : Checked c input) : IO Unit := do
   let saplingFields : List (String × Document) := accepted.localAuthorization.toList.flatMap fun inventory =>
-    [("saplingProofMode", value "local-sapling"), ("localSapling", saplingSitesDocument inventory)]
+    [("saplingProofMode", value "local-sapling"), ("localSapling", (saplingSites inventory).document)]
   let actionFields : List (String × Document) := match accepted.localAction with
     | none => []
     | some ⟨_, inventory⟩ => [("ironwoodProofMode", value mode.name),
-        ("localAction", array fun emit => do
-          for site in inventory.val do emit (json (Zcash.Runtime.Historical.Ironwood.siteJson mode site)))]
+        ("localAction", (Series.arrayList inventory.val (actionSite mode)).document)]
   let sproutFields : List (String × Document) := if sprout == .native then [] else
-    [("sproutGroth16Mode", value sprout.name),
-      ("sproutGroth16Proofs", array fun emit => do
-        for row in accepted.result.receipts do
-          if row.job.kind == .sproutGroth16 then
-            if let some proof := row.sproutProof then
-              emit (object <| [("txIndex",value row.job.txIndex), ("joinSplitIndex",value row.job.joinSplitIndex)] ++
-                Protocol.sproutProofFields proof))]
+    [("sproutGroth16Mode", value sprout.name), ("sproutGroth16Proofs", (sproutProofs accepted.result.receipts).document)]
   let signatures := match signatureMode with
     | none => []
     | some mode => [("joinSplitSignatureMode", value (JoinSplitSignatures.name mode)),

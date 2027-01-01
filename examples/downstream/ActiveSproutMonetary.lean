@@ -424,14 +424,14 @@ theorem frozen_replacement_preserves_active_holdings
     keeps, oldHolding ▸ retainedOld, oldHolding ▸ retainedNew, finalHolding ▸ accounting, finalHolding ▸ boundary⟩
 
 open Zcash.Runtime.Historical
-open WorkerPublication WorkerReplay WorkerAttempt WorkerAuthorization
+open WorkerPublication WorkerReplay WorkerAttempt WorkerAuthorization WorkerSelected
 open Zcash.Runtime.ReportRefinement
 
 /-- The selected source, its reached services and the storage supplied before
 publication determine the book first. Conditional openings then refer to that
 book and only its fresh suffix. No successful publication is an input. -/
 theorem conservation_on_streamed_replay {p root providers equihash live} {context : AttemptContext} {spool failed} {run : SelectionProbe.Session}
-    {tip final s frame job priorBytes quota} {actor : Actor} {ref : IO.Ref Actor} {sink snapshot} {line : String} {ceiling : Nat}
+    {tip final s frame job} {actor : Actor} {ref : IO.Ref Actor} {sink snapshot} {line : String} {ceiling : Nat}
     (c : CertifiedCircuit)
     (wire : Lean.Json.parse line = .ok frame) (funded : line.utf8ByteSize ≤ ceiling)
     (current : actor.controller = run.book.current) (opened : actor.selection = some run)
@@ -444,28 +444,46 @@ theorem conservation_on_streamed_replay {p root providers equihash live} {contex
       Itinerary (LocalSource p providers equihash true) base.state (replacement run.book tip) final)
     (agrees : ConsensusEq final tip.path.state)
     (services : LocalServices p providers equihash true live)
-    (storage : AttemptStorage (live .ready) (fun input => live (.checked input))
-      (fun limit => attemptWith providers limit (replayBackend providers (configured providers equihash false)))
-      context spool failed quota)
-    (decisionStorage : WorkerSelected.SelectedDecisionStorage (LocalLive live quota .ready) spool failed quota run (ticket run.book tip)
-      (historicalOutcome context.invocation context.owner context.operation)
-      (chooseRetained providers (configured providers equihash false) (persistAttempt context spool failed)
-        (run.book.current.generation + (replacement run.book tip).length) run.book (ticket run.book tip)))
-    (initial : live .ready (replacement run.book tip) job priorBytes s)
+    (rows : CommandRows)
+    (storage :
+      let origin := ReplayOrigin.selected run.book tip job 0 s
+      AttemptStorage (live .ready) (fun input => live (.checked input)) origin rows
+        (attemptWith providers origin.limit (replayBackend providers (configured providers equihash false))) context spool failed)
+    (decisionStorage :
+      let origin := ReplayOrigin.selected run.book tip job 0 s
+      let checker := attemptWith providers origin.limit (replayBackend providers (configured providers equihash false))
+      SelectedDecisionStorage (AttemptReady (live .ready) HistoryStaged.jobBound origin rows checker context spool failed)
+        origin rows spool failed run (ticket run.book tip)
+        (historicalOutcome context.invocation context.owner context.operation)
+        (chooseRetained providers (configured providers equihash false) (persistAttempt context spool failed)
+          origin.limit run.book (ticket run.book tip)))
+    (initial : ∀ base, rewind run.book.current.generation run.book.current.active (handles run.book tip) = .ok base →
+      live .ready ⟨base,run.book.current.generation⟩ (replacement run.book tip) job 0 s)
     (issuances : (replacement run.book tip).length ≤ WorkerResources.availableJobs HistoryStaged.jobBound job)
-    (space : priorBytes ≤ quota)
-    (output : WorkerServed.Output sink snapshot ref actor context spool failed (line.utf8ByteSize + 1) (WorkerServed.observed frame)
-      (WorkerServed.dispatch providers equihash context spool failed run frame) (ticket run.book tip) s) :
+    (measured : rows.attempts.length = (replacement run.book tip).length)
+    (output :
+      let origin := ReplayOrigin.selected run.book tip job 0 s
+      let checker := attemptWith providers origin.limit (replayBackend providers (configured providers equihash false))
+      WorkerServed.Output sink snapshot ref actor context spool failed (line.utf8ByteSize + 1) (WorkerServed.observed frame)
+        (WorkerServed.dispatch providers equihash context spool failed run frame) (ticket run.book tip) s
+        (SelectedAcknowledged origin rows checker context spool failed run (ticket run.book tip)
+          (historicalOutcome context.invocation context.owner context.operation)
+          (chooseRetained providers (configured providers equihash false) (persistAttempt context spool failed)
+            origin.limit run.book (ticket run.book tip))) rows.fragments) :
     let choose := chooseRetained providers (worker providers equihash) (persistAttempt context spool failed)
-    let limit := run.book.current.generation + (replacement run.book tip).length
+    let origin := ReplayOrigin.selected run.book tip job 0 s
+    let limit := origin.limit
+    let checker := attemptWith providers limit (replayBackend providers (worker providers equihash))
     let select := WorkerServed.dispatch providers equihash context spool failed run frame
     let key := ticket run.book tip
     WorkerReplay.At (selectedCommand sink snapshot ref actor context spool failed (line.utf8ByteSize + 1)
       (WorkerServed.observed frame) select) s (fun _ t =>
         ∃ result u, Returned (choose limit run.book key) result ∧
           result.status = .published ∧ Matches result.book.current.active tip.path ∧
+          SelectedAcknowledged origin rows checker context spool failed run key
+            (historicalOutcome context.invocation context.owner context.operation) (choose limit run.book key) result u ∧
           WorkerActor.Delivered sink snapshot ref actor context spool (line.utf8ByteSize + 1)
-            (WorkerServed.observed frame) key result u t ∧
+            (WorkerServed.observed frame) key result u t rows.fragments ∧
           let book := run.book
           let key := ticket book tip
           ∀ {keys base primitives notes witnesses subsequent oldEdges oldInventory native initialSprout
@@ -494,13 +512,13 @@ theorem conservation_on_streamed_replay {p root providers equihash live} {contex
               (selectedCircuit c.artifact) Ed25519.concreteSha512 book key result,
               PublishedOpened key result incumbent sprout route ReplaySelected selection.Chosen) := by
   obtain ⟨_,_,_,_,reached⟩ := WorkerServed.serve_local_original wire funded current opened op owner
-    command registry selected history route agrees services storage decisionStorage initial issuances space output
+    command registry selected history route agrees services rows storage decisionStorage initial issuances measured output
   have same : configured providers equihash false = worker providers equihash := by
     cases equihash <;> rfl
   simp only [same] at reached
   apply reached.weaken
-  rintro _ t ⟨result,u,published,⟨ran,matched⟩,delivered⟩
-  refine ⟨result,u,ran,published,matched,delivered,?_⟩
+  rintro _ t ⟨result,u,published,⟨ran,matched,acknowledged⟩,delivered⟩
+  refine ⟨result,u,ran,published,matched,acknowledged,delivered,?_⟩
   intro book key keys base primitives notes witnesses subsequent oldEdges oldInventory native initialSprout cutOpenings
     incumbentSprout mode laws trees proofs keysSelected pedersen hash cut incumbent old before contenders withinCut
     extract selection security ctx sprout modeSelected sproutKnowledge sproutSecurity

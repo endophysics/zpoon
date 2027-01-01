@@ -49,7 +49,7 @@ private theorem equalReplies (rows : List Reply) : (rows == rows) = true := by
   simp
 
 private theorem exchange_indexed (cells : HistoricalCaptureCells live) {capture : ScriptTrace.Capture}
-    (concrete : capture.concrete = true) (other : List Request → BranchProbe.Transport (List Reply))
+    (other : List Request → BranchProbe.Transport (List Reply))
     {requests : List Request} {i : Nat} {s : World} (tag : Retained requests)
     (entry : Indexed cells capture i s)
     (row : capture.replies[i]? = some (ConcreteBlake.exchange requests)) :
@@ -65,7 +65,10 @@ private theorem exchange_indexed (cells : HistoricalCaptureCells live) {capture 
   simp only [notOther, ↓reduceIte]
   refine bindTransport (act := liftM (capture.position.get : IO Nat)) (bindIO read rfl)
     (bindTransport (act := liftM (capture.position.set (i+1) : IO Unit)) (bindIO write rfl) ?_)
-  simp only [concrete, ↓reduceIte, ScriptBackend.Backend.localBlake, row, Option.getD_some]
+  cases concrete : capture.concrete
+  · simp only [Bool.false_eq_true, ↓reduceIte, row, Option.getD_some]
+    rfl
+  simp only [↓reduceIte, ScriptBackend.Backend.localBlake, row, Option.getD_some]
   refine bindTransport (act := liftM (pure (ConcreteBlake.exchange requests) : IO (List Reply))) rfl ?_
   change ((if (ConcreteBlake.exchange requests != ConcreteBlake.exchange requests) then
     (do liftM (capture.mismatch.set true : IO Unit); pure [])
@@ -139,7 +142,7 @@ private theorem replayLaws (cells : HistoricalCaptureCells live) (capture : Scri
     exact ⟨u, bindTransport ran finished, hu⟩
 
 private theorem replayBatch (cells : HistoricalCaptureCells live) {capture : ScriptTrace.Capture}
-    (concrete : capture.concrete = true) (other : List Request → BranchProbe.Transport (List Reply))
+    (other : List Request → BranchProbe.Transport (List Reply))
     (requests : List Request) (tag : Retained requests) :
     Replays cells capture (capture.exchange other requests) (recordBlake requests) := by
   intro prior
@@ -149,7 +152,7 @@ private theorem replayBatch (cells : HistoricalCaptureCells live) {capture : Scr
   have row : capture.replies[prior.size]? = some (ConcreteBlake.exchange requests) := by
     rw [eq]
     simp [recordBlake, Array.getElem?_append]
-  simpa only [recordBlake, Array.size_push] using exchange_indexed cells concrete other tag entry row
+  simpa only [recordBlake, Array.size_push] using exchange_indexed cells other tag entry row
 
 private theorem checkEvents {m : Type → Type} [Monad m] {rel}
     (laws : RecordLaws (m := m) rel)
@@ -635,7 +638,7 @@ private theorem collect_script_filter (projection : MixedBlockProjection.Project
     | true =>
       simp only [List.filter_cons, kept, ite_true, ScriptExecution.collect, ih, any_transcript_filter]
 
-/-- At the entered concrete Script stage, replay tests exactly the captured
+/-- In either hash mode the Script stage reads exactly the captured
 rows' signing schedule and leaves the real cells exhausted and clear. The
 additional state-local rows allowed by `sameRows` cannot request Script work.
 No digest fallback deliveries are needed for this stage. -/
@@ -647,7 +650,6 @@ theorem replay {hash : Interpretation}
     (legal : SuccessfulDrives (VMFact sha raw projection prepared prim job profile localSha) original)
     (cells : HistoricalCaptureCells live) (capture : ScriptTrace.Capture)
     (rowEq : capture.receipts = receipts) (replyEq : capture.replies = replies)
-    (concrete : capture.concrete = true)
     (sameRows : SameScriptRows capture.receipts scopeRows)
     (hashEq : hash = Model.hash) (fallback : List Request → Transport (List Reply))
     (entry : Indexed cells capture 0 s) :
@@ -672,10 +674,9 @@ theorem replay {hash : Interpretation}
     (checkMessages eraseLaws (exchange := ConcreteBlake.exchange) (fun _ _ _ => rfl) job _ #[]).symm.trans
       (congrArg Prod.fst check)
   simp only [ScriptExecution.checkM, targetCollect, exchangeEq, pureReplay]
-  have turn := (checkMessages (replayLaws cells capture) (replayBatch cells concrete fallback) job
+  have turn := (checkMessages (replayLaws cells capture) (replayBatch cells (capture := capture) fallback) job
     (receipts.flatMap (receiptWork projection prepared)) #[]).2
   rw [check, ← replyEq] at turn
   exact turn s entry (Prefix.refl _)
 
 end Zcash.Runtime.Historical.WorkerScriptReplay
-

@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Runtime.Historical.WorkerPreparation
+public import Zcash.Runtime.Historical.WorkerPreparationDemand
 public import Zcash.Runtime.Historical.WorkerStageProofs
 public import Zcash.Runtime.Historical.Frames
 public import Zcash.Runtime.Historical.WorkerReplayProofs
@@ -22,12 +22,10 @@ of the plan and an indexed provider cursor, not a repeatedly callable world
 invariant. The native envelope and local input axes are independent of total
 work and of the command's input frame quota. -/
 def PreparationSupply (localHash : Bool) (plan : Schedule α) (s : World) (post : World → Prop) : Prop :=
-  ∃ (capacity : Traffic) (cursor : List Turn → World → Prop),
-    plan.traffic.Fits capacity ∧ capacity.wire ≤ preparationWireLimit ∧
-    (localHash = true → capacity.blakeInput ≤ Zcash.Primitives.Blake2b256.Batch.maxInputBytes) ∧
-    (∀ step ∈ plan.turns, step.coordinates) ∧ cursor plan.turns s ∧
+  ∃ cursor : List Turn → World → Prop,
+    cursor plan.turns s ∧
     (∀ earlier step tail w, earlier ++ step :: tail = plan.turns →
-      cursor (step :: tail) w → (Turn.total (step :: tail)).Fits capacity →
+      cursor (step :: tail) w → (Turn.total (step :: tail)).Fits plan.traffic →
       step.traffic.wire ≤ preparationWireLimit →
       (localHash = true → step.traffic.blakeInput ≤ Zcash.Primitives.Blake2b256.Batch.maxInputBytes) →
       step.coordinates →
@@ -35,33 +33,32 @@ def PreparationSupply (localHash : Bool) (plan : Schedule α) (s : World) (post 
     (∀ t, cursor [] t → post t)
 
 theorem PreparationSupply.needs {localHash α} {plan : Schedule α} {s post}
-    (service : PreparationSupply localHash plan s post) : plan.needs s post := by
-  obtain ⟨capacity, cursor, covered, wire, localInput, coordinates, initial, step, done⟩ := service
+    (service : PreparationSupply localHash plan s post) (admitted : plan.Covered) : plan.needs s post := by
+  obtain ⟨cursor, initial, step, done⟩ := service
   change Turn.deliver plan.turns s post
   have deliver (remaining earlier) (w : World) (suffix : earlier ++ remaining = plan.turns)
-      (ready : cursor remaining w) (funded : (Turn.total remaining).Fits capacity) :
+      (ready : cursor remaining w) (funded : (Turn.total remaining).Fits plan.traffic) :
       Turn.deliver remaining w post := by
     induction remaining generalizing earlier w with
     | nil => exact done w ready
     | cons turn tail ih =>
-      have domain : turn.coordinates := coordinates turn (by
+      have domain := admitted turn (by
         rw [← suffix]
         exact List.mem_append_right _ (List.mem_cons_self ..))
       rw [Turn.total] at funded
       obtain ⟨t, ran, next⟩ := step earlier turn tail w suffix ready funded
-        ((Nat.le_max_left ..).trans (funded.2.2.2.1.trans wire))
-        (fun localMode => (Nat.le_max_left ..).trans (funded.2.2.2.2.trans (localInput localMode))) domain
+        domain.1 (fun _ => domain.2.1) domain.2.2
       exact ⟨t, ran, ih (earlier ++ [turn]) t (by simpa only [List.append_assoc, List.singleton_append] using suffix)
         next funded.tail⟩
-  exact deliver plan.turns [] s rfl initial covered
+  exact deliver plan.turns [] s rfl initial ⟨le_rfl, le_rfl, le_rfl, le_rfl, le_rfl⟩
 
 /-- `backendCore` increments before returning the job. Empty workloads fit
 even after the last admissible job has been used. -/
 def availableJobs (bound lastIssued : Nat) : Nat := bound - (lastIssued + 1)
 
-theorem initialLive {phase bound quota blocks job bytes s}
-    (initial : phase blocks job bytes s) (issuances : blocks.length ≤ availableJobs bound job)
-    (space : bytes ≤ quota) : Live phase bound quota blocks job bytes s := by
+theorem initialLive {phase bound quota c blocks job bytes s}
+    (initial : phase c blocks job bytes s) (issuances : blocks.length ≤ availableJobs bound job)
+    (space : bytes ≤ quota) : Live phase bound quota c blocks job bytes s := by
   refine ⟨initial, ?_, space⟩
   cases blocks with
   | nil => exact Or.inl rfl

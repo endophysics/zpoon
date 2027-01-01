@@ -2,6 +2,8 @@ module
 
 public import Zcash.Runtime.Historical.BranchStagedIO
 public import Zcash.Runtime.Historical.WorkerWorld
+public import Zcash.Runtime.Historical.WorkerPreparationEnvelope
+public import Zcash.Runtime.Historical.WorkerPreparationShaWire
 public import Zcash.Validation.Historical.MixedBlockCommitmentsStagedProofs
 public import Zcash.Validation.Historical.MixedBlockValidationProofs
 import all Zcash.Runtime.LegacyIdentity.Sha256
@@ -86,22 +88,24 @@ def turn (act : Transport α) (expected : α) (traffic : Traffic) (coordinates :
   ⟨expected, [⟨traffic, coordinates, fun s t => act.run s = .ok (.ok expected) t⟩]⟩
 
 @[no_expose] def shaWireBytes (req : List Sha256.Batch.Request) : Nat :=
-  if req.isEmpty then 0 else (Lean.toJson (req.map LegacyIdentity.requestJson)).compress.utf8ByteSize
+  if req.isEmpty then 0 else (LegacyIdentity.encodeBatch (LegacyIdentity.batchJson req)).utf8ByteSize
 
 @[no_expose] def blakeWireBytes (req : List Blake2b256.Batch.Request) : Nat :=
-  if req.isEmpty then 0 else (Lean.toJson (req.map SignatureDigest.requestJson)).compress.utf8ByteSize
+  if req.isEmpty then 0 else (SignatureDigest.encodeBatch (SignatureDigest.batchJson req)).utf8ByteSize
 
 @[no_expose] def blakeCoordinates (req : List Blake2b256.Batch.Request) : Prop :=
   req.all SignatureDigest.requestInRange = true
 
 def shaTurn (p : Interpreters) (b : Backend Transport) (req : List Sha256.Batch.Request) :=
   turn (b.sha req) (Sha256.Batch.ideal p.sha req)
-    ⟨1, req.foldl (fun n r => n + r.input.size) 0, req.length, shaWireBytes req, 0⟩ True
+    ⟨1, req.foldl (fun n r => n + r.input.size) 0, req.length, shaWireBytes req, 0⟩
+    (∀ r ∈ req, r.job < 2 ^ 64 ∧ r.index < 2 ^ 64 ∧ LegacyIdentity.StageABI r.stage)
 
 def blakeTurn (p : Interpreters) (b : Backend Transport) (req : List Blake2b256.Batch.Request) :=
   turn (b.blake req) (Blake2b256.Batch.ideal p.blake req)
     ⟨1, req.foldl (fun n r => n + r.input.size) 0, req.length, blakeWireBytes req,
-      req.foldl (fun n r => max n r.input.size) 0⟩ (blakeCoordinates req)
+      req.foldl (fun n r => max n r.input.size) 0⟩
+    (SignatureDigest.OrdinaryFits req ∧ saplingDigestBatch req = false)
 
 /-- The pure interpretation, primitive demand and live implementation have
 the same control flow. World preservation is threaded through each turn. -/
@@ -266,13 +270,13 @@ private theorem decode (input : Input) :
   apply Tracks.bind (authorization p b _ _ _)
   rintro (_|_) <;> exact Tracks.pure _
 
-/-- The source has passed the existing pure contextual rules. Supply only
-primitive deliveries at reached turns plus the staged primitive domain.
-There is no success premise on the effectful decoder or prepare operation. -/
+/-- An accepted source within the original block byte limit needs only
+primitive deliveries at its reached turns. The staged resource checks
+follow from the original frame and parsed transaction fields. -/
 theorem prepare_at {p b c x scope s post}
     (source : MixedBlockValidation.prepare p.sha p.blake c.active.state
       ⟨x.raw,0,x.raw.size⟩ x.receivedAt = .ok scope)
-    (supported : ∀ plan, MixedBlockProjection.planExact ⟨x.raw,0,x.raw.size⟩ = .ok plan → ResourceBound plan)
+    (small : x.raw.size ≤ Zcash.Types.maxBlockBytes)
     (turns : (demand p b x).needs s post) : TransportAt (prepareM b c x) (.ok scope) s post := by
   have front : MixedBlockValidation.nu8Preflight c.active.state = false := by
     cases eq : MixedBlockValidation.nu8Preflight c.active.state <;>
@@ -292,7 +296,9 @@ theorem prepare_at {p b c x scope s post}
         | error e => simp [MixedBlockCommitments.decodeExact,planned,count,bind,Except.bind] at decoded
         | ok => exact ⟨_,rfl,count⟩
     obtain ⟨plan,planned,count⟩ := planCount
-    have staged := (decodeExactM_truthful p.sha p.blake _ _ b.job planned count (supported _ planned)
+    obtain ⟨wire,framed⟩ := MixedBlockProjection.planExact_sound planned
+    have envelope := plan_envelope p.blake wire framed small
+    have staged := (decodeExactM_truthful p.sha p.blake _ _ b.job planned count envelope.resource
       (Sha256.Batch.ideal_truthful p.sha) (Blake2b256.Batch.ideal_truthful p.blake) commitments).mpr decoded
     obtain ⟨t,ran,alive⟩ := (decode p b x).2 s post turns
     rw [staged] at ran
