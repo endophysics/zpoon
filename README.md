@@ -68,13 +68,12 @@ See [development setup](docs/development.md), [test obligations](docs/test-oblig
 
 ## Development and verification
 
-Build the changed Lean modules, run the affected client, and run the test for
-the edited rule. At an [integration checkpoint](docs/development.md#integration-checkpoint),
-audit the changed proof and private dependency closure and exercise the real
-affected route. Full contract and downstream checks, broad adversarial runs,
-historical replay, and detached review are [explicit assurance runs](docs/development.md#extended-assurance),
-not part of the edit loop. The mandatory CI and bounded qualification gates
-keep their existing scope.
+Run `python3 -B tools/zpoon.py dev` for the same cached, affected-module,
+client and regression checks as ordinary CI. Use `dev --plan` to see the
+selection before executing it. At an [integration checkpoint](docs/development.md#integration-checkpoint),
+audit the affected proof dependencies and exercise the real route. Full
+contract and downstream checks, broad adversarial runs, historical replay,
+and detached review are [explicit assurance runs](docs/development.md#extended-assurance).
 
 ## License
 

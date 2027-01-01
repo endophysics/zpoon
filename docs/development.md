@@ -6,19 +6,18 @@ You don't need native providers, proving parameters, or a block corpus.
 
 ## Prepare a Git checkout
 
-Initialize the pinned Zebra sources used by the verification tools and install
-the Lean version selected by [`lean/lean-toolchain`](../lean/lean-toolchain):
+Install the Lean version selected by [`lean/lean-toolchain`](../lean/lean-toolchain):
 
 ```sh
-git submodule update --init --recursive
 elan toolchain install "$(cat lean/lean-toolchain)"
-(cd lean && lake exe cache get $(python3 -B ../tools/module_audits.py --mathlib-cache))
 ```
 
-The cache command fetches artifacts for the locked mathematical imports.
-An uncached build can instead compile those modules locally. Do not update
-the lock to obtain a cache hit. Keep the worktree's `.lake` state between
-edits; build the modules you need rather than the package defaults.
+Use `dev --fetch-mathlib` below to fetch artifacts for selected locked imports.
+For a planned broad qualification run, you can instead prefetch all registered
+Mathlib imports with
+`(cd lean && lake exe cache get $(python3 -B ../tools/module_audits.py --mathlib-cache))`.
+Do not update the lock to obtain a cache hit. For checks that use pinned
+Zebra sources, run `git submodule update --init --recursive`.
 
 For Rust and native provider work, use the toolchain in
 [`rust-toolchain.toml`](../rust-toolchain.toml) and follow the
@@ -48,32 +47,50 @@ fingerprint` with the lowercase hexadecimal checksum and reinstall the hook.
 
 ## Edit loop
 
-Build the changed Lean modules and their dependencies, run the affected public
-client, and select the behavioral test for the edited rule. For example, for
-SHA-256 and its V1 transaction identity consumer:
+From the repository root, run the same focused checker used by ordinary CI:
 
 ```sh
-(cd lean && lake --offline --no-ansi build +Zcash.Primitives.Sha256.Proofs)
-python3 -B tools/zpoon.py consumer --target sha256_client
-python3 -B tests/test_concrete_sha_vectors.py EvidenceControls.test_coupled_wrong_digest_is_not_accepted
+python3 -B tools/zpoon.py dev --plan
+python3 -B tools/zpoon.py dev
 ```
 
-Repeat `--target` to select more ordinary executables from
-[`examples/public/lakefile.toml`](../examples/public/lakefile.toml).
-The driver still checks the pinned package and resolved imports and runs each
-selected example both interpreted and compiled. With no `--target` it checks
-the entire ordinary client inventory. For a proof-only client, select its
-Lake target after provisioning the [downstream package](public-api.md), e.g.
-`(cd examples/downstream && lake --offline build SproutJoinSplit)`. Use
-`python3 -B tools/public_consumer.py --target SproutJoinSplit` for the
-network-isolated installation check on macOS with `sandbox-exec`. These are
-different checks: a local build does not claim installation isolation.
+The default comparison is with the merge base of the track's remote branch
+(`origin/main` or `origin/experimental/nu8`). It includes staged, unstaged
+and unignored new files. Fetch the remote branch if it is missing, or use
+`--base REV` to compare directly with a local revision (e.g. `--base HEAD`
+for uncommitted changes only). A repeatable `--path PATH` explicitly restricts
+the changed inputs for a targeted rerun. CI does not use this restriction.
+Pull requests compare the checked-out merge result with the target revision;
+pushes to the integration branches compare with the previous revision.
+
+The plan lists changed inputs, affected Lean modules and public clients, and
+selected regressions. It includes both sides of a rename, checks surviving
+callers of removals, and fails if it cannot classify an input or read a
+needed import graph. Documentation-only changes and Python test-only changes
+do not start Lake. When a generator changes, inspect its selected output
+check; regenerate and include the actual outputs if they changed.
+
+The first run that needs Lean can use `dev --fetch-mathlib` to fetch missing
+locked Mathlib artifacts for the selected imports. Keep the worktree's
+`.lake` caches between runs; Lake still checks the selected dependency graph,
+including the public client builds. Native Rust inputs select locked Cargo
+checks for affected crates. An SDK-dependent C/C++ change selects the
+available caller and contract checks; use [native setup](native-checks.md)
+for the actual SDK build/link and integration case. Local Lean client
+compilation is not native execution or an isolated installation test.
+
+For an interpreted and compiled smoke test, select an executable explicitly:
+`python3 -B tools/zpoon.py consumer --target sha256_client`. For an isolated
+installation check on macOS with `sandbox-exec`, use
+`python3 -B tools/public_consumer.py --target SproutJoinSplit`.
 
 ## Integration checkpoint
 
 At a coherent change, build the affected public proof and executable consumers
-and run the applicable theorem/private dependency audit once. The existing
-SHA-256 audit runs when Lake elaborates this test module, for example:
+and run the applicable theorem/private dependency audit once. Add
+`--dependency-audits` to `dev` to include affected lifecycle, Action and
+selection dependency checks in that pass. Select other audits directly.
+The existing SHA-256 audit runs when Lake elaborates this test module:
 
 ```sh
 (cd lean && lake --offline --no-ansi build +Tests.ConcreteShaDependencies)
@@ -107,15 +124,17 @@ Use the full commands deliberately, for the claims they check:
 | --- | --- |
 | `consumer` | All ordinary interpreted and compiled public examples. |
 | `check` | Full selected integrity contract, downstream clients, endpoint audits, and registered pure controls. |
-| `adversarial --tier fast` | Registered fast cases and semantic mutants; still required by consensus CI. |
+| `adversarial --tier fast` | Registered fast cases and semantic mutants; selected manually, not run by the focused job. |
 | `verify --suite integration --profile PROFILE` | Full registered lane for one provisioned profile, including its pure preflight; not the short feature checkpoint. |
 | `verify --suite bounded` | Complete bounded qualification, with its registered native profiles and mandatory controls. |
 | `adversarial --tier extended` / `replay` | Broader manually selected cases or bounded-resource historical replay with the required provisioned inputs. |
 
 A complete uncached environment export or detached pair read is also explicit.
-Public CI still runs the complete ordinary public clients, pure verification,
-generated docs check and fast adversarial gate; a focused developer result
-does not replace them. Use [qualification](qualification.md) and
+Dispatch **Consensus verification** in GitHub Actions to select its broad
+Linux `qualification` job; the separate Darwin workflow is also manual.
+Use the automatic `focused` status for ordinary branch protection, not the
+old `check` context. A focused result does not replace release qualification.
+Use [qualification](qualification.md) and
 [native setup](native-checks.md) for the registered runs. Report what actually
 ran and which earlier observations were reused or reconsumed, with their
 original bindings. Name deferred or blocked work without a full-pass label.
