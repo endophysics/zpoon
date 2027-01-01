@@ -170,19 +170,22 @@ private def pick (xs : Array α) (index : Nat) : IO α := do
   let some item := xs[index]? | throw (IO.userError "controlled slot outside first wave")
   return item
 
-private def checkSites (observed : List Row) (sites : List (Nat × Nat)) : IO Unit := do
-  check (observed.map (fun r => (r.occurrence,r.input)) == sites &&
-    observed.map (·.slot) == List.range sites.length) "missing, duplicate or unissued source site"
+private def checkSites (scenario : String) (observed : List Row) (sites : List (Nat × Nat)) : IO Unit := do
+  let actual := observed.map (fun r => (r.occurrence,r.input))
+  let slots := observed.map (·.slot)
+  let expected := List.range sites.length
+  unless actual == sites && slots == expected do
+    throw (IO.userError s!"{scenario}: expected sites {sites} slots {expected}, observed {actual} slots {slots}")
   check (observed.all fun r => r.dispatchNs ≤ r.startNs && r.startNs ≤ r.endNs && r.endNs ≤ r.joinNs)
-    "reported work did not finish before join"
+    s!"{scenario}: reported work did not finish before join"
 
-/-- Rendezvous first (a serial runner times out), then release workers in
-opposite orders. The small gap separates actual future-end timestamps, not
-just the callbacks' release signals. No exact timing value is asserted. -/
+/-- All callbacks must overlap. Control their release order with promises;
+the scheduler can still preempt a callback between release and return. -/
 private def racing (pool : NU8ParallelPool.Pool) (jobs : List ProbeJob) (order : Array Nat)
     (later : String) : IO Unit := do
   let ready ← (Array.range 4).mapM fun _ => IO.Promise.new (α := Unit)
   let released ← (Array.range 4).mapM fun _ => IO.Promise.new (α := Unit)
+  let releaseOrder ← IO.mkRef (#[] : Array Nat)
   let deadline := (← IO.monoMsNow) + 3000
   let (result,observed) ← observe pool jobs fun j => do
     if j.input != 0 then return entry j
@@ -193,15 +196,15 @@ private def racing (pool : NU8ParallelPool.Pool) (jobs : List ProbeJob) (order :
     let rank := order.toList.idxOf i
     if rank != 0 then
       awaitGate deadline (← pick released (← pick order (rank - 1)))
-      IO.sleep 35
+    releaseOrder.modify (·.push i)
     (← pick released i).resolve ()
     match i with
     | 1 => return entry j "semantic"
     | 2 => return entry j later
     | 3 => throw (IO.userError "controlled crash before receipt")
     | _ => return entry j
+  checkSites s!"racing {later}" observed [(0,0),(1,0),(2,0),(3,0)]
   let [a,b,c,d] := observed | throw (IO.userError "failed wave was not exactly drained")
-  checkSites observed [(0,0),(1,0),(2,0),(3,0)]
   check (result.toOption == some [⟨(0,0),17,"sample"⟩,⟨(1,0),17,"semantic"⟩])
     "a speculative failure displaced the source-order semantic refusal"
   check (observed.map (·.speculative) == [false,false,true,true] &&
@@ -212,9 +215,7 @@ private def racing (pool : NU8ParallelPool.Pool) (jobs : List ProbeJob) (order :
     "logical and speculative counters/observations were not separated"
   check (max (max a.startNs b.startNs) (max c.startNs d.startNs) <
       min (min a.endNs b.endNs) (min c.endNs d.endNs)) "independent callbacks never overlapped"
-  let ends ← order.mapM fun i => return (← pick observed.toArray i).endNs
-  check ((ends.toList.zip (ends.toList.drop 1)).all fun (x,y) => x < y)
-    "workers did not finish in the controlled order"
+  check ((← releaseOrder.get) == order) s!"racing {later}: callback release order changed"
 
 private def capacityRefused (plan : Parallel.Plan) (workers : Nat) : IO Unit := do
   let candidate := {plan with owner := {plan.owner with limits := {plan.owner.limits with workers}}}
@@ -226,7 +227,7 @@ private def exercises (plan : Parallel.Plan) : IO Unit := do
   let [a,b,c,d] := plan.owner.candidate.prepared.block.view.transactions
     | throw (IO.userError "expected four source occurrences from the curated H601 block")
   let jobs : List ProbeJob := [⟨0,0,a.source,17⟩,⟨1,0,b.source,17⟩,⟨2,0,c.source,17⟩,⟨3,0,d.source,17⟩]
-  -- A second test-only site at the first occurrence acts as a never-issued guard.
+  -- This last site is reachable only if the first two waves stay open.
   let allJobs := jobs ++ [⟨0,1,a.source,17⟩]
   let pool ← NU8ParallelPool.create plan
   racing pool allJobs #[2,3,1,0] "provider"
@@ -235,13 +236,13 @@ private def exercises (plan : Parallel.Plan) : IO Unit := do
   let (failed,failedRows) ← observe pool allJobs fun j => do
     if j.occurrence == 0 then throw (IO.userError "controlled earliest crash")
     return entry j
-  checkSites failedRows [(0,0),(1,0),(2,0),(3,0)]
+  checkSites "earliest crash" failedRows [(0,0),(1,0),(2,0),(3,0)]
   check (failedAs "parallel worker" failed && failedRows.map (·.speculative) == [false,true,true,true] &&
     failedRows.map (·.status) == ["worker-error","sample","sample","sample"])
     "first worker exception was not surfaced and drained"
   let fresh := jobs.map fun j => {j with payload := 19}
   let (continued,continuedRows) ← observe pool fresh (fun j => pure (entry j))
-  checkSites continuedRows [(0,0),(1,0),(2,0),(3,0)]
+  checkSites "fresh continuation" continuedRows [(0,0),(1,0),(2,0),(3,0)]
   check (continued.toOption == some [⟨(0,0),19,"sample"⟩,⟨(1,0),19,"sample"⟩,
       ⟨(2,0),19,"sample"⟩,⟨(3,0),19,"sample"⟩] &&
     continuedRows.all (fun r => !r.speculative && r.status == "sample"))
@@ -251,12 +252,19 @@ private def exercises (plan : Parallel.Plan) : IO Unit := do
   capacityRefused plan 0
   capacityRefused plan 9
   let narrow ← NU8ParallelPool.create {plan with owner := {plan.owner with limits := {plan.owner.limits with workers := 2}}}
-  let (tiny,tinyRows) ← observe narrow allJobs (fun j => pure (entry j)) 0
-  checkSites tinyRows [(0,0),(1,0)]
-  check (tiny.toOption == some [⟨(0,0),17,"sample"⟩] && tinyRows.map (·.speculative) == [false,true] &&
-    tinyRows.map (·.retainedBytes) == [1,1]) "tiny cap dropped its offending record or launched a second wave"
+  let (unbounded,allRows) ← observe narrow allJobs (fun j => pure (entry j)) 0
+  checkSites "unbounded retention (cap 0)" allRows [(0,0),(1,0),(2,0),(3,0),(0,1)]
+  check (unbounded.toOption == some (allJobs.map fun j => sample j) &&
+    allRows.all (fun r => !r.speculative && r.retainedBytes == 1))
+    "cap zero cut the unbounded run or lost the extra input"
+  IO.eprintln s!"NU8ParallelFaults: cap 0 sites {allRows.map fun r => (r.occurrence,r.input)}"
+  let (tiny,tinyRows) ← observe narrow allJobs (fun j => pure (entry j)) 1
+  checkSites "retention cap 1" tinyRows [(0,0),(1,0)]
+  check (tiny.toOption == some ((jobs.take 2).map fun j => sample j) &&
+    tinyRows.all (fun r => !r.speculative && r.retainedBytes == 1))
+    "cap one dropped the offending second record or launched a second wave"
   let (limited,limitedRows) ← observe narrow allJobs (fun j => pure (entry j)) 2
-  checkSites limitedRows [(0,0),(1,0),(2,0),(3,0)]
+  checkSites "retention cap 2" limitedRows [(0,0),(1,0),(2,0),(3,0)]
   check (limited.toOption == some ((jobs.take 3).map fun j => sample j) &&
     limitedRows.map (·.speculative) == [false,false,false,true] &&
     limitedRows.map (·.retainedBytes) == [1,1,1,1]) "retained cap is not inclusive or failed to drain"
@@ -358,7 +366,7 @@ private def vmPrecedence (plan : Parallel.Plan) (profile native faultPath : Stri
       NU8ParallelVM.legacyTask path id job input) V7LegacyProbe.maxBytes)
     >>= fun values => unwrap "parallel VM prefix" (NU8ParallelVM.legacyPrefix values)
   let observed ← rows pool
-  checkSites observed.toList [(1,0),(1,1)]
+  checkSites "real VM precedence" observed.toList [(1,0),(1,1)]
   let #[first,later] := observed | throw (IO.userError "real VM wave not drained")
   check (first.status == "rejected" && !first.speculative &&
     later.status == "provider" && later.speculative && later.operations > 0 &&
