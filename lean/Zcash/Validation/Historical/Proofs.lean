@@ -667,6 +667,22 @@ theorem successful_receipt_shape (prepared : Prepared) (job : Job) (receipt : Re
         cases orchard : transaction.orchard <;> cases ironwood : transaction.ironwood <;>
           simp_all [recovered_indices_source, SourceRecoveredIndices]
 
+theorem SourceReceiptShape.successful {prepared : Prepared} {job : Job} {receipt : Receipt}
+    (shape : SourceReceiptShape prepared job receipt) :
+    successfulReceiptFor prepared job receipt = true := by
+  cases kind : job.kind <;>
+    simp_all [successfulReceiptFor, emptyReceiptData, noTreeResult,
+      actionSignatureData, SourceActionSignatureData, noModernTrees, zeroCryptoCounts,
+      SourceReceiptShape, SuccessfulNativeReceipt, SourceEmptyReceiptData,
+      SourceNoTreeResult, SourceNoModernResult, SourceZeroCryptoCounts,
+      Zcash.Pools.Orchard.Historical.actionCount]
+  all_goals
+    cases lookup : prepared.block.transactions[job.txIndex]? with
+    | none => simp_all
+    | some transaction =>
+        cases orchard : transaction.orchard <;> cases ironwood : transaction.ironwood <;>
+          simp_all [recovered_indices_source, SourceRecoveredIndices]
+
 /-- Completion checks each exact request before it recurses to the remaining
 requests. Consequently a successful completion cannot omit, reorder, replace,
 or weaken the per-kind receipt shape required by a native job. -/

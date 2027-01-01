@@ -5,6 +5,7 @@ public import Zcash.Validation.Historical.JoinSplitPlan.LocalGroth16
 public import Zcash.Validation.Historical.MixedBlockValidationExec
 public import Zcash.Primitives.Blake2b256.Exec
 public import Zcash.Primitives.Sha256.Exec
+public import Zcash.Validation.Historical.Proofs
 
 @[expose] public section
 
@@ -315,6 +316,129 @@ private theorem normalizedFacts {prepared compare key jobs calls supplied rows}
         have same : head ++ [r] = rows := by
           simpa [List.mapM_append, before, Groth16Step.check, bind, Except.bind, pure, Except.pure] using checks
         exact List.getLast?_eq_some_iff.mpr ⟨head, same.symm⟩
+
+/-- The original local slots, already interleaved with the other providers'
+rows. Both tests are independent of executing the guarded schedule: the
+providers supply the shape/observation, and the selected local equation
+supplies the verifier verdict. -/
+structure Groth16Rows (prepared : Prepared) (jobs : List Job)
+    (calls : List ProofCall) (rows : List Receipt) : Prop where
+  shapes : ExactNativeReceiptShapes prepared jobs rows
+  slots : rows.filter (fun row => row.job.kind == .sproutGroth16) = calls.map ProofCall.localReceipt
+  equations : ∀ call ∈ calls, call.LocalGroth16
+
+private theorem ProofCall.verifyForSchedule_complete {key : SelectedSproutKey} {call : ProofCall}
+    {native : Option Bool} (valid : call.LocalGroth16) (positive : native ≠ some false) :
+    call.verifyForSchedule key native = .ok call.localReceipt := by
+  simp [ProofCall.verifyForSchedule, ProofCall.checkGroth16_iff.mpr valid, positive]
+
+private theorem groth16Slot (kind : JobKind) :
+    (kind == .sproutGroth16) = decide (kind = .sproutGroth16) := by
+  cases kind <;> rfl
+
+private theorem Groth16Rows.check {prepared jobs calls rows} {key : SelectedSproutKey}
+    (source : Groth16Rows prepared jobs calls rows) (compare : Bool) :
+    ∃ steps, bindGroth16 prepared compare jobs calls
+        ((if compare then .compare else .standalone : Groth16Mode).wireReceipts rows) = .ok steps ∧
+      steps.mapM (Groth16Step.check key) = .ok rows := by
+  induction jobs generalizing calls rows with
+  | nil =>
+    cases rows with
+    | cons => exact False.elim source.shapes
+    | nil =>
+      cases calls with
+      | cons =>
+        have slots := source.slots
+        simp at slots
+      | nil => cases compare <;> exact ⟨[], rfl, rfl⟩
+  | cons job jobs ih =>
+    cases rows with
+    | nil => exact False.elim source.shapes
+    | cons row rest =>
+      obtain ⟨⟨shape,tailShapes⟩, slots, eqs⟩ := source
+      have atJob : row.job = job := shape.1.1
+      by_cases covered : job.kind = .sproutGroth16
+      · cases calls with
+        | nil => simp [groth16Slot, atJob, covered] at slots
+        | cons call calls =>
+          have aligned :
+              row :: rest.filter (fun r => r.job.kind == .sproutGroth16) =
+                call.localReceipt :: calls.map ProofCall.localReceipt := by
+            simpa only [List.filter_cons, groth16Slot, atJob, covered, decide_true, ↓reduceIte,
+              List.map_cons] using slots
+          have selected := List.cons.inj aligned
+          have localJob : call.job = job := (congrArg Receipt.job selected.1).symm.trans atJob
+          have localOk := eqs call (by simp)
+          obtain ⟨steps, bound, checks⟩ := ih
+            ⟨tailShapes, selected.2, fun c mem => eqs c (List.mem_cons_of_mem _ mem)⟩
+          cases compare
+          · refine ⟨.local call none :: steps, ?_, ?_⟩
+            · simp only [Bool.false_eq_true, ↓reduceIte, Groth16Mode.wireReceipts, bne, groth16Slot] at bound
+              simp [bindGroth16, Groth16Mode.wireReceipts, bne, groth16Slot,
+                atJob, covered, localJob, bound, Except.map]
+            · simp [List.mapM_cons, Groth16Step.check,
+                ProofCall.verifyForSchedule_complete localOk (by simp : (none : Option Bool) ≠ some false),
+                checks, bind, Except.bind, pure, Except.pure, selected.1]
+          · refine ⟨.local call (some true) :: steps, ?_, ?_⟩
+            · change bindGroth16 prepared true jobs calls rest = .ok steps at bound
+              simp [bindGroth16, Groth16Mode.wireReceipts, covered, localJob, selected.1, bound, Except.map]
+            · simp [List.mapM_cons, Groth16Step.check,
+                ProofCall.verifyForSchedule_complete localOk (by simp : some true ≠ some false),
+                checks, bind, Except.bind, pure, Except.pure, selected.1]
+      · have tail : Groth16Rows prepared jobs calls rest := by
+          refine ⟨tailShapes, ?_, eqs⟩
+          simpa only [List.filter_cons, groth16Slot, atJob, covered, decide_false, Bool.false_eq_true,
+            ↓reduceIte] using slots
+        obtain ⟨steps,bound,checks⟩ := ih tail
+        refine ⟨.external row :: steps, ?_, by
+          simp [List.mapM_cons, Groth16Step.check, checks, bind, Except.bind, pure, Except.pure]⟩
+        cases compare
+        · simp only [Bool.false_eq_true, ↓reduceIte, Groth16Mode.wireReceipts, bne, groth16Slot] at bound
+          simp [bindGroth16, Groth16Mode.wireReceipts, bne, groth16Slot,
+            atJob, covered, shape.successful, bound, Except.map]
+        · change bindGroth16 prepared true jobs calls rest = .ok steps at bound
+          simp [bindGroth16, Groth16Mode.wireReceipts, covered, shape.successful, bound, Except.map]
+
+theorem Groth16Rows.complete {prepared jobs calls rows} (source : Groth16Rows prepared jobs calls rows)
+    (key : SelectedSproutKey) (compare : Bool) :
+    normalizeGroth16Calls prepared compare key jobs calls
+      ((if compare then .compare else .standalone : Groth16Mode).wireReceipts rows) = .ok rows := by
+  obtain ⟨steps,bound,checked⟩ := source.check (key := key) compare
+  simpa [normalizeGroth16Calls, bound, bind, Except.bind] using checked
+
+/-- A native route does not inspect or produce any proof slot. The two
+local routes use the concrete original-source plan and canonical rows; only
+standalone removes the covered row from the wire. -/
+inductive Groth16Route.Source (scope : MixedBlockValidation.Prepared) (jobs : List Job) :
+    Groth16Route → List Receipt → List Receipt → Prop where
+  | native (rows) : Source scope jobs .native rows rows
+  | standalone {key inventory rows}
+      (plan : plan Sha256.hash Blake2b256.hash scope.prepared scope.commitments.projection = .ok inventory)
+      (source : Groth16Rows scope.prepared jobs inventory.groth16Calls rows) :
+      Source scope jobs (.standalone key) (Groth16Mode.standalone.wireReceipts rows) rows
+  | compare {key inventory rows}
+      (plan : plan Sha256.hash Blake2b256.hash scope.prepared scope.commitments.projection = .ok inventory)
+      (source : Groth16Rows scope.prepared jobs inventory.groth16Calls rows) :
+      Source scope jobs (.compare key) rows rows
+
+theorem Groth16Route.Source.complete {scope jobs route supplied rows}
+    (source : Groth16Route.Source scope jobs route supplied rows) :
+    route.normalize scope jobs supplied = .ok rows := by
+  cases source with
+  | native => rfl
+  | standalone planned source =>
+    unfold Groth16Route.normalize
+    simp only [Groth16Route.key, planned, bind, Except.bind]
+    exact source.complete _ false
+  | compare planned source =>
+    unfold Groth16Route.normalize
+    simp only [Groth16Route.key, planned, bind, Except.bind]
+    exact source.complete _ true
+
+theorem Groth16Route.Source.wire {scope jobs route supplied rows}
+    (source : Groth16Route.Source scope jobs route supplied rows) :
+    supplied = route.mode.wireReceipts rows := by
+  cases source <;> rfl
 
 theorem Groth16Route.normalize_verified {route : Groth16Route} {scope jobs supplied rows}
     (selected : route.mode ≠ .native) (done : route.normalize scope jobs supplied = .ok rows)

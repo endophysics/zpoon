@@ -3,12 +3,14 @@ module
 public import Zcash.Validation.Historical.JoinSplitMeaning
 public import Zcash.Primitives.Blake2b256.Exec
 public import Zcash.Primitives.Sha256.Exec
+public import Zcash.Validation.Historical.JoinSplitPlan.SourceProofs
+public import Zcash.Validation.Historical.Proofs
 
 @[expose] public section
 
 namespace Zcash.Validation.Historical.JoinSplitPlan
 
-open Zcash.Primitives.Historical (Job Receipt)
+open Zcash.Primitives.Historical (Job JobKind Receipt)
 open Zcash.Upgrades.Historical (Era)
 
 /-- The SDK authority of a session, not a transaction-field or version test. -/
@@ -39,6 +41,13 @@ inductive LocalSignatureMode where
 
 def LocalSignatureMode.deployment : LocalSignatureMode → Ed25519Deployment
   | .standalone d | .compare d => d
+
+/-- Standalone signatures are internal slots; compare retains its original
+native positive as an input to the local check. -/
+def LocalSignatureMode.wireReceipts (mode : LocalSignatureMode) (rows : List Receipt) : List Receipt :=
+  match mode with
+  | .standalone _ => rows.filter (fun row => row.job.kind != .joinSplitSignature)
+  | .compare _ => rows
 
 /-- Reuse the signing digest and original transaction tail without scheduling
 proof inputs solely to prepare the signature operation. -/
@@ -116,6 +125,103 @@ def normalizeSignatures (verify : Ed25519Adapter → SignatureInput → Bool)
   if let some error := bound.findSome? (BoundReceipt.signatureError verify mode.deployment prepared.era) then
     throw error
   pure (bound.map BoundReceipt.receipt)
+
+theorem authorizations_of_plan {prepared projection inventory}
+    (planned : plan Zcash.Primitives.Sha256.hash Zcash.Primitives.Blake2b256.hash prepared projection =
+      .ok inventory) :
+    authorizations prepared projection = .ok (inventory.map TransactionCalls.authorization) :=
+  plan_authorizations planned
+
+/-- Every local signature slot refers to the same ordinal, revision, original
+key, signature and signing digest as the independently planned operation.
+Support and verification are demanded only for those slots. -/
+structure SignatureRows (verify : Ed25519Adapter → SignatureInput → Bool)
+    (mode : LocalSignatureMode) (prepared : Prepared) (jobs : List Job)
+    (calls : List AuthorizationCall) (rows : List Receipt) : Prop where
+  shapes : ExactNativeReceiptShapes prepared jobs rows
+  slots : rows.filter (fun row => row.job.kind == .joinSplitSignature) = calls.map (·.receipt true)
+  unsigned : ∀ row ∈ rows, row.job.kind ≠ .joinSplitSignature → row.sproutSignature = none
+  verified : ∀ call ∈ calls, call.input.revision = signatureRevision prepared.era ∧
+    mode.deployment.supports prepared.era = true ∧ verify (mode.deployment.adapter prepared.era) call.input = true
+
+private theorem signatureSlot (kind : JobKind) :
+    (kind == .joinSplitSignature) = decide (kind = .joinSplitSignature) := by
+  cases kind <;> rfl
+
+private theorem SignatureRows.bind_complete {verify mode prepared jobs calls rows}
+    (source : SignatureRows verify mode prepared jobs calls rows) :
+    ∃ bound, bindReceipts prepared mode jobs calls (mode.wireReceipts rows) = .ok bound ∧
+      bound.map BoundReceipt.receipt = rows ∧
+      bound.findSome? (BoundReceipt.signatureError verify mode.deployment prepared.era) = none := by
+  induction jobs generalizing calls rows with
+  | nil =>
+    cases rows with
+    | cons => exact False.elim source.shapes
+    | nil =>
+      cases calls with
+      | cons =>
+        have slots := source.slots
+        simp at slots
+      | nil => cases mode <;> exact ⟨[], rfl, rfl, rfl⟩
+  | cons job jobs ih =>
+    cases rows with
+    | nil => exact False.elim source.shapes
+    | cons row rest =>
+      obtain ⟨⟨shape,tailShapes⟩,slots,unsigned,verified⟩ := source
+      have atJob : row.job = job := shape.1.1
+      by_cases covered : job.kind = .joinSplitSignature
+      · cases calls with
+        | nil => simp [signatureSlot, atJob, covered] at slots
+        | cons call calls =>
+          have aligned :
+              row :: rest.filter (fun r => r.job.kind == .joinSplitSignature) =
+                call.receipt true :: calls.map (·.receipt true) := by
+            simpa only [List.filter_cons, signatureSlot, atJob, covered, decide_true, ↓reduceIte,
+              List.map_cons] using slots
+          have selected := List.cons.inj aligned
+          have localJob : call.job = job := (congrArg Receipt.job selected.1).symm.trans atJob
+          obtain ⟨revision,support,good⟩ := verified call (by simp)
+          obtain ⟨bound,binding,mapped,accepted⟩ := ih
+            ⟨tailShapes, selected.2, fun r mem => unsigned r (List.mem_cons_of_mem _ mem),
+              fun c mem => verified c (List.mem_cons_of_mem _ mem)⟩
+          cases mode
+          · simp only [LocalSignatureMode.wireReceipts, bne, signatureSlot] at binding
+            refine ⟨.signature call none revision :: bound, ?_, ?_, ?_⟩
+            · simp [bindReceipts, LocalSignatureMode.wireReceipts, bne, signatureSlot,
+                atJob, covered, localJob, revision, binding, Except.map]
+            · simp [BoundReceipt.receipt, mapped, selected.1]
+            · simp only [LocalSignatureMode.deployment] at support good accepted ⊢
+              simp [List.findSome?, BoundReceipt.signatureError, support, good, accepted]
+          · simp only [LocalSignatureMode.wireReceipts] at binding
+            refine ⟨.signature call (some true) revision :: bound, ?_, ?_, ?_⟩
+            · have ok : (call.receipt true).ok = true := rfl
+              simp [bindReceipts, LocalSignatureMode.wireReceipts, covered, localJob, revision,
+                selected.1, ok, binding, Except.map]
+            · simp [BoundReceipt.receipt, mapped, selected.1]
+            · simp only [LocalSignatureMode.deployment] at support good accepted ⊢
+              simp [List.findSome?, BoundReceipt.signatureError, support, good, accepted]
+      · have tail : SignatureRows verify mode prepared jobs calls rest := by
+          refine ⟨tailShapes, ?_, fun r mem => unsigned r (List.mem_cons_of_mem _ mem), verified⟩
+          simpa only [List.filter_cons, signatureSlot, atJob, covered, decide_false, Bool.false_eq_true,
+            ↓reduceIte] using slots
+        have clean := unsigned row (by simp) (atJob ▸ covered)
+        obtain ⟨bound,binding,mapped,accepted⟩ := ih tail
+        refine ⟨.other row clean :: bound, ?_,
+          by simp [BoundReceipt.receipt, mapped], by simp [List.findSome?, BoundReceipt.signatureError, accepted]⟩
+        cases mode
+        · simp only [LocalSignatureMode.wireReceipts, bne, signatureSlot] at binding
+          simp [bindReceipts, LocalSignatureMode.wireReceipts, bne, signatureSlot,
+            atJob, covered, clean, shape.successful, binding, Except.map]
+        · simp only [LocalSignatureMode.wireReceipts] at binding
+          simp [bindReceipts, LocalSignatureMode.wireReceipts, covered, clean, shape.successful,
+            binding, Except.map]
+
+theorem SignatureRows.complete {verify mode prepared projection jobs calls rows}
+    (planned : authorizations prepared projection = .ok calls)
+    (source : SignatureRows verify mode prepared jobs calls rows) :
+    normalizeSignatures verify mode prepared projection (mode.wireReceipts rows) jobs = .ok rows := by
+  obtain ⟨bound,binding,mapped,accepted⟩ := source.bind_complete
+  simp [normalizeSignatures, planned, binding, mapped, accepted, bind, Except.bind, pure, Except.pure]
 
 /-- Each observed output authorization is computed by the selected verifier,
 independently of the supplied verdict (if comparison was requested). -/

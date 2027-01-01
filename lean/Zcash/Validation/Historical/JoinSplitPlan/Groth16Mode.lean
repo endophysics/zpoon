@@ -6,7 +6,7 @@ public import Zcash.Primitives.Historical.Types
 
 namespace Zcash.Validation.Historical.JoinSplitPlan
 
-open Zcash.Primitives.Historical (Job)
+open Zcash.Primitives.Historical (Job Receipt)
 
 /-- The selected verifier owner is independent of signature, tree and other
 proof operations. Comparison deliberately retains the original native job. -/
@@ -42,6 +42,12 @@ def wireJobs (mode : Groth16Mode) (jobs : List Job) : List Job :=
 
 @[simp] theorem wireJobs_standalone (jobs : List Job) :
     wireJobs .standalone jobs = jobs.filter (fun j => j.kind != .sproutGroth16) := rfl
+
+/-- The matching projection on the full internal receipt inventory. -/
+def wireReceipts (mode : Groth16Mode) (rows : List Receipt) : List Receipt :=
+  match mode with
+  | .standalone => rows.filter (fun row => row.job.kind != .sproutGroth16)
+  | _ => rows
 
 theorem wireJobs_sublist (mode : Groth16Mode) (jobs : List Job) :
     (mode.wireJobs jobs).Sublist jobs := by

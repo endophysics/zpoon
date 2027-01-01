@@ -336,8 +336,8 @@ private theorem plan_eq_collect (sha : Sha) (blake : Blake) (prepared : Prepared
 
 /-- Constructive completeness on the original wire source, with no witness,
 proof validity, signature validity, or matching receipt assumed. -/
-theorem plan_complete {sha blake cursor projection} (prepared : Prepared)
-    (source : MixedBlockProjection.Source sha blake cursor projection) :
+theorem plan_completeWith {sourceSha sourceBlake cursor projection} (sha : Sha) (blake : Blake)
+    (prepared : Prepared) (source : MixedBlockProjection.Source sourceSha sourceBlake cursor projection) :
     ∃ inventory, plan sha blake prepared projection = .ok inventory := by
   have wire := SproutSource.mixed_wire source
   have members (view : Supported.View) (mem : view ∈ projection.view.transactions) :
@@ -353,6 +353,58 @@ theorem plan_complete {sha blake cursor projection} (prepared : Prepared)
     simp [derive, computed]
   obtain ⟨inventory, ok, _⟩ := collect_ok results all
   exact ⟨inventory, by rw [plan_eq_collect]; simp [targets, built, ok]⟩
+
+theorem plan_complete {sha blake cursor projection} (prepared : Prepared)
+    (source : MixedBlockProjection.Source sha blake cursor projection) :
+    ∃ inventory, plan sha blake prepared projection = .ok inventory :=
+  plan_completeWith sha blake prepared source
+
+theorem plan_authorizations {sha blake prepared projection inventory}
+    (planned : plan sha blake prepared projection = .ok inventory) :
+    ((targets projection).bind fun txs => txs.mapM fun tx => do
+      let message ← signingMessage sha blake prepared.era tx
+      pure (makeAuthorization prepared tx (tx.authorization.materialize tx.view.bytes) message)) =
+      .ok (inventory.map TransactionCalls.authorization) := by
+  rw [plan_eq_collect] at planned
+  cases made : targets projection with
+  | error => simp [made] at planned
+  | ok targets =>
+    simp only [made, Except.bind] at planned ⊢
+    clear made
+    induction targets generalizing inventory with
+    | nil => cases planned; rfl
+    | cons t ts ih =>
+      cases message : signingMessage sha blake prepared.era t with
+      | error => simp [collectM, derive, message] at planned
+      | ok digest =>
+        cases tail : collectM (m := Id) (derive sha blake prepared) ts with
+        | error => simp [collectM, derive, message, tail] at planned
+        | ok rows =>
+          have same : _ :: rows = inventory := Except.ok.inj (by
+            simpa only [collectM, derive, message, tail, Except.map, bind, pure] using planned)
+          subst inventory
+          rw [List.mapM_cons, ih tail, message]
+          rfl
+
+theorem plan_signatureRevision {sha blake prepared projection inventory}
+    (planned : plan sha blake prepared projection = .ok inventory)
+    {tx} (member : tx ∈ inventory) :
+    tx.authorization.input.revision = signatureRevision prepared.era := by
+  rw [plan_eq_collect] at planned
+  cases built : targets projection with
+  | error => simp [built] at planned
+  | ok found =>
+    rw [built] at planned
+    obtain ⟨target, _, computed⟩ := (collect_relation planned).1 tx member
+    cases digest : signingMessage sha blake prepared.era target with
+    | error => simp [derive, digest] at computed
+    | ok message =>
+      have same : (⟨makeAuthorization prepared target
+          (target.authorization.materialize target.view.bytes) message,
+          exactProofs blake prepared target⟩ : TransactionCalls) = tx := by
+        simpa [derive, digest] using computed
+      subst tx
+      rfl
 
 /-- Exact source selection of an accepted transaction call and its ordered
 proof inventory (including multiplicity, even when two proofs have equal bytes). -/
