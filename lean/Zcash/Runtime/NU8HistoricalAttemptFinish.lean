@@ -82,7 +82,7 @@ def V4Auth [Monad m] (mode : ReceiptMode) (send : List Request → m (List Reply
   else SaplingV4.checkM send job scope.prepared scope.commitments.projection rows
 
 private theorem modernTurns {send : List Request → BranchProbe.Transport (List Reply)}
-    (actor : HistoricalDigest.SaplingActor send) (mode job scope rows) (ready : live s) :
+    (actor : HistoricalDigest.ConcreteActor send) (mode job scope rows) (ready : live s) :
     HistoricalAt live s (ModernAuth mode send job scope rows)
       (ModernAuth (m := Id) mode ConcreteBlake.exchange job scope rows) := by
   unfold ModernAuth
@@ -91,7 +91,7 @@ private theorem modernTurns {send : List Request → BranchProbe.Transport (List
   · exact HistoricalDigest.sapling_direct send actor _ _ _ ready
 
 private theorem v4Turns {send : List Request → BranchProbe.Transport (List Reply)}
-    (actor : HistoricalDigest.SaplingActor send) (mode job scope rows) (ready : live s) :
+    (actor : HistoricalDigest.ConcreteActor send) (mode job scope rows) (ready : live s) :
     HistoricalAt live s (V4Auth mode send job scope rows)
       (V4Auth (m := Id) mode ConcreteBlake.exchange job scope rows) := by
   unfold V4Auth
@@ -110,8 +110,9 @@ def Scheduled (live : World → Prop) (s : World) (demand : HistoricalPrepare.Sc
 /-- Availability at the scheduled stages of historical completion. Native
 note-tree frame limits are discharged by `HistoricalActionRounds.run` and
 `HistoricalSaplingRounds.run`; no external stage chooses either tree result.
-The external digest turns frame the cursor and flag. Only the local Script
-turn advances the cursor, and its continuation starts at the end of the stream. -/
+The external digest turns frame the cursor and flag. The local Script
+turn advances that cursor; the subsequent concrete JoinSplit checks
+leave the world unchanged. -/
 def Turns (cells : HistoricalCaptureCells live) (capture : ScriptTrace.Capture)
     (p : BranchProbe.Providers) (m : Meaning)
     (calls : Zcash.Chain.Historical.Branch.Exchanges BranchProbe.Transport)
@@ -149,33 +150,29 @@ def Turns (cells : HistoricalCaptureCells live) (capture : ScriptTrace.Capture)
                     match legacy with
                     | .error _ => True
                     | .ok _ =>
-                      let js := JoinSplitPlan.checkM (m := Id) MixedBlockValidation.joinSplitSha ConcreteBlake.exchange
-                        job prep proj rows
-                      Scheduled after w (JoinSplitPlan.checkM (fun rs => pure (MixedBlockValidation.joinSplitSha rs))
-                          demand job prep proj rows) (JoinSplitPlan.checkM (fun rs => pure (MixedBlockValidation.joinSplitSha rs))
-                          calls.blake job prep proj rows) js fun t =>
-                        match js with
-                        | .error _ => True
-                        | .ok _ =>
-                          let program := NoteTreeValidation.plan notes.inputs notes.native
-                          let action := NoteTreeStaged.run (m := Id) (NoteTreeStaged.idealExchange m.sinsemilla) nt program
-                          HistoricalActionRounds after p calls m.sinsemilla nt program t ∧
-                          ∀ u, (NoteTreeStaged.run calls.note nt program).run t = .ok (.ok action) u → after u →
-                            match action with
-                            | .ok (.ok modern) =>
-                              match MixedBlockValidation.compareSapling modern computed with
+                      match JoinSplitPlan.checkM (m := Id) MixedBlockValidation.joinSplitSha
+                          ConcreteBlake.exchange job prep proj rows with
+                      | .error _ => True
+                      | .ok _ =>
+                        let program := NoteTreeValidation.plan notes.inputs notes.native
+                        let action := NoteTreeStaged.run (m := Id) (NoteTreeStaged.idealExchange m.sinsemilla) nt program
+                        HistoricalActionRounds after p calls m.sinsemilla nt program w ∧
+                        ∀ u, (NoteTreeStaged.run calls.note nt program).run w = .ok (.ok action) u → after u →
+                          match action with
+                          | .ok (.ok modern) =>
+                            match MixedBlockValidation.compareSapling modern computed with
+                            | .error _ => True
+                            | .ok completed =>
+                              match MixedBlockValidation.planHistory checked notes completed with
                               | .error _ => True
-                              | .ok completed =>
-                                match MixedBlockValidation.planHistory checked notes completed with
-                                | .error _ => True
-                                | .ok parent =>
-                                  HistoryTurns after calls.history job .parent HistoryStaged.maxRounds parent u ∧
-                                  ∀ v, (HistoryStaged.run calls.history job .parent parent).run u =
-                                      .ok (.ok (HistoryStaged.run (m := Id) ConcreteBlake.historyExchange job .parent parent)) v →
-                                    after v → match HistoryStaged.run (m := Id) ConcreteBlake.historyExchange job .parent parent with
-                                      | .error _ => True
-                                      | .ok next => HistoryTurns after calls.history job .next HistoryStaged.maxRounds next v
-                            | _ => True
+                              | .ok parent =>
+                                HistoryTurns after calls.history job .parent HistoryStaged.maxRounds parent u ∧
+                                ∀ v, (HistoryStaged.run calls.history job .parent parent).run u =
+                                    .ok (.ok (HistoryStaged.run (m := Id) ConcreteBlake.historyExchange job .parent parent)) v →
+                                  after v → match HistoryStaged.run (m := Id) ConcreteBlake.historyExchange job .parent parent with
+                                    | .error _ => True
+                                    | .ok next => HistoryTurns after calls.history job .next HistoryStaged.maxRounds next v
+                          | _ => True
         | _, _ => True
 
 private theorem bindStage {x : BranchProbe.Transport (Except ε α)} {p : Except ε α}
@@ -232,7 +229,7 @@ private theorem finishBound {live p m calls mode job scope s capture} {cells : H
     (entry : cells.Indexed capture 0 s) (replay : CapturedReplay cells capture job scope)
     {other : List Request → BranchProbe.Transport (List Reply)}
     (exchange : calls.blake = capture.exchange other) (rows : calls.receipts = capture.receipts)
-    (actor : HistoricalDigest.SaplingActor other)
+    (actor : HistoricalDigest.ConcreteActor other)
     {out : MixedBlockValidation.BoundAccepted scope}
     (success : MixedBlockValidation.finishBoundM (m := Id) mode ConcreteBlake.exchange ConcreteBlake.historyExchange
         (NoteTreeStaged.idealExchange m.sinsemilla) (SaplingTreeStaged.idealExchange m.pedersen)
@@ -261,9 +258,9 @@ private theorem finishBound {live p m calls mode job scope s capture} {cells : H
     apply pureStage (p := MixedBlockValidation.planNotesFor mode scope calls.receipts) passed
     intro notes hn passed
     rw [hn] at entered
-    have saplingActor : HistoricalDigest.SaplingActor calls.blake :=
-      exchange.symm ▸ HistoricalDigest.SaplingActor.capture capture actor
-    apply mapStage _ (modernTurns saplingActor mode job scope calls.receipts alive) passed
+    have concreteActor : HistoricalDigest.ConcreteActor calls.blake :=
+      exchange.symm ▸ HistoricalDigest.ConcreteActor.capture capture actor
+    apply mapStage _ (modernTurns concreteActor mode job scope calls.receipts alive) passed
     intro token u ha hu alive passed
     cases token
     have entered := entered u hu alive
@@ -275,13 +272,18 @@ private theorem finishBound {live p m calls mode job scope s capture} {cells : H
     apply mapStage _ scripted passed
     intro _ v _ hv alive passed
     have entered := entered v hv alive
-    apply mapStage _ (v4Turns saplingActor mode job scope calls.receipts alive) passed
+    apply mapStage _ (v4Turns concreteActor mode job scope calls.receipts alive) passed
     intro _ w he hw alive passed
     have entered := entered w hw alive
     rw [he] at entered
-    apply mapStage _ ((HistoricalDigest.joinSplits calls.blake job _ _ _).2 _ _ entered.1) passed
-    intro _ t he ht alive passed
-    have entered := entered.2 t ht alive
+    have joined := HistoricalDigest.joinSplits_direct calls.blake concreteActor job
+      scope.prepared scope.commitments.projection calls.receipts
+    apply mapStage _ (joined.symm ▸ HistoricalAt.pure alive _) passed
+    intro inventory t he ht alive passed
+    rw [joined] at ht
+    cases ht
+    change JoinSplitPlan.checkM (m := Id) MixedBlockValidation.joinSplitSha ConcreteBlake.exchange
+      job scope.prepared scope.commitments.projection calls.receipts = .ok inventory at he
     rw [he] at entered
     apply mapStage _ (HistoricalActionRounds.run entered.1 alive) passed
     intro built u hb hu alive passed

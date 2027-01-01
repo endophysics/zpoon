@@ -188,6 +188,7 @@ open Parallel.SpendBatch
 section NativeComparison
 open Zcash.Runtime.Historical Zcash.Validation.Historical JoinSplitPlan
 open Zcash.Chain.Historical Zcash.Primitives.Historical
+open Zcash.Runtime.NU8HistoricalCapture (HistoricalCaptureCells)
 
 /-- The selected deployment retains both native job families and does not
 substitute local Sapling authorization. Use the same endpoint for every
@@ -239,11 +240,47 @@ theorem comparison_digests (e : Endpoint) (key : Zcash.Primitives.Groth16.Select
       (SaplingAuthorization.checkM (m := Id) ConcreteBlake.exchange job proj rows) ∧
     HistoricalAt live s (SaplingV4.checkM send job scope.prepared proj rows)
       (SaplingV4.checkM (m := Id) ConcreteBlake.exchange job scope.prepared proj rows) := by
-  let actor : HistoricalDigest.SaplingActor (BranchProbe.blakeExchange (comparison e key).historical trace) :=
-    fun _ site => BranchProbe.blakeExchange_sapling_concrete rfl site
-  have captured := actor.capture capture
+  have captured := (HistoricalDigest.ConcreteActor.selected (p := (comparison e key).historical) rfl trace).capture capture
   exact ⟨HistoricalDigest.sapling_direct _ captured _ _ _ ready,
     HistoricalDigest.saplingV4_direct _ captured _ _ _ _ ready⟩
+
+/-- Construct the paired historical finish service even when an original V4
+JoinSplit is present. The checked inventory includes that proof occurrence;
+its actual JoinSplit checker needs no local exchange delivery premise. -/
+theorem comparison_v4_joinsplit_finish (e : Endpoint) (key : Zcash.Primitives.Groth16.SelectedSproutKey)
+    (trace : IO.Ref (List Lean.Json)) {m action live} {c : Branch.Controller} {x : Branch.Candidate}
+    {after : Branch.Path → Prop} {b : Branch.Backend BranchProbe.Transport}
+    {calls : Branch.Exchanges BranchProbe.Transport} {capture : ScriptTrace.Capture}
+    {scope : MixedBlockValidation.Prepared} {s : World} {result : MixedBlockValidation.Accepted}
+    {cells : HistoricalCaptureCells live} {txIndex jsIndex description}
+    (present : (⟨txIndex, jsIndex, .groth16 description⟩ : SproutSource.Occurrence) ∈
+      SproutSource.fromOriginal scope.commitments.projection)
+    (size : scope.commitments.projection.block.rawSize ≤ Zcash.Types.maxBlockBytes)
+    (exchange : calls.blake = capture.exchange (BranchProbe.blakeExchange (comparison e key).historical trace))
+    (localChecks : HistoricalLocalAuthorization (comparison e key).historical action scope)
+    (inputs : HistoricalFinish.Inputs m (historicalReceiptMode (comparison e key).historical action)
+      b.job calls.noteJob scope calls.receipts result)
+    (external : HistoricalFinish.Turns cells capture (comparison e key).historical m calls
+      (historicalReceiptMode (comparison e key).historical action) b.job scope s)
+    (installed : after ⟨result.after, ⟨c.generation + 1, x.source, c.active.state, result⟩ :: c.active.records⟩) :
+    HistoricalFinishService m (comparison e key).historical action c x live after b calls capture cells scope s result ∧
+    ∃ inventory, (∃ tx ∈ inventory, ∃ row ∈ tx.proofs, row.site = ⟨txIndex, jsIndex, .groth16 description⟩) ∧
+      ∀ w, (JoinSplitPlan.checkM (fun rs => pure (MixedBlockValidation.joinSplitSha rs))
+        calls.blake b.job scope.prepared scope.commitments.projection calls.receipts).run w =
+        .ok (.ok (.ok inventory)) w := by
+  obtain ⟨_, original⟩ := inputs.joinSplit.original
+  obtain ⟨inventory, checked⟩ := inputs.joinSplit.checked
+  have occurrence := JoinSplitPlan.select_source original (check_iff.mp checked).1 present
+  refine ⟨⟨localChecks, inputs, external, installed⟩, inventory, occurrence, ?_⟩
+  have actor : HistoricalDigest.ConcreteActor calls.blake :=
+    exchange.symm ▸ (HistoricalDigest.ConcreteActor.selected (p := (comparison e key).historical) rfl trace).capture capture
+  have joined := (JoinSplitPlan.checkM_eq_pure Zcash.Primitives.Sha256.hash Zcash.Primitives.Blake2b256.Model.hash
+    MixedBlockValidation.joinSplitSha ConcreteBlake.exchange
+    (Zcash.Primitives.Sha256.Batch.ideal_truthful _) ConcreteBlake.exchange_truth b.job scope.prepared
+    scope.commitments.projection calls.receipts
+    (JoinSplitPlan.budget_of_source Zcash.Primitives.Blake2b256.Model.hash original size)).trans checked
+  intro w
+  rw [HistoricalDigest.joinSplits_direct calls.blake actor, joined] <;> rfl
 
 end NativeComparison
 

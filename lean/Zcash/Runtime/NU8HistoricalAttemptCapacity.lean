@@ -98,7 +98,8 @@ def historicalSelectedChecker (p : BranchProbe.Providers) (action : Option Branc
 
 /-- Source checks and operational preflights justify the ideal finish.
 Physical delivery only covers reached external stages and frames the private
-replay cells; the captured Script data is handled independently. -/
+replay cells. Captured Script and concrete JoinSplit checks are independent
+of these deliveries. -/
 structure HistoricalFinishService (m : Meaning) (p : BranchProbe.Providers)
     (action : Option BranchProbe.ActionPolicy) (c : Branch.Controller) (x : Branch.Candidate)
     (live : World → Prop) (after : Branch.Path → Prop)
@@ -212,7 +213,7 @@ private def FinishReplay (cells : HistoricalCaptureCells live) (capture : Script
     (b : Branch.Backend BranchProbe.Transport) (calls : Branch.Exchanges BranchProbe.Transport)
     (scope : MixedBlockValidation.Prepared) (s : World) : Prop :=
   cells.Indexed capture 0 s ∧ CapturedReplay cells capture b.job scope ∧ calls.receipts = capture.receipts ∧
-    ∃ other, calls.blake = capture.exchange other ∧ HistoricalDigest.SaplingActor other
+    ∃ other, calls.blake = capture.exchange other ∧ HistoricalDigest.ConcreteActor other
 
 private theorem FinishReplay.script {live} {cells : HistoricalCaptureCells live}
     (replay : FinishReplay cells capture b calls scope s) :
@@ -437,12 +438,12 @@ theorem historical_attempt_prepared_complete {m p use action c x s live after li
   have reached : ((use original).authorize scope x.receipts).run t = .ok (.ok (adapt.apply base)) u := by
     rw [realized]
     exact bind_run hauth rfl
-  have actor : HistoricalDigest.SaplingActor original.blake := by
+  have actor : HistoricalDigest.ConcreteActor original.blake := by
     unfold BranchProbe.backend at host
     obtain ⟨_,_,_,rest⟩ := BranchProbe.returned_bind host
     obtain ⟨trace,_,_,rest⟩ := BranchProbe.returned_bind rest
     obtain ⟨rfl,_⟩ := EST.Out.ok.inj rest
-    exact fun _ => BranchProbe.blakeExchange_sapling_concrete (trace := trace) service.concrete
+    exact HistoricalDigest.ConcreteActor.selected service.concrete trace
   have replay : FinishReplay cells capture (use original) (adapt.apply base) scope u :=
     ⟨entry, jobEq.symm ▸ replay, rows, original.blake, exchange, actor⟩
   have source := MixedBlockValidation.prepare_success_source _ _ _ _ _ _ prepared.source

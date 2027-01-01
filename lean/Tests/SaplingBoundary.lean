@@ -2,14 +2,20 @@ module
 import all Init.Data.String.Defs
 
 import Lean
+import Zcash.Accounting.Historical
+public import Zcash.Validation.Historical.Types
 import Zcash.Validation.Historical.SaplingAuthorizationExec
 import Zcash.Validation.Historical.SaplingBalanceSpec
 import Zcash.Block.Supported.Exec
-import Zcash.Runtime.Historical.ScriptBackend
+import Zcash.Runtime.Historical.BranchRuntime
+import Zcash.Primitives.Sha256.Exec
 meta import Zcash.Validation.Historical.SaplingAuthorizationExec
 meta import Zcash.Validation.Historical.SaplingBalanceSpec
 meta import Zcash.Block.Supported.Exec
-meta import Zcash.Runtime.Historical.ScriptBackend
+meta import Zcash.Runtime.Historical.BranchRuntime
+meta import Zcash.Accounting.Historical
+meta import Zcash.Validation.Historical.Types
+meta import Zcash.Primitives.Sha256.Exec
 
 namespace Tests.SaplingBoundary
 open Lean Zcash.Types Zcash.Pools.Sapling.Statement
@@ -160,56 +166,158 @@ private def planControl : IO Unit := do
   emit "plan-unavailable" "plan" "provider.unavailable" (match unavailable with
     | .error "unavailable" => "provider.unavailable" | _ => "unexpected")
 
-/-- Each resolved script commits its own CompactSize word. At the old
-threshold, the original transaction is still well below 2 MB. -/
-private def largeCase (v6 : Bool) (backend : Zcash.Runtime.Historical.ScriptBackend.Backend) : IO Unit := do
-  let n := if v6 then 1680 else 1677
-  let header := if v6 then ByteArray.mk #[6, 0, 0, 0x80, 0x98, 0xb6, 0x84, 0xd8]
-    else ByteArray.mk #[5, 0, 0, 0x80, 0x0a, 0x27, 0xa7, 0x26]
-  let inputCount := ByteArray.mk #[0xfd, UInt8.ofNat n, UInt8.ofNat (n / 256)]
-  let inputs := (List.range n).foldl (fun out i =>
-    out ++ Hash32.toWireBytes (BitVec.ofNat 256 (i + 1)) ++ bytes 9) ByteArray.empty
-  let header := header ++ ByteArray.mk #[0xb4, 0xd0, 0xd6, 0xc2] ++ bytes 8
-  let body := header ++ inputCount ++ inputs ++ ByteArray.mk #[0] ++ component ++ bytes (if v6 then 2 else 1)
-  let block := if v6 then bytes 140 ++ ByteArray.mk #[0, 2] ++ wire.extract 142 wire.size ++ body
-    else bytes 140 ++ ByteArray.mk #[0, 1] ++ body
-  let projection ← IO.ofExcept (fixtureProjection block)
-  let script := (List.range 19).foldl (fun out _ => out ++ ByteArray.mk #[0x4d, 8, 2] ++ bytes 520 ++
+open Zcash.Runtime.Historical Zcash.Runtime.Historical.BranchProbe
+open Zcash.Upgrades.Historical (Era branchId)
+
+deriving instance Repr for RejectReason, Unsupported, Zcash.Validation.Historical.Stage, RuleError
+
+private def boundaryProfile : Zcash.Network.Historical.Profile :=
+  ⟨"sapling-digest-boundary", String.ofList (List.replicate 64 '0'), {
+    genesis := ⟨0, 0, "", 0, ByteArray.empty, 0, ByteArray.empty⟩
+    activations := ⟨some 1, some 2, some 3, some 4, some 5, some 6, some 7, some 8, some 9, some 10, none, none⟩
+    pow := ⟨48, 5, 0x07ffff * 256^28, 17, 16, 32, 150, 75, true, none⟩
+    subsidy := ⟨2100000000000000, 625000000, 0, 840000, 1680000, 100, false,
+      #[⟨"unused", ByteArray.empty⟩], 35000, #[], #[]⟩
+    exceptions := ⟨7200, none, 0, false, none⟩
+  }, false⟩
+
+private def word (width value : Nat) : ByteArray :=
+  Zcash.Encoding.Fields.appendLE ByteArray.empty width value
+
+private def txHeader (version branch expiry : Nat) : ByteArray :=
+  word 4 (0x80000000 + version) ++ word 4 (if version == 6 then 0xd884b698 else 0x26a7270a) ++
+    word 4 branch ++ bytes 4 ++ word 4 expiry
+
+private def point (i : Nat) : OutPoint := ⟨BitVec.ofNat 256 (i + 1), 0⟩
+private def coinValue (i : Nat) : Int := Int.ofNat (i % 7 + 1)
+
+private def maxScript : ByteArray :=
+  (List.range 19).foldl (fun out _ => out ++ ByteArray.mk #[0x4d, 8, 2] ++ bytes 520 ++
     ByteArray.mk #[0x75]) ByteArray.empty ++ ⟨Array.replicate 43 0x61⟩ ++ ByteArray.mk #[0x51]
-  let row : Output := ⟨1, script⟩
-  let site := { job with txIndex := if v6 then 1 else 0, previousOutputs := List.replicate n row }
-  let some source := select projection site | throw (IO.userError "large Sapling occurrence")
+
+private def previousCoin (i : Nat) (script : ByteArray) : Utxo :=
+  ⟨point i, ⟨coinValue i, script.set! 3 (UInt8.ofNat (i + 1))⟩, 1, false, 1⟩
+
+/-- Exercise the ordinary V5 frontier immediately below the piece limit, and
+the wide V6 frontier immediately above it, from actual preparation. This is
+a digest regression with a synthetic parent and dummy Sapling authorization
+bytes, not a proof, a historical block fixture, or a block acceptance test. -/
+private def largeCase (v6 : Bool) (p : Providers) : IO Unit := do
+  let n := if v6 then 1678 else 1677
+  let height := if v6 then 10 else 6
+  let era : Era := if v6 then .nu6_3 else .nu5
+  let expectedBranch := if v6 then 0x37a5165b else 0xc2d6d0b4
+  let version := if v6 then 6 else 5
+  let consensus := boundaryProfile.consensus
+  let .selected policy := Zcash.Upgrades.Historical.selectPolicy boundaryProfile ⟨⟨height - 1⟩, height⟩
+    | throw (IO.userError "boundary deployment not selected")
+  unless policy.era == era && branchId policy.era == expectedBranch do
+    throw (IO.userError "unexpected boundary upgrade or branch")
+  let fees := (List.range n).foldl (fun total i => total + coinValue i) 0
+  let some (subsidy, reward) := checkedNsmAccounting
+      policy.rewards consensus height fees 0
+    | throw (IO.userError "boundary coinbase reward")
+  let claim := subsidy + reward.minerFees -
+    deferredNetChange policy.rewards consensus height subsidy
+  let coinbase := txHeader 5 expectedBranch height ++ ByteArray.mk #[1] ++
+    bytes 32 ++ word 4 0xffffffff ++ ByteArray.mk #[2, UInt8.ofNat (0x50 + height), 0] ++
+    word 4 0xffffffff ++ ByteArray.mk #[1] ++ word 8 claim.toNat ++ ByteArray.mk #[1, 0x51] ++ bytes 3
+  let inputs := (List.range n).foldl (fun out i =>
+    (out.fastAppend (point i).hash.toWireBytes).fastAppend (bytes 9)) (ByteArray.emptyWithCapacity (n * 41))
+  let body := txHeader version expectedBranch 0 ++ ByteArray.mk #[0xfd] ++ word 2 n ++
+    inputs ++ ByteArray.mk #[0] ++ component ++ bytes (if v6 then 2 else 1)
+  let parentHash : Hash32 := 0x1234
+  let raw := word 4 4 ++ parentHash.toWireBytes ++ bytes 64 ++ word 4 2 ++ word 4 0x1f07ffff ++
+    bytes 32 ++ ByteArray.mk #[0, 2] ++ coinbase ++ body
+  let projection ← IO.ofExcept ((MixedBlockProjection.decodeExact Zcash.Primitives.Sha256.hash hash
+    ⟨raw, 0, raw.size⟩).mapError reprStr)
+  let parent := genesisState boundaryProfile { projection.block with
+    hash := parentHash, parentHash := 0, time := 1, transactions := [] } 0
+  let script := maxScript
+  let utxos := (List.range n).foldl (fun (table : UtxoTable) i =>
+    let coin := previousCoin i script
+    table.insert coin.point coin) ∅
+  let parent := { parent with height := height - 1, utxos, transparentValueBalance := fees }
+  let prepare := fun state => IO.ofExcept ((prepareBlock state projection.block 2).mapError reprStr)
+  let find (prepared : Prepared) : IO Occurrence := do
+    let some site := prepared.jobs.find? (fun (j : Job) => j.kind == .sapling && j.txIndex == 1)
+      | throw (IO.userError "boundary Sapling job missing from preparation")
+    let some source := select projection site | throw (IO.userError "boundary Sapling occurrence missing")
+    unless prepared.era == era && source.transaction.branch == expectedBranch &&
+        site.height == height && site.parentHash == parentHash && site.blockHash == projection.block.hash &&
+        (prepared.scriptContexts[1]?) == some site.previousOutputs && site.previousOutputs.length == n do
+      throw (IO.userError "boundary job lost the resolved occurrence")
+    pure source
+  let source ← find (← prepare parent)
   let hint := [subgroup.u.val, subgroup.v.val, subgroup.u.val, subgroup.v.val]
   let plan ← IO.ofExcept ((buildPlan Coordinates.group hash source [hint] [hint]).mapError reprStr)
-  let receipt := { fixtureReceipt (plan.batch source) with job := site }
-  let saw ← IO.mkRef false
-  let checked ← checkOneM (fun requests => do
-    for request in requests do
-      unless request.job == 7 && request.occurrence == site.txIndex && request.index == 0 &&
-          request.signingRequest == some 3 && request.version == (if v6 then some 6 else none) do
-        throw (IO.userError "large Sapling request lost its site")
-      if request.stage == .v5ScriptPubKeys then
-        unless request.input.size == n * 10003 &&
-            (Batch.maxInputBytes < request.input.size) == v6 &&
-            request.input.extract 0 3 == ByteArray.mk #[0xfd, 0x10, 0x27] do
-          throw (IO.userError "large Sapling script schedule")
-        saw.set true
-    backend.blake requests) 7 projection receipt
-  let .ok () := checked | throw (IO.userError s!"large Sapling native comparison: {reprStr checked}")
-  unless ← saw.get do throw (IO.userError "missing Sapling script schedule")
-  -- A changed resolved coin is not allowed to reuse the original receipt.
-  let altered := { receipt with job := { site with previousOutputs :=
-    { row with scriptPubKey := script.set! (script.size - 1) 0x52 } :: site.previousOutputs.drop 1 } }
-  let .error .discrepancy := checkOne hash projection altered
-    | throw (IO.userError "foreign Sapling parent script accepted")
-  IO.println s!"Sapling V{if v6 then 6 else 5}: {n * 10003} source bytes, exact native digest and changed-parent refusal"
+  let receipt := { fixtureReceipt (plan.batch source) with job := source.job }
+  let trace ← IO.mkRef []
+  let run (receipt : Receipt) : IO (Except Zcash.Validation.Historical.SaplingAuthorization.Error Unit × Nat) := do
+    let schedule ← IO.mkRef (#[] : Array (Bool × Bool × Nat))
+    let dispatch (requests : List Request) : Transport (List Reply) := do
+      let wide := saplingPartition requests
+      let checkFrontier : IO (Bool × Bool) := do
+        let mut scriptLeaf := false
+        let mut root := false
+        let some first := receipt.job.previousOutputs.head? | throw (IO.userError "missing resolved script")
+        for request in requests do
+          unless request.job == 7 && request.occurrence == receipt.job.txIndex && request.index == 0 &&
+              request.signingRequest == some 3 && request.version == (if v6 then some 6 else none) do
+            throw (IO.userError "native Sapling request lost its site")
+          root := root || request.stage == (if v6 then Batch.Stage.v6Signature else Batch.Stage.v5Signature)
+          if request.stage == Batch.Stage.v5ScriptPubKeys then
+            unless request.input.size == n * 10003 &&
+                (Batch.maxInputBytes < request.input.size) == v6 &&
+                request.input.extract 0 3 == ByteArray.mk #[0xfd, 0x10, 0x27] &&
+                request.input[6]! == first.scriptPubKey[3]! && request.input[10009]! == 2 do
+              throw (IO.userError "unexpected resolved script schedule")
+            scriptLeaf := true
+        unless wide == (scriptLeaf && v6) do throw (IO.userError "unexpected dispatcher partition")
+        pure (scriptLeaf, root)
+      let (scriptLeaf, root) ← liftM checkFrontier
+      let replies ← blakeExchange p trace requests
+      let audit : IO Unit := do
+        let ordinaryAudit ← trace.swap []
+        unless ordinaryAudit.length == (if wide then 0 else 1) do
+          throw (IO.userError "native dispatcher did not take the selected adapter")
+        schedule.modify (·.push (scriptLeaf, root, requests.length))
+      liftM audit
+      pure replies
+    let checked ← (checkOneM dispatch 7 projection receipt).run
+    let result ← match checked with
+      | .ok result => pure result
+      | .error e => throw (IO.userError s!"native Sapling transport: {BranchProbe.code e}")
+    let observed ← schedule.get
+    unless observed.countP (·.1) == 1 && observed.countP (·.2.1) == 1 &&
+        (observed[0]?).any (fun row => row.1 && row.2.2 > 1) &&
+        (observed.back?).any (·.2.1) do
+      throw (IO.userError "native Sapling dependency order or multiplicity")
+    pure (result, observed.size)
+  let (.ok (), ordinaryAndWide) ← run receipt | throw (IO.userError "native Sapling digest mismatch")
+  let originalCoin := previousCoin 0 script
+  let changedCoin := { originalCoin with output := { originalCoin.output with
+    scriptPubKey := originalCoin.output.scriptPubKey.set! 3 0xff } }
+  let changed ← find (← prepare { parent with utxos := utxos.insert changedCoin.point changedCoin })
+  -- Re-resolve the identical transaction against a different parent coin.
+  -- Keep the old digest, but use the newly prepared canonical job.
+  let (.error .discrepancy, _) ← run { receipt with job := changed.job }
+    | throw (IO.userError "native Sapling check accepted a foreign parent script")
+  IO.println s!"Sapling V{version} branch {expectedBranch}, tx 1, {raw.size} block bytes, {n} resolved inputs,\
+    \n  {n * 10003} framed script bytes, {ordinaryAndWide - (if v6 then 1 else 0)} ordinary and\
+    \n  {if v6 then 1 else 0} wide frontiers: exact digest {Zcash.Runtime.LegacyIdentity.encodeHex plan.message.val},\
+    \n  changed-parent discrepancy (synthetic preparation; not block acceptance)"
 
-private def largeNative (path : String) : IO Unit := do
-  let backend ← Zcash.Runtime.Historical.ScriptBackend.Backend.create path
-  try
-    largeCase false backend
-    largeCase true backend
-  finally backend.stop
+private def largeNative (sha blake native : String) : IO Unit := do
+  let p : Providers := {
+    sha, blake
+    history := ← History.Backend.create native
+    note := ← NoteTree.Backend.create native
+    sapling := ← NoteTree.Backend.createSapling native
+    localHash := false
+    sequence := ← IO.mkRef 0 }
+  largeCase false p
+  largeCase true p
 
 private def mainCore : IO Unit := do
   planControl
@@ -260,5 +368,5 @@ end Tests.SaplingBoundary
 
 public def main : List String → IO Unit
   | [] => Tests.SaplingBoundary.mainCore
-  | ["--native-digest-capacity", path] => Tests.SaplingBoundary.largeNative path
-  | _ => throw (IO.userError "expected --native-digest-capacity <historical-canopy-reference>")
+  | ["--native-digest-capacity", sha, blake, native] => Tests.SaplingBoundary.largeNative sha blake native
+  | _ => throw (IO.userError "expected --native-digest-capacity <sha256-batch> <blake2b256-batch> <historical-canopy-reference>")
