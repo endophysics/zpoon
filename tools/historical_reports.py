@@ -1,6 +1,8 @@
 """Read historical-report-v1 without collecting physical frames or logical history."""
 from hashlib import sha256
+import re
 
+from mixed_block_reference import original_transactions
 from report_transport import (FRAME_BYTES, READ_BYTES, UNBOUND_REQUEST, IncompleteReport, ProtocolError,
                               Report, WorkerExit, array, decode_frame, identical, nat, read_report, require)
 
@@ -172,9 +174,61 @@ def _check_local_sites(attempt, job):
         check_sites(action['sites'], {11: 'orchard', 15: 'ironwood'})
 
 
-def _check_local_schedule(attempt, header):
+def _source_jobs(attempt, deployment):
+    """Ordinal projection of the full-local finisher, not of its reported receipts."""
+    require(deployment is not None and deployment[0] == attempt['profileSha256'],
+            'missing or mismatched local historical deployment')
+    height, activations = attempt['height'], deployment[1]
+
+    def active(name):
+        start = activations[name]
+        require(start is None or nat(start), 'invalid historical activation')
+        return start is not None and start <= height
+
+    sapling, history, orchard, ironwood = map(active, ('sapling', 'heartwood', 'nu5', 'nu6_3'))
+    local = attempt['localAuthorization']
+    actions, proofs = iter(local['action']['sites']), iter(local['sapling'])
+    has_joinsplits = False
+    yield 0, 0, 0
+    for index, tx in enumerate(original_transactions(bytes.fromhex(attempt['sourceHex']))):
+        yield 1, index, 0
+        if tx['joinSplits']:
+            has_joinsplits = True
+            yield 2, index, 0
+            for j in range(len(tx['joinSplits'])):
+                yield 5 if sapling else 3, index, j
+        if tx['saplingSpends'] or tx['saplingCommitments']:
+            site = next(proofs, None)
+            require(site is not None and site['job']['txIndex'] == index, 'missing local Sapling occurrence')
+            if index == 0 and history:
+                yield 10, 0, 0
+        for pool, kind in (('orchard', 14), ('ironwood', 17)):
+            if pool in tx:
+                site = next(actions, None)
+                require(site is not None and site['txIndex'] == index and site['pool'] == pool
+                        and identical(site.get('actionCount'), len(tx[pool]['actions'])),
+                        'missing or misbound Orchard/Ironwood Action inventory')
+                if index == 0:
+                    yield kind, 0, 0
+    require(next(actions, None) is None and next(proofs, None) is None, 'surplus local authorization occurrence')
+    if has_joinsplits:
+        yield 8, 0, 0
+    yield 4, 0, 0
+    if sapling:
+        yield 7, 0, 0
+    if orchard:
+        yield 12, 0, 0
+    if ironwood:
+        yield 16, 0, 0
+    if orchard:
+        yield 13, 0, 0
+    if history:
+        yield 9, 0, 0
+
+
+def _check_local_schedule(attempt, header, deployment):
     mode = attempt['mode']
-    if 'verdicts' not in mode and 'orchardRecovery' not in mode:
+    if deployment is None and 'verdicts' not in mode and 'orchardRecovery' not in mode:
         return
     require(all(mode.get(k) == 'local' for k in ('verdicts', 'treeOperations', 'coinbaseRecovery',
                                                   'orchardRecovery', 'sproutGroth16Mode', 'hash'))
@@ -186,41 +240,59 @@ def _check_local_schedule(attempt, header):
     replay = attempt.get('operation') == 'workPublish'
     external = (3,) if mode.get('joinSplitSignatures') == 'local' else (2, 3)
     supplied = iter(attempt['supplied'])
-    scripts = 0
-    for ordinal, row in enumerate(attempt['normalized']):
+    # The independent authorization inventory is ordered by (tx, pool).
+    # An earlier Orchard coinbase is the first site, and owns one recovery
+    # row covering every Action, including dummies.
+    first = next(iter(attempt['localAuthorization']['action']['sites']), None)
+    orchard = first if first and first['txIndex'] == 0 and first['pool'] == 'orchard' else None
+    if orchard is not None:
+        count, actions = orchard.get('actionCount'), orchard.get('rows')
+        require(nat(count) and count > 0 and array(actions) and len(actions) == count
+                and all(isinstance(item, dict) and identical(item.get('ordinal'), i)
+                        for i, item in enumerate(actions)), 'invalid coinbase Action inventory')
+    expected = _source_jobs(attempt, deployment)
+    for row in attempt['normalized']:
         job = row.get('job') if isinstance(row, dict) else None
         require(isinstance(job, dict) and row.get('ok') is True and nat(job.get('kind'))
                 and all(identical(job.get(k), header[k]) for k in
                         ('height', 'parentHash', 'blockHash', 'profileSha256', 'rawSha256')),
                 'local historical row has a different block occurrence')
         kind = job['kind']
-        require((kind == 0) == (ordinal == 0) and kind <= 17 and kind not in (6, 11, 15),
-                'unexpected normalized local job')
+        require(identical((kind, job.get('txIndex'), job.get('joinSplitIndex')), next(expected, None)),
+                'wrong original Script, recovery or commitment job schedule')
         if replay or kind in external:
             incoming = next(supplied, None)
             require(isinstance(incoming, dict) and identical(incoming.get('job'), job),
                     'missing or misordered historical input job')
         if kind == 1:
             trace = row.get('scriptExecution')
-            require(identical(job.get('txIndex'), scripts) and isinstance(trace, dict)
+            require(isinstance(trace, dict)
                     and identical(trace.get('job'), job) and array(trace.get('inputs'))
                     and array(job.get('previousOutputs')) and len(trace['inputs']) == len(job['previousOutputs'])
                     and all(isinstance(item, dict) and identical(item.get('inputIndex'), i)
                             for i, item in enumerate(trace['inputs'])), 'missing or misbound local Script execution')
-            scripts += 1
         elif kind == 14:
             outputs = row.get('recoveredOutputs')
             notes = row.get('orchardPlaintexts')
-            require(array(outputs) and array(notes) and len(outputs) == len(notes) > 0,
+            require(orchard is not None and identical(job, header | {'kind': 14}),
+                    'unexpected local Orchard recovery job')
+            require(array(outputs) and array(notes) and len(outputs) == len(notes) == orchard['actionCount'],
                     'missing local Orchard V2 recovery')
+            if replay:
+                require(identical(incoming.get('recoveredOutputs'), outputs)
+                        and identical(incoming.get('orchardPlaintexts'), notes),
+                        'different retained Orchard recovery')
+            orchard = None
             for i, (output, note) in enumerate(zip(outputs, notes)):
                 require(isinstance(output, dict) and identical(output.get('outputIndex'), i)
                         and identical(output.get('plaintextVersion'), 2) and type(note) is str and len(note) == 1128
-                        and note.startswith('02') and type(output.get('recipient')) is str
+                        and re.fullmatch('02[0-9a-f]{1126}', note) and type(output.get('recipient')) is str
+                        and re.fullmatch('[0-9a-f]{86}', output['recipient'])
                         and output['recipient'][:22] == note[2:24] and nat(output.get('value'))
                         and output['value'] < 2**64 and output['value'].to_bytes(8, 'little').hex() == note[24:40],
                         'misbound local Orchard V2 plaintext')
-    require(scripts > 0 and next(supplied, UNBOUND_REQUEST) is UNBOUND_REQUEST, 'missing local Script job or surplus historical input')
+    require(next(expected, None) is None, 'incomplete original Script, recovery or commitment job schedule')
+    require(next(supplied, UNBOUND_REQUEST) is UNBOUND_REQUEST, 'surplus historical input job')
 
 
 def _source_sha256(source_hex):
@@ -230,7 +302,7 @@ def _source_sha256(source_hex):
     return digest.hexdigest()
 
 
-def _check_evidence(body, outcome, request, planned):
+def _check_evidence(body, outcome, request, planned, deployment):
     owner = outcome['owner']
     before = owner[0]
     op, status = outcome.get('operation'), outcome['status']
@@ -276,7 +348,7 @@ def _check_evidence(body, outcome, request, planned):
                 require(_source_sha256(row['sourceHex']) == job['rawSha256'],
                         'historical receipts have different original bytes')
                 _check_local_sites(row, job)
-                _check_local_schedule(row, job)
+                _check_local_schedule(row, job, deployment)
                 checked += 1
                 last_tip, last_height = job['blockHash'], row['height']
             else:
@@ -404,6 +476,7 @@ class HistoricalReader:
     def __init__(self):
         self.invocation = self.generation = 0
         self.height = None
+        self.deployment = None
         self.last = None
         self.interrupted = None
         self.stage = None
@@ -525,7 +598,7 @@ class HistoricalReader:
                         and ('head' not in body or identical(publication['head'], body['head'])),
                         'historical publication has a different identity')
                 require(array(body.get('attempts')) and 'diagnostics' in body, 'missing historical attempt evidence')
-                _check_evidence(body, outcome, request, self.planned)
+                _check_evidence(body, outcome, request, self.planned, self.deployment)
                 stage = body.get('stage', self.stage)
                 if 'stage' in body:
                     require(stage is None or (isinstance(stage, dict)
@@ -554,6 +627,13 @@ class HistoricalReader:
                     if 'revision' in body:
                         require(nat(body['revision']), 'invalid historical selection revision')
                         self.revision = body['revision']
+                if invocation == 0 and body.get('verdicts') == 'local':
+                    state = body.get('state')
+                    profile = state.get('profile') if isinstance(state, dict) else None
+                    consensus = profile.get('consensus') if isinstance(profile, dict) else None
+                    require(isinstance(consensus, dict) and isinstance(consensus.get('activations'), dict)
+                            and type(profile.get('profileSha256')) is str, 'missing local historical genesis profile')
+                    self.deployment = (profile['profileSha256'], consensus['activations'])
                 self.stage = stage
             except BaseException:
                 owned.close()

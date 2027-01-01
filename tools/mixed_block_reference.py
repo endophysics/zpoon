@@ -626,6 +626,19 @@ def _occurrence_failure(plan: _SourcePlan, ordinal: int, start: int, error: Refe
     return ReferenceError(error.kind, error.code, str(error), ordinal=ordinal, witness=witness)
 
 
+def original_transactions(source: bytes):
+    """Project one DTO at a time, without retaining a block plan or running digests."""
+    stop, _ = _header(source, 0, len(source))
+    count, _, at = _Reader(source, stop, len(source)).count("block transaction", 10)
+    if not count:
+        raise ReferenceError("authorization", "empty-leaves")
+    for _ in range(count):
+        _, at, dto, _, _, _ = _transaction(source, at, len(source))
+        yield dto
+    if at != len(source):
+        raise ReferenceError("source", "trailing-bytes")
+
+
 def _plan(request: dict) -> _SourcePlan:
     identifier, job, source, start, limit, parent = _request(request)
     header_stop, header_fields = _header(source, start, limit)

@@ -102,6 +102,17 @@ def physical(invocation, owner, *, operation=None, generation=None, committed=Fa
     return frames
 
 
+def local_reader(*, modern):
+    def configure(body):
+        start = 1 if modern else None
+        activations = dict(sapling=start, heartwood=start, nu5=start, nu6_3=None)
+        profile = dict(profileSha256='22' * 32, consensus=dict(activations=activations))
+        body.update(verdicts='local', state=dict(profile=profile))
+    reader = HistoricalReader()
+    reader.read(io.BytesIO(b''.join(physical(0, [0], alter_body=configure))), None)
+    return reader
+
+
 class HistoricalReports(unittest.TestCase):
     def test_fragmented_capture_keeps_arrays_after_later_reports(self):
         startup = physical(0, [0])
@@ -288,11 +299,20 @@ class HistoricalReports(unittest.TestCase):
             row['mode'].update(hash='local', localSprout=True, treeOperations='local', coinbaseRecovery='local',
                                orchardRecovery='local', script='combined', verdicts='local', sproutGroth16Mode='local')
             header = row['normalized'][0]
-            job = header['job'] | dict(kind=1, previousOutputs=[])
+            # One V1 and one effective-V2 occurrence with a single JoinSplit.
+            source = bytes(141) + b'\x02\x01' + bytes(9) + b'\x02' + bytes(9) + b'\x01' + bytes(1802 + 96)
+            row['sourceHex'] = source.hex()
+            header['job'].update(rawSha256=sha256(source).hexdigest(), joinSplitIndex=0, previousOutputs=[])
+            job = header['job'] | dict(kind=1)
+            second = job | dict(txIndex=1)
             script = dict(job=job, ok=True, scriptExecution=dict(job=job, inputs=[]))
-            proof = dict(job=job | dict(kind=3, txIndex=1), ok=True)
-            row['normalized'].extend([script, proof])
-            row['supplied'] = row['normalized'] if replay else [proof]
+            spend = dict(job=second, ok=True, scriptExecution=dict(job=second, inputs=[]))
+            signature, proof = [dict(job=second | dict(kind=k), ok=True) for k in (2, 3)]
+            row['localAuthorization']['action']['sites'] = []
+            row['localAuthorization']['sapling'] = []
+            row['normalized'].extend([script, spend, signature, proof,
+                                      *(dict(job=job | dict(kind=k), ok=True) for k in (8, 4))])
+            row['supplied'] = row['normalized'] if replay else [signature, proof]
 
         for replay, mistake in ((False, None), (True, None), (False, 'native'), (False, 'missing'),
                                 (True, 'missing'), (False, 'trace')):
@@ -307,8 +327,7 @@ class HistoricalReports(unittest.TestCase):
                     elif mistake == 'trace':
                         row['normalized'][1]['scriptExecution'].update(job={})
 
-                reader = HistoricalReader()
-                reader.read(io.BytesIO(b''.join(physical(0, [0]))), None)
+                reader = local_reader(modern=False)
                 request = work('workPublish', owner=[0, 0]) if replay else advance()
                 extra = dict(status='published', rank=1) if replay else {}
                 frames = physical(1, [0, 0] if replay else [0], operation=request['op'], generation=1,
@@ -319,6 +338,62 @@ class HistoricalReports(unittest.TestCase):
                         reader.read(stream, request)
                 else:
                     self.assertTrue(reader.read(stream, request).commitment)
+
+    def test_orchard_coinbase_requires_the_entire_authenticated_inventory(self):
+        def amend(body):
+            row = body['attempts'][0]
+            row['mode'].update(hash='local', localSprout=True, treeOperations='local', coinbaseRecovery='local',
+                               orchardRecovery='local', script='combined', verdicts='local', sproutGroth16Mode='local')
+            header = row['normalized'][0]['job']
+            # One V5 coinbase Action and a final legacy transaction.
+            source = (bytes(141) + b'\x02' + bytes.fromhex('050000800a27a726') + bytes(16) + b'\x01'
+                      + bytes(820) + b'\x02' + bytes(40 + 1 + 128) + b'\x01' + bytes(9))
+            row['sourceHex'] = source.hex()
+            header.update(rawSha256=sha256(source).hexdigest(), joinSplitIndex=0, previousOutputs=[])
+            job = header | dict(kind=1)
+            script = dict(job=job, ok=True, scriptExecution=dict(job=job, inputs=[]))
+            site, = row['localAuthorization']['action']['sites']
+            site.update(job=header | dict(kind=11), txIndex=0, actionCount=1, rows=[dict(ordinal=0)])
+            row['localAuthorization']['sapling'] = []
+            note = '02' + 'ab' * 11 + '0100000000000000' + '00' * 544
+            output = dict(outputIndex=0, plaintextVersion=2, recipient='ab' * 43, value=1)
+            recovery = dict(job=header | dict(kind=14), ok=True, recoveredOutputs=[output], orchardPlaintexts=[note])
+            second = job | dict(txIndex=1)
+            spend = dict(job=second, ok=True, scriptExecution=dict(job=second, inputs=[]))
+            row['normalized'].extend([script, recovery, spend,
+                                      *(dict(job=job | dict(kind=k), ok=True) for k in (4, 7, 12, 13, 9))])
+            if mistake == 'missing':
+                row['normalized'].pop(2)
+            elif mistake == 'duplicate':
+                row['normalized'].insert(2, recovery)
+            elif mistake == 'last-script':
+                row['normalized'].pop(3)
+            elif mistake == 'commitment':
+                row['normalized'].pop(-2)
+            elif mistake == 'orphan':
+                row['localAuthorization']['action']['sites'] = []
+            elif mistake == 'ordinal':
+                recovery['job']['txIndex'] = 1
+            elif mistake == 'count':
+                site.update(actionCount=2, rows=[dict(ordinal=0), dict(ordinal=1)])
+            elif mistake == 'memo':
+                recovery['orchardPlaintexts'] = [note[:-2] + 'zz']
+            row['supplied'] = row['normalized'] if replay else []
+
+        for replay in (False, True):
+            for mistake in (None, 'missing', 'duplicate', 'orphan', 'ordinal', 'count', 'memo',
+                            'last-script', 'commitment'):
+                with self.subTest(replay=replay, mistake=mistake):
+                    reader = local_reader(modern=True)
+                    request = work('workPublish', owner=[0, 0]) if replay else advance()
+                    frames = physical(1, [0, 0] if replay else [0], operation=request['op'], generation=1,
+                                      committed=True, alter_body=amend, **(dict(status='published', rank=1) if replay else {}))
+                    stream = io.BytesIO(b''.join(frames))
+                    if mistake:
+                        with self.assertRaisesRegex(IncompleteReport, 'Orchard|job schedule'):
+                            reader.read(stream, request)
+                    else:
+                        self.assertTrue(reader.read(stream, request).commitment)
 
     def test_noncommitting_replay_requires_its_refusal_and_associated_decision(self):
         for alter, message in (
