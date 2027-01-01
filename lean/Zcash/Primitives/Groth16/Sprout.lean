@@ -67,12 +67,33 @@ structure SelectedSproutKey where
 
 abbrev SelectedSproutKey.key (selected : SelectedSproutKey) : VerifyingKey := selected.cache.key
 
+/-- The selected key's verification cache is built only from the decoder's
+matching immutable bytes. -/
+def SelectedSproutKey.fromDecoded (decoded : Except DecodeError VerifyingKey)
+    (bound : decodeKey (sproutArity + 1) sproutKeyBytes = decoded) :
+    Except DecodeError SelectedSproutKey :=
+  match decoded with
+  | .error e => .error e
+  | .ok key => .ok ⟨prepare key, bound⟩
+
 /-- Initialization checks the fixed bytes; an error is a setup failure, not
 a transaction verdict. The prepared lines belong to the decoded key. -/
 def selectedSproutKey : Except DecodeError SelectedSproutKey :=
-  match h : decodeKey (sproutArity + 1) sproutKeyBytes with
-  | .error e => .error e
-  | .ok key => .ok ⟨prepare key, h⟩
+  SelectedSproutKey.fromDecoded (decodeKey (sproutArity + 1) sproutKeyBytes) rfl
+
+private theorem selectSproutDecoded_ok {decoded vk}
+    (bound : decodeKey (sproutArity + 1) sproutKeyBytes = decoded)
+    (valid : decoded = .ok vk) :
+    SelectedSproutKey.fromDecoded decoded bound = .ok ⟨prepare vk, bound.trans valid⟩ := by
+  cases valid
+  rfl
+
+/-- Specialize the parameterized decoder equation without computing the
+fixed proving-system artifact in the kernel. -/
+theorem selectedSproutKey_complete {vk}
+    (decoded : decodeKey (sproutArity + 1) sproutKeyBytes = .ok vk) :
+    selectedSproutKey = .ok ⟨prepare vk, decoded⟩ :=
+  selectSproutDecoded_ok rfl decoded
 
 @[simp] theorem sproutKeyBytes_size : sproutKeyBytes.size = keySize (sproutArity + 1) := by
   simp [sproutKeyBytes, size_bytesOfVector, keySize, sproutArity]
