@@ -379,6 +379,38 @@ theorem submitted_original_iff {memory sdk root h i s x path child}
       ∃ (r : Retained) (t : World), validate h x 1 s = .ok (.ok r) t ∧ r.state = child :=
   (validate_iff_source live received domain validSupply invalidSupply finish).1 child
 
+/-- Capacity refusal is not invalidity. Reacquire the *actual* retained
+parent, receive the same bytes/time, then use an adequate check budget. -/
+def retryAfterQuota (h : Handle) (x : Submission) : IO (Except Error Retained) := do
+  match ← validate h x 0 with
+  | .error (.quota _) =>
+    match ← retained h x.parent with
+    | .error reason => return .error reason
+    | .ok parent => checkOriginal h parent x.source
+  | other => return other
+
+theorem retryAfterQuota_complete {memory sdk root h i s x path child}
+    (live : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (source : Valid sdk path.state x.source child) (clock : x.source.receivedAt < 2 ^ 64)
+    (storage : Session.ZeroStorage memory h i x path) (finish : Finalize memory h i (checkWith x 0))
+    (retry : ∀ j t, LiveAt memory sdk root h j t → RefusedAt i j x 0 .attemptBudget →
+      FlagRead memory h j (.receive ⟨x.parent,x.source⟩ wireRefusal) ∧
+      Finalize memory h j (.receive ⟨x.parent,x.source⟩ wireRefusal))
+    (supply : CheckSupply memory sdk root h path x.source child) :
+    At (retryAfterQuota h x) s (fun out t => ∃ r k,
+      out = .ok r ∧ r.rank = x.rank ∧ r.source = some x.source ∧ r.state = child ∧
+      LiveAt memory sdk root h k t) := by
+  unfold retryAfterQuota
+  apply (validate_zero_budget live received storage finish).bind
+  rintro _ u ⟨j,rfl,ready,stopped⟩
+  have hit : Selection.findTip j.book x.parent = some ⟨x.parent,path⟩ := by
+    simpa only [Selection.findTip,stopped.retained.tips] using received.parent
+  apply (retained_complete ready hit).bind
+  rintro _ w ⟨parent,rfl,rank,found,after⟩
+  obtain ⟨flag,retryFinish⟩ := retry j w after stopped
+  exact checkAgain_complete after received stopped found rank source rfl le_rfl clock
+    (rank.symm ▸ flag) (rank.symm ▸ retryFinish) supply
+
 /-- Transfer to a new owner, try a pre-transfer ticket, then read the live
 observation even after that expected refusal. No private projection. -/
 def transferThenObserve (h : Handle) (ticket : Ticket) :

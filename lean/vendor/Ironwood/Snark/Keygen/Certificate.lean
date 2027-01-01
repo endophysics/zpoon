@@ -224,23 +224,23 @@ theorem certificate :
        (List.ofFn vk.lookupInputExprs, List.ofFn vk.lookupTableExprs)) := by
   -- Keep the native root on this declaration, but restrict its proposition to
   -- the arithmetic not yet covered by the independent certificates.
-  have h :
+  suffices h :
       (lagrangeTail,
         fixedCommitmentsSeqWith commitProj actionCircuit.fixedRows,
         permutationCommitmentsSeqWith commitProj actionCircuit.domainExponent
           actionCircuit.constraintSystem actionCircuit.operations)
       = (capturedUrsGLagrange.drop 1, capturedFixedCommitments,
-         capturedPermutationCommonCommitments) := by
-    native_decide
-  simp only [Prod.mk.injEq] at h
-  have hprefix : lagrangeBasis.take capturedUrsGLagrange.length = capturedUrsGLagrange := by
-    have hlen : lagrangeBasis.length = capturedUrsGLagrange.length := List.length_ofFn
-    rw [List.take_of_length_le hlen.le, lagrangeBasis_eq_cons, h.1]
-    rfl
-  exact Prod.ext hprefix <| Prod.ext h.2.1 <| Prod.ext h.2.2 <|
-    Prod.ext actionKeyScalars_eq <| Prod.ext actionKeyGates_eq <| Prod.ext actionKeyQueryLayouts_eq <|
-      Prod.ext (actionPermutationChunks_eq_verifierCS.trans actionKeyPermutationChunks_eq)
-        actionKeyLookupExprs_eq
+         capturedPermutationCommonCommitments) by
+    simp only [Prod.mk.injEq] at h
+    have hprefix : lagrangeBasis.take capturedUrsGLagrange.length = capturedUrsGLagrange := by
+      have hlen : lagrangeBasis.length = capturedUrsGLagrange.length := List.length_ofFn
+      rw [List.take_of_length_le hlen.le, lagrangeBasis_eq_cons, h.1]
+      rfl
+    exact Prod.ext hprefix <| Prod.ext h.2.1 <| Prod.ext h.2.2 <|
+      Prod.ext actionKeyScalars_eq <| Prod.ext actionKeyGates_eq <| Prod.ext actionKeyQueryLayouts_eq <|
+        Prod.ext (actionPermutationChunks_eq_verifierCS.trans actionKeyPermutationChunks_eq)
+          actionKeyLookupExprs_eq
+  native_decide
 
 /-- The fixture's full proof shape is the Action circuit shape combined with the captured
 proof parameters. -/

@@ -383,7 +383,7 @@
   "Ironwood/Snark/Fixtures/SingleAction/Honest/ProofBytes.lean": "39e07754049eab124224fbe15d5d9b8b83e6a27f00249f6559d2727ac9d29c44",
   "Ironwood/Snark/Fixtures/SingleAction/Honest/StaticChecks.lean": "038ace434f74beca16e131f37139a0b043343bb44ccc4b518de8faeddbcbacdc",
   "Ironwood/Snark/Fixtures/SingleAction/Honest/Transcript.lean": "7c12ef7ec463cce0afec26102107c47a88c6320fc36ecd8bfc033f5a6157d338",
-  "Ironwood/Snark/Keygen/Certificate.lean": "f9892f3add8a2fd81858548101a4253fc1313a4f5fdc39e189c6a6a22246383f",
+  "Ironwood/Snark/Keygen/Certificate.lean": "aa4bd108fc5521b27df9b62e6592ad9d82b1a1dc1c84302f5552e39563329094",
   "Ironwood/Snark/Keygen/CertificateLagrangeHead.lean": "820b4dc1a848b24bf83c1a1554513bfdeac9e3e905ecbe452a023cf04d16a4ce",
   "Ironwood/Snark/Keygen/CertificateLagrangeHeadData.lean": "cbcba5c3b9cc852e041615450fbc625c02ed5b1498aa47089731e2512cc9692d",
   "Ironwood/Snark/Keygen/CertificateStructure.lean": "efc86bc3d9563c1f73bc955eca6106415b7cc320e175ce18cff7f835a51298f9",

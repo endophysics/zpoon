@@ -222,6 +222,7 @@ class CatalogRequirements(unittest.TestCase):
                 ("tools/historical_policy.py", "qualify_nu61_policy"),
                 ("tools/historical_policy.py", "qualify_nu61_profiles"),
                 ("tools/execution.py", "unit_gates"),
+                ("decisions/nu61-predecessor-debit-order.json", "Branch.FullSource.publicNu61Installed"),
             ],
         )
         nu62 = scenarios["scenario:nu62-historical-composition"]

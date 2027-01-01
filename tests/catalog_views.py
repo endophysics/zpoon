@@ -319,6 +319,8 @@ class CatalogViews(unittest.TestCase):
                 "claim:accounting:nu61-checked-claim-stages",
                 "claim:accounting:nu61-source-pre-debit",
                 "claim:accounting:nu61-public-debit",
+                "claim:accounting:nu61-installed-authority",
+                "claim:accounting:nu61-installed-public-agreement",
             },
         )
         self.assertEqual(
