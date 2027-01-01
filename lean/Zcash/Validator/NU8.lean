@@ -4,7 +4,7 @@ import Zcash.Validation.Historical.Ironwood.LocalDecision
 namespace Zcash.Validator.NU8
 
 export NU8Core (Execution Authorization BatchBudget Config Error Accounting Phase Observation Retained
-  Submission Ticket Delivery Publication checkpoint openCut observe current receive receiveAfter refresh
+  Submission Ticket Delivery Publication checkpoint openCut observe current retained receive receiveAfter refresh
   phgrJobs validate nominate cancel configure install rewind setAuthorization close)
 
 /-- The selected experimental runtime, with the concrete Action verifier fixed

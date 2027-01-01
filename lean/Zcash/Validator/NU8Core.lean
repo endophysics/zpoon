@@ -282,7 +282,7 @@ def snapshot (session : NU8Selection.Session) : IO Observation := do
 def observe (h : Handle check) : IO (Except Error Observation) :=
   readLive h fun live => return .ok (← snapshot live.session)
 
-private def retained (key : IO.Ref Unit) (book : Zcash.Experimental.NU8.Selection.Book)
+private def atRank (key : IO.Ref Unit) (book : Zcash.Experimental.NU8.Selection.Book)
     (tip : Zcash.Experimental.NU8.Selection.Tip) : Retained :=
   let frame := tip.path.frames.head?
   let parent := frame.bind fun f => (book.journal.notices.lookup f.request.rank).map (·.parent)
@@ -294,7 +294,14 @@ def current (h : Handle check) : IO (Except Error Retained) := readLive h fun li
   let book := live.session.book
   let path := book.current.active
   let rank := (path.frames.head?.map (·.request.rank)).getD 0
-  return .ok (retained h.key book ⟨rank, path⟩)
+  return .ok (atRank h.key book ⟨rank, path⟩)
+
+/-- Obtain a capability for an already checked occurrence in this handle,
+including checked ancestors and side tips after reopening a cut. -/
+def retained (h : Handle check) (rank : Nat) : IO (Except Error Retained) := readLive h fun live => do
+  let book := live.session.book
+  let some tip := Selection.findTip book rank | return .error (.selection .unknownParent)
+  return .ok (atRank h.key book tip)
 
 private def statusError : Status → Error
   | .stale => .stale
@@ -339,7 +346,8 @@ private def modernError : Acceptance.Failure → Error
   | .rejected "wire" => .malformed "block wire"
   | .rejected _ => .rejected .rejected
   | .operational why =>
-    if why == "attempt budget" || why == "SpendAuth batch attempt cap" || why == "SpendAuth batch fallback quota"
+    if why == "attempt budget" || why == "SpendAuth batch attempt cap" ||
+        why == "SpendAuth batch fallback quota" || why == "SpendAuth strict audit quota"
     then .quota why else .operational why
   | .provider why => .operational why
 
@@ -373,6 +381,7 @@ private def historicalError (e : Branch.Failure) : Error :=
   | .prepare (.staged (.projection (.wire wire)))
   | .prepare (.commitments (.projection (.wire wire))) => blockWireError wire
   | .prepare (.prepare (.rejected _ .parent)) => .rejected .unknownParent
+  | .localSapling _ (.signature _) | .localSapling _ (.proof ..) => .rejected .rejected
   | _ => statusError (Zcash.Chain.Historical.Selection.classify e)
 
 private def Live.hybrid (live : Live) : Bool :=
@@ -475,7 +484,7 @@ private def finishValidate (key : IO.Ref Unit) (x : Submission) (live : Live)
     | some error => (live, .error error)
     | none => match Selection.findTip after x.rank with
       | none => (live, .error (.operational "checked selection missing"))
-      | some tip => (live, .ok (retained key after tip))
+      | some tip => (live, .ok (atRank key after tip))
 
 def validateTurn (check : NU8Acceptance.ActionCheck) (key : IO.Ref Unit)
     (x : Submission) (budget : Nat) (phgr : List Zcash.Primitives.Historical.Receipt) (live : Live) :

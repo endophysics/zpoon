@@ -1,8 +1,9 @@
 import Zcash.Validator.NU8
+import Tests.NU8ValidatorOutcomes
 
 /-! Typed runtime controls on the original campaign inputs. From `lean/`,
 run `lake env lean --run ../tools/NU8ValidatorControls.lean MODE GENESIS INPUTS`.
-`smoke` and `activation` use the Wave 4 `v7-activation/inputs` directory;
+`smoke`, `outcomes` and `activation` use the Wave 4 `v7-activation/inputs` directory;
 `charged` uses `v7-local/inputs/legacy`. `GENESIS` is the Wave 9 raw genesis.
 No captured receipts or consensus-verdict services are supplied. -/
 
@@ -39,6 +40,7 @@ private def refused (label : String) (test : Error → Bool) (action : IO (Excep
 private def isStale : Error → Bool | .stale => true | _ => false
 private def isClosed : Error → Bool | .closed => true | _ => false
 private def isQuota : Error → Bool | .quota _ => true | _ => false
+private def isUnknownRank : Error → Bool | .selection .unknownParent => true | _ => false
 
 private def noCommit (label : String) (p : Publication) (test : Error → Bool) (progress := 0) : IO Unit := do
   ensure label (p.committed = false ∧ p.progress = progress)
@@ -211,26 +213,36 @@ private def smoke (config : Config) (raw : ByteArray) (root : System.FilePath) :
     | _ => failAt "sink" "post-publication failure was not reported as incomplete"
     ensure "delivery did not relabel commitment" (report.committed = true)
     sameInstalled "sink failure did not roll back" result.installed (← call "observe sink failure" (observe h))
-    let displaced ← nomination h h2 2 0
-    let rewound ← call "rewind to retained H1" (rewind h h1)
-    ensure "rewind installed H1" (rewound.committed = true ∧ rewound.installed.rank = h1.rank ∧
-      rewound.installed.state.ConsensusEq h1.state)
-    noCommit "rewind invalidated existing ticket" (← call "displaced ticket outcome" (install h displaced)) isStale
-    let resumed ← published h (← nomination h h2 1 1) h2
-    sameInstalled "continued from rewound H1" result.installed resumed
-    noCommit "same state does not revive ticket" (← call "old retry outcome" (install h displaced)) isStale
     let beforeCut ← nomination h h2 2 0
     let cut ← call "checkpoint" (checkpoint h)
     try
-      refused "checkpoint consumed handle" isClosed (observe h)
+      refused "checkpoint consumed handle" isClosed (retained h h1.rank)
       let reopened ← call "open checked cut" (openCut cut)
       try
         refused "checked cut is single-use" isStale (openCut cut)
-        sameInstalled "cut preserved installed occurrence" resumed (← call "observe reopened cut" (observe reopened))
+        sameInstalled "cut preserved installed occurrence" result.installed (← call "observe reopened cut" (observe reopened))
         noCommit "pre-cut ticket cannot be imported" (← call "pre-cut ticket outcome" (install reopened beforeCut)) isStale
+        noCommit "pre-cut H1 capability cannot be imported" (← call "pre-cut H1 rewind" (rewind reopened h1)) isStale
         refused "pre-cut parent cannot be imported" isStale (receive reopened h2 ⟨x2.raw, x2.receivedAt⟩)
-        let fresh ← call "current after cut" (current reopened)
-        let _ ← published reopened (← nomination reopened fresh 2 0) fresh
+        refused "old submission cannot be imported" isStale (validate reopened xh2)
+        refused "retained lookup cannot mint a rejected rank" isUnknownRank (retained reopened malformed.rank)
+        let ancestor ← call "reacquire checked H1" (retained reopened h1.rank)
+        checkSource "reopened H1 source" ancestor genesis x1
+        ensure "reacquired H1 has exact rank and state" (ancestor.rank = h1.rank ∧ ancestor.state.ConsensusEq h1.state)
+        let displaced ← nomination reopened h2 2 0
+        let rewound ← call "post-cut rewind to retained H1" (rewind reopened ancestor)
+        ensure "rewind installed H1" (rewound.committed = true ∧ rewound.installed.rank = ancestor.rank ∧
+          rewound.installed.state.ConsensusEq ancestor.state ∧ result.installed.generation < rewound.installed.generation)
+        noCommit "rewind invalidated existing ticket" (← call "displaced ticket outcome" (install reopened displaced)) isStale
+        let detached ← call "reacquire detached H2" (retained reopened h2.rank)
+        checkSource "reopened detached H2 source" detached ancestor x2
+        let duplicate ← submit reopened ancestor x2
+        ensure "reception still identifies the checked H2 occurrence" (duplicate.rank = h2.rank)
+        refused "checked H2 is not validated again to get a capability"
+          (fun | .selection .duplicate => true | _ => false) (validate reopened duplicate)
+        let resumed ← published reopened (← nomination reopened detached 1 1) detached
+        sameInstalled "continued from reopened and rewound H1" result.installed resumed
+        noCommit "same state does not revive ticket" (← call "old retry outcome" (install reopened displaced)) isStale
         let abandoned ← call "checkpoint reopened handle" (checkpoint reopened)
         try
           call "dispose unclaimed cut" abandoned.close
@@ -239,7 +251,19 @@ private def smoke (config : Config) (raw : ByteArray) (root : System.FilePath) :
         finally releaseCut abandoned
       finally release reopened
     finally releaseCut cut
-    IO.println s!"typed NU8 H1–H2 smoke: historical H2 {tipHex resumed.state}"
+    IO.println s!"typed NU8 H1–H2 smoke: historical H2 {tipHex result.installed.state}; cut reopened, rewound to H1, and continued"
+
+private def outcomes (config : Config) (raw : ByteArray) (root : System.FilePath) : IO Unit := do
+  let (x1, x107) ← IO.FS.withFile (root / "replay.jsonl") .read fun file => do
+    let x1 ← readOriginal file 1
+    for _ in [2:107] do discard file.getLine
+    return (x1, ← readOriginal file 107)
+  withGenesis config raw fun h => do
+    let genesis ← call "outcomes genesis" (current h)
+    Tests.NU8ValidatorOutcomes.historical h genesis x107.raw
+    let h1 ← admit h genesis x1 1
+    let _ ← published h (← nomination h h1 0 1) h1
+    IO.println "typed NU8 outcomes: historical Binding rejection differs from provider refusal; original H1 continued"
 
 private def activation (config : Config) (raw : ByteArray) (root : System.FilePath) : IO Unit :=
   withGenesis config raw fun h => do
@@ -273,7 +297,13 @@ private def charged (config : Config) (raw : ByteArray) (root : System.FilePath)
     let initial ← published h (← nomination h h599 0 599) h599
     IO.println s!"typed NU8 charged: installed original H599 {tipHex initial.state}"
     let h600 ← admit h h599 (← rawOriginal (root / "h600.raw")) 600 true
-    let h601 ← admit h h600 (← rawOriginal (root / "h601.raw")) 601 true
+    let x601 ← rawOriginal (root / "h601.raw")
+    let input601 ← submit h h600 x601
+    Tests.NU8ValidatorOutcomes.strictQuota h input601
+    IO.println "typed NU8 charged: H601 strict quota refused before debit (0 issued, 0 pending)"
+    let h601 ← call "validate original H601" (validate h input601)
+    checkSource "H601 originals" h601 h600 x601
+    ensure "H601 modern continuation" (phaseAt h601.state 601 true)
     let h602 ← admit h h601 (← rawOriginal (root / "h602.raw")) 602 true
     let checked ← call "individual staging observation" (observe h)
     ensure "individual staging did not issue batch credits"
@@ -293,14 +323,24 @@ private def charged (config : Config) (raw : ByteArray) (root : System.FilePath)
     let installed ← published h (← nomination h h602 599 3) h602
     ensure "retry charges are fresh and settled" (paid.issued < installed.accounting.issued ∧
       installed.accounting.pending = 0 ∧ installed.conditionalAncestry = true)
+    let ancestor ← call "rewind to conditional H601" (rewind h h601)
+    ensure "rewind kept conditional H601 and lifetime credit" (ancestor.committed = true ∧
+      ancestor.installed.rank = h601.rank ∧ ancestor.installed.state.ConsensusEq h601.state ∧
+      ancestor.installed.conditionalAncestry = true ∧ ancestor.installed.accounting.issued = installed.accounting.issued)
+    call "strict audit authorization" (setAuthorization h .strictAudit)
+    let strictChild ← published h (← nomination h h602 601 1) h602
+    sameInstalled "strict child agrees with conditional installation" installed strictChild
+    ensure "strict audit of H602 did not upgrade conditional H601 ancestry"
+      (strictChild.accounting.authorization = .strictAudit ∧
+        strictChild.accounting.issued = installed.accounting.issued + 1 ∧
+        strictChild.accounting.pending = 0 ∧ strictChild.conditionalAncestry = true)
     let rewound ← call "rewind funded suffix" (rewind h h600)
     ensure "rewind preserves lifetime charges" (rewound.committed = true ∧ rewound.installed.rank = h600.rank ∧
-      rewound.installed.state.ConsensusEq h600.state ∧ rewound.installed.accounting.issued = installed.accounting.issued)
-    call "strict audit authorization" (setAuthorization h .strictAudit)
+      rewound.installed.state.ConsensusEq h600.state ∧ rewound.installed.accounting.issued = strictChild.accounting.issued)
     let audited ← published h (← nomination h h602 600 2) h602
     sameInstalled "audit agrees with conditional installation" installed audited
-    ensure "strict audit spends new credit"
-      (audited.accounting.authorization = .strictAudit ∧ installed.accounting.issued < audited.accounting.issued ∧
+    ensure "strict audit of the full suffix spends credit and removes conditional ancestry"
+      (audited.accounting.authorization = .strictAudit ∧ audited.accounting.issued = strictChild.accounting.issued + 2 ∧
         audited.accounting.pending = 0 ∧ audited.conditionalAncestry = false)
     let cut ← call "checkpoint charged handle" (checkpoint h)
     try
@@ -312,10 +352,10 @@ private def charged (config : Config) (raw : ByteArray) (root : System.FilePath)
           live.accounting.issued = audited.accounting.issued ∧ live.accounting.cap = paid.cap ∧ live.accounting.pending = 0)
       finally release reopened
     finally releaseCut cut
-    IO.println s!"typed NU8 charged: H602 {tipHex audited.state}; private/retry/audit issued = {paid.issued}/{installed.accounting.issued}/{audited.accounting.issued}"
+    IO.println s!"typed NU8 charged: H602 {tipHex audited.state}; private/retry/strict child/full audit issued = {paid.issued}/{installed.accounting.issued}/{strictChild.accounting.issued}/{audited.accounting.issued}"
 
 def main (args : List String) : IO Unit := do
-  let [mode, genesis, inputs] := args | failAt "usage" "smoke|activation|charged GENESIS INPUTS"
+  let [mode, genesis, inputs] := args | failAt "usage" "smoke|outcomes|activation|charged GENESIS INPUTS"
   let root : System.FilePath := inputs
   let raw ← IO.FS.readBinFile genesis
   let config : Config := {
@@ -324,6 +364,7 @@ def main (args : List String) : IO Unit := do
     limits := ⟨.research, 0, none⟩ }
   match mode with
   | "smoke" => smoke config raw root
+  | "outcomes" => outcomes config raw root
   | "activation" => activation config raw root
   | "charged" => charged config raw root
-  | _ => failAt "usage" "smoke|activation|charged GENESIS INPUTS"
+  | _ => failAt "usage" "smoke|outcomes|activation|charged GENESIS INPUTS"
