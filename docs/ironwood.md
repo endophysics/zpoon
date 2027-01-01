@@ -16,6 +16,10 @@ import Zcash.Chain.Historical.Ironwood
 
 ## What the entries establish
 
+Ironwood V3 recovery is not earlier Orchard V2 recovery. Even with the
+fixed Action proof revision, the V5 recovery rule applies only before
+NU6.3. See [eligibility and installed plaintexts](historical-validation.md#earlier-orchard-and-ironwood-are-distinct).
+
 - `Zcash.Primitives.Ironwood.Invocation` is parametric. `Input.check_iff`
   relates the typed decision to the upstream single-bundle predicate in both
   directions. `Supported` requires a post-NU6.3 input, a positive Action count

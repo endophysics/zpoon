@@ -394,6 +394,60 @@ supplies recovered outputs, even for an unselected pool. The generic
 `Branch.guardRecoveryKeys` only vetoes ordinary successes: a checker that
 already failed cannot supply its prepared receipts to that adapter.
 
+### Covered historical validation
+
+```sh
+historical_branch_probe SHA BLAKE NATIVE INIT local --local-validator GENESIS.raw
+```
+
+This selects one profile for genesis, validation and retained replay through
+NU7. Supply the original raw genesis file and a profile-only `INIT`: exactly
+`schemaVersion`, `command` (`initialize`), `profileId`, `profileSha256`,
+`consensus` and `zebraCompatible`. Do not send a genesis receipt or a block
+in that object. The configured genesis bytes, hash, threshold and profile
+must agree. The local header check uses the selected 200/9 or 48/5 Equihash
+parameters, the original serialized input and solution, target, Merkle root
+and mutation bit. Contextual difficulty and time checks still use the retained
+parent. Header legacy and Script P2SH counts must fit the same 20,000 limit.
+
+`SHA` remains the SHA batch provider where the historical preparation uses
+it. `BLAKE` and `NATIVE` retain their positional slots but need not name
+executables for this profile. Local BLAKE, Script, note trees, append and
+recovery operations compose with Sapling, Action and Sprout Groth16 checks.
+External header (0), Script (1), history/auth commitment (13) and earlier
+Orchard recovery (14) replies are not inputs. History append is separate
+from checking the commitment over the parent history and ordered auth data.
+Send **only** the remaining jobs in original order: PHGR (3) and JoinSplit
+signatures (2) where scheduled. Append `--local-joinsplit-signature modern`
+or `legacy` for the deployment to remove (2) too. There is no comparison
+fallback. Native, proof-only and additional-check profiles remain distinct.
+
+Use `branch_sessions.local_validator_init` and `local_validator_candidate`
+for the profile and residual projection. The staged protocol keeps supplied
+jobs separate from normalized completion rows; local rows come from the
+original prepared block, not a second caller-selected schedule. Inspect
+`verdicts`, `orchardRecovery`, the Script transcript and `orchardPlaintexts`
+on the appropriate rows. Reapplication uses fresh owners and the rewound
+parent. A preparation or mandatory-spool failure cannot install a candidate;
+after publication, report delivery can fail without rollback. Consult
+`reportStatus` on the **same live worker**, not a restarted session.
+
+#### Earlier Orchard and Ironwood are distinct
+
+The historical authority is the pinned protocol at
+`fe4349d6a619e05226c261a9b2517c86a5fe18bf` (`noteptconcept`, `orchardsend`,
+`decryptovk` and transaction consensus rules), not the set of inputs an SDK
+can decode. From NU5 through NU6.2 an eligible V5 Orchard coinbase uses
+zero outgoing viewing key recovery and **V2** note plaintext, including the
+original and fixed Action proof eras. Each Action, including dummy outputs,
+must authenticate at its original ordinal. The installed recovery receipt
+carries recipient, amount, version and one 564-byte plaintext per Action
+(including the memo); a failed Action does not install a prefix. Funding
+still uses the prescribed transparent and Sapling recipients. From NU6.3
+onward Orchard Actions are forbidden in coinbase, even if a V6 bundle can
+be decoded. Ironwood uses its own V3 commitment-randomness rule. Recovery
+alone proves neither Action authorization nor private-witness extraction.
+
 ### Receipt-free tree and coinbase operations
 
 The historical workers accept `--local-state-trees` and
@@ -464,7 +518,7 @@ on a claimed success is a provider contradiction, not evidence of candidate
 invalidity. A clean native negative need not supply future operations.
 
 `RecoveryLocal.profile` selects this behavior in the typed finishers and
-branch validators. The historical workers still require SDK receipts and
+branch validators. These additional-check modes still require SDK receipts and
 ordinary proof, signature, tree, accounting and history checks. No change
 to V4 recovery, no adoption for V7, and no claim about side channels or the
 security of an encryption service.

@@ -48,7 +48,14 @@ distinguish the categories.
 
 Both mixed finishes check replay and signing messages before installing the new trees and history. The staged driver obtains the message before calling ECDSA. Replay consumes SHA256d signing hashes separately from stack hashes; it rejects a mismatched site, preimage, digest, or unused reply. ZIP batches are checked at their own coordinates. Echo, order, exhaustion and digest checks do not prove the truth of mathematically well-formed primitive replies. Hash interpretations, secp256k1 parsing and ECDSA verification remain assumptions, as do staged exchange contracts for other domains. The driver distinguishes malformed replies and provider failures from Script failure. Limits on framing (40 MiB), batches (1024), primitive inputs and coordinates are operational, not new Script rules.
 
-The mixed path still requires the redundant native receipt and independent static sigops limit. The older historical worker protocol alone does **not** establish VM evaluation. No claim here authenticates a chain, proves a cryptographic implementation, verifies synthetic shielded material, or admits NU8/PQ scripts.
+`LocalScript.produce` instead executes the original resolved input sequence,
+including empty workloads and reached failed signature trials. The selected
+era and alias policy determine the signing bytes. Each input's exact staged
+requests, signing work and P2SH additions are tied to the same job; the
+block total includes the header's legacy count. A refusal is not repaired by
+supplying a native success. Use the [covered historical profile](historical-validation.md#covered-historical-validation) for this verdict without a native Script job.
+
+The comparison path still requires the redundant native receipt and independent static sigops limit. The older historical worker protocol alone does **not** establish VM evaluation. No claim here authenticates a chain, proves a cryptographic implementation, verifies synthetic shielded material, or admits NU8/PQ scripts.
 
 The `script-vm` gate also compares frozen historical cases, the actual ordered primitive requests and separate plain and instrumented Zebra observations for V4 in NU5 through NU6.3. The separate `historical_script_zcashd.py` observer uses a pinned 2.0.7 checkout in `ZPOON_ZCASHD_SOURCES` and a prepared legacy SDK in `ZPOON_ZCASHD_DEPS` (Darwin build). The same Python reference selects cases for both observers. It shares ZIP parsers, component encoders and VM rules with existing qualification helpers; the pre-Overwinter transformation is independent of the Lean writer and C++ serializer. `historical_script_history_runner.py` and `historical_script_history_later.py` cover configured histories, not public-chain replay.
 
