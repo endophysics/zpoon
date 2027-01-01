@@ -19,11 +19,13 @@ Instantiates the `CompElliptic.CurveOrder` fibre bound at the two Pasta curves a
 equal orders, though here each order is pinned by its own witness rather than by the
 isogeny).
 
-The test point `G = (-1, 2)` is the prime-order witness, and the witness fact `[order] G = 𝒪`
-(a `≈ 2^254` scalar multiplication) is a one-line `native_decide` now that the `SWPoint` scalar
-action `•` itself computes in `O(log n)`. The only *upper* bound needed is the elementary fibre
-bound `#E(F) ≤ 2·#F + 1`; whether it clears the order threshold is decided by a closed comparison
-of the two field sizes, and the Pasta cycle puts the two curves on opposite sides of it:
+The test point `G = (-1, 2)` is the prime-order witness for each target curve. The kernel checks
+`[order] G = 𝒪` for each of the four witnesses by reducing the existing `SWPoint` scalar action.
+This action uses logarithmic double-and-add over the complete affine sum: `ZMod` operations reduce
+the coordinates, and the identity and inverse branches use the `(0, 0)` sentinel. The only *upper*
+bound needed is the elementary fibre bound `#E(F) ≤ 2·#F + 1`; whether it clears the order threshold
+is decided by a closed comparison of the two field sizes, and the Pasta cycle puts the two curves
+on opposite sides of it:
 
 * **Pallas** — order `q = PALLAS_SCALAR_CARD` over the base field of size `p`, and `p < q`, so
   `2p + 1 < 2q` outright: `card_eq_of_prime_witness_of_card_lt_two_mul` closes it.
@@ -42,10 +44,8 @@ argument does not apply, but none is needed — a `y = 0` point of iso-Vesta wou
 `y = 0` point of Vesta under the isogeny (`ThreeIsogeny.no_y_zero_of_codomain`), and Vesta
 has none.
 
-Per the *Independently re-checkable trust* principle every obligation here is a closed numeric fact
-(`2p + 1 < 2q`, `2q + 1 < 3p`), discharged by kernel `decide`; the only trust is the prime-order
-witnesses (`q_nsmul_Gpt`, `p_nsmul_Gpt`), proved by `native_decide` and appearing in `#print axioms`
-for the two theorems below.
+Both the witness multiplications and the numeric bounds are kernel-checked; the cardinality
+arguments do not assume an order or use compiled arithmetic evidence.
 -/
 
 namespace CompElliptic.Curves.Pasta
@@ -59,8 +59,9 @@ def Gpt : SWPoint curve := ⟨-1, 2, Or.inl (by decide)⟩
 
 theorem Gpt_ne_zero : Gpt ≠ 0 := by decide
 
+set_option maxRecDepth 2000 in
 /-- `[q] G = 𝒪`, where `q = PALLAS_SCALAR_CARD` is the Pallas group order. -/
-theorem q_nsmul_Gpt : PALLAS_SCALAR_CARD • Gpt = 0 := by native_decide
+theorem q_nsmul_Gpt : PALLAS_SCALAR_CARD • Gpt = 0 := by decide +kernel
 
 /-- **The Pallas curve group has order `PALLAS_SCALAR_CARD`**, unconditionally.
 
@@ -79,8 +80,9 @@ def isoGpt : SWPoint isoCurve :=
 
 theorem isoGpt_ne_zero : isoGpt ≠ 0 := by decide
 
+set_option maxRecDepth 2000 in
 /-- `[q] G = 𝒪` on iso-Pallas, where `q = PALLAS_SCALAR_CARD` is the iso-Pallas group order. -/
-theorem q_nsmul_isoGpt : PALLAS_SCALAR_CARD • isoGpt = 0 := by native_decide
+theorem q_nsmul_isoGpt : PALLAS_SCALAR_CARD • isoGpt = 0 := by decide +kernel
 
 /-- **The iso-Pallas curve group has order `PALLAS_SCALAR_CARD`**, unconditionally — the same
 order as Pallas, by the same route. -/
@@ -118,8 +120,9 @@ def Gpt : SWPoint curve := ⟨-1, 2, Or.inl (by decide)⟩
 
 theorem Gpt_ne_zero : Gpt ≠ 0 := by decide
 
+set_option maxRecDepth 2000 in
 /-- `[p] G = 𝒪`, where `p = PALLAS_BASE_CARD` is the Vesta group order. -/
-theorem p_nsmul_Gpt : PALLAS_BASE_CARD • Gpt = 0 := by native_decide
+theorem p_nsmul_Gpt : PALLAS_BASE_CARD • Gpt = 0 := by decide +kernel
 
 /-- **The Vesta curve group has order `PALLAS_BASE_CARD`**, unconditionally.
 
@@ -140,8 +143,9 @@ def isoGpt : SWPoint isoCurve :=
 
 theorem isoGpt_ne_zero : isoGpt ≠ 0 := by decide
 
+set_option maxRecDepth 2000 in
 /-- `[p] G = 𝒪` on iso-Vesta, where `p = PALLAS_BASE_CARD` is the iso-Vesta group order. -/
-theorem p_nsmul_isoGpt : PALLAS_BASE_CARD • isoGpt = 0 := by native_decide
+theorem p_nsmul_isoGpt : PALLAS_BASE_CARD • isoGpt = 0 := by decide +kernel
 
 /-- No point of iso-Vesta has `y = 0`: it would map to a `y = 0` point of Vesta under the
 isogeny, and Vesta has none. -/

@@ -1,32 +1,29 @@
-import Ironwood.Snark.Keygen.Pipeline
-import Ironwood.Circuits.Action.Shape
-import Ironwood.Arithmetic.CommitLagrange
-import Ironwood.Snark.Fixtures.SingleAction.Honest.Fixture
+import Ironwood.Snark.Keygen.CertificateStructure
+import Ironwood.Snark.Keygen.CertificateLagrangeHead
 import Mathlib.Util.AssertNoSorry
 
 /-!
 # Concrete certificate for the derived Action verifying key
 
-One bundled `native_decide` compares every field of the derived verifying key against the
-capture. The `FixtureCheck` target builds it; ordinary clients need only the generic keygen
-pipeline.
+`CertificateStructure` checks the scalars and all constraint-system fields in the
+kernel. `CertificateLagrangeHead` checks the first Lagrange generator in the kernel
+by reducing its constant-coefficient MSM to a group sum and a scalar multiplication.
 
-Three evaluation choices are load-bearing, each measured against a slower alternative:
+The single native check in `certificate` now covers only the remaining nine
+Lagrange generators, 29 fixed-column commitments, and 15 permutation commitments.
+It computes the exact values, not hashes; its native-evaluation trust is separate
+from the structural and constant-row proofs.
 
-* Sequential commitment cores, not `parMap`: nullary sharing does not survive a task fan-out
-  here, so every column task re-ran the whole basis derivation. Let-binding the basis instead
-  shares correctly but blows the elaborator's budget at proof-term finalization.
-* No group FFT. `commitLagrangeSpec_derivedUrsGLagrange` inverse-DFTs each column as scalars
-  and commits against the monomial URS. The Lagrange prefix is 10 monomial MSMs
-  (`take_derivedUrsGLagrange_natPre`), not an FFT prefix, which would force the transform back.
-* The `Nat` kernel lane (`msmNatPre`, `commitInvDftNatWith`), proven equal to the statement
-  surface by `msm_spec`. Everything evaluates in the interpreter.
+The native remainder is bundled and sequential to share the monomial basis on one
+evaluation thread. Column computations run a scalar inverse DFT and the proven
+projective `Nat` MSM (`commitInvDftNatWith_eq`), not a group FFT. Ordinary clients
+need only the generic keygen pipeline.
 -/
 
 namespace Zcash.Snark.Keygen
 
-open Zcash.Arithmetic (commitInvDftNatWith commitInvDftNatWith_eq commitNatPre deltaFp
-  derivedUrsGLagrange lagrangeRow ofPVes omegaOf
+open Zcash.Arithmetic (commitInvDftNatWith commitInvDftNatWith_eq commitNatPre commitNatPre_eq
+  deltaFp derivedUrsGLagrange lagrangeRow lagrangeRow_length ofPVes omegaOf
   take_derivedUrsGLagrange_natPre)
 
 open Zcash.Snark
@@ -56,9 +53,8 @@ def actionProofParams : ProofParams := actionProofParamsFor 1
 
 @[simp] theorem actionProofParamsFor_one : actionProofParamsFor 1 = actionProofParams := rfl
 
-/-- The MONOMIAL URS as canonical-`ℕ` triples — THE shared basis of every MSM in the bundle
-(all 44 columns and the 10 Lagrange-prefix generators). Nullary, so the coordinate conversion
-runs once on the main evaluation thread (all uses are single-threaded). -/
+/-- The monomial URS as canonical natural-number triples. Nullary, so the
+sequential remainder shares one coordinate conversion. -/
 private def monomialBasis : List P3 :=
   (List.ofFn capturedURS.g).map fun g => ofPVes (ofAffine g)
 
@@ -75,7 +71,24 @@ private def lagrangeBasis : List G :=
     commitNatPre Fast.Msm.defaultWindow 0 monomialBasis
       (lagrangeRow capturedURS.k (j : ℕ))
 
-/-- The shared pinned view used by the native certificate bundle. -/
+private def lagrangeTail : List G :=
+  List.ofFn fun j : Fin (capturedUrsGLagrange.length - 1) =>
+    commitNatPre Fast.Msm.defaultWindow 0 monomialBasis
+      (lagrangeRow capturedURS.k (j.val + 1))
+
+set_option maxRecDepth 10000 in
+private theorem lagrangeBasis_eq_cons :
+    lagrangeBasis = capturedPoint 2050 :: lagrangeTail := by
+  change (List.ofFn fun j : Fin (9 + 1) =>
+    commitNatPre Fast.Msm.defaultWindow 0 monomialBasis (lagrangeRow capturedURS.k j.val)) = _
+  rw [List.ofFn_succ]
+  refine congrArg₂ List.cons ?_ rfl
+  change commitNatPre Fast.Msm.defaultWindow 0 monomialBasis (lagrangeRow capturedURS.k 0) = _
+  rw [monomialBasis, commitNatPre_eq _ (by decide) _ _ _
+    (by rw [lagrangeRow_length, List.length_ofFn])]
+  exact actionLagrangeHead_eq
+
+/-- The pinned constraint-system projection used by the original certificate statement. -/
 private def actionPinned : PinnedConstraintSystem Fp :=
   actionCircuit.pinnedCS
 
@@ -114,18 +127,6 @@ private theorem actionPermutationChunks_eq_verifierCS :
   intro column _
   cases column.kind <;> rfl
 
-
-/-- `Decidable` instance for the bundle, CONSTRUCTED leaf-by-leaf (see the module
-docstring). -/
-private instance bundleDecEq : DecidableEq (List G × List G × List G ×
-    (Fp × ℕ × ℕ × Fp × ℕ) ×
-    List (Expr Fp) ×
-    (List (ℕ × ℤ) × List (ℕ × ℤ) × List (ℕ × ℤ)) ×
-    List (List (Snark.ColumnRef × ℕ)) ×
-    (List (List (Expr Fp)) × List (List (Expr Fp)))) := by
-  repeat' first
-    | refine @instDecidableEqProd _ _ ?_ ?_
-    | infer_instance
 
 /-- A fieldwise equality across a `CircuitShape` transport reconstructs equality of
 the dependent verifying-key records. -/
@@ -188,12 +189,8 @@ private theorem verifyingKey_eq_cast_of_fields
     simp_all
   simpa only using hkey
 
-/-- **The derived verifying key matches the capture, field by field** — bundled into ONE
-`native_decide` so the shared work (the monomial basis, fixed contents, keygen mapping
-and all 44 commitment MSMs) evaluates exactly once. Components, in order: the Lagrange
-URS 10-generator prefix; the 29 fixed-column and 15 permutation commitments; the
-domain/permutation scalars; the gates; the three query layouts; the permutation
-chunks; and the two lookup-expression families. -/
+/-- The original field-by-field deployment equality. The structural equalities and
+the first Lagrange generator are checked separately from the native remainder. -/
 theorem certificate :
     (lagrangeBasis.take capturedUrsGLagrange.length,
       fixedCommitmentsSeqWith commitProj
@@ -225,7 +222,25 @@ theorem certificate :
        (vk.instanceQueryLayout, vk.adviceQueryLayout, vk.fixedQueryLayout),
        vk.permutationChunks,
        (List.ofFn vk.lookupInputExprs, List.ofFn vk.lookupTableExprs)) := by
-  native_decide
+  -- Keep the native root on this declaration, but restrict its proposition to
+  -- the arithmetic not yet covered by the independent certificates.
+  have h :
+      (lagrangeTail,
+        fixedCommitmentsSeqWith commitProj actionCircuit.fixedRows,
+        permutationCommitmentsSeqWith commitProj actionCircuit.domainExponent
+          actionCircuit.constraintSystem actionCircuit.operations)
+      = (capturedUrsGLagrange.drop 1, capturedFixedCommitments,
+         capturedPermutationCommonCommitments) := by
+    native_decide
+  simp only [Prod.mk.injEq] at h
+  have hprefix : lagrangeBasis.take capturedUrsGLagrange.length = capturedUrsGLagrange := by
+    have hlen : lagrangeBasis.length = capturedUrsGLagrange.length := List.length_ofFn
+    rw [List.take_of_length_le hlen.le, lagrangeBasis_eq_cons, h.1]
+    rfl
+  exact Prod.ext hprefix <| Prod.ext h.2.1 <| Prod.ext h.2.2 <|
+    Prod.ext actionKeyScalars_eq <| Prod.ext actionKeyGates_eq <| Prod.ext actionKeyQueryLayouts_eq <|
+      Prod.ext (actionPermutationChunks_eq_verifierCS.trans actionKeyPermutationChunks_eq)
+        actionKeyLookupExprs_eq
 
 /-- The fixture's full proof shape is the Action circuit shape combined with the captured
 proof parameters. -/

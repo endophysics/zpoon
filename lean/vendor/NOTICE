@@ -19,6 +19,10 @@ resource settings and readCons (with equality proof). Common/UniformPMF.lean
 supplies the former finite uniform distribution interface. Includes the
 selected key, circuit, transcript and honest byte fixtures. The deployment
 identification is a separate premise, not a consequence of import.
+Snark/Keygen/Certificate uses CertificateStructure and the explicit Action
+selector map for circuit-owned fields. CertificateLagrangeHead and its
+checkpoint data verify the first full-domain basis generator; the remaining
+basis and fixed/permutation commitments still use native evaluation.
 
 https://github.com/Verified-zkEVM/clean
 e4f973bf3aed32673cdb9c381ec5671535bae051 (MIT; Clean/LICENSE)
@@ -38,6 +42,8 @@ public sections. Additional changes:
   Curves/Pasta: omit compiler-only examples. Keep both closed Pallas and
     Vesta fintypePoints aliases noncomputable to avoid enumerating the
     fields at native startup. The generic instance and proofs are unchanged.
+  Curves/PastaOrder: kernel reduction of the original scalar action on
+    both Pasta and both iso-Pasta generators replaces native evaluation.
   Curves/IsoPasta, Isogenies/{ThreeIsogeny,Homomorphism,VeluCertificates}:
     module port. IsoPasta exposes the Pallas rational-map denominator and
     affine-coordinate equations and the exclusion of zero affine ordinates.
