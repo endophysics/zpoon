@@ -5,6 +5,7 @@ import Zcash.Chain.Historical.SproutLifecycle.AssignmentLocal
 import Zcash.Runtime.Historical.LocalPublication
 import Zcash.Runtime.Historical.StateRecoveryPublication
 import Zcash.Runtime.Historical.SproutPublication
+import Zcash.Runtime.Historical.WorkerPublicationProofs
 
 namespace Zcash.Runtime.Historical.BranchProbe
 
@@ -33,48 +34,11 @@ private theorem attemptWith_native_returned {p providers realize limit c x} {ok 
     (laws : NativeIOExchanges p providers realize)
     (ran : Returned (attemptWith providers limit realize c x) (.ok ok)) :
     ∃ b, Returned (backend providers) b ∧ Returns (validateM (realize b) c x) (.ok ok) := by
-  obtain ⟨s,t,ran⟩ := ran
-  unfold attemptWith at ran
-  by_cases blocked : c.generation ≥ limit
-  · simp only [blocked, ↓reduceIte] at ran
-    cases ran
-  · simp only [blocked, ↓reduceIte] at ran
-    obtain ⟨ret,_,ran,done⟩ := returned_bind ran
-    have eq : ret = .error (.ok ok) ∨ ret = .ok (.ok ok) := by
-      cases ret <;> cases (EST.Out.ok.inj done).1 <;> simp
-    change EST.tryCatch _ _ s = _ at ran
-    unfold EST.tryCatch at ran
-    split at ran
-    · rename_i result w entered
-      cases ran
-      obtain ⟨b,u,host,after⟩ := returned_bind entered
-      have selected : (providers.actionMode != .native || providers.localSapling.isSome) = false := by
-        rw [laws.native, laws.saplingNative]
-        rfl
-      simp only [selected, laws.sproutNative, laws.scriptNative, Bool.false_eq_true, ↓reduceIte] at after
-      obtain ⟨out,v,validate,done⟩ := returned_bind after
-      cases out with
-      | error => cases (EST.Out.ok.inj done).1; simp at eq
-      | ok result =>
-        cases result with
-        | error => cases (EST.Out.ok.inj done).1; simp at eq
-        | ok accepted =>
-          have same : .error (.ok accepted) = ret := by
-            dsimp only at done
-            repeat' first
-              | exact (EST.Out.ok.inj done).1
-              | (obtain ⟨⟨⟩,_,_,last⟩ := returned_bind done; exact (EST.Out.ok.inj last).1)
-              | split at done
-          rcases eq with eq | eq
-          · have owned := Except.ok.inj (Except.error.inj (same.trans eq))
-            cases owned
-            exact ⟨b,⟨s,u,host⟩,⟨u,v,validate⟩⟩
-          · cases same.trans eq
-    · obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
-      obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
-      obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
-      cases (EST.Out.ok.inj ran).1
-      simp at eq
+  have selection : (providers.actionMode != .native || providers.localSapling.isSome) = false := by
+    rw [laws.native, laws.saplingNative]
+    rfl
+  simpa only [selectedChecker, selection, laws.sproutNative, laws.scriptNative, Bool.false_eq_true, ↓reduceIte] using
+    attemptWith_returned ran
 
 private theorem validateM_native_steps {b : Backend Transport} {c x} {ok : Checked c x}
     (ran : Returns (validateM b c x) (.ok ok)) :
@@ -632,6 +596,90 @@ theorem publishFullLocalGroth16Opened
   have published := publishFullLocal laws keysSelected pedersen hash cut incumbent old before contenders
     withinCut ran success extract selection security
   exact published.opened cut sprout _ sproutSecurity
+
+open Zcash.Runtime.Historical.BranchProbe.WorkerPublication in
+/-- The spool-wrapped selector supplies fresh observations from the same
+positive calls that were allowed into the private replay after acknowledgment.
+The cut and opening choices are indexed by this returned book. -/
+theorem streamedFullLocalOpened
+    {p providers realize context spool spoolFailed limit book key result keys base primitives notes witnesses subsequent
+      priorEdges priorInventory native circuit initialSprout cutOpenings incumbentSprout signatureMode}
+    (laws : LocalIOExchanges p providers (replayBackend providers realize) .fullLocal)
+    (trees : providers.localSprout = true)
+    (proofs : ∀ b, Returned (backend providers) b →
+      JoinSplitProofAuthorizer providers (replayBackend providers realize b))
+    (_signatures : providers.joinSplitSignatures = some signatureMode)
+    (ownsSignatures : ∀ b, Returned (backend providers) b →
+      JoinSplitSignatureAuthorizer signatureMode.deployment (realize b))
+    (keysSelected : providers.localSapling = some keys)
+    (pedersen : p.pedersen = Zcash.Primitives.Pedersen.Protocol.tree)
+    (hash : p.blake = Blake2b256.hash)
+    (cut : CertifiedCut p primitives base notes witnesses)
+    (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) book.current.active priorEdges priorInventory)
+    (old : ∀ block ∈ incumbent.trace, ReplaySelected block.selected)
+    (before : RetainedProofs p LocalDecision.check .fullLocal providers.localSapling book.current.active)
+    (contenders : ∀ tip ∈ eligible book,
+      RetainedProofs p LocalDecision.check .fullLocal providers.localSapling tip.path)
+    (withinCut : book.current.active.records.length - key.ancestor ≤ priorEdges.length)
+    (ran : Returned (chooseRetained providers realize (persistAttempt context spool spoolFailed) limit book key) result)
+    (success : result.status = .published)
+    (extract : ∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e)
+    (selection : ExtractionChoice p primitives (FullLocalReplay extract))
+    (security : ∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result selection e)
+    {ctx : SproutInventoryContext p providers.script native circuit Ed25519.concreteSha512 book.current.active}
+    (sprout : SproutInventory.History ctx base initialSprout cutOpenings book.current.active incumbentSprout)
+    (sproutExtract : ∀ {i j} (call : SproutProofAt p.blake result.book.current.active i j),
+      ReplayScope book key result call.edge → LocalSproutExtraction (p := p) circuit call)
+    (sproutSecurity : ∀ route : SproutReplayRoute p providers.script native circuit Ed25519.concreteSha512 book key result,
+      ReplaySproutSecurity ctx route base initialSprout cutOpenings) :
+    ∃ route : SproutReplayRoute p providers.script native circuit Ed25519.concreteSha512 book key result,
+      PublishedOpened key result incumbent sprout route ReplaySelected selection.Chosen := by
+  let Seen (edge : Edge) : Prop :=
+    LocalProofObserved p LocalDecision.check .fullLocal providers.localSapling edge ∧
+      SproutReplaySource p providers.script edge ∧ LocalSproutGroth16 p edge ∧
+      MixedBlockValidation.LocalJoinSplitAuthorization signatureMode.deployment p.blake edge.result
+  have stateLaws : StateIOExchanges p providers (replayBackend providers realize) :=
+    ⟨laws.resources,laws.preparation,laws.completion⟩
+  have observed c x (ok : Checked c x)
+      (done : Returned (persistAttempt context spool spoolFailed
+        (attemptWith providers limit (replayBackend providers realize)) c x) (.ok ok)) : Seen (recorded ok) := by
+    have checked := persistAttempt_readback done
+    exact ⟨attemptWithLocalIronwood_observed laws checked, attemptWith_sproutSource stateLaws trees checked,
+      attemptWith_groth16_installed stateLaws proofs checked,
+      attemptWith_joinsplitAuthorization stateLaws (fun b issued => replayBackend_signatureAuthorizer
+        (ownsSignatures b issued)) checked⟩
+  obtain ⟨tip,common,fresh,picked,owned,agrees,rewound,suffix,sources,seen,_⟩ := publishM_returned observed ran success
+  have best := choose_best (work := score) (rank := Tip.rank) (xs := eligible book) (nomination picked).1
+  obtain ⟨member,allowed⟩ := eligible_iff.mp best.1
+  have greatest : Greatest book.tips book.limits book.current.active tip := by
+    refine ⟨member,allowed,score tip,(contenders tip best.1).work,?_⟩
+    intro u known policy w total
+    have eligible := eligible_iff.mpr ⟨known,policy⟩
+    rw [total_unique total (contenders u eligible).work]
+    exact best.2 u eligible
+  have onReplay e (on : ReplayScope book key result e) : Seen e := seen e (on.on_suffix owned rewound suffix)
+  have signature : ReplaySproutSignature p Ed25519.concreteSha512 book key result :=
+    localReplaySproutSignature (fun e mem => (onReplay e mem).2.2.2)
+  have route : SproutReplayRoute p providers.script native circuit Ed25519.concreteSha512 book key result := by
+    refine SproutReplayRoute.localGroth16 (fun e mem => (onReplay e mem).2.1)
+      (fun e mem => (security e mem).era) (fun call mem revision => ?_) signature sproutExtract
+    exact (onReplay call.edge mem).2.2.1.checkedLocal (by simpa only [hash] using call.checked) revision
+  have authorized := suffix.fullActions (before.rewind rewound) (fun e mem => (seen e mem).1)
+  have published : Published key result incumbent ReplaySelected selection.Chosen := by
+    refine publication_of_suffix cut incumbent old ?_ pedersen withinCut
+      owned greatest agrees rewound suffix sources (fun e mem => .localProofs (seen e mem).1) selection security ?_
+    · intro e _ issued
+      obtain ⟨member, evidence⟩ := issued
+      exact .inr ⟨keys,extract e member,evidence⟩
+    · intro e mem parent era
+      obtain ⟨out,same,done,full⟩ := authorized e mem
+      rw [keysSelected] at done full
+      have scope : ReplayScope book key result e := ⟨tip,common,fresh,owned,rewound,suffix,mem⟩
+      obtain ⟨family⟩ := authorizedFamily_of_fullLocal (p := p) (e := e) (out := out)
+        same done full parent hash era (extract e scope)
+      exact ⟨⟨_,_,family⟩,scope,out,same,done,full,family,rfl⟩
+  exact ⟨route, published.opened cut sprout route (sproutSecurity route)⟩
 
 /-- Failed private replay and stale selection preserve both exact ghost
 inventories and the assignment family. A healthy retry can apply the same

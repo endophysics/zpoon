@@ -423,4 +423,86 @@ theorem frozen_replacement_preserves_active_holdings
   exact ⟨fresh, prior ++ fresh, live, replay, next, nonempty, distinct, eras, v4, positive, by simp,
     keeps, oldHolding ▸ retainedOld, oldHolding ▸ retainedNew, finalHolding ▸ accounting, finalHolding ▸ boundary⟩
 
+open Zcash.Runtime.Historical
+open WorkerPublication WorkerReplay WorkerAttempt WorkerAuthorization
+open Zcash.Runtime.ReportRefinement
+
+/-- The selected source, its reached services and the storage supplied before
+publication determine the book first. Conditional openings then refer to that
+book and only its fresh suffix. No successful publication is an input. -/
+theorem conservation_on_streamed_replay {p root providers equihash live context spool failed run tip final s frame outcome}
+    (c : CertifiedCircuit)
+    (command : PublishCommand run frame (ticket run.book tip) none)
+    (registry : Registry p root run.book) (selected : nominate run.book = .ok tip)
+    (history : Certified p run.book.current.active)
+    (route : ∀ base, rewind run.book.current.generation run.book.current.active (handles run.book tip) = .ok base →
+      Itinerary (LocalSource p providers equihash true) base.state (replacement run.book tip) final)
+    (agrees : ConsensusEq final tip.path.state)
+    (services : LocalServices p providers equihash true live)
+    (storage : AttemptStorage live context spool failed)
+    (decisionStorage : ∀ result t row, live t → result.status = .published →
+      selectionEvidence run.book.current (some run) (some "workPublish") outcome
+        (publishTransition (ticket run.book tip) result) = some row →
+      ∃ u bytes, (failed.get : IO Bool) t = .ok false u ∧ MandatoryAppendAvailable spool row u bytes)
+    (initial : live s) :
+    let realize := worker providers equihash
+    let wrap := persistAttempt context spool failed
+    let choose := chooseRetained providers realize wrap
+    let limit := run.book.current.generation + (replacement run.book tip).length
+    let decode := candidateWith providers.joinSplitSignatures
+    let evidence := selectionEvidence run.book.current (some run) (some "workPublish") outcome
+    WorkerReplay.At (sealSelected spool failed
+      (Zcash.Runtime.Historical.SelectionProbe.operate decode (fun n => wrap (attemptWith providers n realize)) choose
+        run.book.current (some run) frame) evidence) s (fun sealed _ =>
+        ∃ result, sealed = (publishTransition (ticket run.book tip) result,true) ∧
+          Returned (choose limit run.book (ticket run.book tip)) result ∧
+          result.status = .published ∧ Matches result.book.current.active tip.path ∧
+          (selectedInstall run.book.current (some run) sealed.1 sealed.2).controller = result.book.current ∧
+          (selectedInstall run.book.current (some run) sealed.1 sealed.2).selection = some ⟨result.book,none⟩ ∧
+          let book := run.book
+          let key := ticket book tip
+          ∀ {keys base primitives notes witnesses subsequent oldEdges oldInventory native initialSprout
+            cutOpenings incumbentSprout mode}
+            (laws : LocalIOExchanges p providers (replayBackend providers (worker providers equihash)) .fullLocal)
+            (trees : providers.localSprout = true) (proofs : providers.sproutGroth16.mode ≠ .native)
+            (keysSelected : providers.localSapling = some keys) (pedersen : p.pedersen = tree) (hash : p.blake = Blake2b256.hash)
+            (cut : CertifiedCut p primitives base notes witnesses)
+            (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+              base (Inventory.initial notes) book.current.active oldEdges oldInventory)
+            (old : ∀ block ∈ incumbent.trace, ReplaySelected block.selected)
+            (before : RetainedProofs p LocalDecision.check .fullLocal providers.localSapling book.current.active)
+            (contenders : ∀ tip ∈ eligible book, RetainedProofs p LocalDecision.check .fullLocal providers.localSapling tip.path)
+            (withinCut : book.current.active.records.length - key.ancestor ≤ oldEdges.length)
+            (extract : ∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e)
+            (selection : ExtractionChoice p primitives (FullLocalReplay extract))
+            (security : ∀ e, ReplayScope book key result e → ReplayEdgeSecurity cut incumbent key result selection e)
+            {ctx : SproutInventoryContext p providers.script native (selectedCircuit c.artifact) Ed25519.concreteSha512 book.current.active}
+            (sprout : SproutInventory.History ctx base initialSprout cutOpenings book.current.active incumbentSprout)
+            (modeSelected : providers.joinSplitSignatures = some mode)
+            (sproutKnowledge : ReplaySproutKnowledge p c book key result)
+            (sproutSecurity : ∀ route : SproutReplayRoute p providers.script native
+              (selectedCircuit c.artifact) Ed25519.concreteSha512 book key result,
+              ReplaySproutSecurity ctx route base initialSprout cutOpenings),
+            ∃ route : SproutReplayRoute p providers.script native
+              (selectedCircuit c.artifact) Ed25519.concreteSha512 book key result,
+              PublishedOpened key result incumbent sprout route ReplaySelected selection.Chosen) := by
+  have reached := WorkerSelected.local_selected_from_source command registry selected history route agrees services
+    storage decisionStorage initial
+  have same : configured providers equihash false = worker providers equihash := by
+    cases equihash <;> rfl
+  simp only [same] at reached
+  apply reached.weaken
+  rintro sealed t ⟨result,eq,ran,published,matched,installed,next⟩
+  refine ⟨result,eq,ran,published,matched,installed,next,?_⟩
+  intro book key keys base primitives notes witnesses subsequent oldEdges oldInventory native initialSprout cutOpenings
+    incumbentSprout mode laws trees proofs keysSelected pedersen hash cut incumbent old before contenders withinCut
+    extract selection security ctx sprout modeSelected sproutKnowledge sproutSecurity
+  exact streamedFullLocalOpened laws trees
+    (fun _ issued => replayBackend_sproutAuthorizer (worker_sproutAuthorizer proofs issued equihash))
+    modeSelected (fun _ issued => worker_signatureAuthorizer modeSelected issued equihash)
+    keysSelected pedersen hash cut incumbent old before contenders withinCut ran published extract selection security
+    sprout sproutKnowledge.extract sproutSecurity
+
+#print axioms conservation_on_streamed_replay
+
 end Downstream.ActiveSproutMonetary

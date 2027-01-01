@@ -476,6 +476,8 @@ _DOWNSTREAM_IMPORTS = {
     ),
 }
 _HISTORICAL_PROOFS = {
+    "Branch": ("Zcash.Chain.Historical.BranchSourceProofs", "Zcash.Runtime.Historical.WorkerSelected",
+               "Zcash.Chain.Historical.Monetary"),
     "CrossPoolComposition": ("Zcash.Proofs", "Zcash.Chain.Historical.Monetary"),
     "SaplingCircuit": "Zcash.Chain.Historical.SaplingSelectedCircuit",
     "SaplingConstruction": "Zcash.Pools.Sapling.Circuit.WitnessConstruction",
@@ -551,9 +553,10 @@ def local_targets(client: Path) -> tuple[str, ...]:
 
 def scan_target(source: Path, package: Path, target: str) -> dict:
     module, boundary = _PUBLIC_TARGETS.get(target, (target, ()))
-    bridge = _PUBLIC_LEGACY_PROOFS.get(target, LEGACY_PROOF_CLIENTS.get(target))
-    if bridge and not bridge.startswith("Zcash.Runtime."):
-        bridge = None
+    proof = _HISTORICAL_PROOFS.get(target, ())
+    roots = (proof,) if isinstance(proof, str) else proof
+    legacy = _PUBLIC_LEGACY_PROOFS.get(target, LEGACY_PROOF_CLIENTS.get(target))
+    bridge = next((name for name in (*roots, legacy) if name and name.startswith("Zcash.Runtime.")), None)
     nodes = _scan(source, package, client_module=module, runtime_bridge=bridge)
     if boundary:
         _check_focused(nodes, boundary)
@@ -562,8 +565,6 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
         imports = [(edge["module"], edge["phase"], edge["exported"], edge["import_all"])
                    for edge in client["imports"] if not edge["implicit"]]
         if target in _HISTORICAL_PROOFS:
-            proof = _HISTORICAL_PROOFS[target]
-            roots = (proof,) if isinstance(proof, str) else proof
             expected = [(root, "ordinary", True, False) for root in roots]
         else:
             expected = [(*edge, False) for edge in _DOWNSTREAM_IMPORTS[target]]

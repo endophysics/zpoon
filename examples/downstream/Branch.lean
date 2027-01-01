@@ -1,6 +1,8 @@
 module
 
-public import Zcash
+public import Zcash.Chain.Historical.BranchSourceProofs
+public import Zcash.Runtime.Historical.WorkerSelected
+public import Zcash.Chain.Historical.Monetary
 
 @[expose] public section
 
@@ -56,5 +58,51 @@ theorem replace_failed_fullSource {p ids blocks primitives} {c : Controller}
   cases h : selectHandles c.generation c.active.records ids <;> simp only [replace, h] at failed ⊢
   · exact source
   · exact switch_failed_fullSource source failed
+
+open Zcash.Chain.Historical.Selection Zcash.Chain.Historical.Monetary
+open Zcash.Runtime.Historical.BranchProbe
+open Zcash.Runtime.Historical.BranchProbe.WorkerPublication
+
+/-- A downstream client can follow a sealed `workPublish` back to the exact
+book returned by the spool-wrapped worker, with the old ticket cleared. -/
+theorem selected_book {run frame key budget decode checker providers realize context spool failed evidence step}
+    (command : PublishCommand run frame key budget)
+    (sealed : Returned (sealSelected spool failed
+      (Zcash.Runtime.Historical.SelectionProbe.operate decode checker
+        (chooseRetained providers realize (persistAttempt context spool failed)) run.book.current (some run) frame)
+      evidence) (step,true))
+    (published : step.status = .published) :
+    ∃ result, Returned (chooseRetained providers realize (persistAttempt context spool failed)
+      (run.book.current.generation + Zcash.Runtime.Historical.SelectionProbe.publishAllowance run.book key budget)
+      run.book key) result ∧ step.next = some ⟨result.book,none⟩ ∧ result.status = .published := by
+  obtain ⟨result,ran,rfl,succeeded⟩ := sealed_publish_readback command sealed published
+  exact ⟨result,ran,rfl,succeeded⟩
+
+/-- All opening families are indexed by the exact worker result. The public
+consumer retains skipped outputs, claim loss, issuance and seed credit in
+the same relative conservation equation. -/
+theorem opened_value
+    {p primitives base notes witnesses subsequent script native circuit sha512 book priorEdges priorInventory
+      initialSprout cutOpenings incumbentSprout key result priorAuthorized authorized}
+    {incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) book.current.active priorEdges priorInventory}
+    {ctx : SproutInventoryContext p script native circuit sha512 book.current.active}
+    {sprout : SproutInventory.History ctx base initialSprout cutOpenings book.current.active incumbentSprout}
+    {route : SproutReplayRoute p script native circuit sha512 book key result}
+    (opened : PublishedOpened key result incumbent sprout route priorAuthorized authorized) :
+    ∃ prior fresh live liveSprout,
+      openedAssetValue result.book.current.active.state live liveSprout +
+        skippedValue (prior ++ fresh) + permittedLoss (prior ++ fresh) =
+        openedAssetValue base.state (Inventory.initial notes) initialSprout +
+          scheduledIssuance base.state result.book.current.active.state +
+          seedCredit base.state result.book.current.active.state := by
+  obtain ⟨_,_,prior,_,fresh,_,live,_,liveSprout,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,conserved⟩ := opened
+  exact ⟨prior,fresh,live,liveSprout,conserved⟩
+
+/-- A source itinerary drives the selected parser arm and both mandatory
+spool gates before the actor receives the exact installed book. -/
+abbrev selected_from_original := @WorkerSelected.local_selected_from_source
+
+abbrev staged_from_original := @WorkerSelected.local_staged_from_source
 
 end Downstream.Branch
