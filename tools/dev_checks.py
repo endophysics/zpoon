@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
+import ast
 import hashlib
 import json
 import os
@@ -25,6 +26,7 @@ CLIENT_CONFIG = {f"{d}/{name}" for d in CLIENTS for name in ("lakefile.toml", "l
 INCLUDE = re.compile(r'\binclude_str\s+("(?:[^"\\]|\\.)*")')
 LEAN_REGRESSIONS = {
     "Tests.HistoricalTransitionCases", "Tests.HistoricalMonetaryCases", "Tests.LocalHeaderCommitmentControls",
+    "Tests.HistoricalOutcomes",
     "Tests.NU8FailedCharges", "Tests.NU8ValidatorOutcomes", "Tests.NU8SaplingLifecycle",
     "Tests.NU8QuantifiedBatch", "Tests.NU8PolicySelection", "Tests.Sha256Vectors", "Tests.Blake2s256",
     "Tests.ScriptSigopsControls",
@@ -270,8 +272,18 @@ def plan_changes(root: Path, base: str, paths: set[str], *, dependency_audits: b
     rust: set[str] = set()
 
     def test(path: str, why: str) -> None:
-        if path in files:
-            plan.add(("test", path), why)
+        if path not in files or ("test", path) in plan.tasks or ("unittest", path) in plan.tasks:
+            return
+        # Some modules only define TestCases: executing them as scripts would
+        # report success without collecting a single assertion.
+        try:
+            tree = ast.parse((root / path).read_bytes(), filename=path)
+        except SyntaxError as error:
+            raise ValueError(f"cannot collect {path}: {error}") from error
+        suite = any((isinstance(node, ast.ImportFrom) and node.module == "unittest") or
+                       (isinstance(node, ast.Import) and any(n.name == "unittest" for n in node.names))
+                       for node in tree.body)
+        plan.add(("unittest" if suite else "test", path), why)
 
     def lean_if_present(path: str, why: str) -> None:
         if path in files:
@@ -319,6 +331,11 @@ def plan_changes(root: Path, base: str, paths: set[str], *, dependency_audits: b
             historical(path)
             test("tests/test_native_semantics.py", path)
             plan.notes.add(f"{path}: SDK/native linkage is an explicit native integration check; focused checks cover callers/contracts")
+        elif path.startswith("tools/ironwood/locks/") and path.endswith(".json"):
+            if path not in files:
+                raise ValueError(f"missing reviewed lock: {path}")
+            plan.add(("json", path), "changed review lock")
+            plan.notes.add("Ironwood closure matching and certificate review require the explicit audit lane")
         elif path.startswith(("profiles/", "decisions/", "fixtures/", "requirements/", "atlas/")):
             if path in files and path.endswith(".json") and path not in {"requirements/current-contract.json", "requirements/model.json"}:
                 plan.add(("json", path), "changed configuration or fixture data")
@@ -329,7 +346,8 @@ def plan_changes(root: Path, base: str, paths: set[str], *, dependency_audits: b
                 test(NU8_REPORT, path)
                 lean_if_present("lean/Tests/NU8PolicySelection.lean", path)
             if path.startswith(("requirements/", "atlas/")) and path not in CONFIG_INPUTS | UPGRADE_INPUTS:
-                test("tests/catalog_requirements.py", path)
+                plan.add(("catalog",), path)
+                plan.zebra = True
         elif path.startswith("tests/") and path.endswith(".py"):
             if path in files:
                 test(path, "changed test")
@@ -538,6 +556,9 @@ def task_command(task: tuple[str, ...]) -> tuple[str, list[str]]:
     kind, *args = task
     py = [sys.executable, "-B"]
     lake = selected_lake()
+    if kind == "unittest":
+        path = Path(args[0])
+        return ".", [*py, "-m", "unittest", "discover", "-s", str(path.parent), "-p", path.name]
     if kind == "test":
         return ".", [*py, *args]
     if kind == "syntax":
@@ -550,6 +571,8 @@ def task_command(task: tuple[str, ...]) -> tuple[str, list[str]]:
         return ".", [*py, "tools/zpoon.py", "config", "check"]
     if kind == "upgrade":
         return ".", [*py, "tools/upgrade_identities.py", "--lake", lake, "verify-lean"]
+    if kind == "catalog":
+        return ".", [*py, "-c", "from pathlib import Path; from tools import catalog; catalog.load(Path.cwd())"]
     if kind == "audit-imports":
         return ".", [*py, "tools/module_audits.py"]
     if kind == "umbrella":
