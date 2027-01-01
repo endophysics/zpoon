@@ -2,6 +2,8 @@ module
 
 public import Zcash.Runtime.Historical.LocalOriginalRowsSchedule
 public import Zcash.Runtime.Historical.WorkerCompletionOwnedScript
+public import Zcash.Runtime.Historical.LocalSourceRecovery
+public import Zcash.Validation.Historical.LocalScriptSource
 public import Zcash.Runtime.Historical.RetainedReplay
 public import Zcash.Validation.Historical.LocalStateVerdicts
 import all Zcash.Runtime.Historical.BranchRuntime
@@ -16,45 +18,6 @@ open Zcash.Upgrades.Historical JoinSplitPlan WorkerAuthorization
 open MixedBlockValidation (PreparedSource ReceiptMode)
 open Zcash.Validation.Historical.LocalState
 open Zcash.Chain.Historical.Branch (Interpreters)
-
-def saplingVersion (scope : MixedBlockValidation.Prepared) : Zcash.Pools.Sapling.Recovery.Local.Version :=
-  if scope.prepared.effective.sapling.plaintextVersion = 2 then .v2 else .v1
-
-/-- The selected original coinbase and exact plaintext recovery relations,
-without an executable selector or recovery success premise. -/
-def SaplingSource (scope : MixedBlockValidation.Prepared) (job : Job) : Prop :=
-  ∃ (view : LocalSaplingRecovery.TransactionView),
-    let source : LocalSaplingRecovery.Occurrence := ⟨view, saplingVersion scope, branchId scope.prepared.era⟩
-    LocalSaplingRecovery.SelectedSource scope.commitments.projection scope.prepared job source ∧
-    ∀ out ∈ view.outputs, LocalSaplingRecovery.InTransaction source out ∧
-      ∃ note calls, (Zcash.Pools.Sapling.Recovery.Local.program source.version
-        (out.input view.original.cursor.bytes)).ExactTrace Zcash.Pools.Sapling.Recovery.localPrimitives note calls
-
-private theorem saplingSelect {scope job} (source : SaplingSource scope job) : LocalState.SaplingInput scope job := by
-  obtain ⟨view, selected, outputs⟩ := source
-  let occurrence : LocalSaplingRecovery.Occurrence := ⟨view, saplingVersion scope, branchId scope.prepared.era⟩
-  change LocalSaplingRecovery.SelectedSource scope.commitments.projection scope.prepared job occurrence at selected
-  have selectable : LocalSaplingRecovery.TransactionView.select view.original = some view := by
-    cases view with
-    | v4 => rfl
-    | modern view => cases view <;> rfl
-  obtain ⟨tx, projected, bound⟩ := selected.projected
-  have original : scope.commitments.projection.view.transactions.head? = some view.original := selected.original
-  refine ⟨⟨occurrence, selected⟩, ?_, outputs⟩
-  unfold LocalSaplingRecovery.select
-  split
-  · rename_i v t head dto
-    cases Option.some.inj (head.symm.trans original)
-    cases Option.some.inj (dto.symm.trans projected)
-    split
-    · rename_i absent
-      rw [selectable] at absent
-      cases absent
-    · rename_i v present
-      cases Option.some.inj (present.symm.trans selectable)
-      exact dite_eq_left bound
-  · rename_i exclude
-    exact (exclude _ _ original projected).elim
 
 /-- Original V6 Ironwood coinbase notes under the V3 recovery relation. -/
 def IronwoodSource (scope : MixedBlockValidation.Prepared) (job : Job) : Prop :=
@@ -96,11 +59,11 @@ operator domain is supplied separately from original append/history facts. -/
 structure StatePrimitiveSource (scope : MixedBlockValidation.Prepared) : Prop where
   slot : ∀ job ∈ (coveredPlan scope).jobs, match (coveredPlan scope).mode.owner job.kind with
     | .native | .tree => True
-    | .saplingRecovery => SaplingSource scope job
+    | .saplingRecovery => WorkerCompletion.LocalSourceRecovery.SaplingInputSource scope job
     | .ironwoodRecovery => IronwoodSource scope job
     | .orchardRecovery => OrchardSource scope job
     | .header => LocalHeader.InputSource scope job
-    | .scripts => LocalScript.InputSource scope job
+    | .scripts => LocalScript.ContextualSpend scope job
     | .commitment => LocalCommitment.InputSource scope job
 
 structure Source (deployment : Ed25519Deployment) (phgr : PHGR.SelectedKey)
@@ -116,11 +79,11 @@ theorem StatePrimitiveSource.input {scope} (canonical : CanonicalPlan scope.prep
   cases h : (coveredPlan scope).mode.owner job.kind <;> rw [h] at primitive
   · trivial
   · trivial
-  · exact saplingSelect primitive
+  · exact primitive.input
   · exact ironwoodSelect primitive
   · exact orchardSelect primitive
   · exact primitive
-  · exact primitive
+  · exact primitive.input
   · exact primitive
 
 private theorem treeQuiet {scope : MixedBlockValidation.Prepared} {tree : LocalTrees.Result scope} {job row}
