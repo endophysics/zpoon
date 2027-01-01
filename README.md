@@ -77,12 +77,12 @@ and [native check setup](docs/native-checks.md) for deeper checks.
 
 ## Development and verification
 
-At an [integration checkpoint](docs/development.md#integration-checkpoint),
-audit the affected proof and private dependencies and exercise the changed
-caller. Build the opt-in aggregate `NU8Consumer` when the shared NU8 client
-surface is affected or as part of [extended assurance](docs/development.md#extended-assurance),
-not after every edit. The registered CI and qualification gates keep their
-existing scope.
+Run `python3 -B tools/zpoon.py dev` for the same cached, affected-module,
+client and regression checks as ordinary CI. Use `dev --plan` to preview
+the selection. At an [integration checkpoint](docs/development.md#integration-checkpoint),
+audit the affected proof dependencies and exercise the changed caller.
+`NU8Consumer`, full qualification, and broad campaigns remain available
+through [explicit assurance runs](docs/development.md#extended-assurance).
 
 ## License
 

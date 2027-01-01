@@ -421,6 +421,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expected-contract-digest", default=os.environ.get("ZPOON_EXPECTED_CONTRACT_SHA256") or None)
     sub = parser.add_subparsers(dest="command", required=True)
+    import dev_checks
+    dev = sub.add_parser("dev", help="run cached checks of changes and affected callers (ordinary CI)")
+    dev_checks.arguments(dev)
     grouphash = sub.add_parser("grouphash", help="qualify byte-level Pallas GroupHash through Lean and the locked SDKs")
     commands = grouphash.add_subparsers(dest="grouphash_command", required=True)
     live = commands.add_parser("run", help="run the full Lean and locked SDK roster into a fresh directory")
@@ -501,6 +504,8 @@ def main() -> int:
     import nu8_conformance
     nu8_conformance.register(sub)
     args = parser.parse_args()
+    if args.command == "dev":
+        return dev_checks.command(ROOT, args)
     try:
         if args.command == "nu8-conformance":
             return nu8_conformance.execute(args)

@@ -2,12 +2,73 @@ name: Consensus verification
 on:
   pull_request:
   push:
+    branches: [main, experimental/nu8]
   workflow_dispatch:
 permissions:
   contents: read
 
 jobs:
-  check:
+  focused:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    concurrency:
+      group: consensus-focused-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    env:
+      ZPOON_DEV_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Plan affected checks
+        id: plan
+        run: python3 -B tools/zpoon.py dev --base "$ZPOON_DEV_BASE" --plan --github-output
+      - name: Install the pinned Lean toolchain
+        if: steps.plan.outputs.lean == 'true'
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/elan" toolchain install "$(cat lean/lean-toolchain)"
+      - name: Restore pinned Lean dependencies
+        if: steps.plan.outputs.lean == 'true'
+        uses: actions/cache@v4
+        with:
+          path: lean/.lake/packages
+          key: lean-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lake-manifest.json') }}-${{ github.sha }}
+          restore-keys: lean-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lake-manifest.json') }}-
+      - name: Restore compatible Lake builds
+        if: steps.plan.outputs.lean == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            lean/.lake/build
+            examples/public/.lake/build
+            examples/downstream/.lake/build
+          key: lean-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.base_ref || github.ref_name }}-${{ hashFiles('lean/lean-toolchain', 'lean/lake-manifest.json', 'lean/lakefile.toml', 'examples/*/lean-toolchain', 'examples/*/lakefile.toml') }}-${{ github.sha }}
+          restore-keys: lean-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.base_ref || github.ref_name }}-${{ hashFiles('lean/lean-toolchain', 'lean/lake-manifest.json', 'lean/lakefile.toml', 'examples/*/lean-toolchain', 'examples/*/lakefile.toml') }}-
+      - name: Prepare the pinned Zebra sources
+        if: steps.plan.outputs.zebra == 'true'
+        run: git submodule update --init --recursive
+      - name: Install the pinned Rust toolchain
+        if: steps.plan.outputs.cargo == 'true'
+        run: rustup show
+      - name: Restore Rust build inputs
+        if: steps.plan.outputs.cargo == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/zpoon-dev
+          key: cargo-dev-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'toolchains.lock.toml', '.cargo/config.toml', '**/Cargo.lock', '**/Cargo.toml', '.gitmodules') }}-${{ github.sha }}
+          restore-keys: cargo-dev-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'toolchains.lock.toml', '.cargo/config.toml', '**/Cargo.lock', '**/Cargo.toml', '.gitmodules') }}-
+      - name: Run affected checks
+        run: python3 -B tools/zpoon.py dev --base "$ZPOON_DEV_BASE" --fetch-mathlib
+
+  qualification:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:

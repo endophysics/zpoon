@@ -6,20 +6,20 @@ You don't need native providers, proving parameters, or a block corpus.
 
 ## Prepare a Git checkout
 
-Initialize the pinned Zebra sources used by the verification tools and install
-the Lean version selected by [`lean/lean-toolchain`](../lean/lean-toolchain):
+Install the Lean version selected by [`lean/lean-toolchain`](../lean/lean-toolchain):
 
 ```sh
-git submodule update --init --recursive
 elan toolchain install "$(cat lean/lean-toolchain)"
-(cd lean && lake exe cache get $(python3 -B ../tools/module_audits.py --mathlib-cache))
 ```
 
-The cache command fetches artifacts for the locked mathematical imports.
-An uncached build can instead compile those modules locally. Do not update
-the lock to obtain a cache hit. Keep the worktree's `.lake` state between
-edits and build only the targets you need. See [Pallas](public-api.md#concrete-pallas)
-and [Ironwood](ironwood.md) for external clients, audits and native boundaries.
+Use `dev --fetch-mathlib` below to fetch artifacts for selected locked imports.
+For a planned broad qualification run, you can instead prefetch all registered
+Mathlib imports with
+`(cd lean && lake exe cache get $(python3 -B ../tools/module_audits.py --mathlib-cache))`.
+Do not update the lock to obtain a cache hit. For checks that use pinned
+Zebra sources, run `git submodule update --init --recursive`. See
+[Pallas](public-api.md#concrete-pallas) and [Ironwood](ironwood.md) for
+external clients, audits and native boundaries.
 
 For Rust and native provider work, use the toolchain in
 [`rust-toolchain.toml`](../rust-toolchain.toml) and follow the
@@ -49,27 +49,48 @@ fingerprint` with the lowercase hexadecimal checksum and reinstall the hook.
 
 ## Edit loop
 
-Build the changed Lean module and its dependencies, check the affected public
-client, and select the behavioral test for the edited rule. For example, for
-quantified SpendAuth batching:
+From the repository root, run the same focused checker used by ordinary CI:
 
 ```sh
-(cd lean && lake --offline --no-ansi build +Zcash.Experimental.NU8.Parallel.SpendBatch.Quantified)
-(cd lean && lake --offline env lean ../examples/downstream/NU8QuantifiedBatch.lean)
-(cd lean && lake --offline --no-ansi build +Tests.NU8QuantifiedBatch)
+python3 -B tools/zpoon.py dev --plan
+python3 -B tools/zpoon.py dev
 ```
 
-The downstream example uses the worktree's built imports; this is a local
-type check, not an isolated installation test. The last target checks the
-toy draw model and separating behaviors such as cross-chunk duplicate refusal.
-For a worker edit, run the relevant worker regression instead, for example
+The default comparison is with the merge base of the track's remote branch
+(`origin/main` or `origin/experimental/nu8`). It includes staged, unstaged
+and unignored new files. Fetch the remote branch if it is missing, or use
+`--base REV` to compare directly with a local revision (e.g. `--base HEAD`
+for uncommitted changes only). A repeatable `--path PATH` explicitly restricts
+the changed inputs for a targeted rerun. CI does not use this restriction.
+Pull requests compare the checked-out merge result with the target revision;
+pushes to the integration branches compare with the previous revision.
+
+The plan lists changed inputs, affected Lean modules and public clients, and
+selected regressions. It includes both sides of a rename, checks surviving
+callers of removals, and fails if it cannot classify an input or read a
+needed import graph. Documentation-only changes and Python test-only changes
+do not start Lake. When a generator changes, inspect its selected output
+check; regenerate and include the actual outputs if they changed.
+
+The first run that needs Lean can use `dev --fetch-mathlib` to fetch missing
+locked Mathlib artifacts for the selected imports. Keep the worktree's
+`.lake` caches between runs; Lake still checks the selected dependency graph,
+including the public client builds. Native Rust inputs select locked Cargo
+checks for affected crates. An SDK-dependent C/C++ change selects the
+available caller and contract checks; use [native setup](native-checks.md)
+for the actual SDK build/link and integration case. Local Lean client
+compilation is not native execution or an isolated installation test.
+
+For a native SpendAuth worker edit, the targeted Rust regression is
 `cargo test --locked --manifest-path tools/nu8_spend_batch/Cargo.toml a_draw_cannot_be_reused_in_a_later_chunk`.
-None of these commands requires `NU8Consumer` or whole-repository qualification.
+The focused checker does not automatically build the `NU8Consumer` aggregate.
 
 ## Integration checkpoint
 
 At a coherent change, check the affected public client and run its
-theorem/private-dependency audit once. For quantified SpendAuth batching:
+theorem/private-dependency audit once. Add `--dependency-audits` to `dev`
+to include affected lifecycle, Action, selection and NU8 dependency checks
+in that pass. For a direct quantified SpendAuth batch audit:
 
 ```sh
 (cd lean && lake --offline --no-ansi build +Tests.NU8BatchDependencies)
@@ -101,9 +122,12 @@ Use the full commands deliberately, for the claims they check:
 | `python3 -B tools/zpoon.py check` | Full selected integrity contract, downstream clients, and registered pure checks. |
 | `python3 -B tools/zpoon.py verify --suite integration` / `--suite bounded` | Registered native profile lanes or complete bounded qualification with mandatory controls. |
 
-See [network upgrade qualification](qualification.md) for required inputs,
-the fast and extended adversarial gates, and review evidence. Full historical
-replay and detached review are explicit runs, not edit-loop prerequisites.
-A focused result does not replace registered CI or qualification gates. Report
+Dispatch **Consensus verification** in GitHub Actions to select its broad
+Linux `qualification` job; the separate Darwin workflow is also manual.
+Use the automatic `focused` status for ordinary branch protection, not the
+old `check` context. See [network upgrade qualification](qualification.md) for
+required inputs, the explicit adversarial lanes, and review evidence. Full
+historical replay and detached review are not edit-loop prerequisites.
+A focused result does not replace release qualification. Report
 what actually ran, what was reused or reconsumed under its original bindings,
 and what remains deferred or blocked.
