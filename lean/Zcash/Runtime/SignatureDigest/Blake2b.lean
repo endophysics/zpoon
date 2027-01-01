@@ -3,6 +3,7 @@ module
 public import Lean.Data.Json
 public import Zcash.Primitives.Blake2b256.Batch.Exec
 public import Zcash.Runtime.LegacyIdentity.Sha256
+public import Zcash.Runtime.NU8Compact
 
 public section
 
@@ -169,32 +170,60 @@ inductive TransportError where
 
 abbrev Transport := ExceptT TransportError IO
 
-private def versionInScope (request : Request) : Bool :=
+@[expose] section
+
+/-- The legacy stages admitted by the one-shot primitive for ZIP 243. -/
+def v4Stage : Stage → Bool
+  | .prevouts | .sequence | .outputs | .joinSplits | .saplingSpends | .saplingOutputs | .final => true
+  | _ => false
+
+/-- The one-shot ABI, not the incremental script backend's version domain. -/
+def versionInScope (request : Request) : Bool :=
   match request.version, request.signingRequest with
   | none, _ | some 6, _ => true
-  | some 4, some 3 =>
-    match request.stage with
-    | .prevouts | .sequence | .outputs | .joinSplits | .saplingSpends | .saplingOutputs | .final => true
-    | _ => false
+  | some 4, some 3 => v4Stage request.stage
   | _, _ => false
 
-private def requestInRange (request : Request) : Bool :=
+def requestInRange (request : Request) : Bool :=
   request.job < 2 ^ 64 && request.occurrence < 2 ^ 64 && request.index < 2 ^ 64 &&
     (match request.signingRequest with | none => true | some ordinal => decide (ordinal < 2 ^ 64)) &&
     versionInScope request
+
+def batchJson (requests : List Request) : Json := toJson (requests.map requestJson)
+
+/-- The request grammar is an array of flat objects. Use the bounded-depth
+compact renderer so the size of the actual native bytes can be proved. -/
+def encodeBatch (request : Json) : String := NU8Compact.core 3 request
+
+def maxBatchBytes : Nat := 64 * 1024 * 1024
+
+/-- The Lean envelope guards and the one-shot worker's per-message limit.
+Personalization width is supplied by the request type. -/
+def OrdinaryFits (requests : List Request) : Prop :=
+  requests.all requestInRange = true ∧
+  (∀ r ∈ requests, r.input.size ≤ maxInputBytes) ∧
+  (encodeBatch (batchJson requests)).utf8ByteSize ≤ maxBatchBytes
 
 /-- The selected local actor preserves the native coordinate and framing
 domain even though it doesn't write this request to a pipe. -/
 def envelope (requests : List Request) : Transport (Json × String) := do
   if !(requests.all requestInRange) then throw .requestLimit
-  let request := toJson (requests.map requestJson)
-  let encoded := request.compress
-  if encoded.utf8ByteSize > 64 * 1024 * 1024 then throw .transportLimit
+  let request := batchJson requests
+  let encoded := encodeBatch request
+  if encoded.utf8ByteSize > maxBatchBytes then throw .transportLimit
   return (request, encoded)
 
 def replyJson (reply : Reply) : Json :=
   (requestJson reply.request).setObjVal! "digest"
     (toJson (Zcash.Runtime.LegacyIdentity.encodeHex reply.digest))
+
+def audit (trace : IO.Ref (List Json)) (request : Json) (stdout : String)
+    (response : Except String Json) : IO Unit :=
+  trace.modify (Json.mkObj [
+    ("requests", request), ("replies", response.toOption.getD (.str stdout))] :: ·)
+
+def parseReplies (response : Except String Json) : Except String (List Reply) :=
+  (response >>= Json.getArr? >>= (·.mapM parseReply)).map Array.toList
 
 /-- One physical call records the exact request and returned JSON before any
 reply validation. Process and representation failures never become a digest. -/
@@ -207,11 +236,12 @@ def exchange (backend : String) (trace : IO.Ref (List Json))
     catch _ => pure none : IO (Option IO.Process.Output))
   let some output := processed | throw .processFailure
   let response := Json.parse output.stdout
-  trace.modify (Json.mkObj [
-    ("requests", request), ("replies", response.toOption.getD (.str output.stdout))] :: ·)
+  audit trace request output.stdout response
   if output.exitCode != 0 then throw .processFailure
-  match response >>= Json.getArr? >>= (·.mapM parseReply) with
-  | .ok replies => pure replies.toList
+  match parseReplies response with
+  | .ok replies => pure replies
   | .error _ => throw .malformedReply
+
+end
 
 end Zcash.Runtime.SignatureDigest
