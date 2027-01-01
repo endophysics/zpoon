@@ -76,7 +76,7 @@ private def tip (i : Image) := match i.phase with
   | .historical s => s.tip.displayHex
   | .modern s => s.tip.displayHex
 
-open NU8Report (Document array object value json)
+open Report (Document array object value json)
 
 private def describe (root : Branch.Path) (s : Book) (showAssurance : Bool) (t : Tip) : Document := object ([
   ("rank",value t.rank),("height",value t.path.image.height),("tip",value (tip t.path.image)),
@@ -103,8 +103,9 @@ private def input (j : Json) : Except String Branch.Input := do
   unless bytes.size ≤ 2100000 && time < 2^64 do throw "source representation"
   return ⟨bytes,time⟩
 
-private def candidate (j : Json) : Except String Branch.Candidate := do
-  if (← j.getObj?).contains "request" then BranchProbe.candidate j else return ⟨← input j,[]⟩
+private def candidate (signatures : Option Zcash.Validation.Historical.JoinSplitPlan.LocalSignatureMode)
+    (j : Json) : Except String Branch.Candidate := do
+  if (← j.getObj?).contains "request" then BranchProbe.candidateWith signatures j else return ⟨← input j,[]⟩
 
 private def readOwner (j : Json) : Except String Owner := do
   let [s,g,r] ← (fromJson? j : Except String (List Nat)) | throw "expected [session,generation,revision]"
@@ -154,10 +155,10 @@ private def publishResponse (s : Session) (rank : Nat) (full : Bool)
     status := result.status, rank := some rank, progress := result.progress, full,
     publication := .publish (decide (result.status = .published)) })
 
-private def outcomeFrameData (invocation : Nat) (s : Session) (response : Response) : NU8Report.Outcome :=
+private def outcomeFrameData (invocation : Nat) (s : Session) (response : Response) : Report.Outcome :=
   let key := owner s.book
   ⟨invocation,[key.session,key.generation,key.revision],label response.status, response.progress,
-    response.publication.committed,response.publication.operation⟩
+    response.publication.committed,response.publication.operation,Report.protocol⟩
 
 private def reportFields (r : NU8Prefix.Replay) (s : Session) (response : Response)
     (rows diagnostics : Document) : List (String × Document) :=
@@ -167,7 +168,7 @@ private def reportFields (r : NU8Prefix.Replay) (s : Session) (response : Respon
   let root := r.controller.active
   let checked := visible (array fun emit => do
     for candidate in s.book.tips do emit (describe root s.book s.batch.isSome candidate))
-  let issued := visible (array fun emit => NU8Report.chronological active.frames fun f =>
+  let issued := visible (array fun emit => Report.chronological active.frames fun f =>
     emit (value [f.request.rank,f.session,f.generation,f.request.block.source.receivedAt]))
   [("status",value (label response.status)),("rank",value response.rank),
     ("owner",value [key.session,key.generation,key.revision]),("notices",value s.book.journal.notices.length),
@@ -181,17 +182,17 @@ private def reportFields (r : NU8Prefix.Replay) (s : Session) (response : Respon
     response.publication.operation.toList.map fun name => ("operation",value name)
 
 private def reportDocument (r : NU8Prefix.Replay) (s : Session) (response : Response)
-    (attempts : Option NU8Report.Attempts) : Document := fun write => do
+    (attempts : Option Report.Attempts) : Document := fun write => do
   let assurance ← NU8Acceptance.assuranceFields s.batch s.book.current.active.image.recent
   let (rows, diagnostics) ← match attempts with
-    | none => pure (NU8Report.emptyAttempts, NU8Report.emptyDiagnostics)
+    | none => pure (Report.emptyAttempts, Report.emptyDiagnostics)
     | some a => a.snapshot
   object (reportFields r s response rows diagnostics ++ assurance ++
     response.detailMonetary.toList.map ("detailMonetary", ·)) write
 
 private def report (r : NU8Prefix.Replay) (s : Session) (response : Response) (invocation frameBytes : Nat)
-    (attempts : Option NU8Report.Attempts := none) : IO Unit :=
-  NU8Report.deliver (outcomeFrameData invocation s response) frameBytes (reportDocument r s response attempts)
+    (attempts : Option Report.Attempts := none) : IO Unit :=
+  Report.deliver (outcomeFrameData invocation s response) frameBytes (reportDocument r s response attempts)
 
 /-- The historical job tag is not an owner. Re-prepare and authorize from
 scratch, checking every retained observation against the new contextual jobs. -/
@@ -253,7 +254,7 @@ def observedModernPrepare (old : BranchProbe.Providers) (modern : NU8Acceptance.
     (tree : TreeControl) (memo : Option (IO.Ref Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla.Memo))
     (budget session : Nat) (q : Zcash.Experimental.NU8.Acceptance.Scope) :
     IO (Except Zcash.Experimental.NU8.Acceptance.Failure (Zcash.Experimental.NU8.Acceptance.Ready q) ×
-      NU8Report.AttemptRecord) := do
+      Report.AttemptRecord) := do
   let traces ← IO.mkRef #[]
   let extra ← IO.mkRef []
   let check := fun p session log exchange =>
@@ -280,7 +281,7 @@ def observedHistoricalPrepare (old : BranchProbe.Providers) (modern : NU8Accepta
     (action : Option NU8Acceptance.ActionCheck) (exchange : NU8Acceptance.ExchangeMap)
     (tree : TreeControl) (memo : Option (IO.Ref Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla.Memo))
     (budget session : Nat) (c : Branch.Controller) (x : Branch.Candidate) :
-    IO (Except Branch.Failure (Branch.Checked c x) × NU8Report.AttemptRecord) := do
+    IO (Except Branch.Failure (Branch.Checked c x) × Report.AttemptRecord) := do
   let traces ← IO.mkRef #[]
   let result ← (authorizedValidators old modern action traces exchange tree memo budget).historical session c x
   let rows ← traces.get
@@ -295,7 +296,7 @@ def observedHistoricalPrepare (old : BranchProbe.Providers) (modern : NU8Accepta
   return (result,⟨row,[]⟩)
 
 private def observedValidators (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
-    (action : Option NU8Acceptance.ActionCheck) (attempts : NU8Report.Attempts)
+    (action : Option NU8Acceptance.ActionCheck) (attempts : Report.Attempts)
     (exchange : NU8Acceptance.ExchangeMap) (tree : TreeControl)
     (memo : Option (IO.Ref Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla.Memo))
     (budget : Nat) : Validators IO :=
@@ -314,7 +315,7 @@ private def observedValidators (old : BranchProbe.Providers) (modern : NU8Accept
 
 private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
     (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
-    (attempts : NU8Report.Attempts) (exchange : NU8Acceptance.ExchangeMap) (tree : TreeControl)
+    (attempts : Report.Attempts) (exchange : NU8Acceptance.ExchangeMap) (tree : TreeControl)
     (memo : Option (IO.Ref Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla.Memo))
     (action : Option NU8Acceptance.ActionCheck := none) : IO (Session × Response) := do
   let s := session.book
@@ -381,7 +382,7 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
   let v := observedValidators old modern action attempts exchange tree memo (s.current.generation + budget)
   if op == "check" && obj.size == 6 then
     let .ok rank := j.getObjValAs? Nat "rank" | return refuse .blocked
-    let .ok x := j.getObjVal? "block" >>= candidate | return refuse .blocked
+    let .ok x := j.getObjVal? "block" >>= candidate old.joinSplitSignatures | return refuse .blocked
     let (next,result) ← completeM v s key ⟨rank,x⟩
     return reply {session with book := next} result (some rank) 0 .null
   if op == "publish" && obj.size == 5 then
@@ -402,9 +403,11 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
     (tree : TreeControl := fun _ => none)
     (localCheck : Option NU8Acceptance.LocalCheck := none)
     (actionCheck : Option NU8Acceptance.ActionCheck := none) : IO Unit := do
+  let some (args, signatures) := JoinSplitSignatures.options args
+    | throw (IO.userError "expected JoinSplit signature deployment: legacy or modern")
   let (script,args) ← IO.ofExcept (NU8ScriptBackend.options args)
   let (workers,args) ← IO.ofExcept (NU8ParallelPool.options args)
-  let (limit,args) ← IO.ofExcept (NU8Report.frameOptions args)
+  let (limit,args) ← IO.ofExcept (Report.frameOptions args)
   let (spendBatch,args) ← IO.ofExcept (NU8BatchOwner.options args)
   let (localSinsemilla,args) := NU8Acceptance.sinsemillaOption args
   let (authorization,args) ← IO.ofExcept (NU8Acceptance.authorizationOptions args localCheck actionCheck)
@@ -421,13 +424,13 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
   let monitor : NoteTree.Supervision := {broken := ← IO.mkRef false}
   let replay ← NU8Prefix.replayTo ⟨profile,initPath,advance,sha,blake,native⟩
     legacy (some height) (some monitor) localSinsemilla localPedersen script localSapling
-    (authorization.action.map NU8Acceptance.historicalAction) sprout
+    (authorization.action.map NU8Acceptance.historicalAction) sprout signatures
   let session := (← IO.getRandomBytes 8).toUInt64LE!.toNat
   let batch ← spendBatch.mapM (NU8BatchOwner.create session)
   let initial : Session := {book := start replay.controller session ⟨.missing,0,none⟩, batch}
   let old : BranchProbe.Providers := ⟨sha,blake,← History.Backend.create blake,
     (← NoteTree.Backend.create native).supervise monitor, (← NoteTree.Backend.createSapling native).supervise monitor,
-    true,← IO.mkRef replay.controller.generation,script,none,{},none,localSapling,sprout⟩
+    true,← IO.mkRef replay.controller.generation,script,none,{},signatures,localSapling,sprout⟩
   let p : NU8Acceptance.Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai script,
     (← NoteTree.Backend.createSapling native).supervise monitor, (← NoteTree.Backend.create native).supervise monitor,shielded,
     #["python3","-I","-S","-B","tools/nu8_header_provider.py"],← IO.mkRef 60000,
@@ -442,13 +445,12 @@ def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
     let mut invocation := 1
     repeat
       let state ← installed.get
-      match ← reader.readFrame with
-      | .ok none => break
-      | .error _ => report replay state {status := .blocked} invocation (← reader.lastFrameBytes.get)
-      | .ok (some body) =>
-        let bytes ← reader.lastFrameBytes.get
-        NU8Report.withAttempts fun attempts =>
-          discard <| NU8Report.publishThenReport (do
+      match ← reader.readMeasured with
+      | .eof => break
+      | .malformed _ bytes | .oversize bytes => report replay state {status := .blocked} invocation bytes
+      | .line body bytes =>
+        Report.withAttempts fun attempts =>
+          discard <| Report.publishThenReport (do
             let result ← operate replay state body old p attempts exchange tree memo authorization.action
             installed.set result.1
             return result) fun (next,response) =>

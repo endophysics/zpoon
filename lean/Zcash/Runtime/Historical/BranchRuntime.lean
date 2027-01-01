@@ -3,6 +3,7 @@ module
 public import Zcash.Chain.Historical.SproutExec
 public import Zcash.Chain.Historical.SeedExec
 public import Zcash.Runtime.Historical.Protocol
+public import Zcash.Runtime.Historical.BranchAttemptReport
 public import Zcash.Runtime.Historical.JoinSplitSignatures
 public import Zcash.Runtime.Historical.JoinSplitProofs
 public import Zcash.Runtime.Historical.History
@@ -55,6 +56,54 @@ public def stateFields (state : LocalState.Mode) : List (String × Json) :=
 
 public abbrev Transport := ExceptT Failure IO
 
+/-- All frontiers of a Sapling authorization use the common binding scope,
+including the ZIP 243 components and final message. Script replay reserves
+ordinals 4 and above. -/
+@[expose] public def saplingDigestBatch (requests : List Blake2b256.Batch.Request) : Bool :=
+  requests.head?.bind (·.signingRequest) == some 3
+
+private def streamOperation (provider : ScriptBackend.Backend)
+    (requests : List Blake2b256.Batch.Request) : IO (Except Failure (List Blake2b256.Batch.Reply)) :=
+  tryCatch (Except.ok <$> provider.blake requests) fun _ => do
+    let failure ← provider.takeFailure
+    pure (.error (match failure with
+      | some cause => if cause.kind == .resource then .resource else .provider
+      | none => .provider))
+
+private def streamDigest (path : String) (requests : List Blake2b256.Batch.Request) :
+    IO (Except Failure (List Blake2b256.Batch.Reply)) := do
+  let provider ← ScriptBackend.Backend.create path
+  tryFinally (streamOperation provider requests) provider.stop
+
+/-- Charge the prospective frame before constructing any hex. A large
+singleton is charged the whole frame by `blakeCost`, forcing partitioning. -/
+public def saplingPartition (requests : List Blake2b256.Batch.Request) : Bool :=
+  requests.foldl (fun size r => size + ScriptBackend.blakeCost r) 3 > ScriptBackend.maxFrame
+
+/-- Preserve the ordinary primitive and its audit. A larger Sapling frontier
+uses the existing ordered native partitioner/incremental hasher, never a
+local substitution. The explicitly selected concrete actor has no wire frame. -/
+public def blakeExchange (p : Providers) (trace : IO.Ref (List Json))
+    (requests : List Blake2b256.Batch.Request) : Transport (List Blake2b256.Batch.Reply) := ExceptT.mk do
+  if saplingDigestBatch requests then
+    if p.localHash then return .ok (ConcreteBlake.exchange requests)
+    if saplingPartition requests then
+      return ← streamDigest p.note.path requests
+  else if p.localHash then
+    if requests.isEmpty then return .ok []
+    if requests.any (fun r => r.input.size > Blake2b256.Batch.maxInputBytes) then return .error .resource
+    if let .error _ ← (SignatureDigest.envelope requests).run then return .error .resource
+    return .ok (ConcreteBlake.exchange requests)
+  match ← (SignatureDigest.exchange p.blake trace requests).run with
+  | .error .transportLimit | .error .requestLimit => return .error .resource
+  | .error _ => return .error .provider
+  | .ok replies => return .ok replies
+
+public theorem blakeExchange_sapling_concrete {p : Providers} {trace requests}
+    (mode : p.localHash = true) (site : saplingDigestBatch requests = true) :
+    (blakeExchange p trace requests).run = pure (.ok (ConcreteBlake.exchange requests)) := by
+  simp [blakeExchange, mode, site]
+
 public def backend (p : Providers)
     (mode : Zcash.Validation.Historical.Ironwood.ProofMode := .native) : IO (Backend Transport) := do
   let job ← p.sequence.modifyGet fun n => (n + 1, n + 1)
@@ -64,16 +113,7 @@ public def backend (p : Providers)
     | .error .transportLimit => return .error Failure.resource
     | .error _ => return .error .provider
     | .ok replies => return .ok replies
-  let blake := fun (requests : List Blake2b256.Batch.Request) => ExceptT.mk do
-    if p.localHash then
-      if requests.isEmpty then return .ok []
-      if requests.any (fun r => r.input.size > Blake2b256.Batch.maxInputBytes) then return .error Failure.resource
-      if let .error _ ← (SignatureDigest.envelope requests).run then return .error Failure.resource
-      return .ok (ConcreteBlake.exchange requests)
-    match ← (SignatureDigest.exchange p.blake trace requests).run with
-    | .error .transportLimit | .error .requestLimit => return .error .resource
-    | .error _ => return .error .provider
-    | .ok replies => return .ok replies
+  let blake := blakeExchange p trace
   let authorize : MixedBlockValidation.Prepared → List Receipt → Transport (Exchanges Transport) := fun scope receipts => do
     let jobs := externalJobs p.state (jobs p scope mode)
     let receipts ← ExceptT.mk (pure ((p.sproutGroth16.normalize scope
@@ -118,26 +158,10 @@ public def backend (p : Providers)
   return ⟨sha, blake, authorize, job⟩
 
 private def reportLocal {c x} (p : Providers) (mode : Zcash.Validation.Historical.Ironwood.ProofMode)
-    (accepted : Checked c x) : IO Unit := do
-  let saplingFields := match accepted.localAuthorization with
-    | none => []
-    | some ⟨_, inventory⟩ => [("saplingProofMode", toJson "local-sapling"),
-        ("localSapling", RedJubjub.localObservation inventory)]
-  let actionFields := match accepted.localAction with
-    | none => []
-    | some ⟨_, inventory⟩ => [("ironwoodProofMode", toJson mode.name),
-        ("localAction", Zcash.Runtime.Historical.Ironwood.observation mode inventory)]
-  let sprout := p.sproutGroth16.mode
-  let proofFields := if sprout == .native then [] else
-    JoinSplitProofs.fields sprout ++ [("sproutGroth16Proofs", JoinSplitProofs.observations accepted.result)]
-  unless saplingFields.isEmpty && actionFields.isEmpty && proofFields.isEmpty && !p.state.enabled do
-    let residual := JoinSplitSignatures.wireJobs p.joinSplitSignatures
-      (externalJobs p.state (accepted.result.receipts.map (·.job)))
-    let row := Json.mkObj <| stateFields p.state ++ saplingFields ++ actionFields ++ proofFields ++ [
-      ("finished", toJson true), ("issued", toJson (c.generation + 1)),
-      ("height", toJson accepted.result.after.height),
-      ("receiptJobs", Protocol.encodeJobs (sprout.wireJobs residual))]
-    IO.eprintln row.compress
+    (accepted : Checked c x) : IO Unit :=
+  traceAttempt mode p.sproutGroth16.mode p.joinSplitSignatures (stateFields p.state)
+    (fun jobs => p.sproutGroth16.mode.wireJobs
+      (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state jobs))) c accepted
 
 /-- Apply an opt-in checked exchange realization without replacing the live
 provider, authorizer, job allocation or historical issuance path. -/
@@ -190,7 +214,7 @@ public def candidateWith (mode : Option JoinSplitPlan.LocalSignatureMode) (frame
       (← request.getObjValAs? Nat "start") == 0 && (← request.getObjValAs? Nat "limit") == raw.size &&
       (← request.getObjVal? "parentHistoryRoot") == .null && receivedAt < 2^64 && raw.size ≤ 2100000 do
     throw "expected exact original frame"
-  let .ok receipts := JoinSplitSignatures.decode mode (← frame.getObjVal? "finalize").compress
+  let .ok receipts := JoinSplitSignatures.decodeJson mode (← frame.getObjVal? "finalize")
     | throw "invalid receipt envelope"
   return ⟨⟨raw, receivedAt⟩, receipts⟩
 

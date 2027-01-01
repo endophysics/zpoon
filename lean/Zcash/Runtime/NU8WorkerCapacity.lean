@@ -15,6 +15,7 @@ import all Init.System.IO
 import all Init.System.ST
 import all Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8Report
+import all Zcash.Runtime.Report
 import all Zcash.Runtime.Historical.NoteTree
 
 @[expose] public section
@@ -214,22 +215,22 @@ end BatchSchedule
 
 namespace Selection
 
-open NU8ReportRefinement
+open ReportRefinement
 
 /-- The real selector starts the checker only at the return of its two
 privately allocated recording cells. The caller cannot choose a future
 world in which the current attempt's ownership has already changed. -/
 structure ModernCells (initial : World) (rows : IO.Ref (Array Json))
-    (extra : IO.Ref (List (String × NU8Report.Document))) (reached : World) : Prop where
+    (extra : IO.Ref (List (String × Report.Document))) (reached : World) : Prop where
   allocated : ∃ u : World,
     (IO.mkRef (#[] : Array Json) : IO (IO.Ref (Array Json))) initial = .ok rows u ∧
-    (IO.mkRef ([] : List (String × NU8Report.Document)) : IO (IO.Ref (List (String × NU8Report.Document))))
+    (IO.mkRef ([] : List (String × Report.Document)) : IO (IO.Ref (List (String × Report.Document))))
       u = .ok extra reached
 
 structure ModernStart (initial reached : World) : Prop where
   allocated : ∃ rows extra, ModernCells initial rows extra reached
 
-def modernRecorder (rows : IO.Ref (Array Json)) (extra : IO.Ref (List (String × NU8Report.Document))) :
+def modernRecorder (rows : IO.Ref (Array Json)) (extra : IO.Ref (List (String × Report.Document))) :
     NU8AttemptCapacity.Recorder := fun row => do
   extra.set row.extra
   rows.modify (·.push row.fields)
@@ -269,8 +270,8 @@ def spoolRowNeed (cut : AttemptCut) (mandatory : Nat) : Vector
 
 /-- The disk obligation belongs to one exact reached row at its own
 append boundary, not to all conceivable rows after any live world. -/
-structure ModernSpool {α : Type} (live : World → Prop) (attempts : NU8Report.Attempts)
-    (prepare : IO (α × NU8Report.AttemptRecord)) (initial : World) (host : Vector) : Prop where
+structure ModernSpool {α : Type} (live : World → Prop) (attempts : Report.Attempts)
+    (prepare : IO (α × Report.AttemptRecord)) (initial : World) (host : Vector) : Prop where
   reserve : ∀ result row u, prepare initial = .ok (result,row) u → live u →
     ∃ cut observed bytes, readAttemptCut attempts u = .ok cut observed ∧
       MeasuredDocumentBytes (mandatoryAttemptDocument row) bytes ∧ Covers host (spoolRowNeed cut bytes)
@@ -300,7 +301,7 @@ theorem prepared_modern {old p action memo budget session q s supervisor live}
     (refs : NU8AttemptCapacity.References live)
     (confirm : ModernConfirmation live p action session q s supervisor)
     (accepted : ∀ result, post result → result.isOk = true)
-    (run : ∀ (rows : IO.Ref (Array Json)) (extra : IO.Ref (List (String × NU8Report.Document))) t,
+    (run : ∀ (rows : IO.Ref (Array Json)) (extra : IO.Ref (List (String × Report.Document))) t,
       ModernStart s t → live t →
       NU8AttemptCapacity.RecordOutput live rows (some (modernRecorder rows extra)) →
       At (NU8AttemptCapacity.selectedWorker p action session rows (some (modernRecorder rows extra)) q)
@@ -310,7 +311,7 @@ theorem prepared_modern {old p action memo budget session q s supervisor live}
   unfold modernPreparation NU8Selection.observedModernPrepare
   apply (captured (refs.allocOwned (#[] : Array Json) s initial)).bind
   intro rows s₁ ⟨first,ownsRows,live₁⟩
-  apply (captured (refs.allocOwned ([] : List (String × NU8Report.Document)) s₁ live₁)).bind
+  apply (captured (refs.allocOwned ([] : List (String × Report.Document)) s₁ live₁)).bind
   intro extra s₂ ⟨second,ownsExtra,live₂⟩
   have cells : ModernCells s rows extra s₂ := ⟨s₁,first,second⟩
   have emit : NU8AttemptCapacity.RecordOutput live rows (some (modernRecorder rows extra)) := by
@@ -358,7 +359,7 @@ a retained replay. The actual incoming state and paired tree job are fixed. -/
 structure ModernEdge (live : World → Prop) (atWorld : World) (m : Meaning) (s : State)
     (g : Nat) (raw : Zcash.Chain.Historical.Branch.Input) (i : SourceHistory.Input)
     (x : Prescription) (p : NU8Acceptance.Providers) (old : BranchProbe.Providers)
-    (action : NU8AttemptCapacity.Action) (attempts : NU8Report.Attempts)
+    (action : NU8AttemptCapacity.Action) (attempts : Report.Attempts)
     (memo : Option (IO.Ref ProtocolSinsemilla.Memo)) (budget session job : Nat) (host : Vector)
     (plan : MixedShielded.Plan) (r : Answers) (rows : List (Nat × Json)) : Prop where
   run : ModernRun p live atWorld job
@@ -414,7 +415,7 @@ theorem reached_source_at {m s g raw i trees mmr plan r rows live p action sessi
     exact ran.weaken fun _ _ ⟨alive,out,result,after,deterministic⟩ =>
       ⟨alive,out,result,after,after.symm ▸ validSource,deterministic⟩
 
-def reportNeed (plan : SelectedReport) (extent : NU8Report.Extent) : Vector
+def reportNeed (plan : SelectedReport) (extent : Report.Extent) : Vector
   | .observationBytes => extent.wireBytes
   | .observationPayloadBytes => extent.bytes
   | .observationFrameBytes => (reportStorage plan.outcome extent).frameBytes
@@ -432,7 +433,7 @@ theorem publication_report_covered {replay ss rank full result invocation line a
       (selectPublicationReport replay ss rank full result invocation (commandExtent [line]).peakBytes attempts) extent)) :
     extent.wireBytes ≤ host .observationBytes ∧
       extent.frames ≤ host .observationFrames ∧
-      (NU8Report.completeFrame
+      (Report.completeFrame
         (selectPublicationReport replay ss rank full result invocation (commandExtent [line]).peakBytes attempts).outcome
         extent.bytes extent.highWater).utf8ByteSize ≤ host .observationFrameBytes :=
   ⟨cover .observationBytes,cover .observationFrames,

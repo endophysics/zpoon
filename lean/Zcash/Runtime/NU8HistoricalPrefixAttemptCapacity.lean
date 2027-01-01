@@ -36,7 +36,8 @@ theorem HistoricalPrefixFile.admitted_vacancy {m setup file use actions lines li
     (room : c.generation < setup.last) (before : live c.generation s)
     (after : live (c.generation + 1) t)
     (read : file.getLine s = .ok (lines (c.generation + 1)) t) :
-    ∃ x scope, decodeAdvance (c.generation + 1) c.generation (lines (c.generation + 1)) = .ok x ∧
+    ∃ x scope, decodeAdvance (c.generation + 1) c.generation (lines (c.generation + 1))
+      setup.providers.joinSplitSignatures = .ok x ∧
       MixedBlockValidation.prepare m.sha Blake2b256.Model.hash c.active.state
         ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt = .ok scope ∧
       SourceVacantTransactions c.active.state.utxos scope.commitments.projection.block.transactions := by
@@ -59,10 +60,10 @@ theorem replayFile_historical_complete {m setup file use actions lines live s}
 /-- The ordinary startup worker reaches its original historical cut using the
 selected historical producer and the real file/cleanup actions. -/
 theorem replayTo_historical_complete {m input legacyH600 cut supervision localSinsemilla localPedersen
-    script localSapling actions sprout lines s} {live : World → Prop}
+    script localSapling actions sprout signatures lines s} {live : World → Prop}
     {positioned : IO.FS.Handle → Nat → World → Prop} {finished : World → Prop}
     {initialized : ReplaySetup → Prop}
-    (start : At (prepareReplay input legacyH600 cut supervision localPedersen script localSapling sprout) s
+    (start : At (prepareReplay input legacyH600 cut supervision localPedersen script localSapling sprout signatures) s
       (fun setup t => live t ∧ setup.initial.height = 0 ∧ setup.initial.profile = setup.deployment ∧
         initialized setup))
     (openFile : ∀ setup t, initialized setup → live t →
@@ -76,7 +77,8 @@ theorem replayTo_historical_complete {m input legacyH600 cut supervision localSi
         (positioned file) (HistoricalAttemptPrefixSupply m (positioned file)) v)
     (cleanup : ∀ setup file t, initialized setup → positioned file setup.last t →
       At (stopReplay setup.providers supervision) t (fun _ u => finished u)) :
-    At (replayTo input legacyH600 cut supervision localSinsemilla localPedersen script localSapling actions sprout) s
+    At (replayTo input legacyH600 cut supervision localSinsemilla localPedersen script localSapling actions sprout
+      signatures) s
       (fun r t => finished t ∧ ∃ setup, initialized setup ∧
         HistoricalReplay m (historicalReceiptMode setup.providers actions) setup lines r) :=
   replayTo_complete start openFile setupMode files (fun file => historical_attempt_prefix_delivery m (positioned file)) cleanup

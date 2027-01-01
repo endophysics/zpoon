@@ -107,15 +107,15 @@ private def render (id : String) (parent : Parent) (q : Proposal) : Json := Id.r
 def report (id : String) (parent : Parent) (q : Proposal) : Except String Json :=
   (checked q).map fun _ => render id parent q
 
-open NU8Report (Document array object value json)
+open Report (Document array object value json)
 
 private def coinDocument (c : Coin) : Document := object (
-  [("hash",NU8Report.hex c.point.hash.toWireBytes),("index",json (dec c.point.index.toNat)),
+  [("hash",Report.hex c.point.hash.toWireBytes),("index",json (dec c.point.index.toNat)),
    ("value",json (signed c.payload.value)),("created",json (dec c.created)),("coinbase",value c.coinbase),
    ("version",json (signed c.version)),("creator",json (optional dec c.creator))] ++ match c.payload with
-  | .legacy o => [("kind",value "legacy"),("script",NU8Report.hex o.scriptPubKey)]
+  | .legacy o => [("kind",value "legacy"),("script",Report.hex o.scriptPubKey)]
   | .pq o => [("kind",value "pq"),("format",json (dec o.format.toNat)),("scheme",json (dec o.scheme.toNat)),
-      ("commitment",NU8Report.hex o.commitment.toWireBytes)])
+      ("commitment",Report.hex o.commitment.toWireBytes)])
 
 private def parentDocument (p : Parent) : Document := object [
   ("context",json (renderCut p.economics.cut)),
@@ -143,7 +143,7 @@ private def renderDocument (id : String) (parent : Parent) (q : Proposal) : Docu
         | none => json .null
         | some y => Zcash.Runtime.WireV7.DigestObservation.renderDocument id "concrete" y
       emit (object [("ordinal",json (dec x.frame.request.ordinal)),
-        ("txid",NU8Report.hex x.frame.txid.toWireBytes),
+        ("txid",Report.hex x.frame.txid.toWireBytes),
         ("version",json (dec x.frame.version)),("coinbase",value x.frame.coinbase),
         ("spent",array fun put => do for c in x.spent do put (coinDocument c)),
         ("created",array fun put => do for c in creations b.cut.height x.frame do put (coinDocument c)),

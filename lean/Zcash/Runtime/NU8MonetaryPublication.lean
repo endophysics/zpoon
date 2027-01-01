@@ -46,7 +46,7 @@ noncomputable def chargedSource {m p session handle q out} {a : BatchReadback p 
   ⟨_,_,_,_,_,_,_,seen.transition law prior safe,seen.stages.skippedOutputs⟩
 
 private inductive WorkerReadback (p : NU8Acceptance.Providers) (session : Nat)
-    (traces : IO.Ref (Array Lean.Json)) (record : Option (NU8Report.AttemptRecord → IO Unit))
+    (traces : IO.Ref (Array Lean.Json)) (record : Option (Report.AttemptRecord → IO Unit))
     (q : Scope) (out : Ready q) (s t : World) where
   | ordinary (start : World)
       (ran : ordinaryAttemptWithRecord p session traces record q start = .ok (.ok out) t)
@@ -75,7 +75,7 @@ private theorem readRecordedWorker {p session traces emit q out s t}
     exact ⟨.opted h mode seen selected entered log finish run⟩
 
 private structure ReturnedWorker (p : NU8Acceptance.Providers) (session : Nat)
-    (traces : IO.Ref (Array Lean.Json)) (record : Option (NU8Report.AttemptRecord → IO Unit))
+    (traces : IO.Ref (Array Lean.Json)) (record : Option (Report.AttemptRecord → IO Unit))
     (check : Retained.Checker IO) (q : Scope) (out : Ready q) where
   start : World
   finish : World
@@ -115,14 +115,14 @@ noncomputable def recordedWorkerSource {m p session traces emit q out}
 
 /-- The non-injected selector used by the live, streaming publication command. -/
 def recordedSelectionChecks (old : Historical.BranchProbe.Providers) (providers : NU8Acceptance.Providers)
-    (action : Option NU8Acceptance.ActionCheck) (attempts : NU8Report.Attempts)
+    (action : Option NU8Acceptance.ActionCheck) (attempts : Report.Attempts)
     (memo : Option (IO.Ref ProtocolSinsemilla.Memo)) (budget : Nat) : Selection.Validators IO :=
   NU8Selection.observedValidators old providers action attempts id (fun _ => none) memo budget
 
 /-- The selected attempt's fields and deferred documents remain in their
 own references until the selector submits them to its spool. -/
 def recordSelectionAttempt (traces : IO.Ref (Array Lean.Json))
-    (extra : IO.Ref (List (String × NU8Report.Document))) (row : NU8Report.AttemptRecord) : IO Unit := do
+    (extra : IO.Ref (List (String × Report.Document))) (row : Report.AttemptRecord) : IO Unit := do
   extra.set row.extra
   traces.modify (·.push row.fields)
 
@@ -131,7 +131,7 @@ spool decides whether its result can be returned to publication. -/
 structure RecordedModernVisit (providers : NU8Acceptance.Providers) (action : Option NU8Acceptance.ActionCheck)
     (session : Nat) (q : Scope) (s : World) where
   traces : IO.Ref (Array Lean.Json)
-  extra : IO.Ref (List (String × NU8Report.Document))
+  extra : IO.Ref (List (String × Report.Document))
   result : Except Failure (Ready q)
   allocating : World
   start : World

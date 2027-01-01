@@ -67,7 +67,7 @@ modern edge. Both rounds start after the actual mode read. -/
 structure ModernBatchEdge (live : World → Prop) (atWorld : World) (m : Meaning) (s : State)
     (g : Nat) (raw : Zcash.Chain.Historical.Branch.Input) (i : SourceHistory.Input)
     (x : Prescription) (p : NU8Acceptance.Providers) (old : BranchProbe.Providers)
-    (action : Action) (attempts : NU8Report.Attempts)
+    (action : Action) (attempts : Report.Attempts)
     (memo : Option (IO.Ref ProtocolSinsemilla.Memo)) (budget session job : Nat) (host : Vector)
     (plan : MixedShielded.Plan) (r : Answers) (rows : List (Nat × Json))
     (h : NU8BatchOwner.Handle) (mode : Parallel.SpendBatch.Mode) (lock : NU8BatchOwner.LockModel h) : Prop where

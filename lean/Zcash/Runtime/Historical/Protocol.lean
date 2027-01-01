@@ -25,7 +25,6 @@ private def minI32 : Int := -2_147_483_648
 private def maxI32 : Int := 2_147_483_647
 private def minI64 : Int := -9_223_372_036_854_775_808
 private def maxI64 : Int := 9_223_372_036_854_775_807
-private def maxItems : Nat := 2_000_000
 private def snapshotPageEntries : Nat := 256
 
 inductive DecodeFailure where
@@ -133,7 +132,6 @@ private def hexBytesGo : List Char → ByteArray → Decode ByteArray
 
 private def hexBytes (json : Json) : Decode ByteArray := do
   let value ← string json
-  if value.utf8ByteSize > 2 * maxFrameBytes then fail "hex exceeds operational limit"
   hexBytesGo value.toList ByteArray.empty
 
 private def hex64 (json : Json) : Decode String := do
@@ -150,7 +148,6 @@ private def hash32 (json : Json) : Decode Hash32 := do
 
 private def values (decode : Json → Decode α) (json : Json) : Decode (List α) := do
   let array ← json.getArr?.mapError (fun _ => .malformed "array expected")
-  if array.size > maxItems then fail "array exceeds operational limit"
   let reversed ← array.foldlM (init := []) fun reversed item => do
     pure ((← decode item) :: reversed)
   pure reversed.reverse
@@ -830,6 +827,13 @@ private def decodeLine (worker : Worker) (line : String) (compareJoinSplitSignat
   if line.utf8ByteSize > maxFrameBytes then fail "frame exceeds operational limit"
   let json ← Json.parse line |>.mapError (fun _ => .malformed "malformed JSON")
   decodeRequest worker json compareJoinSplitSignature
+
+/-- A branch command can choose a physical frame budget independently of the
+legacy line reader. Decode its already parsed argument exactly once. -/
+def decodeFinalizeJson (frame : Json) (compareJoinSplitSignature : Bool := false) : Decode (List Receipt) := do
+  match ← decodeRequest .cold frame compareJoinSplitSignature with
+  | .finalize receipts => pure receipts
+  | _ => fail "expected finalize request"
 
 /-- Decode a retained finalize frame with the same association and shape
 inputs used by the historical worker. This does not certify its receipts. -/

@@ -2,7 +2,7 @@ module
 
 public import Zcash.Chain.Historical.BranchExec
 public import Lean.Data.Json
-import all Zcash.Runtime.Historical.Protocol
+public import Zcash.Runtime.Historical.BranchReport
 
 public section
 
@@ -26,7 +26,8 @@ def recoveryFields (failure : RecoveryFailure) : List (String × Json) :=
   | .sapling _ i stop => fields "sapling" i stop.operation stop.calls.length
   | .ironwood _ i stop => fields "ironwood" i stop.operation stop.calls.length
 
-def nativeActionSignature (job : Job) : Json :=
-  Json.mkObj [("stage", .str "completion"), ("reason", .str "native_invalid"), ("job", Protocol.jobJson job)]
+def nativeActionSignature (job : Job) : Report.Document :=
+  Report.object [("stage", Report.value "completion"), ("reason", Report.value "native_invalid"),
+    ("job", Protocol.jobDocument job)]
 
 end Zcash.Runtime.Historical.BranchDiagnostics

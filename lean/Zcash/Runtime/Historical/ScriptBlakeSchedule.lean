@@ -23,7 +23,7 @@ def ScopeFits (s : Scope) : Prop :=
   s.job < 2 ^ 64 ∧ s.occurrence < 2 ^ 64 ∧ s.index < 2 ^ 64 ∧
   s.signingRequest.all (· < 2 ^ 64) ∧ s.version.all (fun v => v == 3 || v == 4 || v == 6)
 
-private theorem layer_coordinates (scope : Scope) :
+theorem layer_coordinates (scope : Scope) :
     ∀ w : Work, ∀ r ∈ (w.layer scope).requests,
       ∃ stage person, r = scope.request stage person r.input
   | .done .. => by simp [Work.layer, Layer.pure]

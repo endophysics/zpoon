@@ -361,6 +361,7 @@ private theorem saplingOne {send} (law : BlakeReplies send) (j proj r) :
     Success (SaplingAuthorization.checkOneM send j proj r)
       (SaplingAuthorization.checkOneM (m := Id) ConcreteBlake.exchange j proj r) := by
   unfold SaplingAuthorization.checkOneM
+  simp only [Zcash.Transaction.Digest.V5.Staged.runSelectedM_eq]
   split
   · exact success_pure _
   · split

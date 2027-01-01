@@ -1555,7 +1555,7 @@ theorem pooledBundle_complete {live pool limits native observe trace session pla
     defaults in place of `BundleAt`'s already-captured mutable limits. -/
 structure Inputs (live : World → Prop) (a : NU8AttemptCapacity.Setup) (p : NU8Acceptance.Providers)
     (check : NU8AttemptCapacity.Action) (session : Nat) (c : Economics.Candidate) (plan : MixedShielded.Plan)
-    (r : Answers) (entry : World) (coins : NU8Report.Document) (scripts : NU8Transparent.Collected)
+    (r : Answers) (entry : World) (coins : Report.Document) (scripts : NU8Transparent.Collected)
     (rows : List Json) where
   serial : ∀ limits trace s, NU8AttemptCapacity.BundleAt a p check session c plan entry none coins scripts limits trace s →
     live s → SerialInputs live limits p.shielded (a.observers p check) trace session plan r.shielded rows

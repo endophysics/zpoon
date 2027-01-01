@@ -83,7 +83,7 @@ private theorem historical_returned {old p check memo traces limit session c x o
 command's spool, without constructing legacy attempt JSON documents. -/
 def recordedValidators (old : BranchProbe.Providers) (p : NU8Acceptance.Providers)
     (check : NU8Acceptance.ActionCheck) (memo : Option (IO.Ref ProtocolSinsemilla.Memo))
-    (attempts : NU8Report.Attempts) (limit : Nat) : Validators IO :=
+    (attempts : Report.Attempts) (limit : Nat) : Validators IO :=
   NU8Selection.observedValidators old p (some check) attempts id (fun _ => none) memo limit
 
 private theorem recorded_historical {old p check memo attempts limit session c x ok}

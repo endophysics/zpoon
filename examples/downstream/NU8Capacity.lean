@@ -133,7 +133,7 @@ theorem interrupted_output {publish : IO α} {report : α → IO Unit} {world : 
     (ran : At publish world installed)
     (closed : ∀ a t, installed a t → ∃ error u, report a t = .error error u) :
     ∃ a t e u, publish world = .ok a t ∧ installed a t ∧
-      Zcash.Runtime.NU8Report.publishThenReport publish report world = .error e u :=
+      Zcash.Runtime.Report.publishThenReport publish report world = .error e u :=
   report_stopped ran closed
 
 open Zcash.Runtime Zcash.Runtime.NU8AttemptCapacity Zcash.Runtime.NU8ScriptSupply in
@@ -185,6 +185,68 @@ theorem failed_replacement_keeps_money {m p book key tip base s t stop} {v : Val
 
 open Parallel.SpendBatch
 
+section NativeComparison
+open Zcash.Runtime.Historical Zcash.Validation.Historical JoinSplitPlan
+open Zcash.Chain.Historical Zcash.Primitives.Historical
+
+/-- The selected deployment retains both native job families and does not
+substitute local Sapling authorization. Use the same endpoint for every
+historical edge, including the eligibility recheck. -/
+def comparison (e : Endpoint) (key : Zcash.Primitives.Groth16.SelectedSproutKey) : Endpoint :=
+  { e with
+    historical := { e.historical with
+      localHash := true
+      localSapling := none
+      sproutGroth16 := .compare key
+      joinSplitSignatures := some (.compare .modern) }
+    providers := {e.providers with localSapling := none, localRedJubjub := false} }
+
+/-- Paired proof and signature verification, with the original occurrence
+order and native rows. The allocation and Script callback refer to the
+same normalized inventory, here the unchanged wire input. -/
+theorem comparison_authorize (e : Endpoint) (key : Zcash.Primitives.Groth16.SelectedSproutKey)
+    {sha blake cursor m mode b raw scope rows live s post}
+    (projected : MixedBlockProjection.Source sha blake cursor scope.commitments.projection)
+    (ordered : rows.map Receipt.job = historicalJobs (comparison e key).historical mode scope)
+    (verified : ∀ inventory, plan Zcash.Primitives.Sha256.hash Zcash.Primitives.Blake2b256.hash
+        scope.prepared scope.commitments.projection = .ok inventory →
+      let jobs := historicalJobs (comparison e key).historical mode scope
+      Groth16Rows scope.prepared jobs inventory.groth16Calls rows ∧
+      MixedBlockValidation.LocalSignatureSource (.compare .modern) scope jobs inventory rows)
+    (deliver : HistoricalAuthorizeDelivery m (comparison e key).historical mode b raw scope rows live s post) :
+    HistoricalAuthorizeTurns m (comparison e key).historical mode b raw scope rows live s post ∧
+    rows.map Receipt.job = (comparison e key).historical.sproutGroth16.mode.wireJobs
+      (JoinSplitSignatures.wireJobs (comparison e key).historical.joinSplitSignatures
+        (historicalJobs (comparison e key).historical mode scope)) := by
+  have source : HistoricalNormalizationSource (comparison e key).historical mode scope rows rows := by
+    apply HistoricalNormalizationSource.ofProjection projected
+    intro inventory h
+    obtain ⟨proofs, signatures⟩ := verified inventory h
+    exact ⟨rfl, fun _ => proofs, fun check eq => by
+      cases Option.some.inj eq
+      exact signatures⟩
+  exact ⟨HistoricalAuthorizeTurns.ofSource source deliver, source.wireJobs ordered⟩
+
+/-- V4 and V5/V6 use the captured backend's concrete Sapling exchange.
+The provider owns proof decisions; the two digest schedules require
+neither a preimage fit hypothesis nor a supplied interpreter result. -/
+theorem comparison_digests (e : Endpoint) (key : Zcash.Primitives.Groth16.SelectedSproutKey) (trace : IO.Ref (List Lean.Json))
+    (capture : ScriptTrace.Capture) (job : Nat) (scope : MixedBlockValidation.Prepared)
+    (rows : List Receipt) {s : World} {live : World → Prop} (ready : live s) :
+    let send := capture.exchange (BranchProbe.blakeExchange (comparison e key).historical trace)
+    let proj := scope.commitments.projection
+    HistoricalAt live s (SaplingAuthorization.checkM send job proj rows)
+      (SaplingAuthorization.checkM (m := Id) ConcreteBlake.exchange job proj rows) ∧
+    HistoricalAt live s (SaplingV4.checkM send job scope.prepared proj rows)
+      (SaplingV4.checkM (m := Id) ConcreteBlake.exchange job scope.prepared proj rows) := by
+  let actor : HistoricalDigest.SaplingActor (BranchProbe.blakeExchange (comparison e key).historical trace) :=
+    fun _ site => BranchProbe.blakeExchange_sapling_concrete rfl site
+  have captured := actor.capture capture
+  exact ⟨HistoricalDigest.sapling_direct _ captured _ _ _ ready,
+    HistoricalDigest.saplingV4_direct _ captured _ _ _ _ ready⟩
+
+end NativeComparison
+
 /-- A historical occurrence followed immediately by activation. The second
 source and its price are attached to the first actual installed child. -/
 theorem historical_then_activation {m recipes e limit live c x y s price next after}
@@ -209,8 +271,8 @@ that operation's own post-world. -/
 theorem two_line_startup {m setup file use actions lines live initial x₁ x₂}
     (height : setup.initial.height = 0) (profile : setup.initial.profile = setup.deployment)
     (cut : setup.last = 2) (opened : live 0 initial)
-    (decode₁ : decodeAdvance 1 0 (lines 1) = .ok x₁)
-    (decode₂ : decodeAdvance 2 1 (lines 2) = .ok x₂)
+    (decode₁ : decodeAdvance 1 0 (lines 1) setup.providers.joinSplitSignatures = .ok x₁)
+    (decode₂ : decodeAdvance 2 1 (lines 2) setup.providers.joinSplitSignatures = .ok x₂)
     (first : At file.getLine initial (fun row t => row = lines 1 ∧ live 1 t ∧
       HistoricalAttemptPrefixSupply m live setup.providers use actions (historicalPrefixInitial setup) x₁ t))
     (second : ∀ (ok : Branch.Checked (historicalPrefixInitial setup) x₁) t u,
@@ -234,7 +296,7 @@ theorem no_substituted_coin {m setup file use actions lines live initial c s t}
     (reached : HistoricalPrefixReached setup file use actions lines initial c s)
     (room : c.generation < setup.last) (before : live c.generation s) (after : live (c.generation + 1) t)
     (read : file.getLine s = .ok (lines (c.generation + 1)) t) :
-    ∃ x scope, decodeAdvance (c.generation + 1) c.generation (lines (c.generation + 1)) = .ok x ∧
+    ∃ x scope, decodeAdvance (c.generation + 1) c.generation (lines (c.generation + 1)) setup.providers.joinSplitSignatures = .ok x ∧
       MixedBlockValidation.prepare m.sha Zcash.Primitives.Blake2b256.Model.hash c.active.state
         ⟨x.source.raw,0,x.source.raw.size⟩ x.source.receivedAt = .ok scope ∧
       ∀ tx ∈ scope.commitments.projection.block.transactions, ∀ (d : Branch.Controller) coin v,
@@ -412,6 +474,48 @@ theorem covered_publication_money {m recipes params root paid tip ss line budget
     output laws current eligibleSpines (.deterministic trivial eligibleClean)
   exact ⟨committed,served.weaken fun _ _ ⟨r,t,ran,next,ok,origin,priced,admin,clean,money⟩ =>
     ⟨r,t,ran,next,ok,origin,priced,admin,clean trivial,money⟩⟩
+
+/-- Consume the selected native-Sapling / paired-Sprout services in the
+actual served publication. Both the installed book and its money evidence
+come from the unique reached return, not from a rerun of the suffix. -/
+theorem comparison_publication_money {m recipes params root paid tip ss line budget s live supervisor demand}
+    {boundary : Boundary m params} (deployment : Endpoint) (key : Zcash.Primitives.Groth16.SelectedSproutKey) (replay : Zcash.Runtime.NU8Prefix.Replay)
+    (command : PublishCommand ss line (ticket ss.book tip) budget true)
+    (domain : SupportedBook m recipes root paid ss.book tip) (auto : ss.capacity = none)
+    (owner : ss.batch = (comparison deployment key).providers.batch) (anchor : replay.controller.active = root)
+    (budgetRoom : (replacement ss.book.current.active tip.path).length ≤ budget)
+    (ready : (comparison deployment key).providers.sapling.supervision = some supervisor)
+    (mode : Zcash.Runtime.NU8AttemptCapacity.ActionMode (comparison deployment key).providers (comparison deployment key).action)
+    (effects : Zcash.Runtime.NU8AttemptCapacity.Effects (comparison deployment key).providers live)
+    (registered : RegisteredInputs ss.book 0 (Zcash.Experimental.NU8.Selection.sequence ss.book.current.active))
+    (inputs : Resources.RouteCapacity.Vector) (funded : Covers inputs (publicationNeed line ss.book tip demand))
+    (sources : ∀ base, rewind ss.book.current.session ss.book.current.generation ss.book.current.active
+        (handles ss.book.current.active tip.path) = .ok base →
+      Itinerary ((comparison deployment key).validators (ss.book.current.generation + budget))
+        (RankedHistory recipes (comparison deployment key).receiptMode
+          (HistoricalEdges (comparison deployment key) (ss.book.current.generation + budget) m live (inputs .attemptSpoolBytes)))
+        (EdgeSupply recipes (comparison deployment key) (ss.book.current.generation + budget) m True effects.refs (inputs .attemptSpoolBytes))
+        ⟨base,ss.book.current.generation,ss.book.current.session⟩
+        (replacement ss.book.current.active tip.path) s demand)
+    (cleanCut : ∀ base, rewind ss.book.current.session ss.book.current.generation ss.book.current.active
+        (handles ss.book.current.active tip.path) = .ok base → base.image.batchEntries = [])
+    (initial : live s) {installed invocation}
+    (output : ReportSupply (comparison deployment key) ss line (ticket ss.book tip) budget true s installed replay invocation inputs)
+    (laws : SelectionLaws boundary ((comparison deployment key).validators (ss.book.current.generation + budget)) (publicationInputs ss.book))
+    (current : SelectedSpine boundary ss.book.current.session ss.book.current.active)
+    (eligibleSpines : ∀ t ∈ eligible ss.book, Nonempty (SelectedSpine boundary ss.book.current.session t.path))
+    (eligibleClean : ∀ t ∈ eligible ss.book, t.path.image.batchEntries = []) :
+    let v := (comparison deployment key).validators (ss.book.current.generation + budget)
+    At (servedPublication (comparison deployment key) replay installed ss line invocation) s (fun next _ =>
+      ∃ (result : Result) (publishedAt : World),
+        publishM v ss.book (ticket ss.book tip) s = .ok result publishedAt ∧
+        next = {ss with book := result.book, saved := none} ∧ result.status = .published ∧
+        ∃ out : SelectedReadback boundary result.book.current.session result.book.current.active,
+          PublicationReplay v ss.book (ticket ss.book tip) result current out) := by
+  have reached := (covered_publication_money (boundary := boundary) (comparison deployment key)
+    replay command domain auto owner anchor budgetRoom ready rfl mode effects registered
+    inputs funded sources cleanCut initial output laws current eligibleSpines eligibleClean).2
+  exact reached.weaken fun _ _ ⟨r,t,ran,next,ok,_,_,_,_,money⟩ => ⟨r,t,ran,next,ok,money⟩
 
 open Zcash.Runtime Zcash.Runtime.NU8BatchPublication Zcash.Runtime.NU8MonetaryPublication
 open Zcash.Experimental.NU8.Selection.LiveBook (PublishCall)
@@ -623,6 +727,9 @@ theorem conditional_retry {d : NU8BatchPublication.Deployment} {e : Endpoint} {s
 #print axioms ReplayTariff.historical_then_activation
 #print axioms Recipe.frontier_separates
 #print axioms SourceStep.determined
+#print axioms comparison_authorize
+#print axioms comparison_digests
+#print axioms comparison_publication_money
 #print axioms covered_publication_money
 #print axioms conditional_publication_money
 #print axioms audit_publication_money

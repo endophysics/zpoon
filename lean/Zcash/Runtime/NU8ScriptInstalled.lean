@@ -25,7 +25,7 @@ transition, trace reference and configured collector. The guard reads the
 same answers as the authorization pipeline, not a supplied replay. -/
 structure Checked (mode : Mode) (p : NU8Acceptance.Providers) (session : Nat)
     (traces : IO.Ref (Array Lean.Json)) (q : Scope) (out : Ready q)
-    (record : Option (NU8Report.AttemptRecord → IO Unit) := none)
+    (record : Option (Report.AttemptRecord → IO Unit) := none)
     extends NU8ScriptAcceptanceIO.Checked p session q out where private mk ::
   start : ST.Internal.Void IO.RealWorld
   stop : ST.Internal.Void IO.RealWorld

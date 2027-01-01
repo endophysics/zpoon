@@ -69,11 +69,11 @@ private def render (id route : String) (out : Computed) : Json :=
 def success (id route : String) (out : Computed) : Except String Json :=
   (check out).map fun _ => render id route out
 
-open Zcash.Runtime.NU8Report (Document array object value)
+open Zcash.Runtime.Report (Document array object value)
 
 private def siteDocumentFields (s : Site) :=
   [("type",value s.id.key.typeId),("variant",value s.id.key.variant),
-    ("kind",value (kindName s.id.kind)),("index",value s.id.index),("info",NU8Report.hex s.info)]
+    ("kind",value (kindName s.id.kind)),("index",value s.id.index),("info",Report.hex s.info)]
 
 private def renderDocument (id route : String) (out : Computed) : Document :=
   let q := out.query
@@ -82,23 +82,23 @@ private def renderDocument (id route : String) (out : Computed) : Document :=
     ("job",value q.scope.job),("occurrence",value q.scope.occurrence),
     ("start",value q.cursor.position),("limit",value q.cursor.limit),
     ("branch",value out.view.envelope.header.branch),("contextual",value q.branch.isSome),
-    ("reconstructed",fun write => NU8Report.hex (fields out.view).reassemble write),
-    ("txid",NU8Report.hex out.result.txid.val),("auth",NU8Report.hex out.result.auth.val),
+    ("reconstructed",fun write => Report.hex (fields out.view).reassemble write),
+    ("txid",Report.hex out.result.txid.val),("auth",Report.hex out.result.auth.val),
     ("sites",array fun emit => do for site in inventory out.view do emit (object (siteDocumentFields site))),
     ("signatures",array fun emit => do
       let mut digests := out.result.signatures
       for signing in rows do
         let d :: rest := digests | throw (IO.userError "wrong signing cardinality")
         emit (object (siteDocumentFields signing.site ++
-          [("context",NU8Report.hex signing.context),("digest",NU8Report.hex d.val)]))
+          [("context",Report.hex signing.context),("digest",Report.hex d.val)]))
         digests := rest),
     ("trace",array fun emit => do
       for o in out.result.trace do
         let name ← IO.ofExcept (checkedRole o)
         let r := o.request
-        emit (object [("role",value name),("person",NU8Report.hex r.personalization.val),
+        emit (object [("role",value name),("person",Report.hex r.personalization.val),
           ("job",value r.job),("occurrence",value r.occurrence),("version",value r.version),
-          ("signingRequest",value r.signingRequest),("input",NU8Report.hex r.input),
-          ("digest",NU8Report.hex o.digest.val)]))]
+          ("signingRequest",value r.signingRequest),("input",Report.hex r.input),
+          ("digest",Report.hex o.digest.val)]))]
 
 end Zcash.Runtime.WireV7.DigestObservation

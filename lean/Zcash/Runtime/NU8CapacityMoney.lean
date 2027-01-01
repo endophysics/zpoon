@@ -178,7 +178,7 @@ theorem endpoint_recorded_selector {e : Endpoint} {d : Deployment} {check log bu
    indices in the closed path. A stale call cannot replace that path or
    reset its earlier reservations. -/
 def CumulativeDebits (d : Deployment) (i : Invocation) (check : Option NU8Acceptance.ActionCheck)
-    (attempts : NU8Report.Attempts) (book : Book) (key : Ticket) (origin s t : World)
+    (attempts : Report.Attempts) (book : Book) (key : Ticket) (origin s t : World)
     {owner : OwnedSession cap} (path : owner.Coordinates) (before : List Charge → Prop) : Prop :=
   ∃ earlier selected, before earlier ∧
     RecordedVisitCharges d i check attempts book (recordedPublishVisits d i check attempts book key s) selected ∧

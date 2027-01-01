@@ -1,5 +1,6 @@
 module
 
+public import Zcash.Runtime.Report
 public import Zcash.Runtime.Historical.Protocol
 public import Zcash.Validation.Historical.LocalJoinSplit
 
@@ -29,12 +30,27 @@ def decode (mode : Option LocalSignatureMode) (line : String) :=
   | some (.compare _) => Protocol.decodeSignatureComparisonFrame line
   | _ => Protocol.decodeFinalizeFrame line
 
+/-- A bounded branch command has already been parsed and counted once. -/
+def decodeJson (mode : Option LocalSignatureMode) (frame : Json) :=
+  Protocol.decodeFinalizeJson frame (match mode with | some (.compare _) => true | _ => false)
+
 /-- The standalone checker consumes an internal signature slot but no
 wire row. Comparison deliberately retains the original native observation. -/
 def wireJobs (mode : Option LocalSignatureMode) (jobs : List Job) : List Job :=
   match mode with
   | some (.standalone _) => jobs.filter (fun (j : Job) => j.kind != .joinSplitSignature)
   | _ => jobs
+
+theorem wireJobs_map (mode : Option LocalSignatureMode) (rows : List Receipt) :
+    (mode.elim rows (fun check => check.wireReceipts rows)).map Receipt.job =
+      wireJobs mode (rows.map Receipt.job) := by
+  cases mode with
+  | none => rfl
+  | some check =>
+    cases check with
+    | compare => rfl
+    | standalone =>
+      simp [Option.elim, LocalSignatureMode.wireReceipts, wireJobs, List.filter_map, Function.comp_def]
 
 def name : LocalSignatureMode → String
   | .standalone _ => "local"
@@ -47,6 +63,14 @@ private def fields (tx : Nat) (adapter revision : String) (key signature message
 
 def signatureDetail (tx : Nat) (adapter : String) (input : SignatureInput) : Json :=
   Json.mkObj (fields tx adapter input.revision.label input.key input.signature input.message)
+
+def observationsDocument (mode : LocalSignatureMode) (accepted : MixedBlockValidation.Accepted) : Report.Document :=
+  let adapter := (mode.deployment.adapter accepted.prepared.era).label
+  Report.array fun emit => do
+    for r in accepted.receipts do
+      if let some obs := r.sproutSignature then
+        emit (Report.json (Json.mkObj <| [("format", toJson obs.format), ("branchId", toJson obs.branchId)] ++
+          fields r.job.txIndex adapter obs.revision obs.publicKey obs.signature obs.sighash))
 
 def observations (mode : LocalSignatureMode) (accepted : MixedBlockValidation.Accepted) : Json :=
   let adapter := (mode.deployment.adapter accepted.prepared.era).label

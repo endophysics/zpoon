@@ -8,8 +8,8 @@ import all Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8ReportRefinementDemand
 
 public section
-namespace Zcash.Runtime.NU8ReportRefinement
-open Lean Zcash.Experimental.NU8 NU8Report
+namespace Zcash.Runtime.ReportRefinement
+open Lean Zcash.Experimental.NU8 Report
 
 /-- The selected acceptance outcome and live invocation diagnostics produce
 both the measuring and delivering actions. The retired pending job is not a
@@ -89,4 +89,4 @@ private theorem detach_selected (replay : NU8Prefix.Replay) (before : NU8Selecti
   cases NU8Selection.detachResponse before rank full
   simp only [SelectedReport.deliver, NU8Selection.report]
 
-end Zcash.Runtime.NU8ReportRefinement
+end Zcash.Runtime.ReportRefinement

@@ -44,12 +44,12 @@ def oldNeed (old : OldScript.Transcript) : Nat :=
 write. Zero selects the source-derived size. -/
 def Quota (a : Setup) (p : NU8Acceptance.Providers) (session : Nat)
     (c : Economics.Candidate) (plan : MixedShielded.Plan) (r : Answers)
-    (entry : World) (coins : NU8Report.Document) : Prop :=
+    (entry : World) (coins : Report.Document) : Prop :=
   ∀ pool cap s, ScriptsAt a p session c plan entry pool coins cap s → cap = 0 ∨ oldNeed r.old ≤ cap
 
 structure Supplied (live : World → Prop) (a : Setup) (p : NU8Acceptance.Providers)
     (check : Action) (session : Nat) (c : Economics.Candidate) (plan : MixedShielded.Plan)
-    (r : Answers) (entry : World) (coins : NU8Report.Document) where
+    (r : Answers) (entry : World) (coins : Report.Document) where
   scripts : NU8Transparent.Collected
   scriptRows : scripts.answers = r.scripts ∧ scripts.old = r.old
   scriptDelivery : ∀ pool cap s, ScriptsAt a p session c plan entry pool coins cap s → live s →
@@ -1124,7 +1124,7 @@ private theorem Waves.call {pool cap} (h : Waves live pool b id origin prepared 
 required for the pool and quota actually reached by this invocation. -/
 inductive Selected (live : World → Prop) (a : Setup) (p : NU8Acceptance.Providers)
     (session : Nat) (c : Economics.Candidate) (plan : MixedShielded.Plan)
-    (r : Answers) (entry : World) (coins : NU8Report.Document) where
+    (r : Answers) (entry : World) (coins : Report.Document) where
   | serial (mode : p.workers = none)
       (turns : Turns live p.scripts (collectorId session c) (collectorOrigin session c) c.prepared r)
   | parallel (mode : p.workers.isSome = true) (source : WaveSource p.scripts c.prepared r)
@@ -1133,7 +1133,7 @@ inductive Selected (live : World → Prop) (a : Setup) (p : NU8Acceptance.Provid
 
 structure Inputs (live : World → Prop) (a : Setup) (p : NU8Acceptance.Providers)
     (_check : Action) (session : Nat) (c : Economics.Candidate) (plan : MixedShielded.Plan)
-    (r : Answers) (entry : World) (coins : NU8Report.Document) where
+    (r : Answers) (entry : World) (coins : Report.Document) where
   selected : Selected live a p session c plan r entry coins
   quota : Quota a p session c plan r entry coins
 
@@ -1196,7 +1196,7 @@ open NU8AttemptCapacity (BatchSetup BatchPoolAt BatchScriptAt batchScript)
 /-- The enabled worker uses its already allocated batch plan when dispatching
 the same script families. Mode and quota are read at that actual entry. -/
 inductive BatchSelected (live : World → Prop) (config : BatchSetup) (p : NU8Acceptance.Providers)
-    (bp : Parallel.Plan) (r : Answers) (entry : World) (coins : NU8Report.Document) where
+    (bp : Parallel.Plan) (r : Answers) (entry : World) (coins : Report.Document) where
   | serial (mode : p.workers = none)
       (turns : Turns live p.scripts (collectorId bp.owner.session bp.owner.candidate)
         (collectorOrigin bp.owner.session bp.owner.candidate) bp.owner.candidate.prepared r)
@@ -1206,7 +1206,7 @@ inductive BatchSelected (live : World → Prop) (config : BatchSetup) (p : NU8Ac
           (collectorOrigin bp.owner.session bp.owner.candidate) bp.owner.candidate.prepared r cap)
 
 structure BatchInputs (live : World → Prop) (config : BatchSetup) (p : NU8Acceptance.Providers)
-    (bp : Parallel.Plan) (r : Answers) (entry : World) (coins : NU8Report.Document) where
+    (bp : Parallel.Plan) (r : Answers) (entry : World) (coins : Report.Document) where
   selected : BatchSelected live config p bp r entry coins
   quota : ∀ pool cap s, BatchScriptAt config p bp entry pool coins cap s → cap = 0 ∨ oldNeed r.old ≤ cap
 

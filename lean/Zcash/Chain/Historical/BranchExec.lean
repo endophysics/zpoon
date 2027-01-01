@@ -85,12 +85,14 @@ def rewind (generation : Nat) (path : Path) : List Handle → Except Failure Pat
 
 /-- Only indices into this session's active stack are accepted on the wire.
 An index on another fork or in the wrong position cannot select a substitute. -/
-def selectHandles (generation : Nat) : List Edge → List Nat → Except Failure (List Handle)
-  | _, [] => .ok []
-  | [], _ :: _ => .error .unavailable
-  | edge :: edges, id :: ids =>
-    if edge.issued = id then (selectHandles generation edges ids).map (handle generation edge :: ·)
-    else .error .record
+def selectHandles (generation : Nat) (edges : List Edge) (ids : List Nat) : Except Failure (List Handle) :=
+  go edges ids []
+where
+  go : List Edge → List Nat → List Handle → Except Failure (List Handle)
+    | _, [], acc => .ok acc.reverse
+    | [], _ :: _, _ => .error .unavailable
+    | edge :: edges, id :: ids, acc =>
+      if edge.issued = id then go edges ids (handle generation edge :: acc) else .error .record
 
 structure Interpreters where
   sha : Sha256.Interpretation

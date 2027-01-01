@@ -14,7 +14,7 @@ import all Init.System.ST
 public section
 namespace Zcash.Runtime.NU8Capacity.Selection
 open Lean Zcash.Experimental.NU8 Acceptance Resources.RouteCapacity
-open Zcash.Chain.Historical Zcash.Runtime.Historical NU8ReportRefinement
+open Zcash.Chain.Historical Zcash.Runtime.Historical ReportRefinement
 
 abbrev TraceCell := Option (IO.Ref (Array Json))
 

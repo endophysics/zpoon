@@ -16,7 +16,7 @@ open Lean Zcash.Experimental.NU8 Acceptance NU8AttemptCapacity
 and one-shot quotas are operating effects, not consensus assumptions. -/
 structure CollectorSupply (m : Meaning) {live : World → Prop} (refs : References live) (a : Setup)
     (p : NU8Acceptance.Providers) (check : Action) (session : Nat) (c : Economics.Candidate)
-    (plan : MixedShielded.Plan) (r : Answers) (entry : World) (coins : NU8Report.Document)
+    (plan : MixedShielded.Plan) (r : Answers) (entry : World) (coins : Report.Document)
     (frames : NU8ScriptSupply.Contexts (collectorId session c) (collectorOrigin session c) c.prepared r) where
   entered : live entry
   pool : ∀ workers, p.workers = some workers →
@@ -84,7 +84,7 @@ native/local authorization contract. -/
 structure BatchCollectorSupply (m : Meaning) {live : World → Prop} (refs : References live)
     (config : BatchSetup) (p : NU8Acceptance.Providers) (h : NU8BatchOwner.Handle)
     (check : Action) (mode : Parallel.SpendBatch.Mode) (lock : NU8BatchOwner.LockModel h)
-    (bp : Parallel.Plan) (r : Answers) (entry : World) (coins : NU8Report.Document) where
+    (bp : Parallel.Plan) (r : Answers) (entry : World) (coins : Report.Document) where
   pool : p.workers.isSome = true → At (NU8ParallelPool.create bp) entry (fun _ t => live t)
   script : NU8ScriptSupply.BatchInputs live config p bp r entry coins
   resetScripts : ∀ pool cap u v, BatchScriptAt config p bp entry pool coins cap u →

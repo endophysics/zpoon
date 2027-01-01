@@ -3,6 +3,7 @@ module
 public import Zcash.Validation.Historical.ScriptStagedProofs
 public import Zcash.Validation.Historical.SaplingCheckProofs
 public import Zcash.Validation.Historical.JoinSplitPlan.StagedProofs
+public import Zcash.Validation.Historical.JoinSplitPlan.BudgetProofs
 
 @[expose] public section
 
@@ -89,45 +90,26 @@ end ScriptExecution
 
 namespace SaplingAuthorization
 
-/-- Nonlocal V5 Sapling authorization still uses the per-message BLAKE
-cap. This budget is attached only to the actual receipt sites. -/
+/-- Every reached modern Sapling receipt uses its selected digest tree,
+including the exact resolved previous-output vector. -/
 theorem checkM_complete (hash : Interpretation) (exchange : List Batch.Request → List Batch.Reply)
     (truth : ∀ req, Batch.Truthful hash req (exchange req)) (job : Nat)
     (projection : MixedBlockProjection.Projection) (receipts : List Receipt)
-    (budget : ∀ receipt ∈ receipts, Budget projection receipt)
     (checked : check hash projection receipts = .ok ()) :
     checkM (m := Id) exchange job projection receipts = .ok () := by
   induction receipts with
   | nil => rfl
   | cons row rest ih =>
     have first := check_member checked List.mem_cons_self
-    have staged := checkOneM_complete hash exchange truth job projection row
-      (budget row List.mem_cons_self) first
+    have staged := checkOneM_complete hash exchange truth job projection row first
     simp only [check, first, bind, Except.bind] at checked
-    simp [checkM, staged, ih (fun r mem => budget r (List.mem_cons_of_mem _ mem)) checked]
+    simp [checkM, staged, ih checked]
 
 end SaplingAuthorization
 
 namespace JoinSplitPlan
 
 open Zcash.Transaction.SignatureDigest
-
-/-- Bounds the pure JoinSplit signature schedule on each selected transaction:
-SHA256d preimages, and both component and final personalized BLAKE messages. -/
-def SigningBudget (blake : Blake) (era : Zcash.Upgrades.Historical.Era) (target : Target) : Prop :=
-  (∀ bytes, signingSchedule era target = .ok (.sha256d bytes) →
-    bytes.size ≤ Zcash.Primitives.Sha256.Batch.maxInputBytes) ∧
-  (∀ schedule, signingSchedule era target = .ok (.personalized schedule) →
-    Staged.WithinLimit blake schedule)
-
-/-- Capacity checks concern source preimages only, never a proof verdict or a
-staged success. The hSig messages use just the selected descriptions. -/
-def Budget (blake : Blake) (prepared : Prepared) (projection : MixedBlockProjection.Projection) : Prop :=
-  ∀ sites target, targets projection = .ok sites → target ∈ sites →
-    SigningBudget blake prepared.era target ∧
-      ∀ description ∈ target.view.descriptions,
-        (messageFor (target.authorization.materialize target.view.bytes).publicKey description).size ≤
-          Batch.maxInputBytes
 
 private theorem signingAssembles (blake : Blake) {era target schedule}
     (chosen : signingSchedule era target = .ok (.personalized schedule)) :

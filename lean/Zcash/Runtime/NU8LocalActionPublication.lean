@@ -57,7 +57,7 @@ def selectedActionAttempt (p : NU8Acceptance.Providers) (check : NU8Acceptance.A
 
 /-- The selected Action attempt with the production observation sink. -/
 def selectedActionRecordAttempt (p : NU8Acceptance.Providers) (check : NU8Acceptance.ActionCheck)
-    (session : Nat) (traces : IO.Ref (Array Json)) (emit : NU8Report.AttemptRecord → IO Unit) : Retained.Checker IO :=
+    (session : Nat) (traces : IO.Ref (Array Json)) (emit : Report.AttemptRecord → IO Unit) : Retained.Checker IO :=
   recordedAttempt p session traces emit (some check)
 
 private theorem individual_returned {p check session traces record q out s t}

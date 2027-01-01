@@ -33,7 +33,7 @@ abbrev Fields := List (String × Json)
 
 structure Log where private mk ::
   fields : IO.Ref Fields
-  private documents : IO.Ref (List (String × NU8Report.Document))
+  private documents : IO.Ref (List (String × Report.Document))
 
 def Log.create (fields : Fields := []) : IO Log := do
   return ⟨← IO.mkRef fields, ← IO.mkRef []⟩
@@ -42,7 +42,7 @@ def Log.modify (log : Log) (f : Fields → Fields) : IO Unit := log.fields.modif
 
 def Log.get (log : Log) : IO Fields := log.fields.get
 
-def Log.document (log : Log) (name : String) (body : NU8Report.Document) : IO Unit :=
+def Log.document (log : Log) (name : String) (body : Report.Document) : IO Unit :=
   log.documents.modify ((name,body) :: ·)
 
 /-- Fixed by the worker executable, never supplied on the provider wire. -/
@@ -206,13 +206,13 @@ def headerExchange (mode : HeaderMode) (command : Array String) (deadline : IO.R
       ("result",observedReply result)]) :: ·)
     return result
 
-private def oldRecord (r : OldScript.Record) : NU8Report.Document :=
-  NU8Report.object [("transaction",NU8Report.value r.occurrence),("input",NU8Report.value r.input),
-    ("events",NU8Report.array fun emit => do
-      for event in r.events do emit (NU8Report.json (ScriptBackend.eventJson event)))]
+private def oldRecord (r : OldScript.Record) : Report.Document :=
+  Report.object [("transaction",Report.value r.occurrence),("input",Report.value r.input),
+    ("events",Report.array fun emit => do
+      for event in r.events do emit (Report.json (ScriptBackend.eventJson event)))]
 
 private def logTransparent (log : Log) (t : NU8Transparent.Collected) : IO Unit := do
-  log.document "old" (NU8Report.array fun emit => do
+  log.document "old" (Report.array fun emit => do
     for r in t.old.records do emit (oldRecord r))
   log.modify (("transparent",NU8PolicyProviders.report t.observations) :: ·)
 
@@ -249,7 +249,7 @@ private structure Engines where
   recovery : NU8Recovery.Selection → String → NU8ParallelWire.RecoveryCollector
 
 private def logScope (log : Log) (original : Json) (c : Economics.Candidate)
-    (coins : NU8Report.Document) : IO Unit := do
+    (coins : Report.Document) : IO Unit := do
   log.document "resolution" coins
   log.modify ([("scope",original),("deferred",toJson c.schedule.deferred),
     ("fdldf",toJson c.schedule.fdldf),("revision",.str c.schedule.revision)] ++ ·)
@@ -491,7 +491,7 @@ abbrev ExchangeMap := Backend IO → Backend IO
 private def attemptWithAction (p : Providers) (session : Nat) (traces : IO.Ref (Array Json))
     (exchange : ExchangeMap) (batch : Option NU8BatchOwner.Handle)
     (localAction : Option (ActionCheck × Option Parallel.SpendBatch.Mode)) (q : Scope)
-    (record : Option (NU8Report.AttemptRecord → IO Unit) := none) :
+    (record : Option (Report.AttemptRecord → IO Unit) := none) :
     IO (Except Failure (Ready q)) := do
   if p.localRedJubjub && p.localSapling.isSome then
     return .error (.unsupported "conflicting Sapling authorization modes")
@@ -620,10 +620,10 @@ private def attemptWithAction (p : Providers) (session : Nat) (traces : IO.Ref (
     | .error e => do
       close p
       pure [("status",.str (failure e).1),("reason",.str (failure e).2)]
-  let trace : NU8Report.AttemptRecord := ⟨.mkObj (details ++ fields), ← log.documents.get⟩
+  let trace : Report.AttemptRecord := ⟨.mkObj (details ++ fields), ← log.documents.get⟩
   match record with
   | none =>
-    let j ← NU8Report.collect trace.document
+    let j ← Report.collect trace.document
     traces.modify (·.push j)
   | some emit => emit trace
   return result
@@ -657,7 +657,7 @@ def attemptAuthorized (p : Providers) (action : Option ActionCheck) (session : N
     attemptWithAction p session traces exchange (if mode.isSome then p.batch else none) (some (check,mode)) q
 
 private def attemptRecordAuthorized (p : Providers) (action : Option ActionCheck) (session : Nat)
-    (traces : IO.Ref (Array Json)) (trace : NU8Report.AttemptRecord → IO Unit) (exchange : ExchangeMap) :
+    (traces : IO.Ref (Array Json)) (trace : Report.AttemptRecord → IO Unit) (exchange : ExchangeMap) :
     Retained.Checker IO := fun q => do
   if action.isSome && p.redpallas.isSome then
     return .error (.unsupported "conflicting Action authorization modes")
@@ -753,9 +753,11 @@ private def Assembly.refuse (a : Assembly) (reason : Failure) : Assembly :=
   {frameBytes := a.frameBytes, failure := a.failure.or (some reason)}
 
 private def readCommand (reader : Frames.Reader) : IO (Except String (Option Command) × Nat) := do
-  let frame ← reader.readFrame
-  let bytes ← reader.lastFrameBytes.get
-  return (frame >>= fun body => body.mapM decode, bytes)
+  match ← reader.readMeasured with
+  | .eof => return (.ok none, 0)
+  | .line line bytes => return ((decode line).map some, bytes)
+  | .malformed reason bytes => return (.error reason, bytes)
+  | .oversize bytes => return (.error "frame exceeds operational limit", bytes)
 
 /-- Each open switch owns one invocation. A refused switch drains its
 remaining parts, without retaining its rejected inputs or running a checker.
@@ -862,7 +864,7 @@ private def startup (r : NU8Prefix.Replay) (basis : Basis) :
     -- The genuine historical branch records remain untouched.
     return ({ r with initial := { r.initial with profile }, consensus }, { before with profile })
 
-open NU8Report (Document array object value json)
+open Report (Document array object value json)
 
 private def describeAssurance (edge : RetainedCore.Edge) : Document :=
   let a := edge.checked.assurance
@@ -879,11 +881,11 @@ private def assuranceFields (batch : Option NU8BatchOwner.Handle) (edges : List 
     return [("batch",← NU8BatchOwner.reportDocument h),
       ("assurance",array fun emit => do for edge in edges do emit (describeAssurance edge))]
 
-private def outcomeFrameData (invocation : Nat) (result : Result) : NU8Report.Outcome :=
+private def outcomeFrameData (invocation : Nat) (result : Result) : Report.Outcome :=
   let outcome := result.outcome
   let c := outcome.published
   let status := outcome.failure.elim result.status ((·.1) ∘ failure)
-  ⟨invocation,[c.session,c.generation],status,outcome.progress,result.committed,none⟩
+  ⟨invocation,[c.session,c.generation],status,outcome.progress,result.committed,none,Report.protocol⟩
 
 private def replyFields (basis : String) (r : NU8Prefix.Replay) (past : Zcash.Chain.Historical.Branch.Path)
     (result : Result) (rows diagnostics : Document) : List (String × Document) :=
@@ -902,21 +904,21 @@ private def replyFields (basis : String) (r : NU8Prefix.Replay) (past : Zcash.Ch
 
 private def replyDocument (basis : String) (r : NU8Prefix.Replay) (past : Zcash.Chain.Historical.Branch.Path)
     (result : Result) (batch : Option NU8BatchOwner.Handle)
-    (attempts : Option NU8Report.Attempts) : Document := fun write => do
+    (attempts : Option Report.Attempts) : Document := fun write => do
   let assurance ← assuranceFields batch result.outcome.published.active.records
   let (rows, diagnostics) ← match attempts with
-    | none => pure (NU8Report.emptyAttempts, NU8Report.emptyDiagnostics)
+    | none => pure (Report.emptyAttempts, Report.emptyDiagnostics)
     | some a => a.snapshot
   object (replyFields basis r past result rows diagnostics ++ assurance) write
 
 private def reply (basis : String) (r : NU8Prefix.Replay) (past : Zcash.Chain.Historical.Branch.Path)
     (result : Result) (invocation frameBytes : Nat) (batch : Option NU8BatchOwner.Handle)
-    (attempts : Option NU8Report.Attempts := none) : IO Unit :=
-  NU8Report.deliver (outcomeFrameData invocation result) frameBytes (replyDocument basis r past result batch attempts)
+    (attempts : Option Report.Attempts := none) : IO Unit :=
+  Report.deliver (outcomeFrameData invocation result) frameBytes (replyDocument basis r past result batch attempts)
 
 private def observedCheck (p : Providers) (action : Option ActionCheck) (session : Nat)
-    (exchange : ExchangeMap) (attempts : NU8Report.Attempts) : Retained.Checker IO := fun q => do
-  let record ← IO.mkRef (none : Option NU8Report.AttemptRecord)
+    (exchange : ExchangeMap) (attempts : Report.Attempts) : Retained.Checker IO := fun q => do
+  let record ← IO.mkRef (none : Option Report.AttemptRecord)
   let trace ← IO.mkRef #[]
   let checked ← attemptRecordAuthorized p action session trace (record.set ∘ some) exchange q
   let row := match ← record.get with
@@ -955,8 +957,8 @@ private def serve (p : Providers) (action : Option ActionCheck) (exchange : Exch
         else
           pure (if x.matches c then .ok x.op else .error (.stale "session/generation"),bytes,none)
     lookAhead := next
-    NU8Report.withAttempts fun attempts =>
-      discard <| NU8Report.publishThenReport (do
+    Report.withAttempts fun attempts =>
+      discard <| Report.publishThenReport (do
         let result ← operate (observedCheck p action c.session exchange attempts) c pending p.batch command
         installed.set (result.outcome.published,result.pending)
         return result) fun result =>
@@ -984,9 +986,11 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
     (shieldedLimits : NU8MixedShieldedWire.Limits)
     (oldTranscriptLimit : Nat := NU8OldScript.maxTranscriptBytes)
     (localCheck : Option LocalCheck := none) (actionCheck : Option ActionCheck := none) : IO Unit := do
+  let some (args, signatures) := JoinSplitSignatures.options args
+    | throw (IO.userError "expected JoinSplit signature deployment: legacy or modern")
   let (script,args) ← IO.ofExcept (NU8ScriptBackend.options args)
   let (workers,args) ← IO.ofExcept (NU8ParallelPool.options args)
-  let (frameBytes,args) ← IO.ofExcept (NU8Report.frameOptions args)
+  let (frameBytes,args) ← IO.ofExcept (Report.frameOptions args)
   let (spendBatch,args) ← IO.ofExcept (NU8BatchOwner.options args)
   let (localSinsemilla,args) := sinsemillaOption args
   let (authorization,args) ← IO.ofExcept (authorizationOptions args localCheck actionCheck)
@@ -1007,7 +1011,8 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
   let sprout ← JoinSplitProofs.initializeRoute authorization.sproutGroth16
   let localSapling ← authorization.saplingKeys
   let (replay,before) ← startup (← NU8Prefix.replay ⟨profile,initPath,advance,sha,blake,native⟩
-    legacyH600 localSinsemilla localPedersen script localSapling (authorization.action.map historicalAction) sprout) basis
+    legacyH600 localSinsemilla localPedersen script localSapling (authorization.action.map historicalAction)
+    sprout signatures) basis
   let co := before.profile.consensus
   let label := match basis with
     | .suppliedFunded => "supplied-funded"

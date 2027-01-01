@@ -105,14 +105,14 @@ theorem log_alloc_owned (refs : References live) (fields : NU8Acceptance.Fields)
   intro _ _ ⟨documentsOwned,hu⟩
   exact At.pure ⟨fieldsOwned,documentsOwned,hu⟩
 
-abbrev Recorder := NU8Report.AttemptRecord → IO Unit
+abbrev Recorder := Report.AttemptRecord → IO Unit
 
 /-- Availability of the actual recording callback. The live route does not
 render a diagnostic document into a compatibility JSON value. -/
 def RecordOutput (live : World → Prop) (traces : IO.Ref (Array Json)) (record : Option Recorder) : Prop :=
-  ∀ trace : NU8Report.AttemptRecord, match record with
+  ∀ trace : Report.AttemptRecord, match record with
   | none => Live live (do
-      let record ← NU8Report.collect trace.document
+      let record ← Report.collect trace.document
       traces.modify (·.push record))
   | some emit => Live live (emit trace)
 
@@ -125,10 +125,10 @@ def selectedWorker (p : NU8Acceptance.Providers) (check : Option NU8Acceptance.A
   | some emit => NU8Acceptance.attemptRecordAuthorized p check session traces emit id
 
 private theorem note_record {live : World → Prop} {record : Option Recorder}
-    (traces : IO.Ref (Array Json)) (output : RecordOutput live traces record) (trace : NU8Report.AttemptRecord) :
+    (traces : IO.Ref (Array Json)) (output : RecordOutput live traces record) (trace : Report.AttemptRecord) :
     Live live (match record with
       | none => do
-        let j ← NU8Report.collect trace.document
+        let j ← Report.collect trace.document
         traces.modify (·.push j)
       | some emit => emit trace) := by
   cases record <;> exact output trace
@@ -410,7 +410,7 @@ inductive PoolAt (p : NU8Acceptance.Providers) (session : Nat) (c : Economics.Ca
         .ok pool t) : PoolAt p session c plan entry (some pool) t
 
 def Setup.ScopeLogged (a : Setup) (session : Nat) (c : Economics.Candidate)
-    (coins : NU8Report.Document) (u v : World) : Prop :=
+    (coins : Report.Document) (u v : World) : Prop :=
   NU8Acceptance.logScope a.log (collectorOrigin session c) c coins u = .ok () v
 
 def Setup.ScriptsLogged (a : Setup) (scripts : NU8Transparent.Collected) (u v : World) : Prop :=
@@ -424,7 +424,7 @@ def Setup.GatePassed (a : Setup) (p : NU8Acceptance.Providers) (check : Action) 
 The read and its predecessor are not repeatable services. -/
 structure ScriptsAt (a : Setup) (p : NU8Acceptance.Providers) (session : Nat)
     (c : Economics.Candidate) (plan : MixedShielded.Plan) (entry : World) (pool : Option NU8ParallelPool.Pool)
-    (coins : NU8Report.Document) (cap : Nat) (s : World) : Prop where
+    (coins : Report.Document) (cap : Nat) (s : World) : Prop where
   reached : ∃ body u, PoolAt p session c plan entry pool body ∧
     a.ScopeLogged session c coins body u ∧
     (p.oldTranscriptLimit.get : IO Nat) u = .ok cap s
@@ -439,7 +439,7 @@ def resetMixed (p : NU8Acceptance.Providers) (plan : MixedShielded.Plan) : IO Un
 not an ownership grant for arbitrary updates to the provider's limit ref. -/
 structure MixedReadAt (a : Setup) (p : NU8Acceptance.Providers) (check : Action) (session : Nat)
     (c : Economics.Candidate) (plan : MixedShielded.Plan) (entry : World) (pool : Option NU8ParallelPool.Pool)
-    (coins : NU8Report.Document) (scripts : NU8Transparent.Collected) (limits : NU8MixedShieldedWire.Limits)
+    (coins : Report.Document) (scripts : NU8Transparent.Collected) (limits : NU8MixedShieldedWire.Limits)
     (trace : IO.Ref (List Json)) (read : World) : Prop where
   reached : ∃ cap u v reset logged allocated,
     ScriptsAt a p session c plan entry pool coins cap u ∧
@@ -453,7 +453,7 @@ structure MixedReadAt (a : Setup) (p : NU8Acceptance.Providers) (check : Action)
 source. The live predicate does not imply the old and new cap refs agree. -/
 structure BundleAt (a : Setup) (p : NU8Acceptance.Providers) (check : Action) (session : Nat)
     (c : Economics.Candidate) (plan : MixedShielded.Plan) (entry : World) (pool : Option NU8ParallelPool.Pool)
-    (coins : NU8Report.Document) (scripts : NU8Transparent.Collected) (limits : NU8MixedShieldedWire.Limits)
+    (coins : Report.Document) (scripts : NU8Transparent.Collected) (limits : NU8MixedShieldedWire.Limits)
     (trace : IO.Ref (List Json)) (s : World) : Prop where
   reached : ∃ cap u v reset logged allocated read,
     ScriptsAt a p session c plan entry pool coins cap u ∧
@@ -474,7 +474,7 @@ def noteEmpty (log : NU8Acceptance.Log) (rows : List Json) : IO Unit :=
 authorization gate, not by an arbitrary successful collector result. -/
 structure RecoveryAt (a : Setup) (p : NU8Acceptance.Providers) (check : Action) (session : Nat)
     (c : Economics.Candidate) (plan : MixedShielded.Plan) (entry : World) (pool : Option NU8ParallelPool.Pool)
-    (coins : NU8Report.Document) (scripts : NU8Transparent.Collected)
+    (coins : Report.Document) (scripts : NU8Transparent.Collected)
     (rows : List MixedShielded.Evidence × List Json) (trace : IO.Ref (List Json)) (s : World) : Prop where
   reached : ∃ limits bundleTrace u v buffered read logged gateAt allocAt,
     BundleAt a p check session c plan entry pool coins scripts limits bundleTrace u ∧
@@ -497,7 +497,7 @@ structure Delivery (live : World → Prop) (a : Setup) (p : NU8Acceptance.Provid
       At (NU8ParallelPool.create (Parallel.Plan.ofPrepared session (Setup.realization p) cap c plan))
         u (fun _ t => live t)
   report : ∀ pool u, PoolAt p session c plan entry (some pool) u → Live live pool.report
-  coins : NU8Report.Document
+  coins : Report.Document
   coinReport : TypedCoinReport.reportDocument s!"{session}:{c.original.input.job}" c.prepared.request.parent
     c.prepared.proposal = .ok coins
   scripts : NU8Transparent.Collected
@@ -773,10 +773,10 @@ private theorem bind_at_ok {x : IO α} {next : α → IO β} {s : World} {a : α
   simp only [EST.bind,ran]
 
 private theorem record_compatibility {live : World → Prop} {traces : IO.Ref (Array Json)}
-    (output : RecordOutput live traces none) (row : NU8Report.AttemptRecord) {s : World}
+    (output : RecordOutput live traces none) (row : Report.AttemptRecord) {s : World}
     (initial : live s) {next : Unit → IO α} {post : α → World → Prop}
     (tail : ∀ t, live t → At (next ()) t post) :
-    At (NU8Report.collect row.document >>= fun j => traces.modify (·.push j) >>= next) s post := by
+    At (Report.collect row.document >>= fun j => traces.modify (·.push j) >>= next) s post := by
   rw [← io_bind_assoc]
   exact (output row s initial).bind fun ⟨⟩ t ht => tail t ht
 
@@ -906,10 +906,10 @@ private def finishAttempt (p : NU8Acceptance.Providers) (localSinsemilla : Bool)
     | .error e => do
       NU8Acceptance.close p
       pure [("status",.str (NU8Acceptance.failure e).1),("reason",.str (NU8Acceptance.failure e).2)]
-  let trace : NU8Report.AttemptRecord := ⟨.mkObj (details ++ fields), ← a.log.documents.get⟩
+  let trace : Report.AttemptRecord := ⟨.mkObj (details ++ fields), ← a.log.documents.get⟩
   match record with
   | none =>
-    let j ← NU8Report.collect trace.document
+    let j ← Report.collect trace.document
     traces.modify (·.push j)
   | some emit => emit trace
   return result
@@ -1306,11 +1306,11 @@ theorem individual_round_mismatch {p : NU8Acceptance.Providers} {check : Action}
 
 /-- Production acceptance with the configured attempt spool. -/
 def observedWorker (p : NU8Acceptance.Providers) (check : Action) (session : Nat)
-    (attempts : NU8Report.Attempts) : Retained.Checker IO :=
+    (attempts : Report.Attempts) : Retained.Checker IO :=
   NU8Acceptance.observedCheck p check session id attempts
 
 private def attemptedRow (session : Nat) (q : Scope) (checked : Except Failure (Ready q))
-    (record : Option NU8Report.AttemptRecord) : NU8Report.AttemptRecord :=
+    (record : Option Report.AttemptRecord) : Report.AttemptRecord :=
   match record with
   | some row => row
   | none => ⟨Json.mkObj [
@@ -1322,7 +1322,7 @@ private def attemptedRow (session : Nat) (q : Scope) (checked : Except Failure (
 
 /-- Allocations made by the live acceptance wrapper before it enters the
 selected checker. -/
-def ObservedCells (s : World) (cell : IO.Ref (Option NU8Report.AttemptRecord))
+def ObservedCells (s : World) (cell : IO.Ref (Option Report.AttemptRecord))
     (trace : IO.Ref (Array Json)) (entered : World) : Prop :=
   ∃ middle, (IO.mkRef none : IO _) s = .ok cell middle ∧
     (IO.mkRef #[] : IO _) middle = .ok trace entered
@@ -1331,9 +1331,9 @@ def ObservedCells (s : World) (cell : IO.Ref (Option NU8Report.AttemptRecord))
 after its real callback and record read. A refused attempt without a
 callback has the worker's own fallback row, not a proof-chosen diagnostic. -/
 def ObservedAt (p : NU8Acceptance.Providers) (check : Action) (session : Nat) (q : Scope)
-    (s : World) (row : NU8Report.AttemptRecord) (t : World) : Prop :=
-  ∃ (cell : IO.Ref (Option NU8Report.AttemptRecord)) (trace : IO.Ref (Array Json)) (v w : World)
-      (checked : Except Failure (Ready q)) (seen : Option NU8Report.AttemptRecord),
+    (s : World) (row : Report.AttemptRecord) (t : World) : Prop :=
+  ∃ (cell : IO.Ref (Option Report.AttemptRecord)) (trace : IO.Ref (Array Json)) (v w : World)
+      (checked : Except Failure (Ready q)) (seen : Option Report.AttemptRecord),
     ObservedCells s cell trace v ∧
     selectedWorker p check session trace (some (cell.set ∘ some)) q v = .ok checked w ∧
     (cell.get : IO _) w = .ok seen t ∧ row = attemptedRow session q checked seen
@@ -1344,7 +1344,7 @@ allocated record; a record is not a second invocation. -/
 theorem observedCheck_records {live : World → Prop} {p : NU8Acceptance.Providers} {check : Action}
     {session attempts q s} {P : Except Failure (Ready q) → Prop}
     (refs : References live)
-    (attempt : ∀ (record : IO.Ref (Option NU8Report.AttemptRecord)) trace u, ObservedCells s record trace u → live u →
+    (attempt : ∀ (record : IO.Ref (Option Report.AttemptRecord)) trace u, ObservedCells s record trace u → live u →
       RecordOutput live trace (some (record.set ∘ some)) →
       At (selectedWorker p check session trace (some (record.set ∘ some)) q) u
         (fun result t => live t ∧ P result))
@@ -1353,7 +1353,7 @@ theorem observedCheck_records {live : World → Prop} {p : NU8Acceptance.Provide
     (initial : live s) :
     At (observedWorker p check session attempts q) s (fun r t => live t ∧ P r) := by
   unfold observedWorker NU8Acceptance.observedCheck
-  apply (At.capture (refs.allocOwned (none : Option NU8Report.AttemptRecord) s initial)).bind
+  apply (At.capture (refs.allocOwned (none : Option Report.AttemptRecord) s initial)).bind
   intro record u ⟨created,owned,hu⟩
   apply (At.capture (refs.alloc (#[] : Array Json) u hu)).bind
   intro trace v ⟨traceCreated,hv⟩

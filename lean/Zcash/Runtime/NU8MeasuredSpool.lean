@@ -7,7 +7,7 @@ import Init.Omega
 
 public section
 namespace Zcash.Runtime.NU8Capacity
-open Zcash.Experimental.NU8.Resources.RouteCapacity NU8Report NU8ReportRefinement
+open Zcash.Experimental.NU8.Resources.RouteCapacity Report ReportRefinement
 open Zcash.Runtime.NU8Capacity.Selection
 
 /-- Funding the priced row covers its acknowledged prefix and leaves

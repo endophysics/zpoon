@@ -22,13 +22,13 @@ private def jsonFile (path : System.FilePath) : IO Json := do
 contain the physical report stream. Reconstruct only the single test row. -/
 private def logicalReport (stream : IO.FS.Handle) : IO Json := do
   let begin ← IO.ofExcept (Json.parse (← stream.getLine))
-  if (begin.getObjValAs? String "protocol").toOption != some NU8Report.protocol then return begin
+  if (begin.getObjValAs? String "protocol").toOption != some Report.protocol then return begin
   let invocation : Nat ← field begin "invocation"
   require ((← field (α := String) begin "event") == "outcome") "missing report outcome"
   let mut bytes := ByteArray.empty
   repeat
     let j ← IO.ofExcept (Json.parse (← stream.getLine))
-    require ((← field (α := String) j "protocol") == NU8Report.protocol &&
+    require ((← field (α := String) j "protocol") == Report.protocol &&
       (← field (α := Nat) j "invocation") == invocation) "foreign report fragment"
     let event : String ← field j "event"
     if event == "complete" then
@@ -37,7 +37,7 @@ private def logicalReport (stream : IO.FS.Handle) : IO Json := do
       return ← IO.ofExcept (Json.parse body)
     let chunk ← IO.ofExcept (j.getObjVal? "hex" >>= decodeHex)
     require (event == "chunk" && (← field (α := Nat) j "offset") == bytes.size &&
-      !chunk.isEmpty && chunk.size ≤ NU8Report.payloadBytes) "invalid report interval"
+      !chunk.isEmpty && chunk.size ≤ Report.payloadBytes) "invalid report interval"
     bytes := bytes ++ chunk
   throw (IO.userError "incomplete report")
 
@@ -355,7 +355,7 @@ public def _root_.main (args : List String) : IO Unit := do
       let other ← providers native pq pqSha lockSha shielded
       try aba p other parent h600 rival600 h601 originalJob allocation
       finally close other
-    require ((← NU8Report.collect (NU8Prefix.observe replay published.active.state)) ==
+    require ((← Report.collect (NU8Prefix.observe replay published.active.state)) ==
       (← field (α := Json) serial "observed"))
       "successful retry differs from the original serial worker state"
     let [entry] := (← latest published).checked.assurance.entries

@@ -174,12 +174,10 @@ private theorem decodeFold {decode : Json → Decode α} {xs : List Json} {ys : 
     simpa [head,bind,Except.bind,pure,Except.pure,List.reverse_cons,List.append_assoc] using ih (b :: acc)
 
 private theorem decodeValues {decode : Json → Decode α} {xs : Array Json} {ys : List α}
-    (source : List.Forall₂ (fun x y => decode x = .ok y) xs.toList ys) (fit : ys.length ≤ 2000000) :
+    (source : List.Forall₂ (fun x y => decode x = .ok y) xs.toList ys) :
     values decode (.arr xs) = .ok ys := by
-  have width : xs.size ≤ maxItems := by
-    simpa [maxItems,← Array.length_toList,source.length_eq] using fit
   unfold values
-  simp only [Json.getArr?,pure,Except.pure,Except.mapError,bind,Except.bind,Nat.not_lt_of_ge width,↓reduceIte,
+  simp only [Json.getArr?,pure,Except.pure,Except.mapError,bind,Except.bind,
     ← Array.foldlM_toList]
   have folded := decodeFold source []
   rw [List.append_nil] at folded
@@ -189,7 +187,7 @@ private theorem decodeValues {decode : Json → Decode α} {xs : Array Json} {ys
 
 private theorem TraceFields.decoded {value trace} (shape : TraceFields value trace) :
     ironwoodTrace value = .ok trace := by
-  obtain ⟨object,objectEq,⟨_,hash,h⟩,⟨_,branch,b⟩,⟨_,index,i⟩,⟨_,action,a⟩,⟨_,calls,xs,rfl,len,list⟩,
+  obtain ⟨object,objectEq,⟨_,hash,h⟩,⟨_,branch,b⟩,⟨_,index,i⟩,⟨_,action,a⟩,⟨_,calls,xs,rfl,_,list⟩,
     ⟨_,plaintext,d⟩⟩ := shape
   have liftCalls {js cs} (matched : List.Forall₂ CallFields js cs) :
       List.Forall₂ (fun x y => primitiveCall Recovery.Call.mk x = .ok y) js cs := by
@@ -197,11 +195,7 @@ private theorem TraceFields.decoded {value trace} (shape : TraceFields value tra
     | nil => exact .nil
     | cons h _ rest => exact .cons h.decoded rest
   have decodes := liftCalls list
-  have count : trace.calls.length ≤ 2000000 := by
-    have same := decodes.length_eq
-    simp only [Array.length_toList] at same
-    omega
-  have all := decodeValues decodes count
+  have all := decodeValues decodes
   cases trace
   simp [ironwoodTrace,objectEq,hash,h.decoded,branch,b.u32,index,i.u32,action,a.decoded,calls,all,
     plaintext,d.decoded,bind,Except.bind,pure,Except.pure]
@@ -226,13 +220,12 @@ private theorem WireRows.fields {ts os traces notes} (rows : WireRows ts os trac
   | cons t o _ _ ih => exact ⟨.cons t.decoded ih.1,.cons o.decoded ih.2⟩
 
 private theorem nativeDecode {r : Replies} (reply : NativeReply r) {job : RecoveryJob}
-    (owner : r.job = job) (traces : r.ironwoodRecovery.length ≤ 2000000)
-    (notes : r.recoveredOutputs.length ≤ 2000000) :
+    (owner : r.job = job) :
     NU8Recovery.decodeExchange job ⟨0,reply.body⟩ = .ok r := by
   have traceRows := decodeValues (xs := (reply.traces.map EncodedRow.value).toArray)
-    reply.rows.fields.1 traces
+    reply.rows.fields.1
   have noteRows := decodeValues (xs := (reply.notes.map EncodedRow.value).toArray)
-    reply.rows.fields.2 notes
+    reply.rows.fields.2
   cases r with
   | mk j ts os =>
     change j = job at owner
@@ -408,9 +401,7 @@ private theorem SourceRows.empty {model p job r} (source : SourceRows model p jo
 
 private theorem SourceRows.decoded {model p job r} (source : SourceRows model p job r) (reply : NativeReply r) :
     NU8Recovery.decodeExchange job ⟨0,reply.body⟩ = .ok r := by
-  obtain ⟨traces,notes⟩ := completeCounts source.ordered
-  obtain ⟨n,b⟩ := source.sourceSize
-  exact nativeDecode reply source.owner (by omega) (by omega)
+  exact nativeDecode reply source.owner
 
 def nativeProcess (exe : String) (job : RecoveryJob) (input output : System.FilePath) :
     BaseIO (Except IO.Error IO.Process.Output) :=
@@ -693,7 +684,7 @@ world are required. No contract field accepts a successful collector,
 recovery stage, pool reducer, or capacity decision as a premise. -/
 structure Services {live : World → Prop} (refs : References live) (a : Setup)
     (p : NU8Acceptance.Providers) (check : Action) (session : Nat) (c : Economics.Candidate)
-    (plan : MixedShielded.Plan) (r : Answers) (entry : World) (coins : NU8Report.Document)
+    (plan : MixedShielded.Plan) (r : Answers) (entry : World) (coins : Report.Document)
     (scripts : NU8Transparent.Collected) (rows : List Json) where
   traceOwned : ∀ pool trace s, RecoveryAt a p check session c plan entry pool coins scripts (r.shielded,rows) trace s →
     live s → refs.owns trace
@@ -725,7 +716,7 @@ recovery job through the same serial or pooled producer after its wire
 barrier. Its trace and pool are the ones reached by that prefix. -/
 structure BatchServices {live : World → Prop} (refs : References live) (a : BatchSetup)
     (p : NU8Acceptance.Providers) (h : NU8BatchOwner.Handle) (check : Action) (mode : Parallel.SpendBatch.Mode)
-    (bp : Parallel.Plan) (r : Answers) (entry : World) (coins : NU8Report.Document)
+    (bp : Parallel.Plan) (r : Answers) (entry : World) (coins : Report.Document)
     (scripts : NU8Transparent.Collected) where
   traceOwned : ∀ pool rows trace s, BatchRecoveryAt a p h check mode bp entry pool coins scripts rows trace s →
     live s → refs.owns trace

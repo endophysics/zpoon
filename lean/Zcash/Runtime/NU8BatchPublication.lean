@@ -131,7 +131,7 @@ structure BatchReadback (p : NU8Acceptance.Providers) (session : Nat) (h : NU8Ba
     (q : Scope) (out : Ready q) (action : ActionBatch := none) where private mk ::
   configuration : Configuration
   traceLog : IO.Ref (Array Json)
-  record : Option (NU8Report.AttemptRecord → IO Unit)
+  record : Option (Report.AttemptRecord → IO Unit)
   workerAt : World
   workerDone : World
   entered : World
@@ -354,25 +354,25 @@ def ordinaryAttempt (p : NU8Acceptance.Providers) (session : Nat) (traces : IO.R
     Retained.Checker IO := NU8Acceptance.attempt p session traces id
 
 def ordinaryAttemptWithRecord (p : NU8Acceptance.Providers) (session : Nat) (traces : IO.Ref (Array Json))
-    (record : Option (NU8Report.AttemptRecord → IO Unit)) : Retained.Checker IO :=
+    (record : Option (Report.AttemptRecord → IO Unit)) : Retained.Checker IO :=
   fun q => NU8Acceptance.attemptWithAction p session traces id none none q record
 
 /-- Dispatch with the observation sink used by the live acceptance and
 selection workers. -/
 def recordedAttempt (p : NU8Acceptance.Providers) (session : Nat) (traces : IO.Ref (Array Json))
-    (emit : NU8Report.AttemptRecord → IO Unit) (action : Option NU8Acceptance.ActionCheck) :
+    (emit : Report.AttemptRecord → IO Unit) (action : Option NU8Acceptance.ActionCheck) :
     Retained.Checker IO :=
   NU8Acceptance.attemptRecordAuthorized p action session traces emit id
 
 def recordedAcceptanceCheck (p : NU8Acceptance.Providers) (action : Option NU8Acceptance.ActionCheck)
-    (session : Nat) (attempts : NU8Report.Attempts) : Retained.Checker IO :=
+    (session : Nat) (attempts : Report.Attempts) : Retained.Checker IO :=
   NU8Acceptance.observedCheck p action session id attempts
 
 /-- A successful live acceptance check comes from the same ready value
 returned before recording the attempt; spool refusal cannot produce it. -/
 theorem recorded_acceptance_returned {p action session attempts q out}
     (seen : Returned (recordedAcceptanceCheck p action session attempts q) (.ok out)) :
-    ∃ (cell : IO.Ref (Option NU8Report.AttemptRecord)) (traces : IO.Ref (Array Json)),
+    ∃ (cell : IO.Ref (Option Report.AttemptRecord)) (traces : IO.Ref (Array Json)),
       Returned (recordedAttempt p session traces (cell.set ∘ some) action q) (.ok out) := by
   obtain ⟨s,t,ran⟩ := seen
   unfold recordedAcceptanceCheck NU8Acceptance.observedCheck at ran
@@ -393,7 +393,7 @@ def batchAttempt (p : NU8Acceptance.Providers) (session : Nat) (traces : IO.Ref 
     (h : NU8BatchOwner.Handle) : Retained.Checker IO := NU8Acceptance.attemptUsing p session traces id (some h)
 
 def batchAttemptWithRecord (p : NU8Acceptance.Providers) (session : Nat) (traces : IO.Ref (Array Json))
-    (h : NU8BatchOwner.Handle) (record : Option (NU8Report.AttemptRecord → IO Unit)) : Retained.Checker IO :=
+    (h : NU8BatchOwner.Handle) (record : Option (Report.AttemptRecord → IO Unit)) : Retained.Checker IO :=
   fun q => NU8Acceptance.attemptWithAction p session traces id (some h) none q record
 
 theorem BatchReadback.attempt_returned {p session h q out} (a : BatchReadback p session h q out) :

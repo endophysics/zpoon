@@ -168,17 +168,20 @@ private theorem backend {old sha b} (p : Providers sha old) (ran : Returned (Bra
     rw [← entered] at r
     obtain ⟨_,_,r⟩ := r
     dsimp only at r
+    unfold BranchProbe.blakeExchange at r
     simp only [p.localHash, ↓reduceIte] at r
     split at r
-    · rename_i empty
-      have e := (EST.Out.ok.inj r).1
-      simpa only [List.isEmpty_iff.mp empty, ConcreteBlake.exchange, List.map_nil] using Except.ok.inj e
+    · exact Except.ok.inj (EST.Out.ok.inj r).1
     · split at r
-      · cases r
-      · obtain ⟨value,_,_,r⟩ := returned_bind r
-        cases value with
-        | error => cases r
-        | ok => exact Except.ok.inj (EST.Out.ok.inj r).1
+      · rename_i empty
+        have e := (EST.Out.ok.inj r).1
+        simpa only [List.isEmpty_iff.mp empty, ConcreteBlake.exchange, List.map_nil] using Except.ok.inj e
+      · split at r
+        · cases r
+        · obtain ⟨value,_,_,r⟩ := returned_bind r
+          cases value with
+          | error => cases r
+          | ok => exact Except.ok.inj (EST.Out.ok.inj r).1
   cases entered
   refine ⟨?_, blake.checked, ?_⟩
   · intro req reply r

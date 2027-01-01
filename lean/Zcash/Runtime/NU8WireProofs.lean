@@ -64,7 +64,7 @@ private inductive Rows (r : Json → α → Prop) : List Json → List α → Pr
   | cons {j x js xs} : r j x → Rows r js xs → Rows r (j :: js) (x :: xs)
 
 private def Vector (r : Json → α → Prop) (j : Json) (v : Array α) : Prop :=
-  ∃ js, j.getArr? = .ok js ∧ js.size ≤ maxItems ∧ Rows r js.toList v.toList
+  ∃ js, j.getArr? = .ok js ∧ Rows r js.toList v.toList
 
 private theorem folded {d : Json → Decode α} {r p} (h : Exact d r p)
     (js : List Json) (acc out : List α) :
@@ -100,18 +100,16 @@ private theorem vector {d : Json → Decode α} {r p} (h : Exact d r p) :
   | error e => simp [Except.mapError, bind, Except.bind]
   | ok js =>
     simp only [Except.mapError, bind_ok, Except.ok.injEq, exists_eq_left']
-    by_cases large : js.size > maxItems
-    · simp [large, Nat.not_le_of_lt large, fail, bind, Except.bind]
-    · simp only [large, ↓reduceIte, bind_ok, ← Array.foldlM_toList, folded h,
-        List.append_nil, Nat.le_of_not_gt large, true_and]
-      simp only [pure, Except.pure, Except.ok.injEq]
-      constructor
-      · rintro ⟨_, ⟨xs, rows, ps, rfl⟩, heq⟩
-        simp only [List.reverse_reverse] at heq
-        subst xs
-        exact ⟨rows, by simpa using ps⟩
-      · rintro ⟨rows, ps⟩
-        exact ⟨_, ⟨_, rows, by simpa using ps, rfl⟩, by simp⟩
+    simp only [← Array.foldlM_toList, folded h, List.append_nil]
+    simp only [pure, Except.pure, Except.ok.injEq]
+    constructor
+    · rintro ⟨_, ⟨xs, rows, ps, rfl⟩, heq⟩
+      simp only [List.reverse_reverse] at heq
+      subst xs
+      exact ⟨rows, by simpa using ps⟩
+    · rintro ⟨rows, ps⟩
+      exact ⟨_, ⟨_, rows, by simpa using ps, rfl⟩, by simp⟩
+
 
 private def activationsFields (j : Json) (v : Activations) : Prop :=
   ∃ o, exactObject ["overwinter", "sapling", "blossom", "heartwood", "canopy", "nu5"] j ["nu6", "nu6_1", "nu6_2", "nu6_3", "nu7", "nu8"] = .ok o ∧

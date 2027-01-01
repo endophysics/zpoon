@@ -43,14 +43,14 @@ private def supplied (count width : Nat) : IO (NU8Prefix.Replay × HistoricalSta
 
 private def checkObservation (r : NU8Prefix.Replay) (s : HistoricalState) : IO Unit := do
   let expected ← BranchProbe.observe r.initial r.consensus s
-  let history ← NU8Report.collect (NU8Prefix.observe r (.historical s))
+  let history ← Report.collect (NU8Prefix.observe r (.historical s))
   require ((history.getObjVal? "historical").toOption == some expected)
     "legacy/page/map projection differs from the original full report"
   let typed := Acceptance.embed s
   let k : OutPoint := ⟨0,100⟩
   let pq : Coins.Coin := ⟨k,.pq ⟨11,1,2,3⟩,s.height,false,7,none⟩
   let modern := {typed with entries := typed.entries ++ [(k,pq)], fdldf := 43}
-  let observation ← NU8Report.collect (NU8Prefix.observe r (.modern modern))
+  let observation ← Report.collect (NU8Prefix.observe r (.modern modern))
   require ((observation.getObjVal? "historical").toOption == some expected &&
     (observation.getObjValAs? Nat "fdldf").toOption == some 43)
     "modern historical projection included PQ output or lost a separate coordinate"
@@ -60,7 +60,7 @@ private def checkObservation (r : NU8Prefix.Replay) (s : HistoricalState) : IO U
   let payload ← IO.ofExcept (last.getObjVal? "payload")
   require (all.dropLast == legacy && (payload.getObjValAs? String "kind").toOption == some "pq" &&
     (payload.getObjValAs? Nat "scheme").toOption == some 2) "typed rows lost plurality or historical ordering"
-  let balances ← NU8Report.collect (NU8MonetaryReadback.balances (.modern modern))
+  let balances ← Report.collect (NU8MonetaryReadback.balances (.modern modern))
   require ((balances.getObjValAs? Int "typedCoinValue").toOption == some (s.transparentValueBalance + 11) &&
     (balances.getObjValAs? Int "storedReserve").toOption == some 100) "incorrect typed physical value or reserve"
 
@@ -111,10 +111,10 @@ private def growth (stream : Bool) : IO Unit := do
   let o := NU8Acceptance.outcomeFrameData 0 result
   let body := NU8Acceptance.replyDocument "supplied-state" r r.controller.active result none none
   if stream then
-    NU8Report.deliver o 0 body
+    Report.deliver o 0 body
     return
-  let extent ← NU8Report.measure o 0 body
-  require (extent.bytes > 64 * 1024 * 1024 && extent.highWater.outputPayloadBytes == NU8Report.payloadBytes &&
+  let extent ← Report.measure o 0 body
+  require (extent.bytes > 64 * 1024 * 1024 && extent.highWater.outputPayloadBytes == Report.payloadBytes &&
     extent.highWater.outputFrameBytes < 8500) "large supplied state did not use bounded framed output"
   IO.println ((Json.mkObj [("basis",toJson "supplied-state"),("bytes",toJson extent.bytes),
     ("frames",toJson extent.frames),("wireBytes",toJson extent.wireBytes),

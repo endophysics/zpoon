@@ -1,12 +1,12 @@
 module
 
-import Zcash.Runtime.NU8ReportRefinementTrace
+import Zcash.Runtime.ReportRefinementTrace
 import Zcash.Runtime.NU8ReportRefinementDemand
 import all Init.System.IO
 import all Init.System.ST
 
 namespace Tests.NU8ReportRefinementClient
-open Zcash.Runtime.NU8ReportRefinement
+open Zcash.Runtime.ReportRefinement
 
 /-- An output client can use any two adequate fragment schedules (including
 cuts inside escapes or UTF-8 bytes) without receiving two logical reports.
@@ -34,7 +34,7 @@ example {a b : Nat} (apos : 0 < a) (bpos : 0 < b)
 
 /-- The spool can consume the whole optional budget on its first row and
 still reserve the mandatory summary and comma for the next torn append. -/
-example {first next : Zcash.Runtime.NU8Report.AttemptRecord} {budget firstSummary nextSummary : Nat}
+example {first next : Zcash.Runtime.Report.AttemptRecord} {budget firstSummary nextSummary : Nat}
     (firstBody : MeasuredDocumentBytes first.document budget)
     (mandatory : MeasuredMandatoryRows [first,next] [firstSummary,nextSummary]) :
     requiredAttemptSpoolBytes [budget] + (nextSummary + 1) ≤

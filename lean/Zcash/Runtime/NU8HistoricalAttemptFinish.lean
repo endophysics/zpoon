@@ -81,23 +81,23 @@ def V4Auth [Monad m] (mode : ReceiptMode) (send : List Request → m (List Reply
   if mode.localSapling then pure (if rows.all (fun r => r.saplingV4Authorization.isNone) then .ok () else .error .association)
   else SaplingV4.checkM send job scope.prepared scope.commitments.projection rows
 
-private theorem modernTurns (send : List Request → BranchProbe.Transport (List Reply)) (mode job scope rows) :
-    HistoricalPrepare.Tracks (ModernAuth mode send job scope rows)
-      (ModernAuth mode (HistoricalDigest.request send) job scope rows)
+private theorem modernTurns {send : List Request → BranchProbe.Transport (List Reply)}
+    (actor : HistoricalDigest.SaplingActor send) (mode job scope rows) (ready : live s) :
+    HistoricalAt live s (ModernAuth mode send job scope rows)
       (ModernAuth (m := Id) mode ConcreteBlake.exchange job scope rows) := by
   unfold ModernAuth
   split
-  · exact .pure _
-  · exact HistoricalDigest.sapling send _ _ _
+  · exact HistoricalAt.pure ready _
+  · exact HistoricalDigest.sapling_direct send actor _ _ _ ready
 
-private theorem v4Turns (send : List Request → BranchProbe.Transport (List Reply)) (mode job scope rows) :
-    HistoricalPrepare.Tracks (V4Auth mode send job scope rows)
-      (V4Auth mode (HistoricalDigest.request send) job scope rows)
+private theorem v4Turns {send : List Request → BranchProbe.Transport (List Reply)}
+    (actor : HistoricalDigest.SaplingActor send) (mode job scope rows) (ready : live s) :
+    HistoricalAt live s (V4Auth mode send job scope rows)
       (V4Auth (m := Id) mode ConcreteBlake.exchange job scope rows) := by
   unfold V4Auth
   split
-  · exact .pure _
-  · exact HistoricalDigest.saplingV4 send _ _ _ _
+  · exact HistoricalAt.pure ready _
+  · exact HistoricalDigest.saplingV4_direct send actor _ _ _ _ ready
 
 /-- `demand` computes only primitive delivery requirements. It carries no
 success test on the interpreter, its receipts or the completed transition. -/
@@ -138,16 +138,14 @@ def Turns (cells : HistoricalCaptureCells live) (capture : ScriptTrace.Capture)
         match sapling, notePlan mode scope rows with
         | .ok (.ok computed), .ok notes =>
           let auth := ModernAuth (m := Id) mode ConcreteBlake.exchange job scope rows
-          Scheduled before t (ModernAuth mode demand job scope rows)
-              (ModernAuth mode calls.blake job scope rows) auth fun u =>
+          ∀ u, (ModernAuth mode calls.blake job scope rows).run t = .ok (.ok auth) u → before u →
             match auth with
             | .error _ => True
             | .ok _ =>
               ∀ v, (ScriptExecution.checkM calls.blake job proj prep rows).run u = .ok (.ok (.ok ())) v →
                 after v →
                   let legacy := V4Auth (m := Id) mode ConcreteBlake.exchange job scope rows
-                  Scheduled after v (V4Auth mode demand job scope rows)
-                      (V4Auth mode calls.blake job scope rows) legacy fun w =>
+                  ∀ w, (V4Auth mode calls.blake job scope rows).run v = .ok (.ok legacy) w → after w →
                     match legacy with
                     | .error _ => True
                     | .ok _ =>
@@ -234,6 +232,7 @@ private theorem finishBound {live p m calls mode job scope s capture} {cells : H
     (entry : cells.Indexed capture 0 s) (replay : CapturedReplay cells capture job scope)
     {other : List Request → BranchProbe.Transport (List Reply)}
     (exchange : calls.blake = capture.exchange other) (rows : calls.receipts = capture.receipts)
+    (actor : HistoricalDigest.SaplingActor other)
     {out : MixedBlockValidation.BoundAccepted scope}
     (success : MixedBlockValidation.finishBoundM (m := Id) mode ConcreteBlake.exchange ConcreteBlake.historyExchange
         (NoteTreeStaged.idealExchange m.sinsemilla) (SaplingTreeStaged.idealExchange m.pedersen)
@@ -262,10 +261,12 @@ private theorem finishBound {live p m calls mode job scope s capture} {cells : H
     apply pureStage (p := MixedBlockValidation.planNotesFor mode scope calls.receipts) passed
     intro notes hn passed
     rw [hn] at entered
-    apply mapStage _ ((modernTurns calls.blake mode job scope calls.receipts).2 _ _ entered.1) passed
+    have saplingActor : HistoricalDigest.SaplingActor calls.blake :=
+      exchange.symm ▸ HistoricalDigest.SaplingActor.capture capture actor
+    apply mapStage _ (modernTurns saplingActor mode job scope calls.receipts alive) passed
     intro token u ha hu alive passed
     cases token
-    have entered := entered.2 u hu alive
+    have entered := entered u hu alive
     rw [ha] at entered
     have scriptOK := rows.symm ▸ replay.1
     have scripted := replay.2 other u alive
@@ -274,9 +275,9 @@ private theorem finishBound {live p m calls mode job scope s capture} {cells : H
     apply mapStage _ scripted passed
     intro _ v _ hv alive passed
     have entered := entered v hv alive
-    apply mapStage _ ((v4Turns calls.blake mode job scope calls.receipts).2 _ _ entered.1) passed
+    apply mapStage _ (v4Turns saplingActor mode job scope calls.receipts alive) passed
     intro _ w he hw alive passed
-    have entered := entered.2 w hw alive
+    have entered := entered w hw alive
     rw [he] at entered
     apply mapStage _ ((HistoricalDigest.joinSplits calls.blake job _ _ _).2 _ _ entered.1) passed
     intro _ t he ht alive passed

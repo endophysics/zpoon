@@ -29,7 +29,7 @@ open NU8BatchPublication NU8MonetaryPublication
 open NU8BatchOwner (Charge)
 
 abbrev recordedSelector (d : Deployment) (i : Invocation)
-    (action : Option NU8Acceptance.ActionCheck) (attempts : NU8Report.Attempts) (book : Book) :=
+    (action : Option NU8Acceptance.ActionCheck) (attempts : Report.Attempts) (book : Book) :=
   recordedSelectionChecks i.old d.providers action attempts i.memo (book.current.generation + i.budget)
 
 abbrev recordedSite (visit : RecordedModernVisit p action session q s) :
@@ -45,22 +45,22 @@ noncomputable def recordedVisit {d i action attempts book session q s t result}
 /-- The outer visit is the recorded validator, not a resubmission to the
    injected selector. Its private inner trace is allocated by the validator. -/
 abbrev RecordedSelectorWorker (d : Deployment) (i : Invocation) (action : Option NU8Acceptance.ActionCheck)
-    (attempts : NU8Report.Attempts) (book : Book) : Worker :=
+    (attempts : Report.Attempts) (book : Book) : Worker :=
   fun session _ => (recordedSelector d i action attempts book).modern session
 
 private noncomputable def recordedModernVisits (d : Deployment) (i : Invocation)
-    (action : Option NU8Acceptance.ActionCheck) (attempts : NU8Report.Attempts) (book : Book)
+    (action : Option NU8Acceptance.ActionCheck) (attempts : Report.Attempts) (book : Book)
     (session : Nat) (q : Scope) (s : World) : List (Visit d (RecordedSelectorWorker d i action attempts book)) :=
   workerVisits d (RecordedSelectorWorker d i action attempts book) session i.log q s
 
 @[no_expose] noncomputable def recordedCompleteVisits (d : Deployment) (i : Invocation)
-    (action : Option NU8Acceptance.ActionCheck) (attempts : NU8Report.Attempts)
+    (action : Option NU8Acceptance.ActionCheck) (attempts : Report.Attempts)
     (book : Book) (key : Owner) (request : Request) (s : World) :
     List (Visit d (RecordedSelectorWorker d i action attempts book)) :=
   projectedComplete (recordedModernVisits d i action attempts book) book key request s
 
 @[no_expose] noncomputable def recordedPublishVisits (d : Deployment) (i : Invocation)
-    (action : Option NU8Acceptance.ActionCheck) (attempts : NU8Report.Attempts)
+    (action : Option NU8Acceptance.ActionCheck) (attempts : Report.Attempts)
     (book : Book) (key : Ticket) (s : World) : List (Visit d (RecordedSelectorWorker d i action attempts book)) :=
   projectedPublish (recordedSelector d i action attempts book) (recordedModernVisits d i action attempts book)
     book key s
@@ -70,15 +70,15 @@ private noncomputable def recordedModernVisits (d : Deployment) (i : Invocation)
 /-- Only selector effects outside the entered worker are framed here.
    The worker has its own scoped frame, which enumerates the real owner calls. -/
 structure RecordedTraceFrame (d : Deployment) (i : Invocation) (action : Option NU8Acceptance.ActionCheck)
-    (attempts : NU8Report.Attempts) (book : Book) (key : Ticket) (entry : World) : Prop where
+    (attempts : Report.Attempts) (book : Book) (key : Ticket) (entry : World) : Prop where
   historical : ∀ {session c x s t result},
     (recordedSelector d i action attempts book).historical session c x s = .ok result t → OwnerContinues d s t
   traceAlloc : ∀ s, PassiveAt d (IO.mkRef #[] : IO (IO.Ref (Array Json))) s
-  documentsAlloc : ∀ s, PassiveAt d (IO.mkRef [] : IO (IO.Ref (List (String × NU8Report.Document)))) s
+  documentsAlloc : ∀ s, PassiveAt d (IO.mkRef [] : IO (IO.Ref (List (String × Report.Document)))) s
   confirmation : ∀ {monitor : NoteTree.Supervision} {s},
     d.providers.sapling.supervision = some monitor → PassiveAt d monitor.confirm s
   fields : ∀ (log : IO.Ref (Array Json)) s, PassiveAt d (log.get : IO _) s
-  documents : ∀ (log : IO.Ref (List (String × NU8Report.Document))) s, PassiveAt d (log.get : IO _) s
+  documents : ∀ (log : IO.Ref (List (String × Report.Document))) s, PassiveAt d (log.get : IO _) s
   spool : ∀ row s, PassiveAt d (attempts.record row) s
   close : ∀ s, PassiveAt d (recordedClose d.providers) s
   entered : ∀ visit ∈ recordedPublishVisits d i action attempts book key entry,
@@ -88,15 +88,15 @@ structure RecordedTraceFrame (d : Deployment) (i : Invocation) (action : Option 
 /-- Selector effects exterior to the recorded modern worker. These same
     effects surround the worker in both completion and publication. -/
 structure RecordedSelectorFrame (d : Deployment) (i : Invocation) (action : Option NU8Acceptance.ActionCheck)
-    (attempts : NU8Report.Attempts) (book : Book) : Prop where
+    (attempts : Report.Attempts) (book : Book) : Prop where
   historical : ∀ {session c x s t result},
     (recordedSelector d i action attempts book).historical session c x s = .ok result t → OwnerContinues d s t
   traceAlloc : ∀ s, PassiveAt d (IO.mkRef #[] : IO (IO.Ref (Array Json))) s
-  documentsAlloc : ∀ s, PassiveAt d (IO.mkRef [] : IO (IO.Ref (List (String × NU8Report.Document)))) s
+  documentsAlloc : ∀ s, PassiveAt d (IO.mkRef [] : IO (IO.Ref (List (String × Report.Document)))) s
   confirmation : ∀ {monitor : NoteTree.Supervision} {s},
     d.providers.sapling.supervision = some monitor → PassiveAt d monitor.confirm s
   fields : ∀ (log : IO.Ref (Array Json)) s, PassiveAt d (log.get : IO _) s
-  documents : ∀ (log : IO.Ref (List (String × NU8Report.Document))) s, PassiveAt d (log.get : IO _) s
+  documents : ∀ (log : IO.Ref (List (String × Report.Document))) s, PassiveAt d (log.get : IO _) s
   spool : ∀ row s, PassiveAt d (attempts.record row) s
   close : ∀ s, PassiveAt d (recordedClose d.providers) s
 
@@ -107,7 +107,7 @@ private theorem RecordedTraceFrame.selector {d i action attempts book key entry}
     frame.spool,frame.close⟩
 
 structure RecordedCompleteFrame (d : Deployment) (i : Invocation) (action : Option NU8Acceptance.ActionCheck)
-    (attempts : NU8Report.Attempts) (book : Book) (key : Owner) (request : Request) (entry : World) : Prop
+    (attempts : Report.Attempts) (book : Book) (key : Owner) (request : Request) (entry : World) : Prop
     extends RecordedSelectorFrame d i action attempts book where
   entered : ∀ visit ∈ recordedCompleteVisits d i action attempts book key request entry,
     ∀ (within : visit.q.input.job < book.current.generation + i.budget),
@@ -186,7 +186,7 @@ private theorem recorded_preflight {d i action attempts book session q s t resul
   exact (EST.Out.ok.inj ran).2.symm
 
 inductive RecordedVisitCharges (d : Deployment) (i : Invocation) (action : Option NU8Acceptance.ActionCheck)
-    (attempts : NU8Report.Attempts) (book : Book) :
+    (attempts : Report.Attempts) (book : Book) :
     List (Visit d (RecordedSelectorWorker d i action attempts book)) → List Charge → Prop where
   | nil : RecordedVisitCharges d i action attempts book [] []
   | preflight {v vs cs} (budget : book.current.generation + i.budget ≤ v.q.input.job)
@@ -284,7 +284,7 @@ theorem native_recorded_historical_entered {d i attempts book session c x ok}
 
 /-- For a successful outer return the winning row must originate in the
    actual private worker. A refused splice cannot supply an accepted row. -/
-abbrev NativeCallRetirement (d : Deployment) (i : Invocation) (attempts : NU8Report.Attempts) (book : Book)
+abbrev NativeCallRetirement (d : Deployment) (i : Invocation) (attempts : Report.Attempts) (book : Book)
     (call : Call) (s t : World) (ran : call.Returns (recordedSelector d i none attempts book) s t) : Prop :=
   match call, ran with
   | .historical .., _ => True
@@ -296,7 +296,7 @@ abbrev NativeCallRetirement (d : Deployment) (i : Invocation) (attempts : NU8Rep
 
 /-- Interpret the actual historical attempt, after recovering its configured
     tree transports and the return that preceded its successful append. -/
-abbrev NativeRecordedCallEvidence (d : Deployment) (i : Invocation) (attempts : NU8Report.Attempts)
+abbrev NativeRecordedCallEvidence (d : Deployment) (i : Invocation) (attempts : Report.Attempts)
     (book : Book) (m : Meaning) (call : Call) (a w : World)
     (ran : call.Returns (recordedSelector d i none attempts book) a w) : Prop :=
   match call, ran with
@@ -360,7 +360,7 @@ theorem native_recorded_retention {d i attempts m root book key s t result}
     exact native_recorded_modern_fact hit.returns modern (retirement (.modern session q out) a w hit)
 
 abbrev ActionCallRetirement (d : Deployment) (i : Invocation) (check : NU8Acceptance.ActionCheck)
-    (attempts : NU8Report.Attempts) (book : Book) (call : Call) (s t : World)
+    (attempts : Report.Attempts) (book : Book) (call : Call) (s t : World)
     (ran : call.Returns (recordedSelector d i (some check) attempts book) s t) : Prop :=
   match call, ran with
   | .historical .., _ => True
@@ -753,9 +753,9 @@ theorem recorded_retry_charges {d failInvocation retryInvocation check failedAtt
 /-- Each selection attempt retains its inputs and its actual entry world,
     including commands that reach no worker and commands whose spool fails. -/
 inductive RecordedCommand where
-  | complete (invocation : Invocation) (attempts : NU8Report.Attempts) (book : Book)
+  | complete (invocation : Invocation) (attempts : Report.Attempts) (book : Book)
       (key : Owner) (request : Request) (entry : World)
-  | publish (invocation : Invocation) (attempts : NU8Report.Attempts) (book : Book)
+  | publish (invocation : Invocation) (attempts : Report.Attempts) (book : Book)
       (key : Ticket) (entry : World)
 
 abbrev RecordedCommandCharges (d : Deployment) (action : Option NU8Acceptance.ActionCheck)
@@ -781,7 +781,7 @@ abbrev RecordedRoot (d : Deployment) (action : Option NU8Acceptance.ActionCheck)
   | some check => NU8LocalAction.HistoryRoot d.providers check m root
 
 abbrev RecordedCallEvidence (d : Deployment) (i : Invocation) (action : Option NU8Acceptance.ActionCheck)
-    (attempts : NU8Report.Attempts) (book : Book) (m : Meaning) (call : Call) (s t : World)
+    (attempts : Report.Attempts) (book : Book) (m : Meaning) (call : Call) (s t : World)
     (ran : call.Returns (recordedSelector d i action attempts book) s t) : Prop :=
   match action, ran with
   | none, ran => NativeRecordedCallEvidence d i attempts book m call s t ran
@@ -841,7 +841,7 @@ inductive RecordedPrefix (d : Deployment) (m : Meaning) (root : Chain.Historical
       RecordedPrefix d m root action old memo (attempted book) xs origin t trace
   | complete {book xs origin s t trace key request result}
       (prior : RecordedPrefix d m root action old memo book xs origin s trace)
-      (log : IO.Ref (Array Json)) (budget : Nat) (attempts : NU8Report.Attempts)
+      (log : IO.Ref (Array Json)) (budget : Nat) (attempts : Report.Attempts)
       (frame : RecordedCompleteFrame d ⟨old,log,memo,budget⟩ action attempts book key request s)
       (ran : completeM (recordedSelector d ⟨old,log,memo,budget⟩ action attempts book) book key request s =
         .ok result t)
@@ -852,7 +852,7 @@ inductive RecordedPrefix (d : Deployment) (m : Meaning) (root : Chain.Historical
         (trace ++ [.complete ⟨old,log,memo,budget⟩ attempts book key request s])
   | publish {book xs origin s t trace key result}
       (prior : RecordedPrefix d m root action old memo book xs origin s trace)
-      (log : IO.Ref (Array Json)) (budget : Nat) (attempts : NU8Report.Attempts)
+      (log : IO.Ref (Array Json)) (budget : Nat) (attempts : Report.Attempts)
       (frame : RecordedTraceFrame d ⟨old,log,memo,budget⟩ action attempts book key s)
       (ran : publishM (recordedSelector d ⟨old,log,memo,budget⟩ action attempts book) book key s = .ok result t)
       (laws : result.status = .published → RecordedPublishExchanges d ⟨old,log,memo,budget⟩ action m)
@@ -1021,9 +1021,9 @@ private abbrev spoolRefusal : Failure := .operational "attempt spool"
 /-- Exact endpoints of an accepted private modern worker that the outer
     selector must refuse because its own spool rejected the diagnostic row. -/
 structure RecordedSpoolRefusal (d : Deployment) (i : Invocation) (action : Option NU8Acceptance.ActionCheck)
-    (attempts : NU8Report.Attempts) (book : Book) (session : Nat) (q : Scope) (s t : World) : Prop where
+    (attempts : Report.Attempts) (book : Book) (session : Nat) (q : Scope) (s t : World) : Prop where
   within : q.input.job < book.current.generation + i.budget
-  stopped : ∃ (out : Ready q) (row : NU8Report.AttemptRecord) (u v : World),
+  stopped : ∃ (out : Ready q) (row : Report.AttemptRecord) (u v : World),
     NU8Selection.observedModernPrepare i.old d.providers action id (fun _ => none) i.memo
       (book.current.generation + i.budget) session q s = .ok (.ok out,row) u ∧
     attempts.record row u = .ok false v ∧ recordedClose d.providers v = .ok () t
@@ -1105,7 +1105,7 @@ private theorem recorded_singleton_nonempty {d i action attempts book}
     world can succeed. Both commands' real reservations stay in one prefix. -/
 theorem RecordedPrefix.spool_then_checked {d m root action old memo book xs origin s u t trace x parent next}
     (prior : RecordedPrefix d m root action old memo book xs origin s trace)
-    (log : IO.Ref (Array Json)) (budget : Nat) (failed fresh : NU8Report.Attempts)
+    (log : IO.Ref (Array Json)) (budget : Nat) (failed fresh : Report.Attempts)
     (atKey : checkedAt book (owner book) x = .ok parent)
     (lane : route parent.path.image = .ok .activation ∨ route parent.path.image = .ok .modern)
     (empty : x.block.receipts.isEmpty = true)

@@ -132,13 +132,13 @@ def resetBatch (p : NU8Acceptance.Providers) (bp : Parallel.Plan) : IO Unit :=
 
 structure BatchScriptAt (config : BatchSetup) (p : NU8Acceptance.Providers) (bp : Parallel.Plan)
     (entry : World) (pool : Option NU8ParallelPool.Pool)
-    (coins : NU8Report.Document) (cap : Nat) (s : World) : Prop where
+    (coins : Report.Document) (cap : Nat) (s : World) : Prop where
   reached : ∃ body u, BatchPoolAt p bp entry pool body ∧
     config.toSetup.ScopeLogged bp.owner.session bp.owner.candidate coins body u ∧
     (p.oldTranscriptLimit.get : IO Nat) u = .ok cap s
 
 structure BatchBeginAt (config : BatchSetup) (p : NU8Acceptance.Providers) (bp : Parallel.Plan)
-    (entry : World) (pool : Option NU8ParallelPool.Pool) (coins : NU8Report.Document)
+    (entry : World) (pool : Option NU8ParallelPool.Pool) (coins : Report.Document)
     (scripts : NU8Transparent.Collected) (limits : NU8MixedShieldedWire.Limits)
     (trace : IO.Ref (List Json)) (s : World) : Prop where
   reached : ∃ cap scriptAt readReset logs allocAt readAt,
@@ -171,7 +171,7 @@ def batchWire (config : BatchSetup) (p : NU8Acceptance.Providers) (h : NU8BatchO
 
 structure BatchWireAt (config : BatchSetup) (p : NU8Acceptance.Providers) (h : NU8BatchOwner.Handle)
     (check : Action) (mode : Mode) (bp : Parallel.Plan) (entry : World) (pool : Option NU8ParallelPool.Pool)
-    (coins : NU8Report.Document) (scripts : NU8Transparent.Collected) (limits : NU8MixedShieldedWire.Limits)
+    (coins : Report.Document) (scripts : NU8Transparent.Collected) (limits : NU8MixedShieldedWire.Limits)
     (trace : IO.Ref (List Json)) (token : NU8BatchOwner.Token bp) (s : World) : Prop where
   reached : ∃ begin install,
     BatchBeginAt config p bp entry pool coins scripts limits trace begin ∧
@@ -185,7 +185,7 @@ def logBatchRecovery (config : BatchSetup) (rows : List Json) : IO Unit :=
 
 structure BatchRecoveryAt (config : BatchSetup) (p : NU8Acceptance.Providers) (h : NU8BatchOwner.Handle)
     (check : Action) (mode : Mode) (bp : Parallel.Plan) (entry : World) (pool : Option NU8ParallelPool.Pool)
-    (coins : NU8Report.Document) (scripts : NU8Transparent.Collected) (rows : List (Batch.Reply bp))
+    (coins : Report.Document) (scripts : NU8Transparent.Collected) (rows : List (Batch.Reply bp))
     (trace : IO.Ref (List Json)) (s : World) : Prop where
   reached : ∃ limits shielded token start done docs read logged,
     BatchWireAt config p h check mode bp entry pool coins scripts limits shielded token start ∧
@@ -201,7 +201,7 @@ structure BatchDelivery (live : World → Prop) (config : BatchSetup) (p : NU8Ac
     (h : NU8BatchOwner.Handle) (check : Action) (mode : Mode) (lock : NU8BatchOwner.LockModel h)
     (bp : Parallel.Plan) (r : Answers) (entry : World) where
   pool : p.workers.isSome = true → At (NU8ParallelPool.create bp) entry (fun _ t => live t)
-  coins : NU8Report.Document
+  coins : Report.Document
   coinReport : TypedCoinReport.reportDocument (collectorId bp.owner.session bp.owner.candidate)
     bp.owner.candidate.prepared.request.parent bp.owner.candidate.prepared.proposal = .ok coins
   scripts : NU8Transparent.Collected

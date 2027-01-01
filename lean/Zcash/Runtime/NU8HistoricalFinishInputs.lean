@@ -25,8 +25,7 @@ open Zcash.Primitives
 
 /-- Pure source/receipt facts plus the production preflights. The receipt
 fold is over exactly the selected mode and is not an authorization verdict.
-Note preflights supply the inclusive tree geometry and bounded counts; the
-nonlocal Sapling authorization digest retains its independent 16 MiB limit.
+Note preflights supply the inclusive tree geometry and bounded counts.
 No staged success, provider delivery or Script capture replay is assumed. -/
 structure Inputs (m : Meaning) (mode : ReceiptMode) (job noteJob : Nat)
     (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) (result : Accepted) : Prop where
@@ -40,10 +39,7 @@ structure Inputs (m : Meaning) (mode : ReceiptMode) (job noteJob : Nat)
   orchard : NoteSource m scope.prepared scope.commitments.projection result.completion
   sapling : SaplingSource m scope.prepared scope.commitments.projection result.completion
   authorization : AuthorizationSource mode scope receipts
-  nonlocalSaplingBudget : mode.localSapling = false →
-    ∀ receipt ∈ receipts, SaplingAuthorization.Budget scope.commitments.projection receipt
   joinSplit : JoinSplitSource m scope receipts
-  joinSplitBudget : JoinSplitPlan.Budget Blake2b256.Model.hash scope.prepared scope.commitments.projection
   history : HistorySource scope result
   historyJob : job < HistoryStaged.jobBound
   treeJob : noteJob < 2 ^ 64
@@ -65,6 +61,7 @@ set_option maxHeartbeats 1500000 in
 /-- The selected guarded finish returns the original accepted occurrence
 when its independent source checks and bounded plans hold. -/
 theorem Inputs.selected (h : Inputs m mode job noteJob scope receipts result)
+    (blockSize : scope.commitments.projection.block.rawSize ≤ Zcash.Types.maxBlockBytes)
     (script : ScriptExecution.checkM (m := Id) ConcreteBlake.exchange job scope.commitments.projection
       scope.prepared receipts = .ok ()) :
     model m mode job noteJob scope receipts = .ok result := by
@@ -94,7 +91,7 @@ theorem Inputs.selected (h : Inputs m mode job noteJob scope receipts result)
     | false =>
       simpa [checkModernForM, localMode] using
         SaplingAuthorization.checkM_complete Blake2b256.Model.hash ConcreteBlake.exchange ConcreteBlake.exchange_truth
-          job scope.commitments.projection receipts (h.nonlocalSaplingBudget localMode)
+          job scope.commitments.projection receipts
           (by simpa [checkModernFor, localMode] using h.authorization.modern)
   have v4 : checkV4ForM (m := Id) mode ConcreteBlake.exchange job scope receipts = .ok () := by
     cases localMode : mode.localSapling with
@@ -102,9 +99,10 @@ theorem Inputs.selected (h : Inputs m mode job noteJob scope receipts result)
     | false =>
       simpa [checkV4ForM, checkV4For, localMode,
         SaplingV4.checkM_refines Blake2b256.Model.hash ConcreteBlake.exchange ConcreteBlake.exchange_truth] using h.authorization.legacy
+  obtain ⟨_, original⟩ := h.joinSplit.original
   have joined := (JoinSplitPlan.checkM_eq_pure Sha256.hash Blake2b256.Model.hash joinSplitSha ConcreteBlake.exchange
     (Sha256.Batch.ideal_truthful _) ConcreteBlake.exchange_truth job scope.prepared scope.commitments.projection
-    receipts h.joinSplitBudget).trans joinSplit
+    receipts (JoinSplitPlan.budget_of_source Blake2b256.Model.hash original blockSize)).trans joinSplit
   have planned : planHistory result.checked notes result.completion = .ok parent := by
     simp [planHistory, h.scope_eq, notes, historyPlan, Except.mapError]
   have parentRun := HistoryStaged.run_concrete h.historyJob parentFit

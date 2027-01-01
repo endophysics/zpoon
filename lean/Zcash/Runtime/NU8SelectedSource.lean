@@ -4,10 +4,11 @@ public import Zcash.Runtime.NU8WorkerSupply
 public import Zcash.Runtime.NU8HistoricalTariffReplay
 public import Zcash.Runtime.NU8BatchSelectedSource
 public import Zcash.Runtime.NU8MeasuredSpool
-public import Zcash.Runtime.NU8ReportRefinementMeasured
+public import Zcash.Runtime.ReportRefinementMeasured
 import all Zcash.Runtime.NU8RouteCapacity
 import all Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8Report
+import all Zcash.Runtime.Report
 import all Zcash.Runtime.NU8ReportRefinementSelected
 
 @[expose] public section
@@ -22,7 +23,7 @@ structure Endpoint where
   historical : BranchProbe.Providers
   providers : NU8Acceptance.Providers
   action : NU8AttemptCapacity.Action
-  attempts : NU8Report.Attempts
+  attempts : Report.Attempts
   memo : Option (IO.Ref ProtocolSinsemilla.Memo)
 
 def Endpoint.validators (e : Endpoint) (limit : Nat) : Validators IO :=
@@ -225,7 +226,7 @@ publisher remains the only source of the result. -/
 @[no_expose] def servedPublication (e : Endpoint) (replay : NU8Prefix.Replay)
     (installed : IO.Ref NU8Selection.Session) (ss : NU8Selection.Session)
     (line : String) (invocation : Nat) : IO NU8Selection.Session := do
-  let result ← NU8Report.publishThenReport (do
+  let result ← Report.publishThenReport (do
     let result ← NU8Selection.operate replay ss line e.historical e.providers e.attempts id
       (fun _ => none) e.memo e.action
     installed.set result.1
@@ -233,7 +234,7 @@ publisher remains the only source of the result. -/
       NU8Selection.report replay next response invocation (line.utf8ByteSize + 1) (some e.attempts)
   return result.1
 
-open NU8ReportRefinement in
+open ReportRefinement in
 /-- The selected post-install snapshot has a stable replay source, usable
 file handles and a writable sink. Frame sizes follow from the common
 fragment schedule rather than separate per-frame assumptions. -/
@@ -250,7 +251,7 @@ def ReportSupply (e : Endpoint) (ss : NU8Selection.Session) (line : String) (key
           ReportReplayDeliveryAvailable plan u fragments
             ⟨host .observationFrameBytes,host .observationBytes,host .observationPayloadBytes⟩
 
-open NU8ReportRefinement in
+open ReportRefinement in
 /-- Apply the selected-source result at the actual CLI installation point.
 The report capacity is negotiated on this immutable post-install snapshot;
 no pre-publication report is assumed to have its size or its owner. -/
@@ -269,7 +270,7 @@ theorem serve_publication {e : Endpoint} {ss line key budget full s} {post : Res
           (some e.attempts)
         ∃ u extent, plan.DemandAt u extent ∧ extent.wireBytes ≤ host .observationBytes ∧
           extent.bytes ≤ host .observationPayloadBytes ∧ extent.frames ≤ host .observationFrames ∧
-          (NU8Report.completeFrame plan.outcome extent.bytes extent.highWater).utf8ByteSize ≤
+          (Report.completeFrame plan.outcome extent.bytes extent.highWater).utf8ByteSize ≤
             host .observationFrameBytes) := by
   obtain ⟨result,t,ran,published,fact⟩ := selected
   obtain ⟨u,written,fragments,counted,covered,sink⟩ := storage result t ran published
@@ -285,7 +286,7 @@ theorem serve_publication {e : Endpoint} {ss line key budget full s} {post : Res
     covered .observationPayloadBytes,covered .observationFrames,
     (measuredReport_last_frame (SelectedReport.demand_is_measured measured)).trans
       (covered .observationFrameBytes)⟩
-  unfold servedPublication NU8Report.publishThenReport
+  unfold servedPublication Report.publishThenReport
   apply bind_run (t := z)
   · apply bind_run (t := u) (a := NU8Selection.publishResponse ss key.rank full result)
     · apply bind_run run

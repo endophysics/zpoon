@@ -354,6 +354,7 @@ private theorem saplingOne {send} (law : BlakeReplies (failure := failure) hash 
     Success (SaplingAuthorization.checkOneM send j proj r)
       (SaplingAuthorization.checkOneM (m := Id) (Blake2b256.Batch.ideal hash) j proj r) := by
   unfold SaplingAuthorization.checkOneM
+  simp only [Zcash.Transaction.Digest.V5.Staged.runSelectedM_eq]
   split
   · exact success_pure _
   · split

@@ -23,7 +23,7 @@ private abbrev exit {α : Type} := @workerExit α
 
 /-- The selected attempt, including its initial IO world. -/
 structure WorkerSite (action : Option NU8Acceptance.ActionCheck := none)
-    (record : Option (NU8Report.AttemptRecord → IO Unit) := none) where mkAt ::
+    (record : Option (Report.AttemptRecord → IO Unit) := none) where mkAt ::
   session : Nat
   logs : IO.Ref (Array Json)
   scope : Scope
@@ -87,7 +87,7 @@ inductive WorkerRef : Type → Prop where
   | jsonArray : WorkerRef (Array Json)
   | strings : WorkerRef (Array String)
   | fields : WorkerRef (List (String × Json))
-  | documents : WorkerRef (List (String × NU8Report.Document))
+  | documents : WorkerRef (List (String × Report.Document))
   | rows : WorkerRef (List Json)
   | limits : WorkerRef NU8MixedShieldedWire.Limits
   | cap : WorkerRef Nat
@@ -114,7 +114,7 @@ abbrev ownerLifetime (d : Deployment) (token : NU8BatchOwner.Token plan) : Lifet
 
 def workerActionOrdinary (d : Deployment) (check : NU8Acceptance.ActionCheck) (session : Nat)
     (logs : IO.Ref (Array Json)) (scope : Scope)
-    (record : Option (NU8Report.AttemptRecord → IO Unit) := none) : IO (Except Failure (Ready scope)) :=
+    (record : Option (Report.AttemptRecord → IO Unit) := none) : IO (Except Failure (Ready scope)) :=
   NU8Acceptance.attemptWithAction d.providers session logs id none (some (check,none)) scope record
 
 /-- The exact non-owner call sites of the opted-in branch, plus the opaque
@@ -126,8 +126,8 @@ inductive NonOwnerOp (d : Deployment) (site : WorkerSite action record) : {α : 
   | modifyRef (kind : WorkerRef α) (r : IO.Ref α) (f : α → α) : NonOwnerOp d site (r.modify f : IO Unit)
   | readMode : NonOwnerOp d site (NU8BatchOwner.mode d.handle)
   | report : NonOwnerOp d site (NU8BatchOwner.reportDocument d.handle)
-  | collectReport (body : NU8Report.Document) : NonOwnerOp d site (NU8Report.collect body)
-  | emitReport (chosen : record = some emit) (row : NU8Report.AttemptRecord) :
+  | collectReport (body : Report.Document) : NonOwnerOp d site (Report.collect body)
+  | emitReport (chosen : record = some emit) (row : Report.AttemptRecord) :
       NonOwnerOp d site (emit row)
   | ordinary : NonOwnerOp d site (ordinaryAttemptWithRecord d.providers site.session site.logs record site.scope)
   | actionOrdinary (check : NU8Acceptance.ActionCheck) :
@@ -236,7 +236,7 @@ private inductive Program (d : Deployment) (site : WorkerSite action record) :
   | retire (c : Configuration) : Program d site (some c) (withHooks c (pure ()) (·.retire))
 
 variable {d : Deployment} {action : Option NU8Acceptance.ActionCheck}
-  {record : Option (NU8Report.AttemptRecord → IO Unit)} {site : WorkerSite action record}
+  {record : Option (Report.AttemptRecord → IO Unit)} {site : WorkerSite action record}
 
 local macro "program_ref" : tactic =>
   `(tactic| first
@@ -496,7 +496,7 @@ private noncomputable def Program.attempt (route : ActionBatch) :
 
 private def selectedIO (route : Option NU8Acceptance.ActionCheck) (d : Deployment)
     (session : Nat) (logs : IO.Ref (Array Json)) (q : Scope)
-    (record : Option (NU8Report.AttemptRecord → IO Unit) := none) : IO (Except Failure (Ready q)) :=
+    (record : Option (Report.AttemptRecord → IO Unit) := none) : IO (Except Failure (Ready q)) :=
   match route with
   | none => NU8BatchOwner.mode d.handle >>= fun
     | none => ordinaryAttemptWithRecord d.providers session logs record q

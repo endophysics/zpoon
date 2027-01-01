@@ -10,7 +10,7 @@ namespace Zcash.Runtime.NU8MonetaryReadback
 open Lean Zcash.Experimental.NU8 Zcash.Chain Zcash.Chain.Historical
 open Zcash.Validation.Historical (sourceBlockSubsidy)
 open Zcash.Types
-open NU8Report (Document array object value chronological)
+open Report (Document array object value chronological)
 
 /-- The witness-free readback names the actual retained physical assets and
 all independently installed public coordinates. It makes no claim to know
@@ -68,7 +68,7 @@ def report (root past : Branch.Path) (phase : Acceptance.RetainedCore.Phase)
   let installed := balances phase
   let predecessor := match phase with
     | .historical s =>
-      if s.profile.consensus.activations.nu8 == some (s.height + 1) then installed else NU8Report.json .null
+      if s.profile.consensus.activations.nu8 == some (s.height + 1) then installed else Report.json .null
     | .modern _ => balances (.historical past.state)
   object [
     ("historicalRoot",value root.state.tip.displayHex),("historicalRootHeight",value root.state.height),
@@ -77,7 +77,7 @@ def report (root past : Branch.Path) (phase : Acceptance.RetainedCore.Phase)
     ("selected",installed),("historicalSkippedOutputValue",value hs.1),
     ("modernSkippedOutputValue",value ms),("historicalClaimLoss",value hs.2),
     ("storedSeedCredit",value (seed past.state.height - seed root.state.height)),
-    ("historicalSources",array fun emit => NU8Report.chronologicalPrefix past.records count fun e =>
+    ("historicalSources",array fun emit => Report.chronologicalPrefix past.records count fun e =>
       emit (value e.result.commitments.projection.block.rawSha256.displayHex)),
     ("modernEdges",array fun emit => chronological recent (emit ∘ exactEdge))]
 where

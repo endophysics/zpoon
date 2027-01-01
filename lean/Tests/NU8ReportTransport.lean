@@ -8,7 +8,7 @@ meta import Zcash.Runtime.Historical.Frames
 meta import Zcash.Runtime.LegacyIdentity.Sha256
 
 namespace Tests.NU8ReportTransport
-open Lean Zcash.Runtime NU8Report
+open Lean Zcash.Runtime Report
 open Zcash.Runtime.LegacyIdentity (decodeHex)
 
 private def require (condition : Bool) (reason : String) : IO Unit :=
@@ -17,7 +17,7 @@ private def require (condition : Bool) (reason : String) : IO Unit :=
 private def readField [FromJson α] (j : Json) (name : String) : IO α :=
   IO.ofExcept (j.getObjValAs? α name)
 
-private def outcome : Outcome := ⟨7,[48,12,91],"published",3,true,some "publish"⟩
+private def outcome : Outcome := ⟨7,[48,12,91],"published",3,true,some "publish",protocol⟩
 
 private def reconstruct (width : {n : Nat // 0 < n ∧ n ≤ payloadBytes}) (body : Document) : IO (Json × Extent) := do
   let raw ← IO.mkRef ByteArray.empty
@@ -107,12 +107,11 @@ private def checkSpool : IO Unit := do
 private def checkInput : IO Unit := do
   let buf ← IO.mkRef ({data := "overlong\n{}\nλ\nno LF".toUTF8} : IO.FS.Stream.Buffer)
   let reader ← Historical.Frames.Reader.ofStream (IO.FS.Stream.ofBuffer buf) 5
-  require (!(← reader.readFrame).isOk && (← reader.lastFrameBytes.get) == 6) "oversized frame did not stop at limit"
-  require ((← reader.readFrame).toOption == some (some "{}") && (← reader.lastFrameBytes.get) == 3)
-    "oversized suffix consumed next command"
-  require ((← reader.readFrame).toOption == some (some "λ") && (← reader.lastFrameBytes.get) == 3)
-    "reader counted a character instead of its byte extent"
-  require (!(← reader.readFrame).isOk && (← reader.lastFrameBytes.get) == 5) "truncated input looked complete"
+  let .oversize 6 ← reader.readMeasured | throw (IO.userError "oversized frame did not stop at limit")
+  let .line "{}" 3 ← reader.readMeasured | throw (IO.userError "oversized suffix consumed next command")
+  let .line "λ" 3 ← reader.readMeasured | throw (IO.userError "reader counted a character instead of its byte extent")
+  let .malformed _ 5 ← reader.readMeasured | throw (IO.userError "truncated input looked complete")
+  pure ()
 
 public def run : IO Unit := do
   checkChunks

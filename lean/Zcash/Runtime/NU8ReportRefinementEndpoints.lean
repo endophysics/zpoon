@@ -5,14 +5,14 @@ public import Zcash.Runtime.NU8Acceptance
 public import Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8Acceptance
 import all Zcash.Runtime.NU8Selection
-import all Zcash.Runtime.NU8ReportRefinement
+import all Zcash.Runtime.ReportRefinement
 import Zcash.Runtime.NU8MonetaryReadback
 import Zcash.Experimental.NU8.Selection.Atomic
 import all Init.System.IO
 import all Init.System.ST
 
-namespace Zcash.Runtime.NU8ReportRefinement
-open Lean NU8Report Zcash.Experimental.NU8.Acceptance
+namespace Zcash.Runtime.ReportRefinement
+open Lean Report Zcash.Experimental.NU8.Acceptance
 open Zcash.Experimental.NU8.Selection (owner detach)
 
 private theorem acceptance_reply (basis : String) (r : NU8Prefix.Replay)
@@ -201,4 +201,4 @@ private theorem selection_install {r state source old providers exchange tree me
     | .error e w => .error e w :=
   installed_before_output chosen installed
 
-end Zcash.Runtime.NU8ReportRefinement
+end Zcash.Runtime.ReportRefinement

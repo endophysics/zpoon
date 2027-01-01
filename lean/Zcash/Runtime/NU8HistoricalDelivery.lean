@@ -7,7 +7,7 @@ public import Zcash.Runtime.NU8RecordedHistorical
 public section
 namespace Zcash.Runtime.NU8Capacity.Selection
 open Zcash.Experimental.NU8 Acceptance Resources.RouteCapacity
-open Zcash.Experimental.NU8.Selection Zcash.Runtime.Historical NU8ReportRefinement
+open Zcash.Experimental.NU8.Selection Zcash.Runtime.Historical ReportRefinement
 open Zcash.Chain.Historical
 
 def Endpoint.receiptMode (e : Endpoint) :=

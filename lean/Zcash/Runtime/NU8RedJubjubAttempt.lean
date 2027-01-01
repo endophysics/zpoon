@@ -25,7 +25,7 @@ def productionAttempt (p : NU8Acceptance.Providers) (session : Nat) (traces : IO
 /-- The same individual attempt when its caller supplies a structured
 attempt-record sink instead of materializing a diagnostic JSON value. -/
 def productionAttemptRecord (p : NU8Acceptance.Providers) (session : Nat)
-    (traces : IO.Ref (Array Json)) (record : Option (NU8Report.AttemptRecord → IO Unit)) :
+    (traces : IO.Ref (Array Json)) (record : Option (Report.AttemptRecord → IO Unit)) :
     Retained.Checker IO :=
   fun q => NU8Acceptance.attemptWithAction p session traces id none none q record
 

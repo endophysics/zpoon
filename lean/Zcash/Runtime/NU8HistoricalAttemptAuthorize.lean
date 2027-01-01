@@ -16,6 +16,7 @@ open Lean Zcash.Chain.Historical Zcash.Runtime.Historical Zcash.Primitives.Histo
 open Zcash.Primitives.Blake2b256.Batch (Request Reply)
 open Zcash.Experimental.NU8.Acceptance (Meaning)
 open NU8HistoricalCapture
+open JoinSplitPlan
 
 abbrev historicalJobs (p : BranchProbe.Providers) (mode : Ironwood.ProofMode)
     (scope : MixedBlockValidation.Prepared) : List Job :=
@@ -42,6 +43,175 @@ inventory as the real authorizer, including optional local Sprout roles. -/
   match p.joinSplitSignatures with
   | none => pure normalized
   | some check => (MixedBlockValidation.localSignatureReceipts check scope normalized jobs).mapError .finish
+
+/-- Source inputs to the signature stage, indexed by the exact vector
+returned by the preceding proof stage. Native means identity, not local
+verification of the signature attachments. -/
+inductive HistoricalSignatureSource (scope : MixedBlockValidation.Prepared) (jobs : List Job) :
+    Option LocalSignatureMode → List Receipt → List Receipt → Prop where
+  | native (rows) : HistoricalSignatureSource scope jobs none rows rows
+  | selected {mode inventory rows}
+      (planned : plan Zcash.Primitives.Sha256.hash Zcash.Primitives.Blake2b256.hash
+        scope.prepared scope.commitments.projection = .ok inventory)
+      (source : MixedBlockValidation.LocalSignatureSource mode scope jobs inventory rows) :
+      HistoricalSignatureSource scope jobs (some mode) (mode.wireReceipts rows) rows
+
+private theorem HistoricalSignatureSource.complete {scope jobs mode intermediate normalized}
+    (source : HistoricalSignatureSource scope jobs mode intermediate normalized) :
+    mode.elim (.ok intermediate : Except Branch.Failure (List Receipt))
+      (fun check => (MixedBlockValidation.localSignatureReceipts check scope intermediate jobs).mapError
+        Branch.Failure.finish) = .ok normalized := by
+  cases source with
+  | native => rfl
+  | selected planned source => simp [Option.elim, source.complete planned, Except.mapError]
+
+private theorem HistoricalSignatureSource.wire {scope jobs mode intermediate normalized}
+    (source : HistoricalSignatureSource scope jobs mode intermediate normalized) :
+    intermediate = mode.elim normalized (fun check => check.wireReceipts normalized) := by
+  cases source <;> rfl
+
+/-- An exact attempt's normalization inputs. Comparison rows are actual
+external receipts; canonical local rows are introduced only by standalone
+slots. PHGR and all other native rows pass both stages without replacement. -/
+def HistoricalNormalizationSource (p : BranchProbe.Providers) (mode : Ironwood.ProofMode)
+    (scope : MixedBlockValidation.Prepared) (rows normalized : List Receipt) : Prop :=
+  ∃ intermediate, Groth16Route.Source scope
+      (JoinSplitSignatures.wireJobs p.joinSplitSignatures (historicalJobs p mode scope))
+      p.sproutGroth16 rows intermediate ∧
+    HistoricalSignatureSource scope (historicalJobs p mode scope) p.joinSplitSignatures intermediate normalized
+
+theorem HistoricalNormalizationSource.complete {p mode scope rows normalized}
+    (source : HistoricalNormalizationSource p mode scope rows normalized) :
+    historicalNormalized p mode scope rows = .ok normalized := by
+  obtain ⟨intermediate,proofs,signatures⟩ := source
+  dsimp only [historicalNormalized]
+  rw [proofs.complete]
+  cases h : p.joinSplitSignatures <;>
+    simpa [h, Option.elim, bind, Except.bind, Except.mapError, pure, Except.pure] using signatures.complete
+
+/-- Compute the concrete plan from the original projection. Only the
+semantic row obligations for that inventory are requested; evaluating
+either normalizer is not a premise. The native/native route can instead
+use `HistoricalAuthorizeTurns.native` without a Sprout plan. -/
+theorem HistoricalNormalizationSource.ofProjection {sha blake cursor p mode scope rows normalized}
+    (projected : MixedBlockProjection.Source sha blake cursor scope.commitments.projection)
+    (inputs : ∀ inventory, plan Zcash.Primitives.Sha256.hash Zcash.Primitives.Blake2b256.hash
+        scope.prepared scope.commitments.projection = .ok inventory →
+      let jobs := historicalJobs p mode scope
+      let intermediate := match p.joinSplitSignatures with
+        | none => normalized
+        | some check => check.wireReceipts normalized
+      rows = p.sproutGroth16.mode.wireReceipts intermediate ∧
+      (p.sproutGroth16.mode ≠ .native →
+        Groth16Rows scope.prepared (JoinSplitSignatures.wireJobs p.joinSplitSignatures jobs)
+          inventory.groth16Calls intermediate) ∧
+      (∀ check, p.joinSplitSignatures = some check →
+        MixedBlockValidation.LocalSignatureSource check scope jobs inventory normalized)) :
+    HistoricalNormalizationSource p mode scope rows normalized := by
+  obtain ⟨inventory,planned⟩ := plan_completeWith Zcash.Primitives.Sha256.hash
+    Zcash.Primitives.Blake2b256.hash scope.prepared projected
+  obtain ⟨wire,proofs,signatures⟩ := inputs inventory planned
+  let intermediate := match p.joinSplitSignatures with
+    | none => normalized
+    | some check => check.wireReceipts normalized
+  refine ⟨intermediate,?_,?_⟩
+  · rw [wire]
+    cases route : p.sproutGroth16
+    · exact .native _
+    · exact .standalone planned (proofs (by simp [route, Groth16Route.mode]))
+    · exact .compare planned (proofs (by simp [route, Groth16Route.mode]))
+  · cases h : p.joinSplitSignatures with
+    | none => simpa [intermediate, h] using
+        (HistoricalSignatureSource.native (scope := scope) (jobs := historicalJobs p mode scope) normalized)
+    | some check => simpa [intermediate, h] using
+        (HistoricalSignatureSource.selected planned (signatures check h))
+
+/-- The selected mode projects only its covered standalone rows. In
+particular, applying any native truth predicate to a supplied comparison
+or PHGR row refers to that same row in the normalized inventory. -/
+theorem HistoricalNormalizationSource.wire {p mode scope rows normalized}
+    (source : HistoricalNormalizationSource p mode scope rows normalized) :
+    rows = p.sproutGroth16.mode.wireReceipts
+      (p.joinSplitSignatures.elim normalized (fun check => check.wireReceipts normalized)) := by
+  obtain ⟨intermediate,proofs,signatures⟩ := source
+  exact proofs.wire.trans (congrArg _ signatures.wire)
+
+/-- The original wire and internal positions agree with the worker's two
+ownership projections, applied to the pre-Script normalized schedule. -/
+theorem HistoricalNormalizationSource.wireJobs {p mode scope rows normalized}
+    (source : HistoricalNormalizationSource p mode scope rows normalized)
+    (internal : normalized.map Receipt.job = historicalJobs p mode scope) :
+    rows.map Receipt.job = p.sproutGroth16.mode.wireJobs
+      (JoinSplitSignatures.wireJobs p.joinSplitSignatures (historicalJobs p mode scope)) := by
+  rw [source.wire, ← internal]
+  have groth (rs : List Receipt) :
+      (p.sproutGroth16.mode.wireReceipts rs).map Receipt.job =
+        p.sproutGroth16.mode.wireJobs (rs.map Receipt.job) := by
+    cases p.sproutGroth16.mode <;>
+      simp [Groth16Mode.wireReceipts, List.filter_map, Function.comp_def]
+  rw [groth, JoinSplitSignatures.wireJobs_map]
+
+private theorem filter_keep {take keep : Receipt → Bool} (rows : List Receipt)
+    (retained : ∀ row, take row = true → keep row = true) :
+    (rows.filter keep).filter take = rows.filter take := by
+  induction rows with
+  | nil => rfl
+  | cons row rest tail =>
+    cases seen : take row
+    · cases k : keep row <;> simp [seen, k, tail]
+    · simp [seen, retained row seen, tail]
+
+/-- At every kind still owned by the native provider, the exact ordered
+subsequence is unchanged. This includes PHGR in every mode and both
+compared kinds when their respective comparison is selected. -/
+theorem HistoricalNormalizationSource.nativeRows {p mode scope rows normalized kind}
+    (source : HistoricalNormalizationSource p mode scope rows normalized)
+    (proofs : p.sproutGroth16.mode = .standalone → kind ≠ .sproutGroth16)
+    (signatures : ∀ deployment, p.joinSplitSignatures = some (.standalone deployment) →
+      kind ≠ .joinSplitSignature) :
+    rows.filter (fun row => decide (row.job.kind = kind)) =
+      normalized.filter (fun row => decide (row.job.kind = kind)) := by
+  rw [source.wire]
+  have keepGroth : ∀ row : Receipt, decide (row.job.kind = kind) = true →
+      p.sproutGroth16.mode = .standalone → (row.job.kind != .sproutGroth16) = true := by
+    intro row selected route
+    rw [of_decide_eq_true selected]
+    have distinct := proofs route
+    cases kind <;> first | rfl | exact False.elim (distinct rfl)
+  have keepSignature : ∀ row : Receipt, decide (row.job.kind = kind) = true →
+      ∀ d, p.joinSplitSignatures = some (.standalone d) → (row.job.kind != .joinSplitSignature) = true := by
+    intro row selected d route
+    rw [of_decide_eq_true selected]
+    have distinct := signatures d route
+    cases kind <;> first | rfl | exact False.elim (distinct rfl)
+  have proofRows (rs : List Receipt) :
+      (p.sproutGroth16.mode.wireReceipts rs).filter (fun row => decide (row.job.kind = kind)) =
+        rs.filter (fun row => decide (row.job.kind = kind)) := by
+    cases hg : p.sproutGroth16.mode with
+    | native | compare => rfl
+    | standalone => exact filter_keep _ (fun r h => keepGroth r h hg)
+  rw [proofRows]
+  cases hs : p.joinSplitSignatures with
+  | none => rfl
+  | some option =>
+    cases option with
+    | compare => rfl
+    | standalone d => exact filter_keep _ (fun r h => keepSignature r h d hs)
+
+/-- Transfer the existing native contract on a reached row, not a local
+verification equation interpreted as a native observation. -/
+theorem HistoricalNormalizationSource.nativeMeaning {p mode scope rows normalized native context row}
+    (source : HistoricalNormalizationSource p mode scope rows normalized)
+    (delivered : row ∈ rows → SourceNativeJob native context row.job row)
+    (member : row ∈ normalized)
+    (proofs : p.sproutGroth16.mode = .standalone → row.job.kind ≠ .sproutGroth16)
+    (signatures : ∀ deployment, p.joinSplitSignatures = some (.standalone deployment) →
+      row.job.kind ≠ .joinSplitSignature) :
+    SourceNativeJob native context row.job row := by
+  have observed : row ∈ normalized.filter (fun r => decide (r.job.kind = row.job.kind)) :=
+    List.mem_filter.mpr ⟨member, by simp⟩
+  rw [← source.nativeRows proofs signatures] at observed
+  exact delivered (List.mem_filter.mp observed).1
 
 /-- A diagnostic challenge, when selected, is an actual effect on the capture,
 not an arbitrary receipt vector replacing Script enrichment. -/
@@ -92,7 +262,7 @@ relates the returned bundle to the very capture used to populate it. -/
 private def HistoricalAuthorizeEvaluation (p : BranchProbe.Providers) (mode : Ironwood.ProofMode)
     (b : Branch.Backend BranchProbe.Transport) (scope : MixedBlockValidation.Prepared) (rows : List Receipt)
     (live : World → Prop) (s : World) (post : Branch.Exchanges BranchProbe.Transport → ScriptTrace.Capture → World → Prop) : Prop :=
-  ∃ normalized, historicalNormalized p mode scope rows = .ok normalized ∧
+  ∃ normalized, HistoricalNormalizationSource p mode scope rows normalized ∧
     At p.note.allocateJob s fun note t => live t ∧ ∃ job, note = .ok job ∧
       At p.sapling.allocateJob t fun sapling u => sapling = .ok job ∧ live u ∧
         At (ScriptTrace.capture p.note.path b.job scope.commitments.projection scope.prepared normalized
@@ -120,8 +290,9 @@ private theorem historical_backend_authorize_eval {p mode b start allocated scop
     (turns : HistoricalAuthorizeEvaluation p mode b scope rows live s post) :
     At (b.authorize scope rows).run s (fun r t =>
       live t ∧ ∃ calls script, r = .ok calls ∧ post calls script t) := by
-  obtain ⟨normalized,normal,ne,t,note,ht,job,rfl,se,u,sapling,rfl,hu,
+  obtain ⟨normalized,source,ne,t,note,ht,job,rfl,se,u,sapling,rfl,hu,
     script,v,captured,hv,checked,w,challenged,hw,sha,rounds,z,allocatedRounds,hz,done⟩ := turns
+  have normal := source.complete
   unfold BranchProbe.backend at host
   obtain ⟨issued,k,_,rest⟩ := BranchProbe.returned_bind host
   obtain ⟨trace,l,_,rest⟩ := BranchProbe.returned_bind rest
@@ -138,17 +309,7 @@ private theorem historical_backend_authorize_eval {p mode b start allocated scop
       | some check => (MixedBlockValidation.localSignatureReceipts check scope native (historicalJobs p mode scope)).mapError
           Branch.Failure.finish) = .ok normalized := normal
     refine ⟨_,z,?_,hz,_,script,rfl,done⟩
-    let blake := fun (requests : List Request) => ExceptT.mk do
-      if p.localHash then
-        if requests.isEmpty then return .ok []
-        if requests.any (fun r => r.input.size > Zcash.Primitives.Blake2b256.Batch.maxInputBytes) then
-          return .error Branch.Failure.resource
-        if let .error _ ← (SignatureDigest.envelope requests).run then return .error Branch.Failure.resource
-        return .ok (ConcreteBlake.exchange requests)
-      match ← (SignatureDigest.exchange p.blake trace requests).run with
-      | .error .transportLimit | .error .requestLimit => return .error Branch.Failure.resource
-      | .error _ => return .error .provider
-      | .ok replies => return .ok replies
+    let blake := BranchProbe.blakeExchange p trace
     change ((do
       let n ← ExceptT.mk (pure ((p.sproutGroth16.normalize scope
         (JoinSplitSignatures.wireJobs p.joinSplitSignatures (historicalJobs p mode scope)) rows).mapError
@@ -269,6 +430,20 @@ theorem HistoricalCaptureTurns.run {m p job raw scope original jobs live s post}
     inventory.replay clean sites legal cells script hr hb concrete,
     tail script w hr hb concrete sha hh ⟨hpos, hmismatch, hw⟩⟩
 
+/-- The effects reached after source normalization. The original source,
+selected schedule, and resulting capture are fixed by these parameters. -/
+@[no_expose] def HistoricalAuthorizeDelivery (m : Meaning) (p : BranchProbe.Providers) (mode : Ironwood.ProofMode)
+    (b : Branch.Backend BranchProbe.Transport) (raw : ByteArray) (scope : MixedBlockValidation.Prepared)
+    (normalized : List Receipt) (live : World → Prop) (s : World)
+    (post : Branch.Exchanges BranchProbe.Transport → ScriptTrace.Capture →
+      HistoricalCaptureCells live → World → Prop) : Prop :=
+  At p.note.allocateJob s fun note t => live t ∧ ∃ job, note = .ok job ∧
+    At p.sapling.allocateJob t fun sapling u => sapling = .ok job ∧ live u ∧
+      HistoricalCaptureTurns m p b.job raw scope normalized (historicalJobs p mode scope) live u
+        (fun script cells v => At (IO.mkRef (#[] : Array Json) : IO (IO.Ref (Array Json))) v (fun rounds z =>
+          live z ∧ Preserves cells.Holds v z ∧
+            post (historicalExchanges p b.blake job script script.receipts rounds) script cells z))
+
 /-- Availability at the source-normalized receipt plan, reached tree job
 allocations, actual Script VM, and newly allocated history trace. -/
 @[no_expose] def HistoricalAuthorizeTurns (m : Meaning) (p : BranchProbe.Providers) (mode : Ironwood.ProofMode)
@@ -276,13 +451,14 @@ allocations, actual Script VM, and newly allocated history trace. -/
     (rows : List Receipt) (live : World → Prop) (s : World)
     (post : Branch.Exchanges BranchProbe.Transport → ScriptTrace.Capture →
       HistoricalCaptureCells live → World → Prop) : Prop :=
-  ∃ normalized, historicalNormalized p mode scope rows = .ok normalized ∧
-    At p.note.allocateJob s fun note t => live t ∧ ∃ job, note = .ok job ∧
-      At p.sapling.allocateJob t fun sapling u => sapling = .ok job ∧ live u ∧
-        HistoricalCaptureTurns m p b.job raw scope normalized (historicalJobs p mode scope) live u
-          (fun script cells v => At (IO.mkRef (#[] : Array Json) : IO (IO.Ref (Array Json))) v (fun rounds z =>
-            live z ∧ Preserves cells.Holds v z ∧
-              post (historicalExchanges p b.blake job script script.receipts rounds) script cells z))
+  ∃ normalized, HistoricalNormalizationSource p mode scope rows normalized ∧
+    HistoricalAuthorizeDelivery m p mode b raw scope normalized live s post
+
+theorem HistoricalAuthorizeTurns.ofSource {m p mode b raw scope rows normalized live s post}
+    (source : HistoricalNormalizationSource p mode scope rows normalized)
+    (delivery : HistoricalAuthorizeDelivery m p mode b raw scope normalized live s post) :
+    HistoricalAuthorizeTurns m p mode b raw scope rows live s post :=
+  ⟨normalized,source,delivery⟩
 
 /-- The public NU8 routes select concrete historical digest capture and no
 diagnostic receipt mutation. Authorization consumes that exact capture. -/
@@ -298,6 +474,7 @@ theorem historical_backend_authorize {m p mode b start allocated raw scope rows 
           CapturedReplay cells script b.job scope ∧ post calls script cells t) := by
   apply historical_backend_authorize_eval host
   obtain ⟨normalized,ready,note⟩ := turns
+  unfold HistoricalAuthorizeDelivery at note
   refine ⟨normalized,ready,note.weaken ?_⟩
   intro value t ⟨ht,job,noteJob,sapling⟩
   refine ⟨ht,job,noteJob,sapling.weaken ?_⟩

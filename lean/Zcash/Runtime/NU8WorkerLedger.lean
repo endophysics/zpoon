@@ -209,7 +209,7 @@ theorem ActionFramed.paid {d : Deployment} {session q out check mode}
 /-- Normal return of the worker's entered ordinary arm. -/
 def ActionOrdinaryRan (d : Deployment) (check : NU8Acceptance.ActionCheck) (session : Nat)
     (traces : IO.Ref (Array Json)) {q : Scope} (out : Ready q) (u t : World)
-    (record : Option (NU8Report.AttemptRecord → IO Unit) := none) : Prop :=
+    (record : Option (Report.AttemptRecord → IO Unit) := none) : Prop :=
   NU8Acceptance.attemptWithAction d.providers session traces id none (some (check,none))
     q record u = .ok (.ok out) t
 
@@ -217,7 +217,7 @@ def ActionOrdinaryRan (d : Deployment) (check : NU8Acceptance.ActionCheck) (sess
 frame. Both constructors retain the original worker world endpoints. -/
 inductive ActionEntered (d : Deployment) (check : NU8Acceptance.ActionCheck) (session : Nat)
     (traces : IO.Ref (Array Json)) (q : Scope) (out : Ready q) (s t : World)
-    (record : Option (NU8Report.AttemptRecord → IO Unit) := none) where
+    (record : Option (Report.AttemptRecord → IO Unit) := none) where
   | ordinary {u} (mode : NU8BatchOwner.mode d.handle s = .ok none u)
       (ran : ActionOrdinaryRan d check session traces out u t record) (receipt : Individual q out)
   | opted {mode} (a : BatchReadback d.providers session d.handle q out (some (check,mode)))

@@ -5,9 +5,11 @@ import Lean
 import Zcash.Validation.Historical.SaplingAuthorizationExec
 import Zcash.Validation.Historical.SaplingBalanceSpec
 import Zcash.Block.Supported.Exec
+import Zcash.Runtime.Historical.ScriptBackend
 meta import Zcash.Validation.Historical.SaplingAuthorizationExec
 meta import Zcash.Validation.Historical.SaplingBalanceSpec
 meta import Zcash.Block.Supported.Exec
+meta import Zcash.Runtime.Historical.ScriptBackend
 
 namespace Tests.SaplingBoundary
 open Lean Zcash.Types Zcash.Pools.Sapling.Statement
@@ -75,13 +77,15 @@ private def scheduleName : Zcash.Transaction.Digest.V5.Staged.Error → String
 
 -- A complete decoded V5 occurrence, with a single Spend and Output. The
 -- proofs/signatures are component fixtures, not a native cryptographic claim.
-private def wire : ByteArray :=
+private def component : ByteArray :=
   let word := subgroup.representation.toWireBytes
-  let tx := ByteArray.mk #[5, 0, 0, 0x80, 0x0a, 0x27, 0xa7, 0x26,
-      0xb4, 0xd0, 0xd6, 0xc2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1] ++
-    word ++ bytes 32 ++ word ++ ByteArray.mk #[1] ++
+  ByteArray.mk #[1] ++ word ++ bytes 32 ++ word ++ ByteArray.mk #[1] ++
     word ++ bytes 32 ++ word ++ bytes 580 ++ bytes 80 ++ bytes 8 ++ bytes 32 ++
-    bytes 192 ++ bytes 64 ++ bytes 192 ++ bytes 64 ++ ByteArray.mk #[0]
+    bytes 192 ++ bytes 64 ++ bytes 192 ++ bytes 64
+
+private def wire : ByteArray :=
+  let tx := ByteArray.mk #[5, 0, 0, 0x80, 0x0a, 0x27, 0xa7, 0x26,
+      0xb4, 0xd0, 0xd6, 0xc2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] ++ component ++ ByteArray.mk #[0]
   bytes 140 ++ ByteArray.mk #[0, 1] ++ tx
 
 private def job : Job := {
@@ -90,7 +94,7 @@ private def job : Job := {
   sproutFrontier := ByteArray.empty, saplingFrontier := ByteArray.empty,
   sproutAnchorTrees := [], history := none }
 
-private def fixtureProjection : Except String MixedBlockProjection.Projection := do
+private def fixtureProjection (wire : ByteArray := wire) : Except String MixedBlockProjection.Projection := do
   let view ← (Zcash.Block.Supported.decodeExact ⟨wire, 0, wire.size⟩).mapError reprStr
   let block : Block := ⟨0, 0, 0, 0, 0, 0, 0, 0, wire.size, []⟩
   return ⟨view, block⟩
@@ -156,6 +160,57 @@ private def planControl : IO Unit := do
   emit "plan-unavailable" "plan" "provider.unavailable" (match unavailable with
     | .error "unavailable" => "provider.unavailable" | _ => "unexpected")
 
+/-- Each resolved script commits its own CompactSize word. At the old
+threshold, the original transaction is still well below 2 MB. -/
+private def largeCase (v6 : Bool) (backend : Zcash.Runtime.Historical.ScriptBackend.Backend) : IO Unit := do
+  let n := if v6 then 1680 else 1677
+  let header := if v6 then ByteArray.mk #[6, 0, 0, 0x80, 0x98, 0xb6, 0x84, 0xd8]
+    else ByteArray.mk #[5, 0, 0, 0x80, 0x0a, 0x27, 0xa7, 0x26]
+  let inputCount := ByteArray.mk #[0xfd, UInt8.ofNat n, UInt8.ofNat (n / 256)]
+  let inputs := (List.range n).foldl (fun out i =>
+    out ++ Hash32.toWireBytes (BitVec.ofNat 256 (i + 1)) ++ bytes 9) ByteArray.empty
+  let header := header ++ ByteArray.mk #[0xb4, 0xd0, 0xd6, 0xc2] ++ bytes 8
+  let body := header ++ inputCount ++ inputs ++ ByteArray.mk #[0] ++ component ++ bytes (if v6 then 2 else 1)
+  let block := if v6 then bytes 140 ++ ByteArray.mk #[0, 2] ++ wire.extract 142 wire.size ++ body
+    else bytes 140 ++ ByteArray.mk #[0, 1] ++ body
+  let projection ← IO.ofExcept (fixtureProjection block)
+  let script := (List.range 19).foldl (fun out _ => out ++ ByteArray.mk #[0x4d, 8, 2] ++ bytes 520 ++
+    ByteArray.mk #[0x75]) ByteArray.empty ++ ⟨Array.replicate 43 0x61⟩ ++ ByteArray.mk #[0x51]
+  let row : Output := ⟨1, script⟩
+  let site := { job with txIndex := if v6 then 1 else 0, previousOutputs := List.replicate n row }
+  let some source := select projection site | throw (IO.userError "large Sapling occurrence")
+  let hint := [subgroup.u.val, subgroup.v.val, subgroup.u.val, subgroup.v.val]
+  let plan ← IO.ofExcept ((buildPlan Coordinates.group hash source [hint] [hint]).mapError reprStr)
+  let receipt := { fixtureReceipt (plan.batch source) with job := site }
+  let saw ← IO.mkRef false
+  let checked ← checkOneM (fun requests => do
+    for request in requests do
+      unless request.job == 7 && request.occurrence == site.txIndex && request.index == 0 &&
+          request.signingRequest == some 3 && request.version == (if v6 then some 6 else none) do
+        throw (IO.userError "large Sapling request lost its site")
+      if request.stage == .v5ScriptPubKeys then
+        unless request.input.size == n * 10003 &&
+            (Batch.maxInputBytes < request.input.size) == v6 &&
+            request.input.extract 0 3 == ByteArray.mk #[0xfd, 0x10, 0x27] do
+          throw (IO.userError "large Sapling script schedule")
+        saw.set true
+    backend.blake requests) 7 projection receipt
+  let .ok () := checked | throw (IO.userError s!"large Sapling native comparison: {reprStr checked}")
+  unless ← saw.get do throw (IO.userError "missing Sapling script schedule")
+  -- A changed resolved coin is not allowed to reuse the original receipt.
+  let altered := { receipt with job := { site with previousOutputs :=
+    { row with scriptPubKey := script.set! (script.size - 1) 0x52 } :: site.previousOutputs.drop 1 } }
+  let .error .discrepancy := checkOne hash projection altered
+    | throw (IO.userError "foreign Sapling parent script accepted")
+  IO.println s!"Sapling V{if v6 then 6 else 5}: {n * 10003} source bytes, exact native digest and changed-parent refusal"
+
+private def largeNative (path : String) : IO Unit := do
+  let backend ← Zcash.Runtime.Historical.ScriptBackend.Backend.create path
+  try
+    largeCase false backend
+    largeCase true backend
+  finally backend.stop
+
 private def mainCore : IO Unit := do
   planControl
   -- Model witnesses for the signed projection, not a proof or a verifier input.
@@ -203,4 +258,7 @@ private def mainCore : IO Unit := do
 
 end Tests.SaplingBoundary
 
-public def main : IO Unit := Tests.SaplingBoundary.mainCore
+public def main : List String → IO Unit
+  | [] => Tests.SaplingBoundary.mainCore
+  | ["--native-digest-capacity", path] => Tests.SaplingBoundary.largeNative path
+  | _ => throw (IO.userError "expected --native-digest-capacity <historical-canopy-reference>")

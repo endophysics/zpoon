@@ -90,7 +90,7 @@ def scriptRequest (session : Nat) (c : Economics.Candidate) : Json :=
     ("block",.str c.prepared.block.headerId.displayHex),("fingerprint",.str c.prepared.block.fingerprint.displayHex)]
 
 def exchangeScope (log : NU8StrictCollector.Log) (session : Nat) (c : Economics.Candidate)
-    (coins : NU8Report.Document) : IO Unit :=
+    (coins : Report.Document) : IO Unit :=
   logScope log (scriptRequest session c) c coins
 
 def logScripts (log : NU8StrictCollector.Log) (t : NU8Transparent.Collected) : IO Unit :=
@@ -109,7 +109,7 @@ structure OrdinaryScripts (p : Providers) (session : Nat) (log : NU8StrictCollec
   pool : Option NU8ParallelPool.Pool
   bodyAt : World
   poolOpened : poolPrefix p session c plan start = .ok pool bodyAt
-  coins : NU8Report.Document
+  coins : Report.Document
   scopeReady : TypedCoinReport.reportDocument (requestId session c) c.prepared.request.parent c.prepared.proposal =
     .ok coins
   scopeWorld : World

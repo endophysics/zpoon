@@ -530,21 +530,21 @@ theorem SupportedSource.admitted {m s g raw i build} (d : SupportedSource m s g 
 /-- Report extent computed by the immutable snapshot's reached encoding
 schedule. The terminal LF record is included even though the emitted
 high-water counters describe only the already sent prefix. -/
-def reportExtent (o : NU8Report.Outcome) (measured : NU8Report.Extent) : Resources.RouteCapacity.Extent :=
-  ⟨measured.wireBytes,NU8ReportRefinement.requiredFrameBytes o measured,measured.frames⟩
+def reportExtent (o : Report.Outcome) (measured : Report.Extent) : Resources.RouteCapacity.Extent :=
+  ⟨measured.wireBytes,ReportRefinement.requiredFrameBytes o measured,measured.frames⟩
 
 /-- Deleting an optional detail document does not delete the mandatory
 attempt row. `selectedRows` accounts for the bytes of whichever document
 is selected and includes the whole first attempted append on failure. -/
 def attemptSpool (selectedRows : List Nat) : Vector
-  | .attemptSpoolBytes => NU8ReportRefinement.requiredAttemptSpoolBytes selectedRows
+  | .attemptSpoolBytes => ReportRefinement.requiredAttemptSpoolBytes selectedRows
   | .attemptSpoolEntries => selectedRows.length
   | _ => 0
 
 theorem attempted_spool_storage {pre tail : List Nat} {first : Nat} {host : Vector}
     (room : Covers host (attemptSpool (pre ++ first :: tail))) :
-    NU8ReportRefinement.requiredAttemptSpoolBytes (pre ++ [first]) ≤ host .attemptSpoolBytes := by
-  apply Nat.le_trans (NU8ReportRefinement.requiredAttemptSpoolBytes_mono (pre ++ [first]) tail)
+    ReportRefinement.requiredAttemptSpoolBytes (pre ++ [first]) ≤ host .attemptSpoolBytes := by
+  apply Nat.le_trans (ReportRefinement.requiredAttemptSpoolBytes_mono (pre ++ [first]) tail)
   simpa only [List.append_assoc,List.singleton_append,attemptSpool] using room .attemptSpoolBytes
 
 /-- Compose with the shared worker publication boundary. A failed oversized
@@ -554,10 +554,10 @@ theorem report_stopped {publish : IO α} {report : α → IO Unit} {s : World} {
     (source : At publish s p)
     (incomplete : ∀ a t, p a t → ∃ e u, report a t = .error e u) :
     ∃ a t e u, publish s = .ok a t ∧ p a t ∧
-      NU8Report.publishThenReport publish report s = .error e u := by
+      Report.publishThenReport publish report s = .error e u := by
   obtain ⟨a,t,ran,ha⟩ := source
   obtain ⟨e,u,error⟩ := incomplete a t ha
-  exact ⟨a,t,e,u,ran,ha,NU8ReportRefinement.publishThenReport_output_error ran error⟩
+  exact ⟨a,t,e,u,ran,ha,ReportRefinement.publishThenReport_output_error ran error⟩
 
 namespace BatchSchedule
 open Parallel.SpendBatch
@@ -671,7 +671,7 @@ private theorem operate_publish {r ss line key budget full old p attempts memo a
     NU8Selection.operate r ss line old p attempts id (fun _ => none) memo action =
       if key.owner = owner ss.book ∧ key.withinCapacity (ss.capacityFor key) = false then
         pure (ss, ⟨.blocked, some key.rank, 0, full,
-          NU8Report.json (NU8Selection.cost key (ss.capacityFor key)), none, .publish false⟩)
+          Report.json (NU8Selection.cost key (ss.capacityFor key)), none, .publish false⟩)
       else do
         let result ← publishM
           (recordedValidators old p action attempts id (fun _ => none) memo (ss.book.current.generation + budget))
@@ -692,7 +692,7 @@ private theorem operate_publish {r ss line key budget full old p attempts memo a
 /-- Public observation of the exact result the CLI hands to its reporter,
 without exposing the private response record that owns its document. -/
 @[no_expose] def operated (r : NU8Prefix.Replay) (ss : NU8Selection.Session) (line : String)
-    (old : BranchProbe.Providers) (p : NU8Acceptance.Providers) (attempts : NU8Report.Attempts)
+    (old : BranchProbe.Providers) (p : NU8Acceptance.Providers) (attempts : Report.Attempts)
     (memo : Option (IO.Ref ProtocolSinsemilla.Memo)) (action : Option NU8Acceptance.ActionCheck) :
     IO (NU8Selection.Session × Bool) := do
   let (next,response) ← NU8Selection.operate r ss line old p attempts id (fun _ => none) memo action

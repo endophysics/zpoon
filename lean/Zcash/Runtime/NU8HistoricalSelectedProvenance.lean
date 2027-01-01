@@ -31,9 +31,9 @@ theorem HistoricalAuthorizeTurns.native {m} {p : BranchProbe.Providers} {mode} {
               post (historicalExchanges p b.blake job script script.receipts rounds) script cells z))) :
     HistoricalAuthorizeTurns m p mode b raw scope rows live s post := by
   refine ⟨rows,?_,allocate⟩
-  unfold historicalNormalized
+  unfold HistoricalNormalizationSource
   rw [groth,signature]
-  rfl
+  exact ⟨rows,.native rows,.native rows⟩
 
 /-- The selected prefix needs no relabelling as native `ExecutionHistory`.
 Every live creation either survived the last block or was admitted by it. -/
@@ -111,7 +111,8 @@ theorem HistoricalPrefixFile.ofSpendable {m} {setup : ReplaySetup} {file use act
     (admit : ∀ c s t, HistoricalPrefixReached setup file use actions lines initial c s →
       SpendableParent c.active.state → c.generation < setup.last → live c.generation s →
       live (c.generation + 1) t → file.getLine s = .ok (lines (c.generation + 1)) t →
-      ∃ x, decodeAdvance (c.generation + 1) c.generation (lines (c.generation + 1)) = .ok x ∧
+      ∃ x, decodeAdvance (c.generation + 1) c.generation (lines (c.generation + 1))
+        setup.providers.joinSplitSignatures = .ok x ∧
         HistoricalAttemptPrefixSupply m live setup.providers use actions c x t)
     (eof : ∀ c s, HistoricalPrefixReached setup file use actions lines initial c s →
       c.generation = setup.last → live setup.last s →

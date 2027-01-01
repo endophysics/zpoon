@@ -533,7 +533,7 @@ private def lossName : TicketLoss → String
   | .notDispatched => "notDispatched"
   | .transport _ => "transport"
 
-open Zcash.Runtime.NU8Report (Document array object value json hex)
+open Zcash.Runtime.Report (Document array object value json hex)
 
 private def rowDocument (r : ReservedChunk) (row : TicketReadback) : Document :=
   let (aggregate, randomBytes, abort, loss) := match row.aggregate with
@@ -585,6 +585,6 @@ public def reportDocument (h : Handle) : IO Document := do
         i := i + 1)]
 
 public def report (h : Handle) : IO Json := do
-  NU8Report.collect (← reportDocument h)
+  Report.collect (← reportDocument h)
 
 end Zcash.Runtime.NU8BatchOwner

@@ -35,7 +35,7 @@ structure JointHistoricalLaws {m p} {providers : NU8Acceptance.Providers} {check
 
 /-- The non-injected selector used by the live, streaming publication command. -/
 abbrev recordedSelectionValidators (i : Invocation) (providers : NU8Acceptance.Providers)
-    (action : Option NU8Acceptance.ActionCheck) (attempts : NU8Report.Attempts) (book : Selection.Book) :
+    (action : Option NU8Acceptance.ActionCheck) (attempts : Report.Attempts) (book : Selection.Book) :
     Selection.Validators IO :=
   recordedSelectionChecks i.old providers action attempts i.memo (book.current.generation + i.budget)
 
@@ -45,7 +45,7 @@ def RecordedModernVisit.site (visit : RecordedModernVisit p action session q s) 
 
 /-- Fix the actual attempt at this invocation before supplying its frame. -/
 noncomputable def recordedVisit (i : Invocation) (providers : NU8Acceptance.Providers)
-    (action : Option NU8Acceptance.ActionCheck) (attempts : NU8Report.Attempts) (book : Selection.Book)
+    (action : Option NU8Acceptance.ActionCheck) (attempts : Report.Attempts) (book : Selection.Book)
     {session : Nat} {q : Scope} {s t : World} {result : Except Failure (Ready q)}
     (entered : q.input.job < book.current.generation + i.budget)
     (ran : (recordedSelectionValidators i providers action attempts book).modern session q s = .ok result t) :

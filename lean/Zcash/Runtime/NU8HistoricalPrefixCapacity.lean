@@ -46,7 +46,8 @@ structure HistoricalPrefix (m : Acceptance.Meaning) (mode : MixedBlockValidation
   profile : c.active.state.profile = setup.deployment
   suffix : Branch.Suffix ⟨setup.initial, []⟩ c.active.records.reverse c.active
   source : ∀ edge ∈ c.active.records, HistoricalPrefixEdge m mode edge ∧
-    ∃ x, decodeAdvance edge.issued (edge.issued - 1) (lines edge.issued) = .ok x ∧ edge.source = x.source
+    ∃ x, decodeAdvance edge.issued (edge.issued - 1) (lines edge.issued) setup.providers.joinSplitSignatures =
+      .ok x ∧ edge.source = x.source
 
 def historicalPrefixInitial (setup : ReplaySetup) : Branch.Controller := ⟨⟨setup.initial, []⟩, 0⟩
 
@@ -62,7 +63,8 @@ inductive HistoricalPrefixReached (setup : ReplaySetup) (file : IO.FS.Handle) (u
       HistoricalPrefixReached setup file use actions lines start c s →
       c.generation < setup.last →
       file.getLine s = .ok (lines (c.generation + 1)) t →
-      decodeAdvance (c.generation + 1) c.generation (lines (c.generation + 1)) = .ok x →
+      decodeAdvance (c.generation + 1) c.generation (lines (c.generation + 1)) setup.providers.joinSplitSignatures =
+        .ok x →
       BranchProbe.attemptWith setup.providers (c.generation + 1) use false actions c x t = .ok (.ok ok) u →
       HistoricalPrefixReached setup file use actions lines start (Branch.install ok) u
 
@@ -114,7 +116,8 @@ structure HistoricalPrefixFile (setup : ReplaySetup) (file : IO.FS.Handle) (use 
   admit : ∀ c s t, HistoricalPrefixReached setup file use actions lines start c s →
     c.generation < setup.last → live c.generation s → live (c.generation + 1) t →
     file.getLine s = .ok (lines (c.generation + 1)) t →
-    ∃ x, decodeAdvance (c.generation + 1) c.generation (lines (c.generation + 1)) = .ok x ∧
+    ∃ x, decodeAdvance (c.generation + 1) c.generation (lines (c.generation + 1)) setup.providers.joinSplitSignatures =
+        .ok x ∧
       supply setup.providers use actions c x t
   eof : ∀ c s, HistoricalPrefixReached setup file use actions lines start c s →
     c.generation = setup.last → live setup.last s →
@@ -125,8 +128,8 @@ line's service at its actual post-read world. The second service is required
 only after the first attempt actually returns its checked edge. -/
 theorem HistoricalPrefixFile.ofTwoLines {m mode setup file use actions lines live supply start x₁ x₂}
     (cut : setup.last = 2)
-    (decode₁ : decodeAdvance 1 0 (lines 1) = .ok x₁)
-    (decode₂ : decodeAdvance 2 1 (lines 2) = .ok x₂)
+    (decode₁ : decodeAdvance 1 0 (lines 1) setup.providers.joinSplitSignatures = .ok x₁)
+    (decode₂ : decodeAdvance 2 1 (lines 2) setup.providers.joinSplitSignatures = .ok x₂)
     (first : At file.getLine start (fun row t =>
       row = lines 1 ∧ live 1 t ∧ supply setup.providers use actions (historicalPrefixInitial setup) x₁ t))
     (second : ∀ (ok : Branch.Checked (historicalPrefixInitial setup) x₁) t u,
@@ -177,7 +180,8 @@ structure HistoricalReplay (m : Acceptance.Meaning) (mode : MixedBlockValidation
 
 private theorem install_source {m mode setup lines c x} {ok : Branch.Checked c x}
     (prior : HistoricalPrefix m mode setup lines c)
-    (decoded : decodeAdvance (c.generation + 1) c.generation (lines (c.generation + 1)) = .ok x)
+    (decoded : decodeAdvance (c.generation + 1) c.generation (lines (c.generation + 1))
+      setup.providers.joinSplitSignatures = .ok x)
     (source : HistoricalPrefixEdge m mode (Branch.recorded ok)) :
     HistoricalPrefix m mode setup lines (Branch.install ok) := by
   have parent := source.1.binding.1
@@ -322,10 +326,10 @@ private theorem at_finally {α β : Type} {act : IO α} {clean : IO β} {s : Wor
 separate obligations. Admission at each step uses only the actual prior
 prefix; delivery, not admission, establishes the current attempt's result. -/
 theorem replayTo_complete {m mode input legacyH600 cut supervision localSinsemilla localPedersen
-    script localSapling actions sprout lines s} {live : World → Prop}
+    script localSapling actions sprout signatures lines s} {live : World → Prop}
     {positioned : IO.FS.Handle → Nat → World → Prop} {supply : IO.FS.Handle → HistoricalPrefixSupply}
     {finished : World → Prop} {initialized : ReplaySetup → Prop}
-    (start : At (prepareReplay input legacyH600 cut supervision localPedersen script localSapling sprout) s
+    (start : At (prepareReplay input legacyH600 cut supervision localPedersen script localSapling sprout signatures) s
       (fun setup t => live t ∧ setup.initial.height = 0 ∧ setup.initial.profile = setup.deployment ∧
         initialized setup))
     (openFile : ∀ setup t, initialized setup → live t →
@@ -339,7 +343,8 @@ theorem replayTo_complete {m mode input legacyH600 cut supervision localSinsemil
     (deliver : ∀ file, HistoricalPrefixDelivery m mode (positioned file) (supply file))
     (cleanup : ∀ setup file t, initialized setup → positioned file setup.last t →
       At (stopReplay setup.providers supervision) t (fun _ u => finished u)) :
-    At (replayTo input legacyH600 cut supervision localSinsemilla localPedersen script localSapling actions sprout) s
+    At (replayTo input legacyH600 cut supervision localSinsemilla localPedersen script localSapling actions sprout
+      signatures) s
       (fun r t => finished t ∧ ∃ setup, initialized setup ∧
         HistoricalReplay m (mode setup.providers actions) setup lines r) := by
   unfold replayTo
