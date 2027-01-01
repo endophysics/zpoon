@@ -154,10 +154,16 @@ reached I/O, storage and truthful primitives. Publication and report delivery
 are different events. An interrupted read is not permission to republish.
 
 Use `python3 -B tools/public_consumer.py --target Branch` for the public
-sealed book projection and staged source entry. The opt-in
+served book and staged decision entries. `WorkerServed.serve_local_original`
+uses the supplied line, the finite remaining suffix and job cursor, the
+charged spool prefix through the final row, and the selected fields read
+from that frozen prefix. Its result binds both actor writes, the ticket
+retirement and the measured report to the same controller. Host contracts
+still cover finite ABI room, reached file, reference and output operations,
+truthful primitive replies and the serializer leaves. The opt-in
 `ActiveSproutMonetary.conservation_on_streamed_replay` client starts with the
 nominated original suffix, indexed feasibility and local services. It returns
-the published book itself. Its conditional opening result uses exactly that
+the published book and its actual delivery. Its conditional opening result uses exactly that
 winner, its paid claims, skips, seed credit and fixed prior inventory. It
 requires extraction and collision premises at the reached fresh sites; no
 assumption says that the worker already published. This is a local-mode
@@ -434,7 +440,9 @@ uses the resulting assignment for the selected old slot. See the
   certified association and this equation to a satisfying assignment.
   Neither the checker nor a successful verifier extracts private data.
   `SproutInventoryContext.fromCertificates` selects once per post-cut
-  occurrence. `certifiedHolding` follows that same projected note to
+  occurrence. `fromCertificates_selection_adapter` reads back both that call
+  and the adapter chosen for its deployment and era, including the distinct
+  pre-Canopy revisions. `certifiedHolding` follows that same projected note to
   live membership or an actual earlier spend.
 
 The [active monetary client](../examples/downstream/ActiveSproutMonetary.lean)
