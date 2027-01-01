@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Primitives.Pedersen.Proofs
+public import Zcash.Primitives.Pedersen.FixedWindows
 public import Zcash.Pools.Sapling.Statement.ProtocolBases
 public import Zcash.Pools.Sapling.NoteTree.CompressionProofs
 import all Zcash.Pools.Sapling.NoteTree.CompressionProofs
@@ -86,14 +86,32 @@ theorem emptyRoots_step (level : NoteTree.Level) :
   rw [emptyRoots, buildEmpty_prefix NoteTree.depth (level.val+1) _ (by have := level.isLt; omega),
     buildEmpty_prefix NoteTree.depth level.val _ level.isLt.le, buildEmpty, Vector.getElem_push_eq]
 
+/-- The selected Sapling Merkle bases do not depend on level, nodes, state
+or deployment. This closed table is shared rather than rebuilt per hash. -/
+private def merkleWindowTable :
+    Vector (Σ i : Fin (segmentCount 516), FixedWindows (table _ (by decide) i))
+      (segmentCount 516) :=
+  Vector.ofFn fun i => ⟨i, fixedWindows (table _ (by decide) i)⟩
+
+private def merkleWindows (i : Fin (segmentCount 516)) : FixedWindows (table _ (by decide) i) :=
+  have same : merkleWindowTable[i.val].1 = i := by simp [merkleWindowTable]
+  same ▸ merkleWindowTable[i.val].2
+
+private def merkleHashFixed (bits : BitVec 516) : NoteTree.Node :=
+  (hashPointFixed bits (table _ (by decide)) merkleWindows).u
+
+private theorem merkleHashFixed_eq (bits : BitVec 516) :
+    merkleHashFixed bits = hash bits (table _ (by decide)) :=
+  congrArg Point.u (hashPointFixed_eq bits _ _)
+
 private def treeHash (bits : BitVec 516) : NoteTree.Node :=
   let n := bits.toNat % 64
   if h : n < NoteTree.depth then
     let level : NoteTree.Level := ⟨n,h⟩
     let empty := emptyRoots[n]
     if bits = NoteTree.packedBits level empty empty then emptyRoots[n+1]
-    else hash bits (table _ (by decide))
-  else hash bits (table _ (by decide))
+    else merkleHashFixed bits
+  else merkleHashFixed bits
 
 private theorem treeHash_eq (bits : BitVec 516) : treeHash bits = hash bits (table _ (by decide)) := by
   unfold treeHash
@@ -103,8 +121,8 @@ private theorem treeHash_eq (bits : BitVec 516) : treeHash bits = hash bits (tab
     · rename_i h same
       exact (emptyRoots_step ⟨bits.toNat % 64,h⟩).trans
         (congrArg (fun b => hash b (table _ (by decide))) same.symm)
-    · rfl
-  · rfl
+    · exact merkleHashFixed_eq bits
+  · exact merkleHashFixed_eq bits
 
 @[no_expose] def compress (level : NoteTree.Level) (left right : NoteTree.Node) : NoteTree.Node :=
   treeHash (NoteTree.packedBits level left right)
