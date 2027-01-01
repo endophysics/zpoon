@@ -2448,6 +2448,14 @@ import all Zcash.Primitives.Ironwood.Input
 import all Zcash.Primitives.Jubjub.GroupHash
 import all Zcash.Primitives.Jubjub.GroupHash.Generators
 import all Zcash.Primitives.Jubjub.GroupHash.SignatureBases
+import all Zcash.Primitives.PHGR.Curve
+import all Zcash.Primitives.PHGR.Encoding
+import all Zcash.Primitives.PHGR.Field
+import all Zcash.Primitives.PHGR.Key
+import all Zcash.Primitives.PHGR.Pairing
+import all Zcash.Primitives.PHGR.SelectedBytes
+import all Zcash.Primitives.PHGR.Target
+import all Zcash.Primitives.PHGR.Verifier
 import all Zcash.Primitives.Pallas
 import all Zcash.Primitives.Pallas.Concrete
 import all Zcash.Primitives.Pallas.Decode
@@ -2495,7 +2503,10 @@ import all Zcash.Runtime.Historical.BranchDiagnostics
 import all Zcash.Runtime.Historical.BranchReport
 import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.CompactJson
+import all Zcash.Runtime.Historical.ExecutionConfig
 import all Zcash.Runtime.Historical.Frames
+import all Zcash.Runtime.Historical.HashBackend
+import all Zcash.Runtime.Historical.HashMode
 import all Zcash.Runtime.Historical.History
 import all Zcash.Runtime.Historical.Ironwood
 import all Zcash.Runtime.Historical.JoinSplitProofs
@@ -2549,7 +2560,10 @@ import all Zcash.Validation.Historical.JoinSplitPlan.Groth16Mode
 import all Zcash.Validation.Historical.JoinSplitPlan.Groth16Schedule
 import all Zcash.Validation.Historical.JoinSplitPlan.LocalAuthorization
 import all Zcash.Validation.Historical.JoinSplitPlan.LocalGroth16
+import all Zcash.Validation.Historical.JoinSplitPlan.LocalPhgr
 import all Zcash.Validation.Historical.JoinSplitPlan.PackingProofs
+import all Zcash.Validation.Historical.JoinSplitPlan.PhgrMode
+import all Zcash.Validation.Historical.JoinSplitPlan.ProofSchedule
 import all Zcash.Validation.Historical.JoinSplitPlan.SourceProofs
 import all Zcash.Validation.Historical.LocalCommitment
 import all Zcash.Validation.Historical.LocalHeader
