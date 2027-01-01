@@ -10,10 +10,10 @@ open NU8BatchPublication NU8BatchOwner
 /-- Read the owner's prefix from the finite measured execution itself. The
 book, EOF world, and historical cut remain the installed indices. Both
 monetary corollaries use these same observed commands and debits. -/
-theorem SelectorSessionRun.settlementFromCut {d m old modern check replay installed reader commands invocation s final exit}
+theorem SelectorSessionRun.settlementFromCut {d m old modern check replay installed reader commands invocation s final exit observations}
     {meaning p} {boundary : Boundary meaning p} {owner : OwnedSession cap} {path : owner.Coordinates}
     (run : SelectorSessionRun old modern (some check) replay installed reader commands invocation
-      (selectorInitial replay d.handle.session (some d.handle)) s final exit)
+      (selectorInitial replay d.handle.session (some d.handle)) s final exit observations)
     (host : SelectorOwnerServices d m old modern (some check) replay installed reader)
     (history : RecordedRoot d (some check) m replay.controller.active)
     (base : boundary.base = replay.controller.active)

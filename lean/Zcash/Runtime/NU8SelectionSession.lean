@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Runtime.NU8SelectionSessionSource
+public import Zcash.Runtime.NU8SelectionSessionWire
 import all Zcash.Runtime.NU8SelectionSessionWire
 import all Zcash.Runtime.NU8Selection
 import all Init.System.IO
@@ -49,9 +50,28 @@ theorem SelectorLineSource.dispatch {e m recipes deterministic root paid live st
     SelectorDispatch e state input.key s live input.command := by
   refine ⟨trivial,fun _ => trivial,trivial,fun _ _ _ _ => trivial,fun _ _ _ => trivial,?_,?_,source.mode⟩
   · intro rank original budget command owner
-    exact ((source.check rank original budget command owner).run (root := root) initial).weaken fun _ _ h => ⟨h.1,trivial⟩
+    exact ((source.check rank original budget command owner).run (root := root) initial).weaken fun _ _ h =>
+      ⟨h.1,trivial,trivial⟩
   · intro claim budget saved command owner known same room
-    exact ((source.publish claim budget saved command owner known same room).run initial).weaken fun _ _ h => ⟨h.1,trivial⟩
+    exact ((source.publish claim budget saved command owner known same room).run initial).weaken fun _ _ h =>
+      ⟨h.1,trivial,trivial⟩
+
+/-- The measured source command identifies the parser, exact operation,
+installed cell and immutable response at each step of the real iteration. -/
+structure SelectorTurn (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
+    (action : Option NU8Acceptance.ActionCheck) (replay : NU8Prefix.Replay)
+    (installed : IO.Ref NU8Selection.Session) (reader : Frames.Reader)
+    (input : SelectorInput) (invocation : Nat) (state : NU8Selection.Session) (s : World)
+    (next : NU8Selection.Session) (z : World) (observations : SelectorObservations) where
+  atRead : World
+  atLine : World
+  readState : (installed.get : IO _) s = .ok state atRead
+  readLine : reader.readMeasured atRead = .ok (.line input.line input.width) atLine
+  attempts : Report.Attempts
+  line : SelectorLineRun ⟨old,modern,action,attempts,none⟩ replay installed invocation input.width
+    input.line input.key input.full input.command state atLine next z observations
+  returned : NU8Selection.serveIteration replay installed old modern action id (fun _ => none) none reader
+    invocation s = .ok (some (invocation+1)) z
 
 /-- A proof trace for a source list. Each constructor stores the real read,
 allocated spool, exact typed dispatch and actual `serveIteration` return.
@@ -59,32 +79,27 @@ The next command uses that returned world and installed value. -/
 inductive SelectorSessionRun (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
     (action : Option NU8Acceptance.ActionCheck) (replay : NU8Prefix.Replay)
     (installed : IO.Ref NU8Selection.Session) (reader : Frames.Reader) :
-    List SelectorInput → Nat → NU8Selection.Session → World → NU8Selection.Session → World → Prop where
-  | eof {state s t u z invocation}
+    List SelectorInput → Nat → NU8Selection.Session → World → NU8Selection.Session → World →
+     (observations : SelectorObservations := .trivial) → Prop where
+ | eof {state s t u z invocation observations}
       (readState : (installed.get : IO _) s = .ok state t)
       (readEOF : reader.readMeasured t = .ok .eof u)
       (readFinal : (installed.get : IO _) u = .ok state z) :
-      SelectorSessionRun old modern action replay installed reader [] invocation state s state z
-  | next {input tail invocation state s t u v w z exit final next}
-      (readState : (installed.get : IO _) s = .ok state t)
-      (readLine : reader.readMeasured t = .ok (.line input.line input.width) u)
-      (attempts : Report.Attempts) (response : SelectorNotice)
-      (spool : AttemptSpoolOpened attempts u v)
-      (delta : SelectorDelta ⟨old,modern,action,attempts,none⟩ state.book next.book v w)
-      (turn : NU8Selection.serveIteration replay installed old modern action id (fun _ => none) none reader
-        invocation s = .ok (some (invocation+1)) z)
-      (later : SelectorSessionRun old modern action replay installed reader tail (invocation+1) next z final exit) :
-      SelectorSessionRun old modern action replay installed reader (input :: tail) invocation state s final exit
+      SelectorSessionRun old modern action replay installed reader [] invocation state s state z observations
+  | next {input tail invocation state s z exit final next observations}
+      (turn : SelectorTurn old modern action replay installed reader input invocation state s next z observations)
+      (later : SelectorSessionRun old modern action replay installed reader tail (invocation+1) next z final exit observations) :
+      SelectorSessionRun old modern action replay installed reader (input :: tail) invocation state s final exit observations
 
-theorem SelectorSessionRun.frames {old modern action replay installed reader commands invocation state s final exit}
+theorem SelectorSessionRun.frames {old modern action replay installed reader commands invocation state s final exit observations}
     {post : NU8Selection.Session → World → Prop}
-    (ran : SelectorSessionRun old modern action replay installed reader commands invocation state s final exit)
+    (ran : SelectorSessionRun old modern action replay installed reader commands invocation state s final exit observations)
     (accepted : post final exit) :
     SelectorFrames (NU8Selection.serveIteration replay installed old modern action id (fun _ => none) none reader)
       installed post invocation s := by
   induction ran with
   | eof readState readEOF final => exact .eof (serveIteration_eof readState readEOF) ⟨_,_,final,accepted⟩
-  | next _ _ _ _ _ _ turn _ ih => exact .next turn (ih accepted)
+  | next turn _ ih => exact .next turn.returned (ih accepted)
 
 /-- File, ref and output availability for one finite source prefix. The
 invariant `ready` may track the owner and file cursor. It is reestablished
@@ -106,23 +121,22 @@ structure SelectorTransport (old : BranchProbe.Providers) (modern : NU8Acceptanc
     reader.readMeasured atRead = .ok (.line input.line input.width) atLine →
     ∀ attempts entered, AttemptSpoolOpened attempts atLine entered → live entered →
     SelectorReportEffects ⟨old,modern,action,attempts,none⟩ replay installed invocation input.width live
-      (fun next _ terminal delivered =>
-        SelectorDelta ⟨old,modern,action,attempts,none⟩ state.book next.book entered terminal →
-        At (discardSpool attempts) delivered (fun _ endAt => ready tail (invocation+1) next endAt))
+      state input.line entered
+      (fun next delivered => At (discardSpool attempts) delivered (fun _ endAt => ready tail (invocation+1) next endAt))
 
 /-- The measured prefix induces real loop frames while carrying a book
 invariant derived at each occurrence, independently of transport readiness. -/
 theorem SelectorTransport.run {old modern action replay installed reader config commands invocation state s}
     (host : SelectorTransport old modern action replay installed reader config)
     (selected : old.execution = some config)
-    {keep : Book → Prop}
+    {keep : Book → Prop} {observations : SelectorObservations}
     (source : ∀ input tail invocation state s, host.ready (input :: tail) invocation state s → keep state.book →
       ∀ atRead atLine, (installed.get : IO _) s = .ok state atRead →
       reader.readMeasured atRead = .ok (.line input.line input.width) atLine →
       ∀ attempts entered, AttemptSpoolOpened attempts atLine entered → host.live entered →
-      SelectorDispatch ⟨old,modern,action,attempts,none⟩ state input.key entered host.live input.command keep)
+      SelectorDispatch ⟨old,modern,action,attempts,none⟩ state input.key entered host.live input.command keep observations)
     (initial : host.ready commands invocation state s) (kept : keep state.book) :
-    ∃ final exit, SelectorSessionRun old modern action replay installed reader commands invocation state s final exit ∧
+    ∃ final exit, SelectorSessionRun old modern action replay installed reader commands invocation state s final exit observations ∧
       keep final.book := by
   induction commands generalizing invocation state s with
   | nil =>
@@ -132,13 +146,13 @@ theorem SelectorTransport.run {old modern action replay installed reader config 
     obtain ⟨t,u,read,line,live⟩ := host.readLine input tail invocation state s initial
     have reach := selector_serveLine (modern := modern) (memo := none) (action := action)
       (replay := replay) (installed := installed) (state := state) (invocation := invocation) (width := input.width)
-      (post := fun _ _ next _ _ endAt => host.ready tail (invocation+1) next endAt)
+      (post := fun next endAt => host.ready tail (invocation+1) next endAt)
       selected (host.wire input tail invocation state s initial) host.refs live
       (source input tail invocation state s initial kept t u read line)
       (host.report input tail invocation state s initial t u read line)
-    obtain ⟨_,z,turn,rfl,attempts,v,next,response,w,spool,delta,valid,ready⟩ := serveIteration_line read line reach
+    obtain ⟨_,z,returned,rfl,attempts,next,⟨ran⟩,valid,ready⟩ := serveIteration_line read line reach
     obtain ⟨final,exit,rest,finalValid⟩ := ih ready valid
-    exact ⟨final,exit,.next read line attempts response spool delta turn rest,finalValid⟩
+    exact ⟨final,exit,.next ⟨t,u,read,line,attempts,ran,returned⟩ rest,finalValid⟩
 
 structure SelectorSessionHost (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
     (action : Option NU8Acceptance.ActionCheck) (replay : NU8Prefix.Replay)

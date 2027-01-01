@@ -19,36 +19,22 @@ structure SelectorMonetarySite where
 
 inductive SelectorSessionRun.Reaches (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
     (action : Option NU8Acceptance.ActionCheck) (replay : NU8Prefix.Replay)
-    (installed : IO.Ref NU8Selection.Session) (reader : Frames.Reader) :
+    (installed : IO.Ref NU8Selection.Session) (reader : Frames.Reader) (observations : SelectorObservations) :
     {commands : List SelectorInput} → {invocation : Nat} → {state : NU8Selection.Session} → {s : World} →
     {final : NU8Selection.Session} → {exit : World} →
-    SelectorSessionRun old modern action replay installed reader commands invocation state s final exit →
+    SelectorSessionRun old modern action replay installed reader commands invocation state s final exit observations →
     SelectorMonetarySite → Prop where
-  | here {input : SelectorInput} {state next : NU8Selection.Session}
-      {tail invocation s t u v w z exit final attempts response}
-      {readState : (installed.get : IO _) s = .ok state t}
-      {readLine : reader.readMeasured t = .ok (.line input.line input.width) u}
-      {spool : AttemptSpoolOpened attempts u v}
-      {delta : SelectorDelta ⟨old,modern,action,attempts,none⟩ state.book next.book v w}
-      {turn : NU8Selection.serveIteration replay installed old modern action id (fun _ => none) none reader
-        invocation s = .ok (some (invocation+1)) z}
-      {later : SelectorSessionRun old modern action replay installed reader tail (invocation+1) next z final exit} :
-      Reaches old modern action replay installed reader
-        (SelectorSessionRun.next readState readLine attempts response spool delta turn later)
-        ⟨_,_,_,_,_,delta⟩
-  | later {input : SelectorInput} {state next : NU8Selection.Session}
-      {tail invocation s t u v w z exit final attempts response}
-      {readState : (installed.get : IO _) s = .ok state t}
-      {readLine : reader.readMeasured t = .ok (.line input.line input.width) u}
-      {spool : AttemptSpoolOpened attempts u v}
-      {delta : SelectorDelta ⟨old,modern,action,attempts,none⟩ state.book next.book v w}
-      {turn : NU8Selection.serveIteration replay installed old modern action id (fun _ => none) none reader
-        invocation s = .ok (some (invocation+1)) z}
-      {later : SelectorSessionRun old modern action replay installed reader tail (invocation+1) next z final exit}
+  | here {input tail invocation state s next z final exit}
+      {turn : SelectorTurn old modern action replay installed reader input invocation state s next z observations}
+      {later : SelectorSessionRun old modern action replay installed reader tail (invocation+1) next z final exit observations} :
+      Reaches old modern action replay installed reader observations (.next turn later)
+        ⟨_,_,_,_,_,turn.line.delta⟩
+  | later {input tail invocation state s next z final exit}
+      {turn : SelectorTurn old modern action replay installed reader input invocation state s next z observations}
+      {later : SelectorSessionRun old modern action replay installed reader tail (invocation+1) next z final exit observations}
       {site : SelectorMonetarySite}
-      (reached : Reaches old modern action replay installed reader later site) :
-      Reaches old modern action replay installed reader
-        (SelectorSessionRun.next readState readLine attempts response spool delta turn later) site
+      (reached : Reaches old modern action replay installed reader observations later site) :
+      Reaches old modern action replay installed reader observations (.next turn later) site
 
 /-- Binding an opening family to an actual call imposes no laws on a
 non-entered command or a different offer at the same ordinal. -/
@@ -92,21 +78,18 @@ private theorem SelectorDelta.individualMoney {m p} {boundary : Boundary m p} {e
 /-- Owner-free finite selection has the complete monetary inventory in the
 actual EOF book. There is no sampler law or conditional exclusion. -/
 theorem SelectorSessionRun.individualMoney {m p} {boundary : Boundary m p}
-    {old modern check replay installed reader commands invocation state s final exit}
-    (ran : SelectorSessionRun old modern (some check) replay installed reader commands invocation state s final exit)
+    {old modern check replay installed reader commands invocation state s final exit observations}
+    (ran : SelectorSessionRun old modern (some check) replay installed reader commands invocation state s final exit observations)
     (unowned : modern.batch = none)
     (money : SessionMoney boundary state.book) (clean : DeterministicBook state.book)
-    (laws : ∀ site, SelectorSessionRun.Reaches old modern (some check) replay installed reader ran site →
+    (laws : ∀ site, SelectorSessionRun.Reaches old modern (some check) replay installed reader observations ran site →
       SelectorTurnOpenings boundary site) :
     SessionMoney boundary final.book ∧ DeterministicBook final.book := by
   induction ran with
   | eof => exact ⟨money,clean⟩
-  | next readState readLine attempts response spool delta turn later ih =>
-    have here := SelectorSessionRun.Reaches.here (readState := readState) (readLine := readLine)
-      (attempts := attempts) (response := response) (spool := spool) (delta := delta) (turn := turn) (later := later)
-    obtain ⟨after,qualified⟩ := delta.individualMoney money clean rfl unowned (laws _ here)
-    exact ih after qualified (fun site reached => laws site
-      (.later (readState := readState) (readLine := readLine) (attempts := attempts) (response := response)
-        (spool := spool) (delta := delta) (turn := turn) (later := later) reached))
+  | next turn later ih =>
+    have here := SelectorSessionRun.Reaches.here (turn := turn) (later := later)
+    obtain ⟨after,qualified⟩ := turn.line.delta.individualMoney money clean rfl unowned (laws _ here)
+    exact ih after qualified (fun site reached => laws site (.later (turn := turn) reached))
 
 end Zcash.Runtime.NU8Capacity.Selection

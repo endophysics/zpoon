@@ -82,16 +82,28 @@ structure SelectorNotice where
 private def SelectorNotice.ofResponse (response : NU8Selection.Response) : SelectorNotice :=
   ⟨response.status,response.rank,response.progress,response.publication.committed⟩
 
+/-- Both IO equations mention the same immutable internal response. -/
+@[no_expose] def SelectorReplied (e : Endpoint) (replay : NU8Prefix.Replay)
+    (invocation width : Nat) (state : NU8Selection.Session) (line : String) (s : World)
+    (next : NU8Selection.Session) (notice : SelectorNotice) (t written delivered : World) : Prop :=
+  ∃ response : NU8Selection.Response, SelectorNotice.ofResponse response = notice ∧
+    NU8Selection.operate replay state line e.historical e.providers e.attempts id
+      (fun _ => none) e.memo e.action s = .ok (next,response) t ∧
+    (NU8Selection.report replay next response invocation width (some e.attempts)) written = .ok () delivered
+
 /-- The continuation is allowed to provide the reference write and the
 actual report sink on this immutable operation result. It cannot provide
 an `operate`/`serveLine` return or choose its response. -/
 @[no_expose] def SelectorReportEffects (e : Endpoint) (replay : NU8Prefix.Replay)
     (installed : IO.Ref NU8Selection.Session) (invocation width : Nat) (live : World → Prop)
-    (post : NU8Selection.Session → SelectorNotice → World → World → Prop) : Prop :=
-  ∀ (next : NU8Selection.Session) (response : NU8Selection.Response) t, live t →
+    (state : NU8Selection.Session) (line : String) (entry : World)
+    (post : NU8Selection.Session → World → Prop) : Prop :=
+  ∀ (next : NU8Selection.Session) (response : NU8Selection.Response) t,
+    NU8Selection.operate replay state line e.historical e.providers e.attempts id
+      (fun _ => none) e.memo e.action entry = .ok (next,response) t → live t →
     At (installed.set next : IO Unit) t fun _ u =>
       At (NU8Selection.report replay next response invocation width (some e.attempts)) u fun _ v =>
-        post next (.ofResponse response) t v
+        post next v
 
 private def reply (command : SelectorCommand) (full : Bool) (state : NU8Selection.Session)
     (status : Status) (rank : Option Nat := none) (detail : Report.Document := Report.json .null)
@@ -215,7 +227,7 @@ private theorem operate_command {e : Endpoint} {replay ss line key full command 
 /-- The state-changing operation underlying one response. Worlds exclude
 wire reads, spool allocation/delivery and cleanup. Attempt constructors
 record genuine returns even on a refusal. -/
-inductive SelectorDelta (e : Endpoint) (book : Book) : Book → World → World → Prop where
+inductive SelectorDelta (e : Endpoint) (book : Book) : Book → World → World → Type where
   | unchanged : SelectorDelta e book book s s
   | configure (limits : Limits) : SelectorDelta e book (configure book limits) s s
   | cancel : SelectorDelta e book (attempted book) s s
@@ -232,11 +244,54 @@ inductive SelectorDelta (e : Endpoint) (book : Book) : Book → World → World 
       (ran : publishM (e.validators (book.current.generation + budget)) book saved s = .ok result t) :
       SelectorDelta e book result.book s t
 
+/-- Source observations emitted by the selected worker on the exact call,
+not inferred from a later book with the same active path. -/
+structure SelectorObservations where
+  check : Endpoint → NU8Selection.Session → Owner → Request → Nat → World → (Book × Status) → World → Prop
+  publish : Endpoint → NU8Selection.Session → Ticket → Nat → World → Result → World → Prop
+
+@[expose] def SelectorObservations.trivial : SelectorObservations :=
+  ⟨fun _ _ _ _ _ _ _ _ => True, fun _ _ _ _ _ _ _ => True⟩
+
+/-- An inactive arm cannot substitute for an entered validator or owner call:
+even a noninstalling operation with equal book indices has a distinct tag. -/
+@[no_expose] def SelectorCommand.passive (ss : NU8Selection.Session) (key : Owner) : SelectorCommand → Prop
+  | .observe | .announce _ | .capacity _ | .plan | .inspect _ | .audit _ => True
+  | .policy _ | .check .. => False
+  | .receive n => ∃ status, Zcash.Experimental.NU8.Selection.receive ss.book n = .error status
+  | .detach rank => ∃ status, Zcash.Experimental.NU8.Selection.detach ss.book rank = .error status
+  | .cancel => ss.saved = none ∨ ∃ saved, ss.saved = some saved ∧ saved.owner ≠ key
+  | .batchMode _ => ss.batch = none
+  | .publish claim _ => ss.saved = none ∨
+      ∃ saved, ss.saved = some saved ∧ (claim ≠ saved.owner ∨ ss.capacityRefused saved)
+
+@[no_expose] def SelectorDelta.selected {e : Endpoint} {ss : NU8Selection.Session} {book : Book} {s t : World}
+    (delta : SelectorDelta e ss.book book s t) (observations : SelectorObservations)
+    (key : Owner) (command : SelectorCommand) (next : NU8Selection.Session) (notice : SelectorNotice) : Prop :=
+  match delta with
+  | .unchanged => key ≠ owner ss.book ∨ command.passive ss key
+  | .configure limits => key = owner ss.book ∧ command = .policy limits
+  | .cancel => key = owner ss.book ∧ command = .cancel ∧
+      ∃ saved, ss.saved = some saved ∧ saved.owner = key
+  | .mode handle setting _ => key = owner ss.book ∧ command = .batchMode setting ∧ ss.batch = some handle
+  | .receive notice _ _ => key = owner ss.book ∧ command = .receive notice
+  | .detach rank _ => key = owner ss.book ∧ command = .detach rank
+  | .check k x budget status _ => key = owner ss.book ∧ k = key ∧
+      command = .check x.rank x.block.source budget ∧ x.block = ⟨x.block.source,[]⟩ ∧
+      next.saved = ss.saved ∧ notice.status = status ∧ notice.rank = some x.rank ∧
+      observations.check e ss k x budget s (next.book,status) t
+  | .publish saved budget result _ => key = owner ss.book ∧
+      command = .publish saved.owner budget ∧ ss.saved = some saved ∧ ¬ ss.capacityRefused saved ∧
+      next = {ss with book := result.book, saved := none} ∧
+      notice.status = result.status ∧ notice.rank = some saved.rank ∧ notice.progress = result.progress ∧
+      notice.committed = decide (result.status = .published) ∧
+      observations.publish e ss saved budget s result t
+
 /-- Only the three effectful arms request services; the session theorem
 produces the check and replay dispatches from original-source contracts. -/
 structure SelectorDispatch (e : Endpoint) (ss : NU8Selection.Session) (key : Owner)
     (s : World) (live : World → Prop) (command : SelectorCommand)
-    (keep : Book → Prop := fun _ => True) : Prop where
+    (keep : Book → Prop := fun _ => True) (observations : SelectorObservations := .trivial) : Prop where
   before : keep ss.book
   configure : ∀ limits, keep (configure ss.book limits)
   attempted : keep (attempted ss.book)
@@ -244,113 +299,308 @@ structure SelectorDispatch (e : Endpoint) (ss : NU8Selection.Session) (key : Own
   detach : ∀ rank next, detach ss.book rank = .ok next → keep next
   check : ∀ rank source budget, command = .check rank source budget → key = owner ss.book →
     At (completeM (e.validators (ss.book.current.generation + budget)) ss.book key ⟨rank,⟨source,[]⟩⟩) s
-      (fun r t => live t ∧ keep r.1)
+      (fun r t => live t ∧ keep r.1 ∧ observations.check e ss key ⟨rank,⟨source,[]⟩⟩ budget s r t)
   publish : ∀ claim budget saved, command = .publish claim budget → key = owner ss.book →
     ss.saved = some saved → claim = saved.owner →
     ¬ ss.capacityRefused saved →
     At (publishM (e.validators (ss.book.current.generation + budget)) ss.book saved) s
-      (fun r t => live t ∧ keep r.book)
+      (fun r t => live t ∧ keep r.book ∧ observations.publish e ss saved budget s r t)
   mode : ∀ mode handle, command = .batchMode mode → key = owner ss.book → ss.batch = some handle →
     At (NU8BatchOwner.setMode handle mode) s (fun _ t => live t)
 
-private theorem stepCommand_returns {e replay ss key full command s live keep}
-    (initial : live s) (supply : SelectorDispatch e ss key s live command keep) :
+private theorem stepCommand_returns {e replay ss key full command s live keep observations}
+    (initial : live s) (supply : SelectorDispatch e ss key s live command keep observations) :
     At (stepCommand e replay ss key full command) s
-      (fun pair t => live t ∧ SelectorDelta e ss.book pair.1.book s t ∧ keep pair.1.book) := by
+      (fun pair t => live t ∧ keep pair.1.book ∧
+        ∃ delta : SelectorDelta e ss.book pair.1.book s t,
+          delta.selected observations key command pair.1 (.ofResponse pair.2)) := by
   by_cases owned : key = owner ss.book
   · have notStale : ¬ key ≠ owner ss.book := fun h => h owned
     simp only [stepCommand,if_neg notStale]
     cases command with
-    | observe | announce | capacity => apply At.pure; exact ⟨initial,.unchanged,supply.before⟩
-    | policy limits => apply At.pure; exact ⟨initial,.configure limits,supply.configure limits⟩
+    | observe | announce | capacity => apply At.pure; exact ⟨initial,supply.before,.unchanged,.inr trivial⟩
+    | policy limits => apply At.pure; exact ⟨initial,supply.configure limits,.configure limits,owned,rfl⟩
     | receive notice =>
       cases ran : receive ss.book notice with
-      | error status => simp only [ran]; apply At.pure; exact ⟨initial,.unchanged,supply.before⟩
+      | error status =>
+        simp only [ran]; apply At.pure
+        exact ⟨initial,supply.before,.unchanged,.inr ⟨status,ran⟩⟩
       | ok pair =>
         obtain ⟨next,rank⟩ := pair
-        simp only [ran]
-        apply At.pure
-        exact ⟨initial,.receive notice rank ran,supply.receive notice next rank ran⟩
+        simp only [ran]; apply At.pure
+        exact ⟨initial,supply.receive notice next rank ran,.receive notice rank ran,owned,rfl⟩
     | plan =>
-      cases h : plan ss.book <;> (try simp only [h]) <;> apply At.pure <;> exact ⟨initial,.unchanged,supply.before⟩
+      cases h : plan ss.book <;> (try simp only [h]) <;> apply At.pure <;>
+        exact ⟨initial,supply.before,.unchanged,.inr trivial⟩
     | inspect rank =>
-      cases h : findTip ss.book rank <;> (try simp only [h]) <;> apply At.pure <;> exact ⟨initial,.unchanged,supply.before⟩
-    | audit n => apply At.pure; exact ⟨initial,.unchanged,supply.before⟩
+      cases h : findTip ss.book rank <;> (try simp only [h]) <;> apply At.pure <;>
+        exact ⟨initial,supply.before,.unchanged,.inr trivial⟩
+    | audit n => apply At.pure; exact ⟨initial,supply.before,.unchanged,.inr trivial⟩
     | detach rank =>
       unfold NU8Selection.detachResponse
       cases ran : detach ss.book rank with
-      | error status => simp only [ran]; apply At.pure; exact ⟨initial,.unchanged,supply.before⟩
-      | ok next => simp only [ran]; apply At.pure; exact ⟨initial,.detach rank ran,supply.detach rank next ran⟩
+      | error status =>
+        simp only [ran]; apply At.pure
+        exact ⟨initial,supply.before,.unchanged,.inr ⟨status,ran⟩⟩
+      | ok next =>
+        simp only [ran]; apply At.pure
+        exact ⟨initial,supply.detach rank next ran,.detach rank ran,owned,rfl⟩
     | cancel =>
       cases found : ss.saved with
-      | none => simp only [found]; apply At.pure; exact ⟨initial,.unchanged,supply.before⟩
+      | none =>
+        simp only [found]; apply At.pure
+        exact ⟨initial,supply.before,.unchanged,.inr (.inl found)⟩
       | some saved =>
         by_cases same : saved.owner = key
         · simp only [ite_eq_right (fun (h : saved.owner ≠ key) => h same)]
-          apply At.pure; exact ⟨initial,.cancel,supply.attempted⟩
-        · simp only [ite_eq_left same]; apply At.pure; exact ⟨initial,.unchanged,supply.before⟩
+          apply At.pure; exact ⟨initial,supply.attempted,.cancel,owned,rfl,saved,found,same⟩
+        · simp only [ite_eq_left same]; apply At.pure
+          exact ⟨initial,supply.before,.unchanged,.inr (.inr ⟨saved,found,same⟩)⟩
     | batchMode mode =>
       cases handle : ss.batch with
-      | none => apply At.pure; exact ⟨initial,.unchanged,supply.before⟩
+      | none => apply At.pure; exact ⟨initial,supply.before,.unchanged,.inr handle⟩
       | some h =>
         simp only [handle]
         obtain ⟨⟨⟩,t,ran,alive⟩ := supply.mode mode h rfl owned handle
         exact ⟨reply (.batchMode mode) full {ss with book := attempted ss.book, saved := none, batch := some h}
-          .checked,t,bind_run ran rfl,alive,.mode h mode ran,supply.attempted⟩
+          .checked,t,bind_run ran rfl,alive,supply.attempted,.mode h mode ran,owned,rfl,handle⟩
     | check rank source budget =>
-      obtain ⟨⟨next,status⟩,t,ran,alive,kept⟩ := supply.check rank source budget rfl owned
+      obtain ⟨⟨next,status⟩,t,ran,alive,kept,seen⟩ := supply.check rank source budget rfl owned
       apply (At.bind (p := fun pair w => pair = (next,status) ∧ w = t) ⟨_,t,ran,rfl,rfl⟩)
       rintro pair w ⟨rfl,rfl⟩
       apply At.pure
-      exact ⟨alive,.check key ⟨rank,⟨source,[]⟩⟩ budget status ran,kept⟩
+      exact ⟨alive,kept,.check key ⟨rank,⟨source,[]⟩⟩ budget status ran,owned,rfl,rfl,rfl,rfl,rfl,rfl,seen⟩
     | publish claim budget =>
       cases found : ss.saved with
-      | none => simp only [found]; apply At.pure; exact ⟨initial,.unchanged,supply.before⟩
+      | none =>
+        simp only [found]; apply At.pure
+        exact ⟨initial,supply.before,.unchanged,.inr (.inl found)⟩
       | some saved =>
         by_cases same : claim = saved.owner
         · simp only [ite_eq_right (fun (h : claim ≠ saved.owner) => h same)]
           by_cases room : ss.capacityRefused saved
-          · rw [ite_eq_left room]; apply At.pure; exact ⟨initial,.unchanged,supply.before⟩
+          · rw [ite_eq_left room]; apply At.pure
+            exact ⟨initial,supply.before,.unchanged,.inr (.inr ⟨saved,found,.inr room⟩)⟩
           · rw [ite_eq_right room]
-            obtain ⟨result,t,ran,alive,kept⟩ := supply.publish claim budget saved rfl owned found same room
+            obtain ⟨result,t,ran,alive,kept,seen⟩ := supply.publish claim budget saved rfl owned found same room
             exact ⟨NU8Selection.publishResponse ss saved.rank full result
               (NU8Selection.publicationPlan e.historical.execution ss.book saved budget result),
-              t,bind_run ran rfl,alive,.publish saved budget result ran,kept⟩
-        · simp only [ite_eq_left same]; apply At.pure; exact ⟨initial,.unchanged,supply.before⟩
+              t,bind_run ran rfl,alive,kept,.publish saved budget result ran,owned,
+              congrArg (fun claim => SelectorCommand.publish claim budget) same,found,room,rfl,rfl,rfl,rfl,rfl,seen⟩
+        · simp only [ite_eq_left same]; apply At.pure
+          exact ⟨initial,supply.before,.unchanged,.inr (.inr ⟨saved,found,.inl same⟩)⟩
   · simp only [stepCommand,ite_eq_left owned]
     apply At.pure
-    exact ⟨initial,.unchanged,supply.before⟩
+    exact ⟨initial,supply.before,.unchanged,.inl owned⟩
+
+/-- Exact world cuts of one completed line adapter invocation. The notice
+is projected from the same internal reply returned by `operate` and
+passed to `report`. -/
+structure SelectorLineRun (e : Endpoint) (replay : NU8Prefix.Replay)
+    (installed : IO.Ref NU8Selection.Session) (invocation width : Nat) (line : String)
+    (key : Owner) (full : Bool) (command : SelectorCommand) (state : NU8Selection.Session)
+    (s : World) (next : NU8Selection.Session) (z : World) (observations : SelectorObservations) where
+  config : ExecutionConfig
+  execution : e.historical.execution = some config
+  wire : SelectorLine config line key full command
+  entry : World
+  spool : AttemptSpoolOpened e.attempts s entry
+  terminal : World
+  notice : SelectorNotice
+  delta : SelectorDelta e state.book next.book entry terminal
+  selected : delta.selected observations key command next notice
+  installedAt : World
+  written : (installed.set next : IO Unit) terminal = .ok () installedAt
+  deliveredAt : World
+  replied : SelectorReplied e replay invocation width state line entry next notice terminal installedAt deliveredAt
+  closed : discardSpool e.attempts deliveredAt = .ok () z
+
+private theorem SelectorLineRun.stepped {e replay installed invocation width line key full command state s next z observations}
+    (run : SelectorLineRun e replay installed invocation width line key full command state s next z observations) :
+    ∃ response : NU8Selection.Response, SelectorNotice.ofResponse response = run.notice ∧
+      stepCommand e replay state key full command run.entry = .ok (next,response) run.terminal := by
+  obtain ⟨response,notice,operated,_⟩ := run.replied
+  exact ⟨response,notice,(operate_command run.execution run.wire) ▸ operated⟩
+
+theorem SelectorLineRun.staleOwner {e replay installed invocation width line key full command state s next z observations}
+    (run : SelectorLineRun e replay installed invocation width line key full command state s next z observations)
+    (stale : key ≠ owner state.book) :
+    next = state ∧ run.notice.status = .stale ∧ run.entry = run.terminal := by
+  obtain ⟨response,notice,ran⟩ := run.stepped
+  simp only [stepCommand,ite_eq_left stale] at ran
+  obtain ⟨pair,sameWorld⟩ := EST.Out.ok.inj ran
+  have same := Prod.mk.inj pair
+  exact ⟨same.1.symm, (congrArg SelectorNotice.status notice).symm.trans (congrArg
+    (fun r => (SelectorNotice.ofResponse r).status) same.2.symm),sameWorld⟩
+
+theorem SelectorLineRun.staleTicket {e replay installed invocation width line key full claim budget state s next z observations}
+    (run : SelectorLineRun e replay installed invocation width line key full (.publish claim budget) state s next z observations)
+    (stale : state.saved = none ∨ ∃ saved, state.saved = some saved ∧ claim ≠ saved.owner) :
+    next = state ∧ run.notice.status = .stale ∧ run.entry = run.terminal := by
+  by_cases owned : key = owner state.book
+  · obtain ⟨response,notice,ran⟩ := run.stepped
+    have returned : (pure (reply (.publish claim budget) full state .stale) : IO _) run.entry =
+        .ok (next,response) run.terminal := by
+      rcases stale with missing | ⟨saved,found,wrong⟩
+      · simpa only [stepCommand,ite_eq_right (not_not_intro owned),missing] using ran
+      · simpa only [stepCommand,ite_eq_right (not_not_intro owned),found,ite_eq_left wrong] using ran
+    obtain ⟨pair,sameWorld⟩ := EST.Out.ok.inj returned
+    have same := Prod.mk.inj pair
+    exact ⟨same.1.symm, (congrArg SelectorNotice.status notice).symm.trans (congrArg
+      (fun r => (SelectorNotice.ofResponse r).status) same.2.symm),sameWorld⟩
+  · exact run.staleOwner owned
+
+theorem SelectorLineRun.planned {e replay installed invocation width line key full state s next z observations}
+    (run : SelectorLineRun e replay installed invocation width line key full .plan state s next z observations)
+    (owned : key = owner state.book) {saved : Ticket} (planned : plan state.book = .ok saved) :
+    next = {state with saved := some saved} ∧ run.notice.status = .checked ∧
+      run.notice.rank = some saved.rank ∧ run.entry = run.terminal := by
+  obtain ⟨response,notice,ran⟩ := run.stepped
+  simp only [stepCommand,ite_eq_right (not_not_intro owned),planned] at ran
+  obtain ⟨pair,sameWorld⟩ := EST.Out.ok.inj ran
+  have same := Prod.mk.inj pair
+  exact ⟨same.1.symm, by simp only [← notice,← same.2]; rfl,
+    by simp only [← notice,← same.2]; rfl,sameWorld⟩
+
+private theorem SelectorDelta.enteredCheck {e : Endpoint} {state next : NU8Selection.Session} {book entry terminal}
+    (delta : SelectorDelta e state.book book entry terminal) {observations key rank original budget notice}
+    (selected : delta.selected observations key (.check rank original budget) next notice)
+    (owned : key = owner state.book) :
+    ∃ status, completeM (e.validators (state.book.current.generation + budget)) state.book key
+      ⟨rank,⟨original,[]⟩⟩ entry = .ok (book,status) terminal ∧
+      next.saved = state.saved ∧ notice.status = status ∧ notice.rank = some rank ∧
+      observations.check e state key ⟨rank,⟨original,[]⟩⟩ budget entry (next.book,status) terminal := by
+  cases delta with
+  | unchanged =>
+    exact (selected.elim (fun wrong => wrong owned) id).elim
+  | check k x allowance status ran =>
+    obtain ⟨_,rfl,command,candidate,saved,reported,reportedRank,seen⟩ := selected
+    obtain ⟨sameRank,sameSource,rfl⟩ := SelectorCommand.check.inj command
+    obtain ⟨xRank,block⟩ := x
+    dsimp only at sameRank sameSource candidate ran reportedRank seen
+    subst xRank
+    rw [candidate,← sameSource] at ran seen
+    exact ⟨status,ran,saved,reported,reportedRank,seen⟩
+  | configure | cancel | mode | receive | detach | publish =>
+    simp [SelectorDelta.selected] at selected
+
+theorem SelectorLineRun.enteredCheck {e replay installed invocation width line key full rank original budget state s next z observations}
+    (run : SelectorLineRun e replay installed invocation width line key full (.check rank original budget) state s next z observations)
+    (owned : key = owner state.book) :
+    ∃ status, completeM (e.validators (state.book.current.generation + budget)) state.book key
+      ⟨rank,⟨original,[]⟩⟩ run.entry = .ok (next.book,status) run.terminal ∧
+      next.saved = state.saved ∧ run.notice.status = status ∧ run.notice.rank = some rank ∧
+      observations.check e state key ⟨rank,⟨original,[]⟩⟩ budget run.entry (next.book,status) run.terminal :=
+  run.delta.enteredCheck run.selected owned
+
+private theorem SelectorDelta.enteredPublish {e : Endpoint} {state next : NU8Selection.Session} {book entry terminal}
+    (delta : SelectorDelta e state.book book entry terminal) {observations key claim budget notice}
+    (selected : delta.selected observations key (.publish claim budget) next notice)
+    {saved : Ticket} (owned : key = owner state.book) (found : state.saved = some saved)
+    (matching : claim = saved.owner) (room : ¬ state.capacityRefused saved) :
+    ∃ result, publishM (e.validators (state.book.current.generation + budget)) state.book saved entry = .ok result terminal ∧
+      next = {state with book := result.book, saved := none} ∧
+      notice.status = result.status ∧ notice.rank = some saved.rank ∧
+      notice.progress = result.progress ∧ notice.committed = decide (result.status = .published) ∧
+      observations.publish e state saved budget entry result terminal := by
+  cases delta with
+  | unchanged =>
+    rcases selected with wrong | missing | ⟨other,known,wrong | refused⟩
+    · exact (wrong owned).elim
+    · simp [found] at missing
+    · cases Option.some.inj (found.symm.trans known)
+      exact (wrong matching).elim
+    · cases Option.some.inj (found.symm.trans known)
+      exact (room refused).elim
+  | publish other allowance result ran =>
+    obtain ⟨_,command,known,_,seen⟩ := selected
+    cases Option.some.inj (found.symm.trans known)
+    have same := (SelectorCommand.publish.inj command).2
+    subst allowance
+    exact ⟨result,ran,seen⟩
+  | configure | cancel | mode | receive | detach | check =>
+    simp [SelectorDelta.selected] at selected
+
+/-- An entered publication carries its actual result, immutable report
+and saved-ticket transition, with the selected source observation at the
+same dispatch worlds. This includes a stopped private suffix. -/
+theorem SelectorLineRun.enteredPublish {e replay installed invocation width line key full claim budget state s next z observations}
+    (run : SelectorLineRun e replay installed invocation width line key full (.publish claim budget) state s next z observations)
+    {saved : Ticket} (owned : key = owner state.book) (found : state.saved = some saved)
+    (matching : claim = saved.owner) (room : ¬ state.capacityRefused saved) :
+    ∃ result, publishM (e.validators (state.book.current.generation + budget)) state.book saved run.entry =
+      .ok result run.terminal ∧
+      next = {state with book := result.book, saved := none} ∧
+      run.notice.status = result.status ∧ run.notice.rank = some saved.rank ∧
+      run.notice.progress = result.progress ∧ run.notice.committed = decide (result.status = .published) ∧
+      observations.publish e state saved budget run.entry result run.terminal :=
+  run.delta.enteredPublish run.selected owned found matching room
+
+/-- The current wire owner may resubmit a saved ticket from an older
+nomination. The adapter clears that ticket, but `publishM` does no replay. -/
+theorem SelectorLineRun.stalePlan {e replay installed invocation width line key full claim budget state s next z observations}
+    (run : SelectorLineRun e replay installed invocation width line key full (.publish claim budget) state s next z observations)
+    {saved : Ticket} (owned : key = owner state.book) (found : state.saved = some saved)
+    (matching : claim = saved.owner) (room : ¬ state.capacityRefused saved)
+    (stale : plan state.book ≠ .ok saved) :
+    next = {state with saved := none} ∧ run.notice.status = .stale ∧ run.entry = run.terminal := by
+  obtain ⟨result,ran,installed,status,_,_,_,_⟩ := run.enteredPublish owned found matching room
+  have refused : publishM (e.validators (state.book.current.generation + budget)) state.book saved run.entry =
+      .ok ⟨state.book,.stale,0⟩ run.entry := by
+    unfold publishM
+    cases chosen : nominate state.book with
+    | error => rfl
+    | ok tip =>
+      have wrong : saved ≠ ticket state.book tip := by
+        intro same
+        exact stale (by simp [plan,chosen,same,Except.map])
+      simp only [wrong,↓reduceIte]
+      rfl
+  obtain ⟨rfl,sameWorld⟩ := EST.Out.ok.inj (refused.symm.trans ran)
+  exact ⟨installed,status,sameWorld⟩
+
+/-- A stale original check context fails before entering a validator. -/
+theorem SelectorLineRun.staleCheck {e replay installed invocation width line key full rank original budget state s next z observations}
+    (run : SelectorLineRun e replay installed invocation width line key full (.check rank original budget) state s next z observations)
+    (owned : key = owner state.book)
+    (stale : checkedAt state.book key ⟨rank,⟨original,[]⟩⟩ = .error .stale) :
+    next.book = state.book ∧ next.saved = state.saved ∧ run.notice.status = .stale ∧
+      run.entry = run.terminal := by
+  obtain ⟨status,ran,saved,reported,_,_⟩ := run.enteredCheck owned
+  simp only [completeM,stale] at ran
+  obtain ⟨pair,sameWorld⟩ := EST.Out.ok.inj ran
+  have same := Prod.mk.inj pair
+  exact ⟨same.1.symm,saved,reported.trans same.2.symm,sameWorld⟩
 
 /-- The selected line runs at the actual spool allocation, installs only its
-derived command result, delivers its measured report, then closes the
-spool. The last callback is indexed by actual command and report returns. -/
+derived command result, delivers its measured report, then closes the spool. -/
 theorem selector_serveLine {old modern action memo replay installed state invocation line width s config key full command}
-    {live : World → Prop} {keep : Book → Prop}
-    {post : Endpoint → World → NU8Selection.Session → SelectorNotice → World → World → Prop}
+    {live : World → Prop} {keep : Book → Prop} {observations : SelectorObservations}
+    {post : NU8Selection.Session → World → Prop}
     (execution : old.execution = some config) (wire : SelectorLine config line key full command)
     (refs : NU8AttemptCapacity.References live) (initial : live s)
     (dispatch : ∀ attempts u, AttemptSpoolOpened attempts s u → live u →
-      SelectorDispatch ⟨old,modern,action,attempts,memo⟩ state key u live command keep)
+      SelectorDispatch ⟨old,modern,action,attempts,memo⟩ state key u live command keep observations)
     (effects : ∀ attempts u, AttemptSpoolOpened attempts s u → live u →
       SelectorReportEffects ⟨old,modern,action,attempts,memo⟩ replay installed invocation width live
-        (fun next response t v => SelectorDelta ⟨old,modern,action,attempts,memo⟩ state.book next.book u t →
-          At (discardSpool attempts) v (fun _ z =>
-            post ⟨old,modern,action,attempts,memo⟩ u next response t z))) :
+        state line u
+        (fun next v => At (discardSpool attempts) v (fun _ z => post next z))) :
     At (NU8Selection.serveLine replay installed state old modern action id (fun _ => none) memo
-      invocation width line) s (fun _ z => ∃ attempts u next response t, AttemptSpoolOpened attempts s u ∧
-        SelectorDelta ⟨old,modern,action,attempts,memo⟩ state.book next.book u t ∧
-        keep next.book ∧ post ⟨old,modern,action,attempts,memo⟩ u next response t z) := by
+      invocation width line) s (fun _ z => ∃ attempts next,
+        Nonempty (SelectorLineRun ⟨old,modern,action,attempts,memo⟩ replay installed invocation width line
+          key full command state s next z observations) ∧ keep next.book ∧ post next z) := by
   obtain ⟨file,t,opened,ht⟩ := refs.alloc (none : Option (Except IO.Error (IO.FS.Handle × System.FilePath))) s initial
   obtain ⟨stats,u,allocated,hu⟩ := refs.alloc ({} : Report.AttemptStats) t ht
   let attempts : Report.Attempts := ⟨file,stats,16 * 1024 * 1024⟩
   let e : Endpoint := ⟨old,modern,action,attempts,memo⟩
   have spool : AttemptSpoolOpened attempts s u := ⟨file,stats,t,opened,allocated,rfl⟩
-  obtain ⟨⟨next,response⟩,v,operated,hv,delta,kept⟩ := stepCommand_returns hu (dispatch attempts u spool hu)
+  obtain ⟨⟨next,response⟩,v,operated,hv,kept,delta,selected⟩ := stepCommand_returns hu (dispatch attempts u spool hu)
   have didOperate := (operate_command (e := e) (replay := replay) execution wire) ▸ operated
-  obtain ⟨_,w,written,reported⟩ := effects attempts u spool hu next response v hv
-  obtain ⟨_,x,printed,dispose⟩ := reported
-  obtain ⟨⟨⟩,z,clean,done⟩ := dispose delta
-  refine ⟨(),z,?_,attempts,u,next,_,v,spool,delta,kept,done⟩
+  obtain ⟨⟨⟩,w,written,reported⟩ := effects attempts u spool hu next response v didOperate hv
+  obtain ⟨⟨⟩,x,printed,dispose⟩ := reported
+  obtain ⟨⟨⟩,z,clean,done⟩ := dispose
+  refine ⟨(),z,?_,attempts,next,⟨⟨config,execution,wire,u,spool,v,.ofResponse response,delta,selected,
+    w,written,x,⟨response,rfl,didOperate,printed⟩,clean⟩⟩,kept,done⟩
   unfold NU8Selection.serveLine Report.withAttempts
   apply bind_run opened
   change EST.bind (instMonadFinallyEIO._aux_1 _ (fun _ => discardSpool attempts)) _ t = _
