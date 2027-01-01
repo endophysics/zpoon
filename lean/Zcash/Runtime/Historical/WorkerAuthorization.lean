@@ -126,6 +126,13 @@ theorem SignatureSource.complete {p scope supplied signed} (source : SignatureSo
         cases Except.ok.inj (returned.symm.trans checked)
         rfl
 
+theorem SignatureSource.standalone_wire {p scope supplied signed deployment}
+    (source : SignatureSource p scope supplied signed) (selected : p.joinSplitSignatures = some (.standalone deployment)) :
+    supplied = (JoinSplitPlan.LocalSignatureMode.standalone deployment).wireReceipts signed := by
+  cases source with
+  | native off _ => simp [off] at selected
+  | selectedLocal on _ _ => cases Option.some.inj (on.symm.trans selected); rfl
+
 theorem proofRows_from_source {p scope supplied rows}
     (source : JoinSplitPlan.Groth16Route.Source scope
       (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state (p.receiptMode.jobs scope)))
@@ -148,6 +155,12 @@ theorem callsFor_blake (p : Providers) (fallback : List Blake2b256.Batch.Request
   unfold callsFor authorizeExchanges
   rfl
 
+theorem callsFor_receipts (p : Providers) (fallback : List Blake2b256.Batch.Request → Transport (List Blake2b256.Batch.Reply))
+    (capture : ScriptTrace.Capture) (rounds : IO.Ref (Array Lean.Json)) (noteJob : Nat) (rows : List Receipt) :
+    (callsFor p fallback capture rounds noteJob rows).receipts = rows := by
+  unfold callsFor authorizeExchanges
+  rfl
+
 @[no_expose] def selectedCapture (p : Providers) (job : Nat) (scope : MixedBlockValidation.Prepared)
     (rows : List Receipt) (jobs : List Job) :=
   if p.state.verdicts then ScriptTrace.vacantCapture rows p.localHash p.script.enabled
@@ -161,6 +174,54 @@ private theorem vacantEffects {rows concrete localSha s u t position mismatch}
       .ok ⟨⟨rows,#[],position,concrete,mismatch,localSha,#[]⟩, ScriptTrace.ReceiptOrigins.refl rows⟩ t := by
   simp [ScriptTrace.vacantCapture, io_bind, EST.bind, refIO_at cursor, refIO_at flag, io_pure]
 
+open Zcash.Runtime.Historical.WorkerScriptCapture Zcash.Runtime.Historical.WorkerScriptVM in
+/-- A scoped capture may leave the normalized rows untouched, or replay
+original Script sites and replace just their transcripts. This has no
+provider or IO success premise; the effectful supply checks the selected
+inventory at the actual issue number. -/
+inductive CaptureRows (p : Providers) (scope : MixedBlockValidation.Prepared) (signed : List Receipt) :
+    List Receipt → Prop where
+  | vacant
+      (skip : p.state.verdicts = true ∨
+        ScriptTrace.vacantPlan scope.commitments.projection scope.prepared signed = true)
+      (clean : p.script.enabled = true → ∀ row ∈ signed, row.scriptExecution = none) :
+      CaptureRows p scope signed signed
+  | scripted {job sha raw prim}
+      (source : CaptureSource scope.commitments.projection scope.prepared signed
+        (externalJobs p.state (p.receiptMode.jobs scope)))
+      (native : p.state.verdicts = false)
+      (fact : source.fact = VMFact sha raw scope.commitments.projection scope.prepared prim job p.script false)
+      (nonvacant : ScriptTrace.vacantPlan scope.commitments.projection scope.prepared signed = false)
+      (clean : source.inventory.SurvivorsClean) :
+      CaptureRows p scope signed source.receipts
+
+theorem CaptureRows.ofLocalVerdicts {p scope signed} (selected : p.state.verdicts = true)
+    (clean : ∀ row ∈ signed, row.scriptExecution = none) :
+    CaptureRows p scope signed signed :=
+  .vacant (.inl selected) (fun _ => clean)
+
+theorem CaptureRows.owned_eq {p scope signed captured} (source : CaptureRows p scope signed captured)
+    (selected : p.state.verdicts = true) : captured = signed := by
+  cases source with
+  | vacant => rfl
+  | scripted _ native => simp [selected] at native
+
+theorem CaptureRows.owned_clean {p scope signed captured} (source : CaptureRows p scope signed captured)
+    (selected : p.state.verdicts = true) :
+    p.script.enabled = true → ∀ row ∈ signed, row.scriptExecution = none := by
+  cases source with
+  | vacant _ clean => exact clean
+  | scripted _ native => simp [selected] at native
+
+/-- Neither capture path changes an annotation other than the transcript,
+even on rows that happen to carry identical or otherwise unused fields. -/
+theorem CaptureRows.immutable {p scope signed captured} (source : CaptureRows p scope signed captured) :
+    (captured.map fun row => { row with scriptExecution := none }) =
+      signed.map fun row => { row with scriptExecution := none } := by
+  cases source with
+  | vacant => rfl
+  | scripted origin => exact origin.inventory.originalFields
+
 /-- The authorizer's real capture leaf. The vacant proof constructs this from
 cells; nonempty scripts construct it from per-VM capture turns. The scoped
 backend is not allowed to supply a successful authorizer or checked child. -/
@@ -168,23 +229,33 @@ structure CaptureAt (p : Providers) (job : Nat) (scope : MixedBlockValidation.Pr
     (s : World) (post : ScriptTrace.Capture → World → Prop) : Prop where
   capture : ∃ run t,
     selectedCapture p job scope rows (externalJobs p.state (p.receiptMode.jobs scope)) s = .ok run t ∧
-    (p.script.enabled && !run.val.shaBound run.val.receipts) = false ∧ post run.val t
+    (p.script.enabled && !run.val.shaBound run.val.receipts) = false ∧
+    CaptureRows p scope rows run.val.receipts ∧ post run.val t
 
 theorem CaptureAt.vacant {p : Providers} {scope : MixedBlockValidation.Prepared} {job rows s u t position mismatch}
     {post : ScriptTrace.Capture → World → Prop}
-    (profile : p.script.enabled = false)
-    (vacant : ScriptTrace.vacantPlan scope.commitments.projection scope.prepared rows = true)
+    (skip : p.state.verdicts = true ∨ ScriptTrace.vacantPlan scope.commitments.projection scope.prepared rows = true)
+    (clean : p.script.enabled = true → ∀ row ∈ rows, row.scriptExecution = none)
     (cursor : IO.mkRef (0 : Nat) s = .mk position u) (flag : IO.mkRef false u = .mk mismatch t)
     (ready : post ⟨rows,#[],position,p.localHash,mismatch,p.script.enabled,#[]⟩ t) :
     CaptureAt p job scope rows s post := by
-  obtain ⟨run,captured,same⟩ := capture_vacant (p := p) (job := job)
-    (jobs := externalJobs p.state (p.receiptMode.jobs scope)) vacant cursor flag
+  let cap : ScriptTrace.Capture := ⟨rows,#[],position,p.localHash,mismatch,p.script.enabled,#[]⟩
+  have guard : (p.script.enabled && !cap.shaBound cap.receipts) = false := by
+    cases enabled : p.script.enabled <;>
+      simp [cap, ScriptTrace.Capture.shaBound, enabled, List.flatMap_eq_nil_iff]
+    intro row mem
+    simp [clean enabled row mem]
+  have source : CaptureRows p scope rows cap.receipts := .vacant skip clean
   cases mode : p.state.verdicts
-  · exact ⟨run,t,by simpa only [selectedCapture, mode, Bool.false_eq_true, ↓reduceIte] using captured,
-      by simp [profile],by simpa only [same] using ready⟩
+  · have vacant := skip.resolve_left (by simp [mode])
+    obtain ⟨run,captured,same⟩ := capture_vacant (p := p) (job := job)
+      (jobs := externalJobs p.state (p.receiptMode.jobs scope)) vacant cursor flag
+    refine ⟨run,t,by simpa only [selectedCapture, mode, Bool.false_eq_true, ↓reduceIte] using captured, ?_⟩
+    rw [same]
+    exact ⟨guard, source, ready⟩
   · exact ⟨_,t,by simpa only [selectedCapture, mode, ↓reduceIte] using
       (vacantEffects (rows := rows) (concrete := p.localHash) (localSha := p.script.enabled) cursor flag),
-      by simp [profile],ready⟩
+      guard, source, ready⟩
 
 open Zcash.Runtime.Historical.WorkerScriptCapture Zcash.Runtime.Historical.WorkerScriptVM in
 /-- Capture provision consists of the reached allocations for a vacant
@@ -193,15 +264,8 @@ Neither constructor assumes that the capture collector returns. -/
 inductive CaptureSupply (p : Providers) (job : Nat) (scope : MixedBlockValidation.Prepared) (rows : List Receipt)
     (s : World) (post : ScriptTrace.Capture → World → Prop) : Prop where
   | vacant {u t position mismatch}
-      (profile : p.script.enabled = false)
-      (noScript : ScriptTrace.vacantPlan scope.commitments.projection scope.prepared rows = true)
-      (cursor : IO.mkRef (0 : Nat) s = .mk position u)
-      (flag : IO.mkRef false u = .mk mismatch t)
-      (continued : post ⟨rows,#[],position,p.localHash,mismatch,p.script.enabled,#[]⟩ t) :
-      CaptureSupply p job scope rows s post
-  | locallyProduced {u t position mismatch}
-      (selected : p.state.verdicts = true)
-      (clean : ∀ row ∈ rows, row.scriptExecution = none)
+      (skip : p.state.verdicts = true ∨ ScriptTrace.vacantPlan scope.commitments.projection scope.prepared rows = true)
+      (clean : p.script.enabled = true → ∀ row ∈ rows, row.scriptExecution = none)
       (cursor : IO.mkRef (0 : Nat) s = .mk position u)
       (flag : IO.mkRef false u = .mk mismatch t)
       (continued : post ⟨rows,#[],position,p.localHash,mismatch,p.script.enabled,#[]⟩ t) :
@@ -227,14 +291,7 @@ open WorkerScriptCapture WorkerScriptVM in
 theorem CaptureSupply.available {p job scope rows s post} (supply : CaptureSupply p job scope rows s post) :
     CaptureAt p job scope rows s post := by
   cases supply with
-  | vacant profile noScript cursor flag continued => exact CaptureAt.vacant profile noScript cursor flag continued
-  | locallyProduced selected clean cursor flag continued =>
-    refine ⟨_,_,by simpa only [selectedCapture, selected, ↓reduceIte] using
-      (vacantEffects (rows := rows) (concrete := p.localHash) (localSha := p.script.enabled) cursor flag),?_,continued⟩
-    cases enabled : p.script.enabled <;>
-      simp [ScriptTrace.Capture.shaBound, enabled, List.flatMap_eq_nil_iff]
-    intro row mem
-    simp [clean row mem]
+  | vacant skip clean cursor flag continued => exact CaptureAt.vacant skip clean cursor flag continued
   | @scripted live sha raw prim source service native selected entered nonvacant clean continued =>
     obtain ⟨run,t,ran,receipts,replies,concrete,localSha,hashes,cursor,flag,alive⟩ :=
       service.capture s entered nonvacant
@@ -244,10 +301,11 @@ theorem CaptureSupply.available {p job scope rows s post} (supply : CaptureSuppl
         inventory.SurvivorsClean := by
       rw [← selected]
       exact ⟨source.inventory, clean⟩
-    obtain ⟨inventory, clean⟩ := vm
-    have associated := WorkerScriptVM.capture_shaBound inventory clean run.val receipts localSha hashes
+    obtain ⟨inventory, unchanged⟩ := vm
+    have associated := WorkerScriptVM.capture_shaBound inventory unchanged run.val receipts localSha hashes
     exact ⟨run,t,by simpa only [selectedCapture, native, Bool.false_eq_true, ↓reduceIte] using ran,
-      by simpa using associated,continued run.val t receipts replies concrete cursor flag alive⟩
+      by simpa using associated, receipts.symm ▸ CaptureRows.scripted source native selected nonvacant clean,
+      continued run.val t receipts replies concrete cursor flag alive⟩
 
 private theorem captureAttempt_at {p job scope rows jobs s run t}
     (captured : selectedCapture p job scope rows jobs s = .ok run t) :
@@ -284,7 +342,7 @@ private theorem authorizeCore_at {p job blake scope proof signed s post}
       calls.val.noteJob < NoteTree.Wire.jobBound ∧ post calls.val t := by
   obtain ⟨bound,rows,rfl⟩ := signatureRows_at bytes
   obtain ⟨noteJob,u,v,note,sapling,capture⟩ := turns.dispatch
-  obtain ⟨run,t,captured,check,rounds,w,allocated,next⟩ := capture.available.capture
+  obtain ⟨run,t,captured,check,_,rounds,w,allocated,next⟩ := capture.available.capture
   have issuedNote := liftIO_at note.allocate
   have issuedSapling := liftIO_at sapling.allocate
   have captured := captureAttempt_at captured

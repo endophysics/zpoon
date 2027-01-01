@@ -70,6 +70,7 @@ import Tests.ScriptSigopsControls
 import Tests.ScriptSigopsDependencies
 import Tests.ScriptVMDependencies
 import Tests.ScriptLocalDependencies
+import Tests.WorkerCaptureCompatibility
 import Tests.SaplingLifecycleCases
 import Tests.ShieldedLifecycleDependencies
 import Tests.Sha512
