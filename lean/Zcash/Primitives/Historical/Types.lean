@@ -245,6 +245,8 @@ structure Receipt where
   saplingV4Authorization : Option SaplingV4Batch := none
   sproutProof : Option SproutProofCall := none
   sproutSignature : Option SproutSignatureCall := none
+  /-- Local Orchard V2 only, in Action order. Never accepted by the wire decoder. -/
+  orchardPlaintexts : List ByteArray := []
   deriving DecidableEq, BEq
 
 end Zcash.Primitives.Historical
