@@ -2,6 +2,7 @@ module
 
 public import Lean.Data.Json
 public import Zcash.Primitives.Sha256.Batch.Exec
+import Zcash.Runtime.Historical.CompactJson
 
 public section
 
@@ -81,10 +82,15 @@ inductive TransportError where
 
 abbrev Transport := ExceptT TransportError IO
 
+def batchJson (requests : List Request) : Json := toJson (requests.map requestJson)
+
+/-- The compact SHA batch schema has an array, flat objects, and scalar fields. -/
+def encodeBatch (request : Json) : String := Historical.CompactJson.core 3 request
+
 /-- Preserve the byte limit even when the selected transport is in-process. -/
 def envelope (requests : List Request) : Transport (Json × String) := do
-  let request := toJson (requests.map requestJson)
-  let encoded := request.compress
+  let request := batchJson requests
+  let encoded := encodeBatch request
   if encoded.utf8ByteSize > 64 * 1024 * 1024 then throw .transportLimit
   return (request, encoded)
 

@@ -6,6 +6,7 @@ public import Zcash.Runtime.Historical.ScriptBackendExchange
 import all Init.System.ST
 import all Zcash.Chain.Historical.BranchExec
 import all Zcash.Runtime.Historical.BranchRuntime
+public import Zcash.Runtime.Historical.BlakeEnvelopeCapacity
 public import Zcash.Runtime.Historical.BranchRuntime
 
 @[expose] public section
@@ -81,17 +82,98 @@ theorem blakeExchange_sapling_native {p : Providers} {trace requests}
   rw [start]
   exact finished
 
+open Zcash.Primitives.Blake2b256.Batch (Request maxInputBytes)
+open Zcash.Runtime.SignatureDigest (OrdinaryFits OneShotDelivery requestInRange requestInRange_iff versionInScope)
+
+theorem ordinaryFits_of_partition {requests : List Request} (ordinary : saplingPartition requests = false)
+    (legal : ∀ r ∈ requests, ScriptBackend.BlakeFits r)
+    (version : ∀ r ∈ requests, versionInScope r = true) : OrdinaryFits requests := by
+  have abi : ∀ r ∈ requests, requestInRange r = true := by
+    intro r mem
+    obtain ⟨_, j, o, i, s, _⟩ := legal r mem
+    exact (requestInRange_iff r).mpr ⟨j,o,i,s,version r mem⟩
+  have small : ∀ r ∈ requests, r.input.size ≤ maxInputBytes := by
+    intro r mem
+    exact Nat.le_of_not_gt fun large =>
+      Bool.noConfusion (ordinary.symm.trans (saplingPartition_of_large mem large))
+  refine ⟨List.all_eq_true.mpr abi, small, ?_⟩
+  have len := Zcash.Runtime.SignatureDigest.encoded_le requests abi
+  have charge : (requests.map ScriptBackend.blakeCost).sum =
+      (requests.map (fun r => 2 * r.input.size + 512)).sum := by
+    congr 1
+    apply List.map_congr_left
+    intro r mem
+    simp [ScriptBackend.blakeCost, small r mem]
+  simp only [saplingPartition, charge_eq, charge, decide_eq_false_iff_not, Nat.not_lt] at ordinary
+  have cap : ScriptBackend.maxFrame ≤ Zcash.Runtime.SignatureDigest.maxBatchBytes := by decide
+  omega
+
+/-- Before allocating any JSON, the aggregate payload and count bound the
+same charge the dispatcher uses. -/
+theorem saplingPartition_of_budget {requests : List Request} {bytes count : Nat}
+    (width : (requests.map (fun r => r.input.size)).sum ≤ bytes) (length : requests.length ≤ count)
+    (piece : bytes ≤ maxInputBytes) (budget : 3 + 2 * bytes + 512 * count ≤ ScriptBackend.maxFrame) :
+    saplingPartition requests = false := by
+  have small : ∀ r ∈ requests, r.input.size ≤ maxInputBytes := by
+    intro r mem
+    have bound : r.input.size ≤ (requests.map (fun x => x.input.size)).sum :=
+      ScriptBackend.mem_le_sum (List.mem_map_of_mem mem)
+    exact Nat.le_trans bound (Nat.le_trans width piece)
+  have cost (rs : List Request) (small : ∀ r ∈ rs, r.input.size ≤ maxInputBytes) :
+      (rs.map ScriptBackend.blakeCost).sum = 2 * (rs.map (fun r => r.input.size)).sum + 512 * rs.length := by
+    induction rs with
+    | nil => rfl
+    | cons r rs ih =>
+      simp only [List.map_cons, List.sum_cons, List.length_cons,
+        ScriptBackend.blakeCost, small r (by simp), ↓reduceIte]
+      rw [ih (fun r mem => small r (by simp [mem]))]
+      omega
+  simp only [saplingPartition, charge_eq, cost requests small, decide_eq_false_iff_not, Nat.not_lt]
+  omega
+
+private def abiProbe (person : Zcash.Primitives.Blake2b256.Personalization) (version : Nat) : Request :=
+  ⟨0, 0, .primitive, 0, person, .empty, some 3, some version⟩
+
+-- Both counterexamples satisfy the pre-fix partition and storage predicates.
+-- The real envelope refuses them before trying to open a process.
+example (person : Zcash.Primitives.Blake2b256.Personalization) (w : ST.Internal.Void IO.RealWorld) :
+    let r := abiProbe person 3
+    saplingDigestBatch [r] = true ∧ saplingPartition [r] = false ∧ ScriptBackend.BlakeFits r ∧
+      (Zcash.Runtime.SignatureDigest.envelope [r]).run w = .ok (.error .requestLimit) w := by
+  dsimp only
+  refine ⟨rfl, ?_, ?_, ?_⟩
+  · change decide (3 + (if 0 ≤ maxInputBytes then 512 else ScriptBackend.maxFrame) > ScriptBackend.maxFrame) = false
+    decide
+  · change 0 < 2 ^ 64 ∧ 0 < 2 ^ 64 ∧ 0 < 2 ^ 64 ∧ 0 < 2 ^ 64 ∧
+      (decide (3 < 2 ^ 64) = true) ∧ true = true
+    decide
+  · have guard : [abiProbe person 3].all requestInRange = false := rfl
+    simp only [Zcash.Runtime.SignatureDigest.envelope, guard, Bool.not_false, ↓reduceIte]
+    rfl
+
+example (person : Zcash.Primitives.Blake2b256.Personalization) (w : ST.Internal.Void IO.RealWorld) :
+    let r := abiProbe person 4
+    saplingDigestBatch [r] = true ∧ saplingPartition [r] = false ∧ ScriptBackend.BlakeFits r ∧
+      (Zcash.Runtime.SignatureDigest.envelope [r]).run w = .ok (.error .requestLimit) w := by
+  dsimp only
+  refine ⟨rfl, ?_, ?_, ?_⟩
+  · change decide (3 + (if 0 ≤ maxInputBytes then 512 else ScriptBackend.maxFrame) > ScriptBackend.maxFrame) = false
+    decide
+  · change 0 < 2 ^ 64 ∧ 0 < 2 ^ 64 ∧ 0 < 2 ^ 64 ∧ 0 < 2 ^ 64 ∧
+      (decide (3 < 2 ^ 64) = true) ∧ true = true
+    decide
+  · have guard : [abiProbe person 4].all requestInRange = false := rfl
+    simp only [Zcash.Runtime.SignatureDigest.envelope, guard, Bool.not_false, ↓reduceIte]
+    rfl
+
 /-- Demand-local services for the two different native adapters. Ordinary
 frontiers retain the one-shot primitive and its audit. Wide frontiers open
 and retire an incremental provider whose contract is on physical frames. -/
 structure SaplingNativeProvider (p : Providers) (trace : IO.Ref (List Lean.Json))
     (live : ST.Internal.Void IO.RealWorld → Prop) : Prop where
   ordinary : ∀ requests, requests ≠ [] → saplingDigestBatch requests = true →
-    saplingPartition requests = false →
-    (∀ r ∈ requests, ScriptBackend.BlakeFits r ∧ r.input.size ≤ Zcash.Primitives.Blake2b256.Batch.maxInputBytes) →
-    ∀ w, live w → ∃ t,
-      (Zcash.Runtime.SignatureDigest.exchange p.blake trace requests).run w =
-        .ok (.ok (ConcreteBlake.exchange requests)) t ∧ live t
+    saplingPartition requests = false → OrdinaryFits requests →
+    ∀ w, live w → OneShotDelivery p.blake trace requests (ConcreteBlake.exchange requests) live w
   incremental : ∀ w, live w → ∃ backend opened,
     ScriptBackend.Backend.create p.note.path w = .ok backend opened ∧
     ∃ provider : ScriptBackend.BlakeProvider backend, provider.idle opened ∧
@@ -101,7 +183,8 @@ structure SaplingNativeProvider (p : Providers) (trace : IO.Ref (List Lean.Json)
 that the tree stays on one adapter. -/
 theorem SaplingNativeProvider.exchange {p trace live} (provider : SaplingNativeProvider p trace live)
     (mode : p.localHash = false) {requests} (site : saplingDigestBatch requests = true)
-    (legal : ∀ r ∈ requests, ScriptBackend.BlakeFits r) {w} (ready : live w) :
+    (legal : ∀ r ∈ requests, ScriptBackend.BlakeFits r)
+    (version : ∀ r ∈ requests, versionInScope r = true) {w} (ready : live w) :
     ∃ t, (blakeExchange p trace requests).run w = .ok (.ok (ConcreteBlake.exchange requests)) t ∧ live t := by
   cases wide : saplingPartition requests with
   | true =>
@@ -109,11 +192,9 @@ theorem SaplingNativeProvider.exchange {p trace live} (provider : SaplingNativeP
     exact blakeExchange_sapling_native mode site wide legal start stream idle stop
   | false =>
     have nonempty : requests ≠ [] := by rintro rfl; cases site
-    have small : ∀ r ∈ requests, r.input.size ≤ Zcash.Primitives.Blake2b256.Batch.maxInputBytes := by
-      intro r mem
-      exact Nat.le_of_not_gt fun large => Bool.noConfusion (wide.symm.trans (saplingPartition_of_large mem large))
-    obtain ⟨t, ran, idle⟩ := provider.ordinary requests nonempty site wide (fun r mem =>
-      ⟨legal r mem, small r mem⟩) w ready
+    have fits := ordinaryFits_of_partition wide legal version
+    obtain ⟨t, ran, idle⟩ := Zcash.Runtime.SignatureDigest.exchange_of_delivery nonempty fits
+      (provider.ordinary requests nonempty site wide fits w ready)
     refine ⟨t, ?_, idle⟩
     simp only [blakeExchange, site, mode, wide, Bool.false_eq_true, ↓reduceIte]
     change EST.bind (Zcash.Runtime.SignatureDigest.exchange p.blake trace requests).run _ w = _

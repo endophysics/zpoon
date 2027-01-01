@@ -3,6 +3,7 @@ import all Init.Data.String.Defs
 
 import Lean
 import Zcash.Accounting.Historical
+import Zcash.Encoding.Fields.CompositionProofs
 public import Zcash.Validation.Historical.Types
 import Zcash.Validation.Historical.SaplingAuthorizationExec
 import Zcash.Validation.Historical.SaplingBalanceSpec
@@ -26,7 +27,7 @@ open Zcash.Transaction.Digest.V5
 open Zcash.Transaction.Digest.V5.Staged
 open Zcash.Primitives.Historical
 open Zcash.Validation.Historical
-open Zcash.Encoding.Fields (Cursor)
+open Zcash.Encoding.Fields (Cursor appendCompactSize64 appendVarBytes appendVarBytes_size compactSizeWidth)
 
 private def subgroup : Point :=
   ⟨baseOfNat 0x273f910d9ecc1615d8618ed1d15fef4e9472c89ac043042d36183b2cb4d7ef51,
@@ -197,6 +198,109 @@ private def maxScript : ByteArray :=
 
 private def previousCoin (i : Nat) (script : ByteArray) : Utxo :=
   ⟨point i, ⟨coinValue i, script.set! 3 (UInt8.ofNat (i + 1))⟩, 1, false, 1⟩
+
+open Zcash.Transaction.SignatureDigest in
+private def scriptWidth (outputs : List V5.SpentOutput) :
+    {n : Nat // (V5.scriptPubKeysMessage outputs).size = n ∧
+                (V6.scriptPubKeysMessage outputs).size = n} :=
+  let step := fun (n : Nat) (o : V5.SpentOutput) => n + compactSizeWidth o.scriptPubKey.size + o.scriptPubKey.size
+  have size (out : ByteArray) (rows : List V5.SpentOutput) :
+      (rows.foldl (fun acc o => appendVarBytes acc o.scriptPubKey) out).size =
+        rows.foldl step out.size := by
+    induction rows generalizing out with
+    | nil => rfl
+    | cons o os ih => rw [List.foldl_cons, List.foldl_cons, ih, appendVarBytes_size]
+  ⟨outputs.foldl step 0, size ByteArray.empty outputs, size ByteArray.empty outputs⟩
+
+-- Use the production split rule on the proved extent, without allocating a
+-- request's payload. The equality is erased in the executable test.
+private def pieceEnd (extent offset : Nat) :
+    {after : Nat // ∀ r : Request, r.input.size = extent → ScriptBackend.streamEnd r offset = after} :=
+  ⟨min (offset + ScriptBackend.streamChunkBytes) extent,
+    by intro r width; simp only [ScriptBackend.streamEnd, width]⟩
+
+/-- Maximize the input count in a two-transaction wire shape for the boundary
+profile (48,5 Equihash). Use minimum transparent-input framing, a minimal V5
+coinbase, and the smaller spend-only Sapling bundle with a transparent output.
+Resolve all inputs against synthetic coins sharing one maximum-size script.
+The dummy solution and authorization are not checked: this is not block
+acceptance, and the test never materializes the full script leaf. -/
+private def maximumScriptExtent (v6 : Bool) : IO Unit := do
+  let version := if v6 then 6 else 5
+  let height := if v6 then 10 else 6
+  let branch := branchId (if v6 then .nu6_3 else .nu5)
+  let header := word 4 4 ++ bytes 136 ++ appendCompactSize64 ByteArray.empty 36 ++ bytes 36
+  let minOutput := bytes 9 -- value plus CompactSize(0)
+  let coinbase := txHeader 5 branch height ++ ByteArray.mk #[1] ++ bytes 32 ++ word 4 0xffffffff ++
+    ByteArray.mk #[2, UInt8.ofNat (0x50 + height), 0] ++ word 4 0xffffffff ++
+    ByteArray.mk #[1] ++ minOutput ++ bytes 3
+  let fixedStart := header ++ appendCompactSize64 ByteArray.empty 2 ++ coinbase ++ txHeader version branch 0
+  let cv := subgroup.representation.toWireBytes
+  let suffix := ByteArray.mk #[1] ++ minOutput ++ ByteArray.mk #[1] ++ cv ++ bytes 32 ++ cv ++
+    ByteArray.mk #[0] ++ bytes (8 + 32 + 192 + 64 + 64) ++ bytes (if v6 then 2 else 1)
+  let inputTail := bytes 9 -- outpoint index, CompactSize(0), sequence
+  let inputWidth := (point 0).hash.toWireBytes.size + inputTail.size
+  let cap := Zcash.Types.maxBlockBytes
+  let looseCount := cap / inputWidth
+  let overhead := fixedStart.size + compactSizeWidth looseCount + suffix.size
+  let n := (cap - overhead) / inputWidth
+  let count := appendCompactSize64 ByteArray.empty n
+  let wireSize := overhead + n * inputWidth
+  unless count.size == compactSizeWidth looseCount &&
+      compactSizeWidth (n + 1) == count.size && wireSize ≤ cap && cap < wireSize + inputWidth &&
+      n == 48_762 && wireSize == (if v6 then 1_999_990 else 1_999_989) do
+    throw (IO.userError s!"unexpected maximal V{version} wire extent: {n} inputs, {wireSize} bytes")
+  let mut raw := ((ByteArray.emptyWithCapacity wireSize).fastAppend fixedStart).fastAppend count
+  let mut coins : UtxoTable := ∅
+  let prior : Output := ⟨1, maxScript⟩
+  for i in [:n] do
+    let outpoint := point i
+    raw := (raw.fastAppend outpoint.hash.toWireBytes).fastAppend inputTail
+    coins := coins.insert outpoint ⟨outpoint, prior, 1, false, 1⟩
+  raw := raw.fastAppend suffix
+  unless raw.size == wireSize && prior.scriptPubKey.size == Zcash.Types.maxScriptBytes &&
+      !unspendableOutput prior do
+    throw (IO.userError "maximum script fixture does not match its wire budget")
+  let projection ← IO.ofExcept ((MixedBlockProjection.decodeExact Zcash.Primitives.Sha256.hash hash
+    ⟨raw, 0, raw.size⟩).mapError reprStr)
+  let some tx := projection.block.transactions[1]? | throw (IO.userError "missing maximum Sapling tx")
+  -- Resolve from decoded outpoints without running the unrelated quadratic
+  -- duplicate-input check in block preparation.
+  let (_, resolved, total, _) ← IO.ofExcept ((spendInputs boundaryProfile.consensus height tx coins
+    tx.inputs).mapError reprStr)
+  let some source := select projection { job with height, txIndex := 1, previousOutputs := resolved }
+    | throw (IO.userError "missing maximum Sapling signing occurrence")
+  let site := signingScope 7 source
+  unless source.transaction.branch == branch && total == Int.ofNat n && resolved.length == n &&
+      site.occurrence == 1 && site.signingRequest == some 3 &&
+      site.version == (if v6 then some 6 else none) do
+    throw (IO.userError "incorrect maximum resolved signing context")
+  let extent ← match source.transaction with
+    | .v5 view => do
+      let ctx := V5SignatureDigest.shieldedContext source.job.previousOutputs
+      IO.ofExcept ((Zcash.Transaction.SignatureDigest.V5.checkContext view ctx).mapError reprStr)
+      pure (scriptWidth ctx.previousOutputs).val
+    | .v6 view => do
+      let ctx := V6SignatureDigest.shieldedContext source.job.previousOutputs
+      IO.ofExcept ((Zcash.Transaction.SignatureDigest.V6.checkContext view ctx).mapError reprStr)
+      pure (scriptWidth ctx.previousOutputs).val
+  let mut offset := 0
+  let mut pieces := 0
+  let mut tail := 0
+  while offset < extent do
+    let after := (pieceEnd extent offset).val
+    tail := after - offset
+    offset := after
+    pieces := pieces + 1
+  let scriptCap := Zcash.Types.maxScriptBytes
+  let ceiling := looseCount * (compactSizeWidth scriptCap + scriptCap)
+  unless extent == 487_766_286 && extent > Batch.maxInputBytes && extent < ceiling &&
+      offset == extent && pieces == 466 && tail == 178_446 do
+    throw (IO.userError s!"unexpected V{version} script stream: {extent} bytes, {pieces} pieces, tail {tail}")
+  IO.println s!"Sapling V{version}: {n} resolved inputs, {wireSize} wire bytes \
+    ({overhead} fixed including the {count.size}-byte input count); \
+    {extent} framed script bytes in {pieces} pieces ({tail}-byte tail); \
+    conservative ceiling {ceiling} bytes (synthetic 48,5 wire and UTXOs; not block acceptance)"
 
 /-- Exercise the ordinary V5 frontier immediately below the piece limit, and
 the wide V6 frontier immediately above it, from actual preparation. This is
@@ -370,5 +474,7 @@ end Tests.SaplingBoundary
 
 public def main : List String → IO Unit
   | [] => Tests.SaplingBoundary.mainCore
+  | ["--maximum-script-extent"] =>
+    Tests.SaplingBoundary.maximumScriptExtent false *> Tests.SaplingBoundary.maximumScriptExtent true
   | ["--native-digest-capacity", sha, blake, native] => Tests.SaplingBoundary.largeNative sha blake native
-  | _ => throw (IO.userError "expected --native-digest-capacity <sha256-batch> <blake2b256-batch> <historical-canopy-reference>")
+  | _ => throw (IO.userError "expected --maximum-script-extent or --native-digest-capacity <sha256-batch> <blake2b256-batch> <historical-canopy-reference>")

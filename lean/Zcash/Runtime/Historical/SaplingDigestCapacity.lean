@@ -3,6 +3,8 @@ module
 import all Init.System.ST
 import all Init.Control.Except
 import all Zcash.Transaction.Digest.V5.StagedProofs
+import all Zcash.Transaction.SignatureDigest.V4.Proofs
+import all Zcash.Runtime.Historical.ScriptBackendCapacity
 public import Zcash.Runtime.Historical.BranchIO
 public import Zcash.Runtime.Historical.ScriptSigningCapacity
 public import Zcash.Validation.Historical.SaplingOwnership
@@ -198,10 +200,181 @@ theorem modern_script_preimage {sha raw projection prepared node}
   exact Nat.le_trans (by simpa only [show init.size = 0 from rfl, Nat.zero_add] using width)
     (Nat.mul_le_mul_left 10003 count)
 open BranchProbe
+open Zcash.Runtime.SignatureDigest (versionInScope OrdinaryFits)
+
+private theorem v4_stages {site : SaplingV4.Occurrence} {plan}
+    (built : V4.plan site.transaction site.context = .ok plan) :
+    ∀ row ∈ plan.componentMessages, Zcash.Runtime.SignatureDigest.v4Stage row.1 = true := by
+  obtain ⟨_, rfl⟩ := (V4.plan_ok_iff _ _ _).mp built
+  apply List.all_eq_true.mp
+  have acp : V3.anyoneCanPay site.context.rawHashType = false := by
+    change V3.anyoneCanPay 1 = false
+    decide
+  simp only [V4.canonicalPlan, V4.componentMessages, acp,
+    show V3.isNone site.context.rawHashType = false from rfl,
+    show V3.isSingle site.context.rawHashType = false from rfl,
+    Bool.false_or, Bool.false_eq_true, ↓reduceIte]
+  simp only [List.all_append, List.all_cons, List.all_nil, Zcash.Runtime.SignatureDigest.v4Stage,
+    Bool.and_true, Bool.true_and, Bool.and_eq_true]
+  refine ⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩
+  · by_cases active : V4.outputsActive site.transaction site.context = true
+    · rw [if_pos active]
+      cases V4.selectedOutputMessage site.transaction site.context <;> rfl
+    · rw [if_neg active]
+      rfl
+  all_goals split <;> rfl
+
+def v4Rows (job : Nat) (site : SaplingV4.Occurrence) (plan : Plan) : List Batch.Request :=
+  ScriptZip.componentRequests job site.job.txIndex SaplingV4.signingRequest (.v4 site.transaction) site.context plan
+
+def v4Final (job : Nat) (site : SaplingV4.Occurrence) (plan : Plan) (message : ByteArray) : Batch.Request :=
+  ScriptZip.finalRequest job site.job.txIndex SaplingV4.signingRequest (.v4 site.transaction) site.context plan message
+
+private theorem v4_rows_guard {job} {site : SaplingV4.Occurrence} {plan}
+    (jobBound : job < 2 ^ 64) (occurrenceBound : site.job.txIndex < 2 ^ 64)
+    (built : V4.plan site.transaction site.context = .ok plan)
+    (count : plan.componentMessages.length ≤ 6)
+    (total : (plan.componentMessages.map (fun entry => entry.2.2.size)).sum ≤ Zcash.Types.maxBlockBytes) :
+    saplingPartition (v4Rows job site plan) = false ∧
+      (∀ r ∈ v4Rows job site plan, ScriptBackend.BlakeFits r ∧ versionInScope r = true ∧
+        r.signingRequest = some 3) := by
+  have sizes : ((v4Rows job site plan).map (fun r => r.input.size)).sum ≤ Zcash.Types.maxBlockBytes := by
+    simpa [v4Rows, ScriptZip.componentRequests, Staged.componentRequests, Batch.plan,
+      Batch.request, ScriptZip.scopeRequest, List.map_map, Function.comp_def] using total
+  have count' : (v4Rows job site plan).length ≤ 6 := by
+    simpa [v4Rows, ScriptZip.componentRequests, Staged.componentRequests, Batch.plan] using count
+  refine ⟨saplingPartition_of_budget sizes count' (by decide) (by decide), ?_⟩
+  intro r member
+  have bound : r.input.size ≤ ((v4Rows job site plan).map (fun r => r.input.size)).sum :=
+    ScriptBackend.mem_le_sum (List.mem_map_of_mem member)
+  have small := Nat.le_trans bound sizes
+  obtain ⟨base, baseMem, rfl⟩ := List.mem_map.mp member
+  obtain ⟨row, found, rfl⟩ := List.mem_map.mp baseMem
+  have stage := v4_stages built row found
+  refine ⟨⟨Nat.lt_of_le_of_lt small (by decide), jobBound, occurrenceBound, show 0 < 2 ^ 64 by decide,
+    rfl, rfl⟩, ?_, rfl⟩
+  exact stage
+
+private theorem v4_final_guard {job} {site : SaplingV4.Occurrence} {plan}
+    (jobBound : job < 2 ^ 64) (occurrenceBound : site.job.txIndex < 2 ^ 64)
+    (within : Staged.WithinLimit Model.hash plan) {message}
+    (built : plan.finalMessage (plan.componentMessages.map (fun row => Model.hash row.2.1 row.2.2)) = some message) :
+    saplingPartition [v4Final job site plan message] = false ∧
+      ScriptBackend.BlakeFits (v4Final job site plan message) ∧
+      versionInScope (v4Final job site plan message) = true := by
+  have payload := within.2
+  rw [built] at payload
+  change message.size ≤ Batch.maxInputBytes at payload
+  have size : (v4Final job site plan message).input.size = message.size := rfl
+  exact ⟨saplingPartition_of_budget (by simpa only [List.map_cons, List.map_nil, List.sum_cons,
+      List.sum_nil, Nat.add_zero, size] using payload) (Nat.le_refl 1)
+      (Nat.le_refl Batch.maxInputBytes) (by decide),
+    ⟨by rw [size]; exact Nat.lt_of_le_of_lt payload (by decide),
+      jobBound, occurrenceBound, show 0 < 2 ^ 64 by decide, rfl, rfl⟩, rfl⟩
+
+/-- The selected ZIP 243 plan's two physical calls stay on the one-shot
+adapter. The component count and payload are charged jointly, and the final
+call uses only the slots obtained from truthful component replies. -/
+theorem v4_ordinary_frontiers {sha raw projection prepared job plan} {site : SaplingV4.Occurrence}
+    (block : MixedBlockProjection.Source sha Model.hash ⟨raw, 0, raw.size⟩ projection)
+    (shape : SourceBlockShape projection.block) (original : site.Original prepared projection raw)
+    (jobBound : job < 2 ^ 64) (built : V4.plan site.transaction site.context = .ok plan) :
+    saplingPartition (v4Rows job site plan) = false ∧ OrdinaryFits (v4Rows job site plan) ∧
+    ∀ message, plan.finalMessage (plan.componentMessages.map (fun row => Model.hash row.2.1 row.2.2)) = some message →
+      saplingPartition [v4Final job site plan message] = false ∧ OrdinaryFits [v4Final job site plan message] := by
+  obtain ⟨_, width, occurrence⟩ := extent block shape original.indexed
+  obtain ⟨count, total⟩ := V4.plan_noInputAll_components original.wire built
+  obtain ⟨oneShot, rows⟩ := v4_rows_guard jobBound occurrence built count (Nat.le_trans total width)
+  refine ⟨oneShot, ordinaryFits_of_partition oneShot (fun r mem => (rows r mem).1)
+    (fun r mem => (rows r mem).2.1), ?_⟩
+  intro message reached
+  obtain ⟨oneShot, fits, version⟩ := v4_final_guard jobBound occurrence (v4_within block shape original built) reached
+  exact ⟨oneShot, ordinaryFits_of_partition oneShot
+    (fun r mem => (List.mem_singleton.mp mem).symm ▸ fits)
+    (fun r mem => (List.mem_singleton.mp mem).symm ▸ version)⟩
+
+open Zcash.Transaction.Digest.V5.Staged in
+private theorem modern_layer_version {scope : Scope}
+    (version : scope.version = none ∨ scope.version = some 6) (work : Work) :
+    ∀ r ∈ (work.layer scope).requests, versionInScope r = true := by
+  intro r member
+  obtain ⟨stage, person, eq⟩ := layer_coordinates scope work r member
+  rw [eq]
+  rcases version with h | h <;> simp [Scope.request, versionInScope, h]
+
+open Zcash.Transaction.Digest.V5.Staged in
+private theorem signingScope_version (job : Nat) (site : SaplingAuthorization.Occurrence) :
+    (SaplingAuthorization.signingScope job site).version = none ∨
+    (SaplingAuthorization.signingScope job site).version = some 6 := by
+  cases h : site.transaction <;> simp [SaplingAuthorization.signingScope, h]
+
+open Zcash.Transaction.Digest.V5.Staged in
+/-- Every unpartitioned frontier reached by a selected V5 or V6 signing
+scope is admitted by the same one-shot adapter the dispatcher invokes. -/
+theorem modern_ordinary_frontier {job site} {work : Work} {limit : Nat}
+    (coords : ScopeFits (SaplingAuthorization.signingScope job site))
+    (fit : work.Fits limit) (storage : limit < 2 ^ 64)
+    (oneShot : saplingPartition (work.layer (SaplingAuthorization.signingScope job site)).requests = false) :
+    OrdinaryFits (work.layer (SaplingAuthorization.signingScope job site)).requests :=
+  ordinaryFits_of_partition oneShot (layer_fits Model.hash coords fit storage)
+    (modern_layer_version (signingScope_version job site) work)
+
+private theorem header_ordinary {r : Batch.Request} (width : r.input.size = 20)
+    (legal : ScriptBackend.BlakeFits r) (version : versionInScope r = true) : OrdinaryFits [r] := by
+  have budget : saplingPartition [r] = false := saplingPartition_of_budget
+    (bytes := 20) (count := 1) (by simp [width]) (Nat.le_refl 1) (by decide) (by decide)
+  exact ordinaryFits_of_partition budget
+    (fun x mem => (List.mem_singleton.mp mem).symm ▸ legal)
+    (fun x mem => (List.mem_singleton.mp mem).symm ▸ version)
+
+-- The real opening header requests share a stage name, but only V6 carries
+-- an explicit wire version. Neither is excluded by the one-shot adapter.
+open Zcash.Transaction.Digest.V5 Zcash.Transaction.Digest.V5.Staged in
+example (v : Zcash.Transaction.V5.View) (transparent : Node)
+    (site : SaplingAuthorization.Occurrence) (source : site.transaction = .v5 v)
+    (occurrence : site.job.txIndex < 2 ^ 64) :
+    let scope := SaplingAuthorization.signingScope 0 site
+    let r := scope.request .v5Header (domain "ZTxIdHeadersHash") (message (headerMessage v) [] .empty)
+    ((compile (V5.signatureRoot v transparent)).layer scope).requests.head? = some r ∧
+      r.version = none ∧ OrdinaryFits [r] := by
+  dsimp only
+  refine ⟨rfl, by simp [SaplingAuthorization.signingScope, Scope.request, source], ?_⟩
+  have width : (message (headerMessage v) [] .empty).size = 20 := by
+    simp [message, headerMessage_size]
+  refine header_ordinary width ⟨?_, ?_, occurrence, ?_, rfl, ?_⟩ ?_
+  · change (message (headerMessage v) [] .empty).size < 2 ^ 64
+    rw [width]; decide
+  · exact (by decide : 0 < 2 ^ 64)
+  · exact (by decide : 0 < 2 ^ 64)
+  · simp [SaplingAuthorization.signingScope, Scope.request, source]
+  · simp [SaplingAuthorization.signingScope, Scope.request, source, versionInScope]
+
+open Zcash.Transaction.Digest.V5 Zcash.Transaction.Digest.V5.Staged in
+example (v : Zcash.Transaction.V6.View) (transparent : Node)
+    (site : SaplingAuthorization.Occurrence) (source : site.transaction = .v6 v)
+    (occurrence : site.job.txIndex < 2 ^ 64) :
+    let scope := SaplingAuthorization.signingScope 0 site
+    let r := scope.request .v5Header (domain "ZTxIdHeadersHash")
+      (message (Zcash.Transaction.Digest.V6.headerMessage v) [] .empty)
+    ((compile (V6.signatureRoot v transparent)).layer scope).requests.head? = some r ∧
+      r.version = some 6 ∧ OrdinaryFits [r] := by
+  dsimp only
+  refine ⟨rfl, by simp [SaplingAuthorization.signingScope, Scope.request, source], ?_⟩
+  have width : (message (Zcash.Transaction.Digest.V6.headerMessage v) [] .empty).size = 20 := by
+    simp [message, Zcash.Transaction.Digest.V6.headerMessage_size]
+  refine header_ordinary width ⟨?_, ?_, occurrence, ?_, rfl, ?_⟩ ?_
+  · change (message (Zcash.Transaction.Digest.V6.headerMessage v) [] .empty).size < 2 ^ 64
+    rw [width]; decide
+  · exact (by decide : 0 < 2 ^ 64)
+  · exact (by decide : 0 < 2 ^ 64)
+  · simp [SaplingAuthorization.signingScope, Scope.request, source]
+  · simp [SaplingAuthorization.signingScope, Scope.request, source, versionInScope]
+
 open Zcash.Transaction.Digest.V5.Staged in
 private theorem native_work {p trace live} (provider : SaplingNativeProvider p trace live)
     (mode : p.localHash = false) {scope : Scope} (coordinates : ScopeFits scope)
-    (signing : scope.signingRequest = some 3) {limit : Nat} (storage : limit < 2 ^ 64)
+    (signing : scope.signingRequest = some 3) (version : scope.version = none ∨ scope.version = some 6)
+    {limit : Nat} (storage : limit < 2 ^ 64)
     (fuel : Nat) (work : Work) (enough : work.weight ≤ fuel) (fits : work.Fits limit) {w} (ready : live w) :
     ∃ t, (runWorkM (blakeExchange p trace) scope limit fuel work).run w =
       .ok (.ok (.ok (work.eval Model.hash))) t ∧ live t := by
@@ -221,6 +394,7 @@ private theorem native_work {p trace live} (provider : SaplingNativeProvider p t
       have fewer : remaining.weight ≤ fuel := by change work.weight ≤ fuel + 1 at enough; omega
       have planned := Batch.planWithin_ok (work.layer scope).requests messages
       have legal := layer_fits Model.hash coordinates fits storage
+      have abi := modern_layer_version version work
       have consumed := fill []
       simp only [List.append_nil] at consumed
       cases req : (work.layer scope).requests with
@@ -231,8 +405,8 @@ private theorem native_work {p trace live} (provider : SaplingNativeProvider p t
           have tag : head.signingRequest = scope.signingRequest :=
             congrArg Batch.Request.signingRequest headBound
           simp [saplingDigestBatch, tag, signing]
-        rw [req] at legal consumed
-        obtain ⟨middle, delivered, nextReady⟩ := provider.exchange mode site legal ready
+        rw [req] at legal consumed abi
+        obtain ⟨middle, delivered, nextReady⟩ := provider.exchange mode site legal abi ready
         obtain ⟨t, finished, stillReady⟩ := ih remaining fewer nextFits nextReady
         refine ⟨t, ?_, stillReady⟩
         change (runWorkM (blakeExchange p trace) scope limit (fuel + 1) work).run w = _
@@ -264,7 +438,7 @@ theorem native_tree {p trace live} (provider : SaplingNativeProvider p trace liv
   obtain ⟨coords, storage⟩ := modern_extent block shape original resolved parent jobBound built
   have signing : (SaplingAuthorization.signingScope job site).signingRequest = some 3 := by
     cases site.transaction <;> rfl
-  obtain ⟨t, ran, idle⟩ := native_work provider mode coords signing storage _ (compile node)
+  obtain ⟨t, ran, idle⟩ := native_work provider mode coords signing (signingScope_version job site) storage _ (compile node)
     (Nat.le_refl _) (within_required node) ready
   exact ⟨t, by simpa only [runSelectedM, required, compile_eval] using ran, idle⟩
 
