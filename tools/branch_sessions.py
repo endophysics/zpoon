@@ -1,10 +1,17 @@
-"""One bounded original-byte actor process per history; retain exact requests and replies."""
+"""One original-byte actor process per history; retain exact requests and replies."""
+from array import array
+from collections.abc import Sequence
+from contextlib import contextmanager
+from itertools import chain
 import json
 import os
 from pathlib import Path
 import subprocess
+from threading import Timer
 import time
 
+from historical_reports import HistoricalReader
+from report_transport import UNBOUND_REQUEST, IncompleteReport, decode_frame, identical, iter_wire, require
 from review_transport import load, unique
 
 TARGET = 'historical_branch_probe'
@@ -21,9 +28,87 @@ def encode(value):
     return (json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
 
 
-def read_rows(path):
+def iter_rows(path):
+    """Ordinary JSONL inputs and projected evidence, never actor envelopes."""
     with path.open('rb') as stream:
-        return [json.loads(line, object_pairs_hook=unique) for line in stream]
+        for line in stream:
+            yield json.loads(line, object_pairs_hook=unique)
+
+
+def read_rows(path):
+    return list(iter_rows(path))
+
+
+def legacy_fixture_rows(path, *, rows, frame_bytes, total_bytes):
+    """Explicit, finite readback of a selected old, single-frame fixture."""
+    out = []
+    remaining = total_bytes
+    with path.open('rb') as stream:
+        while raw := stream.readline(min(remaining, frame_bytes) + 1):
+            require(len(out) < rows and len(raw) <= frame_bytes and len(raw) <= remaining,
+                    'legacy historical fixture exceeds its declared extent')
+            body, size = decode_frame(raw)
+            require(isinstance(body, dict) and 'protocol' not in body, 'not a legacy fixture response')
+            out.append(body)
+            remaining -= size
+    return out
+
+
+def iter_reports(path, requests, *, status=0):
+    """One startup and one reply per sent command; retain no logical history."""
+    reader = HistoricalReader()
+    with path.open('rb') as stream:
+        for request in chain((None,), requests):
+            yield reader.read(stream, request)
+        reader.finish(stream)
+    reader.exited(status)
+
+
+class BranchRows(Sequence):
+    """Validated capture, indexed by physical offsets, not decoded replies.
+
+    Revisit one invocation without holding a descriptor or logical report for
+    every invocation. Slices also keep only the index; decoded arrays own their
+    report spool until the last consumer drops them.
+    """
+    def __init__(self, path, requests, *, status=0):
+        self.path = path
+        self.offsets, self.generations = array('Q'), []
+        reader = HistoricalReader()
+        with path.open('rb') as stream:
+            for request in chain((None,), requests):
+                self.generations.append(reader.generation)
+                wire_bytes = reader.read(stream, request).wire_bytes
+                self.offsets.append(stream.tell() - wire_bytes)
+            reader.finish(stream)
+        reader.exited(status)
+        self.indices = range(len(self.offsets))
+
+    def __len__(self):
+        return len(self.indices)
+
+    def _report(self, stream, i):
+        stream.seek(self.offsets[i])
+        reader = HistoricalReader()
+        reader.invocation, reader.generation = i, self.generations[i]
+        return reader.read(stream, None if i == 0 else UNBOUND_REQUEST)
+
+    def report(self, index):
+        with self.path.open('rb') as stream:
+            return self._report(stream, self.indices[index])
+
+    def __iter__(self):
+        with self.path.open('rb') as stream:
+            for i in self.indices:
+                yield self._report(stream, i).body
+
+    def __getitem__(self, key):
+        if isinstance(key, slice):
+            view = object.__new__(type(self))
+            view.path, view.offsets, view.generations = self.path, self.offsets, self.generations
+            view.indices = self.indices[key]
+            return view
+        return self.report(key).body
 
 
 def run(root, command, output, mode, initialize, commands, env=None, *, unavailable_sha=False):
@@ -45,28 +130,86 @@ def run(root, command, output, mode, initialize, commands, env=None, *, unavaila
                                  env=env, timeout=600, check=False)
     (output / 'launch.json').write_bytes(encode({'argv': argv, 'status': process.returncode,
                                                  'elapsedNs': time.monotonic_ns() - started}))
-    if process.returncode:
-        raise ValueError(f'{output.name}: branch actor exited {process.returncode}; see {log.name}')
-    return consume(output, mode, initialize, commands)
+    return _consume(output, mode, initialize, iter_rows(requests))
+
+
+def _consume(output, mode, initialize, requests):
+    if (output / 'initialize.jsonl').read_bytes() != encode(initialize):
+        raise ValueError('branch genesis changed')
+    launch = load(output / 'launch.json')
+    if (type(launch['status']) is not int or type(launch['elapsedNs']) is not int
+            or launch['elapsedNs'] <= 0 or launch['argv'][-1] != mode):
+        raise ValueError(f'{output.name}: invalid branch launch')
+    return BranchRows(output / 'output.jsonl', requests, status=launch['status'])
 
 
 def consume(output, mode, initialize, commands):
-    if (output / 'initialize.jsonl').read_bytes() != encode(initialize):
-        raise ValueError('branch genesis changed')
-    with (output / 'input.jsonl').open('rb') as stream:
-        for i, request in enumerate(commands):
-            if stream.readline() != encode(request):
-                raise ValueError(f'{output.name} request {i} differs')
-        if stream.read(1):
-            raise ValueError('surplus branch commands')
-    launch = load(output / 'launch.json')
-    if (type(launch['status']) is not int or launch['status'] != 0 or
-            type(launch['elapsedNs']) is not int or launch['elapsedNs'] <= 0 or launch['argv'][-1] != mode):
-        raise ValueError(f'{output.name}: missing successful launch')
-    rows = read_rows(output / 'output.jsonl')
-    if len(rows) != len(commands) + 1 or rows[0]['status'] != 'initialized':
-        raise ValueError(f'{output.name}: incomplete actor response')
-    return rows
+    def requests():
+        with (output / 'input.jsonl').open('rb') as stream:
+            for i, request in enumerate(commands):
+                if stream.readline() != encode(request):
+                    raise ValueError(f'{output.name} request {i} differs')
+                yield request
+            require(not stream.read(1), 'surplus branch commands')
+    return _consume(output, mode, initialize, requests())
+
+
+class HistoricalTranscript:
+    """Same exact physical capture for a live or retained duplex branch actor."""
+    def __init__(self, path, command=None, *, env=None, timeout=None, cwd=None):
+        self.path, self.command, self.env = path, command, env
+        self.timeout, self.cwd = timeout, cwd
+
+    @contextmanager
+    def open(self):
+        requests, replies = (self.path / f'{label}.jsonl' for label in ('stdin', 'stdout'))
+        self.reader = HistoricalReader()
+        if self.command is None:
+            with requests.open('rb') as self.sent, replies.open('rb') as self.replies:
+                self.child = self.capture = None
+                yield self
+                require(not self.sent.read(1), 'surplus historical transcript requests')
+                self.reader.finish(self.replies)
+            return
+        self.path.mkdir()
+        (self.path / 'argv.json').write_bytes(encode([str(p) for p in self.command]))
+        with requests.open('xb') as self.sent, replies.open('xb') as self.capture, \
+                (self.path / 'stderr').open('xb') as errors, subprocess.Popen(
+                    self.command, cwd=self.cwd, env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=errors) as self.child:
+            self.replies = self.child.stdout
+            timer = None if self.timeout is None else Timer(self.timeout, self.child.kill)
+            if timer is not None:
+                timer.start()
+            try:
+                yield self
+                self.child.stdin.close()
+                self.reader.finish(self.replies, capture=self.capture)
+                self.reader.exited(self.child.wait())
+            finally:
+                if timer is not None:
+                    timer.cancel()
+                if self.child.poll() is None:
+                    self.child.kill()
+
+    def ask(self, row=None):
+        return self.report(row).body
+
+    def report(self, row=None):
+        if row is not None:
+            if self.child is None:
+                require(identical(json.loads(self.sent.readline(), object_pairs_hook=unique), row),
+                        'different transmitted historical request')
+            else:
+                try:
+                    for piece in iter_wire(row):
+                        self.sent.write(piece)
+                        self.child.stdin.write(piece)
+                    self.sent.flush()
+                    self.child.stdin.flush()
+                except BrokenPipeError as error:
+                    raise IncompleteReport(self.reader.invocation, None, error) from error
+        return self.reader.read(self.replies, row, capture=self.capture)
 
 
 def live(op, generation, owner, response):

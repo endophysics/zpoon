@@ -10,7 +10,8 @@ from pathlib import Path
 from branch_reference import normalized
 from branch_replay import _forward_session, lifecycle
 from branch_sessions import encode
-from observations import canonical_hash
+from historical_reports import REPORT_FIELDS
+from report_transport import array, canonical_sha, identical
 from review_transport import require
 from sapling_recovery_transport import load_pinned_script_frames
 import seed_histories as histories
@@ -57,15 +58,15 @@ def best(rows):
 
 
 def compare_rows(label, actual, expected):
-    require(isinstance(actual, dict) and actual.keys() == expected.keys(), label + ': reply fields')
+    require(isinstance(actual, dict) and actual.keys() - REPORT_FIELDS == expected.keys(), label + ': reply fields')
     for k, v in expected.items():
         if k == 'state' and v is not None:
-            require(encode(normalized(actual[k])) == encode(v), label + ': complete state')
+            require(identical(normalized(actual[k]), v), label + ': complete state')
         elif k == 'checked' and v is not None:
-            require(isinstance(actual[k], list) and encode(sorted(actual[k], key=lambda x: x['rank'])) ==
-                    encode(sorted(v, key=lambda x: x['rank'])), label + ': checked inventory')
+            require(array(actual[k]) and identical(sorted(actual[k], key=lambda x: x['rank']),
+                    sorted(v, key=lambda x: x['rank'])), label + ': checked inventory')
         else:
-            require(encode(actual[k]) == encode(v), f'{label}: {k} expected {v!r}, got {actual[k]!r}')
+            require(identical(actual[k], v), f'{label}: {k} expected {v!r}, got {actual[k]!r}')
 
 
 def compare_work(state, bits, tip):
@@ -218,7 +219,7 @@ class Schedule:
             else:
                 compare_rows(label, actual, expected)
             records[label] = {k: v for k, v in expected.items() if k not in ('state', 'entries')}
-            records[label]['responseSha256'] = canonical_hash(actual)
+            records[label]['responseSha256'] = canonical_sha(actual, lf=False)
         return records
 
 
@@ -430,7 +431,7 @@ def _controls(states):
             compare_rows(name, dict(state=expected | {'maps': maps}), dict(state=expected))
         except ValueError as error:
             require(str(error) == name + ': complete state', 'unexpected rejection reason')
-            return canonical_hash(altered)
+            return canonical_sha(altered, lf=False)
         raise ValueError('state observer accepted ' + name)
     coins = states[483]['maps']['utxos']
     changed = deepcopy(coins)

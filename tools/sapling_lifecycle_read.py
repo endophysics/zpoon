@@ -6,6 +6,7 @@ import json
 from os import fstat
 from pathlib import Path
 
+from branch_sessions import legacy_fixture_rows
 from orchard_action_reference import _policy
 from redjubjub.arithmetic_reference import verify
 from sapling_lifecycle_witness import (
@@ -282,7 +283,8 @@ def retained_branch(root, prefix, count, balance, tip):
            ['pedersen_branch', 'sha', 'blake', 'native', 'inputs/initialize.jsonl',
             'local', '--local-equihash', 'genesis.raw']], 'retained branch launch')
     requests = records(source / 'stdin.jsonl')
-    observations = records(source / 'stdout.jsonl')
+    observations = legacy_fixture_rows(source / 'stdout.jsonl', rows=7,
+                                       frame_bytes=4 * 1024**2, total_bytes=16 * 1024**2)
     equal([row['op'] for row in requests], ['advance'] * 4 + ['detach', 'advance', 'advance'],
           'original retained commands')
     equal([row['generation'] for row in requests], [424, 425, 426, 427, 428, 428, 430],

@@ -16,6 +16,7 @@ if sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from historical_difficulty_vectors import decode_compact
+from branch_sessions import HistoricalTranscript
 from ironwood_comparison_controls import (FLAGS, PURE_OK, SNAPSHOT, STATES, Wire, bind_mutation,
                                           causal_context, installed, negative_template, route, select, supply)
 from ironwood_local_controls import (BOUNDARY, FIXTURES, FULL, GATE, GUARD, INDEX_SHA, NEW, PROFILE,
@@ -482,7 +483,7 @@ def retained(channel, init, originals, healthy, alternative, bad):
         if h == 1:
             state = pending_coverage(channel, state, f, frame)
         else:
-            state = channel.ask(dict(op='advance', generation=state['generation'], observe=False, blocks=[frame]), retain=False)
+            state = channel.ask(dict(op='advance', generation=state['generation'], observe=False, blocks=[frame]))
         equal([state['status'], state['height'], state['tip']], ['ok', h, tip(f)], f'retained original bootstrap H{h}')
         trace[state['generation']] = f, frame, original_jobs(f)
 
@@ -631,7 +632,8 @@ def exercise(args, init, originals, proof, full_fixtures):
             full = historical(channel, init, originals, healthy, bad)
         with wire_session('historical-compare', [*history, '--compare-ironwood', *tail]) as channel:
             comparison(channel, init, originals, reference, full)
-        with wire_session('retained-full', [*branch, *LOCAL_FLAGS]) as channel:
+        with HistoricalTranscript(out / 'retained-full', [*branch, *LOCAL_FLAGS],
+                                  env=env | {'ZPOON_ACTION_GATE_LOG': str(local_ops)}, timeout=args.timeout).open() as channel:
             trace, retained_tip = retained(channel, init, originals, healthy, alternative, bad)
         check_trace(out / 'retained-full' / 'stderr', trace)
         require(not local_ops.exists() or set(local_ops.read_text().splitlines()) <= {'--script-primitive-lines'},

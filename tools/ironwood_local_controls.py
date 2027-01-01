@@ -24,6 +24,8 @@ if sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from branch_reference import normalized
+from branch_sessions import HistoricalTranscript
+from report_transport import iter_wire, logical_file
 from historical_difficulty_vectors import Header, Selector, Vector, encode_compact, source_bits
 from historical_nu63_evidence import BRANCH, HistoryEpoch, HistoryFrontier, history_source
 from mixed_block_reference import evaluate as block_commitments
@@ -914,7 +916,7 @@ def exercise(output, root, actors=None, *, timeout=None, native_only=False, mine
                                        'local', '--local-sapling', '--local-ironwood']
     with Transcript(output / 'history', history_cli, timeout=timeout, env=env).open() as channel:
         result['historical'] = historical(channel, frames, replies, init)
-    with Transcript(output / 'branch', branch_cli, timeout=timeout, env=env).open() as channel:
+    with HistoricalTranscript(output / 'branch', branch_cli, timeout=timeout, env=env).open() as channel:
         cuts, trace = branch(channel, frames, replies, init)
     result['branch'] = {name: normalized(cut) if isinstance(cut, dict) and name not in SIGNATURE_CONTROLS else cut
                         for name, cut in cuts.items()}
@@ -933,7 +935,7 @@ def check(root, packet, source, *, native_only=False):
     check_invocations(packet, metadata, native_only)
     equal(metadata['profile'], digest(source / PROFILE), 'foreign deployed original profile')
     result = exercise(packet, source, native_only=native_only)
-    equal(json.loads((packet / 'observed.json').read_text()), result, 'recorded local Action result')
+    equal(logical_file(packet / 'observed.json'), result, 'recorded local Action result')
     return result
 
 
@@ -985,7 +987,8 @@ def main():
     metadata = provenance(out, actors, root / PROFILE, args.mine)
     check_invocations(out, metadata, args.native_only)
     (out / 'identities.json').write_text(wire(metadata))
-    (out / 'observed.json').write_text(wire(result))
+    with (out / 'observed.json').open('wb') as stream:
+        stream.writelines(iter_wire(result))
     print(wire(dict(status='ok', nativeOnly=args.native_only, coveredProofCalls=result['coveredProofCalls'])), end='')
 
 

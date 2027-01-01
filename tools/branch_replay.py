@@ -15,6 +15,7 @@ from pathlib import Path
 import branch_native
 import branch_reference as reference
 from branch_sessions import live
+from report_transport import array
 from utxo_provenance_reference import read_original
 
 
@@ -72,7 +73,7 @@ def _forward_session(session, name, init, frames, tips, observed):
     commands = [_command("advance", h - 1, [frame], observe=h in observed)
                 for h, frame in enumerate(frames, 1)]
     rows = session(name, "native", init, commands)
-    require(isinstance(rows, list) and len(rows) == len(commands) + 1, name + ": response count")
+    require(len(rows) == len(commands) + 1, name + ": response count")
     genesis_tip = init["block"]["hash"]
     _row(rows[0], label=name + "/genesis", status="initialized", generation=0, height=0,
          tip=genesis_tip, progress=0, code="ok", head=None, observe=True)
@@ -162,7 +163,7 @@ def _prefix(frames, through):
 def _exercise_schedule(session, name, init, frames, tips, checkpoints, schedule, base=476):
     commands = _prefix(frames, base) + schedule.commands
     rows = session(name, "local", init, commands)
-    require(isinstance(rows, list) and len(rows) == len(commands) + 1, name + ": response count")
+    require(len(rows) == len(commands) + 1, name + ": response count")
     _row(rows[0], label=name + "/genesis", status="initialized", generation=0, height=0,
          tip=init["block"]["hash"], progress=0, code="ok", head=None, observe=True)
     require(reference.normalized(rows[0]["state"]) == checkpoints["h0"], name + ": genesis differs")
@@ -196,7 +197,7 @@ def _exercise_schedule(session, name, init, frames, tips, checkpoints, schedule,
         require((model.head if model.head is not None else base) == event["head"], label + ": model head mismatch")
         require(row.get("pending") == event["pending"], label + ": pending generation mismatch")
         if event["pending"] is not None:
-            require(isinstance(row.get("jobs"), list), label + ": missing preparation jobs")
+            require(array(row.get("jobs")), label + ": missing preparation jobs")
         model.compare(row["state"])
         require(model.state == expected, label + ": inverse differs from independent replay")
         if label == "bad-receipt-after-prefix":

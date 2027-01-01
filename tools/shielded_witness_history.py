@@ -16,7 +16,9 @@ import shutil
 import subprocess
 
 from branch_reference import _pairs
-from branch_sessions import encode, read_rows
+from branch_sessions import encode, iter_reports, iter_rows, read_rows
+from historical_reports import HistoricalReader
+from report_transport import array, canonical_sha, fixture_copy, iter_wire
 from cross_pool_mixed_evidence import _snapshot, _snapshot_pages
 from historical_capture import SessionCapture, read_hash_map, records, require
 from historical_note_tree_reference import DEPTH, EMPTY_ROOT, encode_frontier, read_node
@@ -40,13 +42,14 @@ ZERO = '00' * 32
 
 
 def put(path, row):
-    path.write_bytes(encode(row))
+    with path.open('wb') as stream:
+        stream.writelines(iter_wire(row))
 
 
 def put_rows(path, rows):
     with path.open('wb') as stream:
         for row in rows:
-            stream.write(encode(row))
+            stream.writelines(iter_wire(row))
 
 
 def request(label, job, raw, parent=None):
@@ -466,7 +469,7 @@ def check_published(state, expected, label):
         equal(dict(rows), entries, owner + '.' + name)
     counts = {name: len(entries) for name, entries in maps.items()}
     equal(modern.get('counts'), counts, owner + '.counts')
-    require(isinstance(modern.get('pages'), list), owner + ' pages unavailable')
+    require(array(modern.get('pages')), owner + ' pages unavailable')
     pages = _snapshot_pages(counts, modern['pages'], owner, page_size=256)
     summary, compat = _snapshot(state.get('snapshot'), owner, pool_effects=True)
     check_summary(summary, expected, owner + '.snapshot')
@@ -482,6 +485,7 @@ class Live:
         self.stack = ExitStack()
         self.processes = {}
         self.logs = {}
+        self.branch = HistoricalReader()
 
     def __enter__(self):
         self.stack.__enter__()
@@ -514,6 +518,8 @@ class Live:
             if query is not None:
                 process.stdin.write(raw)
                 process.stdin.flush()
+            if name == 'branch':
+                return self.branch.read(process.stdout, query, capture=got).body
             data = process.stdout.readline()
         require(data, f'{name} closed before {label}; see capture stderr')
         got.write(data)
@@ -529,7 +535,11 @@ class Live:
                     process.terminate()
                 self.results[name] = process.wait(timeout=30)
                 if typ is None:
-                    require(self.results[name] == 0 and not process.stdout.read(1), f'{name}: abnormal exit')
+                    if name == 'branch':
+                        self.branch.finish(process.stdout, capture=self.logs[name][1])
+                        self.branch.exited(self.results[name])
+                    else:
+                        require(self.results[name] == 0 and not process.stdout.read(1), f'{name}: abnormal exit')
                 process.stdout.close()
         finally:
             self.stack.__exit__(typ, value, tb)
@@ -537,11 +547,14 @@ class Live:
 
 class Replay:
     def __init__(self, path, overrides=()):
-        self.steps = iter(read_rows(path/'steps.jsonl'))
+        self.steps = iter_rows(path/'steps.jsonl')
         self.logs = {}
         for name in ('branch', 'native', 'sdk'):
             prefix = '' if name == 'branch' else name + '.'
-            self.logs[name] = [iter(read_rows(path/f'{prefix}{part}.jsonl')) for part in ('input', 'output')]
+            sent, received = (path/f'{prefix}{part}.jsonl' for part in ('input', 'output'))
+            self.logs[name] = [iter_rows(sent),
+                               (r.body for r in iter_reports(received, iter_rows(sent)))
+                               if name == 'branch' else iter_rows(received)]
         self.overrides = dict(overrides)
 
     def exchange(self, name, label, query):
@@ -552,7 +565,9 @@ class Replay:
         row = next(got, None)
         require(row is not None, label + ' missing reply')
         mutation = self.overrides.get((name, label))
-        return mutation(deepcopy(row)) if mutation is not None else row
+        if mutation is not None:
+            return mutation(fixture_copy(row) if name == 'branch' else deepcopy(row))
+        return row
 
     def finish(self):
         require(next(self.steps, None) is None and all(next(stream, None) is None
@@ -932,9 +947,9 @@ def challenge(args):
         p['orchard'], p['ironwood'] = p['ironwood'], p['orchard']
         return row
 
-    branch_steps = (step['label'] for step in read_rows(args.output/'steps.jsonl') if step['actor'] == 'branch')
-    prior, = (row for label, row in zip(branch_steps, read_rows(args.output/'output.jsonl'), strict=True)
-              if label == 'dual-pool')
+    branch_steps = (step['label'] for step in iter_rows(args.output/'steps.jsonl') if step['actor'] == 'branch')
+    branch_reports = iter_reports(args.output/'output.jsonl', iter_rows(args.output/'input.jsonl'))
+    prior, = (report.body for label, report in zip(branch_steps, branch_reports, strict=True) if label == 'dual-pool')
     activation = inputs.originals[420]
     flags = parse_v6(activation.raw, *activation.transactions[0].interval)['ironwood']['flags']['value']
     require(not flags & 1, 'disabled-spend fixture changed')
@@ -1009,10 +1024,10 @@ def challenge(args):
         bound = {}
 
         def rebind(row):
-            original = sha256(encode(row)).hexdigest()
+            original = canonical_sha(row)
             changed = mutate(row)
             bound['originalSha256'] = original
-            bound['changedSha256'] = sha256(encode(changed)).hexdigest()
+            bound['changedSha256'] = canonical_sha(changed)
             require(bound['originalSha256'] != bound['changedSha256'], 'nonseparating control')
             return changed
 

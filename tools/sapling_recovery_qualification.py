@@ -41,6 +41,7 @@ SOURCES = ('requirements/current-contract.json', 'requirements/model.json', 'atl
                'sapling_recovery', 'nu5_fixture', 'nu63_fixture', 'sapling_recovery_fixture')),
            *(f'tools/sapling_recovery_{m}.py' for m in ('reference', 'transport', 'sessions', 'mutations', 'qualification')),
            'tools/branch_sessions.py', 'tools/branch_native.py', 'tools/branch_replay.py',
+           'tools/historical_reports.py', 'tools/report_transport.py',
            'tools/script_sigops_jobs.py', 'tools/script_sigops_route.py', 'tools/script_sigops_exchange.py',
            'tools/utxo_provenance_reference.py', 'tools/historical_mutation.py', 'tools/lean_artifacts.py',
            'tools/note_tree_semantic_mutations.py', 'tools/v5_wire_mutations.py', 'tools/review_transport.py',

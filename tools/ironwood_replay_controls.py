@@ -19,8 +19,10 @@ if sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from branch_reference import normalized
+from branch_sessions import HistoricalTranscript
+from report_transport import canonical_sha
 from delivery_local import BINARIES, MAIN_WORKERS, launch_path
-from ironwood_local_controls import PROFILE, Transcript, digest, equal, frame_with, raw, records, require, rows, wire
+from ironwood_local_controls import PROFILE, digest, equal, frame_with, raw, records, require, rows, wire
 from work_reference import work
 
 HOSTS = {('Darwin', 'arm64'): 'darwin-arm64', ('Linux', 'x86_64'): 'linux-x86_64'}
@@ -59,7 +61,7 @@ def build_identity(path, info):
 
 
 def state_digest(state):
-    return sha256(wire(normalized(state)).encode()).hexdigest()
+    return canonical_sha(normalized(state))
 
 
 def exercise(folder, cli=None, *, env=None, timeout=None):
@@ -68,7 +70,7 @@ def exercise(folder, cli=None, *, env=None, timeout=None):
     equal([digest(original), digest(initialization)], [INPUT_SHA, INIT_SHA], 'pinned selected H0–281 inputs')
     init = load(initialization)
     frames = iter(records(original))
-    with Transcript(folder / 'branch', cli, env=env, timeout=timeout).open() as actor:
+    with HistoricalTranscript(folder / 'branch', cli, env=env, timeout=timeout).open() as actor:
         start = actor.ask()
         equal([start[k] for k in ('status', 'height', 'tip', 'joinSplitSignatureMode', 'ironwoodProofMode',
                                   'saplingProofMode')],

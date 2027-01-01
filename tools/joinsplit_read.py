@@ -22,7 +22,8 @@ READER_MODULES = ("joinsplit_reference.py", "joinsplit_fixture.py", "joinsplit_f
                   "sprout_tree_reference.py", "v3_signature_digest_cases.py", "v4_signature_digest_cases.py",
                   "v3_cases.py", "v4_cases.py", "utxo_provenance_reference.py",
                   "mixed_block_reference.py", "zip229_reference.py", "zip244_reference.py",
-                  "observations.py", "source_identity.py", "upgrade_identities.py")
+                  "observations.py", "source_identity.py", "upgrade_identities.py",
+                  "branch_sessions.py", "historical_reports.py", "report_transport.py", "review_transport.py")
 
 MAX_ARCHIVE_BYTES = 200_000_000
 ARM64 = "Mach-O 64-bit executable arm64"
@@ -223,8 +224,8 @@ def read(root: Path, *, skip_manifest: bool = False) -> dict:
     phgr = primitive(ev / "phgr-primitives", "phgr")
     funded = primitive(ev / "funded-primitives", "funded")
     mixed_res = mixed(ev / "mixed-primitives")
-    legacy_res = legacy(ev / "legacy-installed")
-    mutant_res = mutation(ev / "mutation", ev / "legacy-installed")
+    legacy_res = legacy(ev / "legacy-installed", legacy_fixture=True)
+    mutant_res = mutation(ev / "mutation", ev / "legacy-installed", legacy_fixture=True)
     ctrl_res = controls(ev)
     # Cross-check negative semantic observation controls (no native execution).
     component = ev / "mixed-component"

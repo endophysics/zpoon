@@ -10,9 +10,10 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass
-from hashlib import sha256
 import json
 from typing import Any
+
+from report_transport import array, canonical_sha, identical
 
 MAPS = ("utxos", "sproutAnchors", "sproutNullifiers", "saplingAnchors",
         "saplingNullifiers", "orchardAnchors", "orchardNullifiers",
@@ -25,7 +26,7 @@ def _json(value: Any) -> str:
 
 
 def _pairs(rows: Any, name: str) -> list:
-    if not isinstance(rows, list):
+    if not array(rows):
         raise ValueError(f"{name}: expected entry array")
     seen = set()
     result = []
@@ -60,7 +61,7 @@ def normalized(state: dict) -> dict:
     """
     if not isinstance(state, dict) or set(state) != FIELDS:
         raise ValueError("full state must contain every observation field")
-    if not isinstance(state["headerWork"], list) or not all(type(w) is int and w >= 0 for w in state["headerWork"]):
+    if not array(state["headerWork"]) or not all(type(w) is int and w >= 0 for w in state["headerWork"]):
         raise ValueError("invalid retained header work")
     maps = state["maps"]
     if not isinstance(maps, dict) or set(maps) != set(MAPS):
@@ -72,12 +73,12 @@ def normalized(state: dict) -> dict:
     result = deepcopy(state)
     result["maps"] = {name: _pairs(maps[name], name) for name in MAPS}
     # Reject non-JSON values and non-finite floats even in otherwise opaque fields.
-    _json(result)
+    _digest(result)
     return result
 
 
 def _digest(value: Any) -> str:
-    return sha256(_json(value).encode("ascii")).hexdigest()
+    return canonical_sha(value, lf=False)
 
 
 @dataclass(frozen=True)
@@ -92,14 +93,14 @@ class _Edit:
 
 
 def _edits(before: Any, after: Any, path: tuple[str, ...] = ()) -> list[_Edit]:
-    if _json(before) == _json(after):
+    if identical(before, after):
         return []
     if len(path) == 2 and path[0] == "maps":
         old = {_json(k): v for k, v in before}
         new = {_json(k): v for k, v in after}
         return [_Edit(path, k in old, deepcopy(old.get(k)), k in new, deepcopy(new.get(k)), k)
                 for k in sorted(old.keys() | new.keys())
-                if k not in old or k not in new or _json(old[k]) != _json(new[k])]
+                if k not in old or k not in new or not identical(old[k], new[k])]
     if isinstance(before, dict) and isinstance(after, dict):
         edits = []
         for k in sorted(before.keys() | after.keys()):
@@ -113,7 +114,7 @@ def _edits(before: Any, after: Any, path: tuple[str, ...] = ()) -> list[_Edit]:
 
 
 def _inverse(child: dict, record: "_Record") -> dict:
-    if _json(child) != record.child:
+    if _digest(child) != record.child:
         raise Refusal("wrong child")
     state = deepcopy(child)
     for edit in reversed(record.edits):
@@ -123,7 +124,7 @@ def _inverse(child: dict, record: "_Record") -> dict:
         name = edit.path[-1]
         if edit.key is not None:
             entries = {_json(k): (k, v) for k, v in parent[name]}
-            if (edit.key in entries) != edit.after_present or (edit.after_present and _json(entries[edit.key][1]) != _json(edit.after)):
+            if (edit.key in entries) != edit.after_present or (edit.after_present and not identical(entries[edit.key][1], edit.after)):
                 raise Refusal("journal child entry mismatch")
             if edit.before_present:
                 entries[edit.key] = (json.loads(edit.key), deepcopy(edit.before))
@@ -131,7 +132,7 @@ def _inverse(child: dict, record: "_Record") -> dict:
                 entries.pop(edit.key)
             parent[name] = [[k, v] for _, (k, v) in sorted(entries.items())]
         else:
-            if (name in parent) != edit.after_present or (edit.after_present and _json(parent[name]) != _json(edit.after)):
+            if (name in parent) != edit.after_present or (edit.after_present and not identical(parent[name], edit.after)):
                 raise Refusal("journal child field mismatch")
             if edit.before_present:
                 parent[name] = deepcopy(edit.before)
@@ -186,7 +187,7 @@ class Reference:
             raise Refusal("forward profile mismatch")
         # Forward validity is deliberately delegated to the independent checked
         # replay; this model is not a second block validator.
-        record = _Record(issued, _digest(parent), _json(child), tuple(_edits(parent, child)))
+        record = _Record(issued, _digest(parent), _digest(child), tuple(_edits(parent, child)))
         return child, record
 
     @staticmethod
@@ -257,7 +258,7 @@ class Reference:
 
     def compare(self, actor_state: dict) -> None:
         actual = normalized(actor_state)
-        if _json(actual) != _json(self._state):
+        if not identical(actual, self._state):
             raise AssertionError("complete branch observation differs from independent checkpoint")
 
 

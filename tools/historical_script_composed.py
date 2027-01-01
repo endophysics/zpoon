@@ -18,7 +18,8 @@ import historical_script_candidates as candidates
 from historical_script_history_runner import _check_jobs, _check_script
 import historical_script_prefix as prefix
 from historical_v5_bytes import _strict_equal as equal
-from observations import canonical_hash, identity, sha256
+from observations import identity, sha256
+from report_transport import canonical_sha
 from script_sigops_exchange import Exchanges, wire
 from script_vm_history import Replay
 from utxo_provenance_reference import replay_original
@@ -175,7 +176,7 @@ def _schedule(folder, io, launch, substitutes):
             else:
                 argv.extend([paths['probe'], paths['sha'], monitor, paired.MODES[mode], str(init),
                              '--note-tree', monitor, '--blake-audit', str(h)])
-            rows = io.probe(label, argv, frames, [init])
+            rows = io.probe(label, argv, frames, [init], historical=mode == 'branch')
             if io.saved is None:
                 launch['wire'][label] = identity(log)
                 continue
@@ -183,7 +184,7 @@ def _schedule(folder, io, launch, substitutes):
             equal(launch['wire'][label], dict(identity(actual), path=str(log)), label+' monitored stream')
             if mode == 'branch':
                 cuts = _retained(rows, frames, negative, positive, profile)
-                results['retained'] = dict(parent=canonical_hash(cuts[0]), published=canonical_hash(cuts[1]))
+                results['retained'] = dict(parent=canonical_sha(cuts[0], lf=False), published=canonical_sha(cuts[1], lf=False))
                 branch_stream = actual
             else:
                 results[mode] = _mixed(rows, frames, stages, mode, negative, positive, profile, manifest, cuts, substitutes)

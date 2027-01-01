@@ -138,7 +138,7 @@ def schedule(report, io):
                 'V4 retirement refusal/healthy retry failed')
     commands = retained_branch.commands(name, frames)
     branch_command = [path('branch'), path('sha'), path('blake'), path('native'), str(init_path), 'native']
-    branched = io.probe('retained-branch', branch_command, commands, [init_path])
+    branched = io.probe('retained-branch', branch_command, commands, [init_path], historical=True)
     deployment = retained_branch.deployment(json.loads(profile.read_bytes()), manifest)
     retained_branch.check(commands, branched, name, frames, trace, deployment, received)
     return dict(name=name, through=LAST[name], tip=trace.blocks[-1].block_hash,

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from observations import identity, source_closure
+from report_transport import array
 from qualification import QualificationError, require, run_process
 from v5_cases import parse_v5
 
@@ -114,7 +115,7 @@ def _load_json(path: Path, label: str) -> object:
 
 def _strict_equal(actual: object, expected: object, path: str = "$") -> None:
     """Compare JSON values without Python's bool-is-int or omitted-key loopholes."""
-    if type(actual) is not type(expected):
+    if type(actual) is not type(expected) and not (array(actual) and array(expected)):
         raise QualificationError(f"{path}: JSON type differs ({type(actual).__name__} != {type(expected).__name__})")
     if isinstance(expected, dict):
         actual_keys, expected_keys = set(actual), set(expected)
@@ -122,7 +123,7 @@ def _strict_equal(actual: object, expected: object, path: str = "$") -> None:
             raise QualificationError(f"{path}: JSON key set differs ({sorted(actual_keys ^ expected_keys)!r})")
         for key in expected:
             _strict_equal(actual[key], expected[key], f"{path}.{key}")
-    elif isinstance(expected, list):
+    elif array(expected):
         if len(actual) != len(expected):
             raise QualificationError(f"{path}: JSON array length differs ({len(actual)} != {len(expected)})")
         for index, (actual_item, expected_item) in enumerate(zip(actual, expected, strict=True)):

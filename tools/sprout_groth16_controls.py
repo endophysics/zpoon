@@ -13,6 +13,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ironwood_authorization_controls as gate
+from branch_sessions import HistoricalTranscript
 from ironwood_local_controls import ATTEMPTS, equal, frame_with, load_prefix, records, require, rows, tip
 
 
@@ -171,7 +172,9 @@ def publication(channel, init, originals, *, compare):
 def selected_suffix(channel, init, current, expected, incumbent, alternative, continuation):
     """Use the retained selector for the actual NU6.3 V4 fork, without supplying any path or score."""
     equal(init['consensus']['activations']['nu6_3'], 420, 'original NU6.3 deployment')
+    cut = current
     current = current | {'revision': 0}
+    checked = {}
 
     def issue(op, status, *, observe=False, **fields):
         nonlocal current
@@ -186,7 +189,12 @@ def selected_suffix(channel, init, current, expected, incumbent, alternative, co
     def check(parent, frame):
         rank = issue('workReceive', 'pending', parent=parent, receivedAt=frame['receivedAt'],
                      sourceHex=frame['request']['sourceHex'])['rank']
-        out = issue('workCheck', 'checked', rank=rank, block=residual(frame), budget=1)
+        supplied = residual(frame)
+        out = issue('workCheck', 'checked', rank=rank, block=supplied, budget=1)
+        attempt, = (r for r in out['attempts'] if r['kind'] == 'attempt')
+        equal([r['job'] for r in attempt['supplied']], [r['job'] for r in rows(supplied)],
+              'wrong selected residual')
+        checked[tip(frame)] = attempt['normalized']
         if inventory(frame):
             expected.append((out['generation'], frame))
         return rank
@@ -213,6 +221,10 @@ def selected_suffix(channel, init, current, expected, incumbent, alternative, co
             equal((stale['progress'], stale['state']), (0, picked['state']), 'no stale ticket reuse')
         return out
 
+    def balance(observation):
+        return observation['state']['snapshot'][0]['state']['sproutValueBalance']
+
+    cut_balance = balance(cut)
     old = publish(check(0, incumbent), [incumbent], 1, 428)
     parent = 0
     for frame in alternative:
@@ -221,13 +233,32 @@ def selected_suffix(channel, init, current, expected, incumbent, alternative, co
     equal(stopped['state'], old['state'], 'competing H429 stayed selected')
     installed = publish(parent, alternative, 3, 428)
     child = publish(check(parent, continuation), [continuation], 1, 431)
+    # The last two little-endian words of the original 272-byte primary
+    # input are vpub_old and vpub_new. Start at the common cut, not the
+    # subsequently discarded sibling. Check the actual returned replay rows.
+    delta = 0
+    accepted = [row for row in installed['attempts'] if row['kind'] == 'attempt']
+    equal([row['sourceHex'] for row in accepted], [f['request']['sourceHex'] for f in alternative],
+          'winning replacement evidence has different original bytes')
+    for row, original in zip(accepted, alternative, strict=True):
+        equal(row['status'], 'checked', 'incomplete replay')
+        # Selection replays the edge's internal receipts, not the earlier wire subset.
+        internal = checked[tip(original)]
+        equal(row['supplied'], internal, 'replay changed the retained edge receipts')
+        equal(row['normalized'], internal, 'fresh authorization changed the retained inventory')
+        for proof in inventory(original):
+            primary = bytes.fromhex(proof['publicBytes'])
+            equal(len(primary), 272, 'JoinSplit primary input')
+            delta += int.from_bytes(primary[-16:-8], 'little') - int.from_bytes(primary[-8:], 'little')
+    equal(balance(installed), cut_balance + delta, 'freshly published Sprout balance')
+    equal(balance(child), balance(installed), 'continuation reopened the Sprout balance')
     for field in ('sproutNullifiers', 'sproutAnchors'):
         require(installed['state']['maps'][field] != old['state']['maps'][field], 'replacement ' + field)
         equal(child['state']['maps'][field], installed['state']['maps'][field], 'continued ' + field)
     equal(len(installed['state']['maps']['sproutNullifiers']) - len(old['state']['maps']['sproutNullifiers']),
           6, 'all six serialized nullifiers were inserted')
     return expected, dict(active=installed['tip'], tip=child['tip'], height=child['height'],
-                          refusedProgress=stopped['progress'])
+                          refusedProgress=stopped['progress'], sproutBalance=balance(child), sproutDelta=delta)
 
 
 def anchor_summary(anchor):
@@ -249,7 +280,7 @@ def retained(channel, originals, attempts, advance, selected_init=None):
     def step(op, blocks, *, observe=False, **fields):
         nonlocal current
         current = channel.ask(dict(op=op, blocks=blocks, generation=current['generation'],
-                                   observe=observe, **fields), retain=observe or op != 'advance')
+                                   observe=observe, **fields))
         return current
 
     def resume(owner, frame):
@@ -352,7 +383,8 @@ def main():
         invalid.insert(invalid.index(COMPARE), LOCAL)
         r = subprocess.run(invalid, input=b'', capture_output=True, timeout=10, env=env)
         equal((r.returncode, len(r.stdout)), (2, 0), 'conflicting proof owner')
-    with gate.Wire(path, list(map(str, cmd)), env=env, timeout=a.timeout).open() as channel:
+    transport = HistoricalTranscript if branch else gate.Wire
+    with transport(path, list(map(str, cmd)), env=env, timeout=a.timeout).open() as channel:
         if a.lane.startswith('publication'):
             expected, summary = publication(channel, init, original, compare=compare)
         elif fork:

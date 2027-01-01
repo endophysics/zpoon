@@ -10,6 +10,9 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from branch_sessions import BranchRows, legacy_fixture_rows
+from historical_reports import REPORT_FIELDS
+from report_transport import wire_equal
 from sprout_tree_cases import require
 from sprout_tree_reference import Frontier, construct, original
 
@@ -49,7 +52,7 @@ def select(row: dict, keys) -> dict:
 
 
 def equal(actual, expected, label: str) -> None:
-    require(wire(actual) == wire(expected), label)
+    require(wire_equal(actual, expected), label)
 
 
 def archive_reader(root: Path):
@@ -262,6 +265,13 @@ def verify_launch(root: Path, lane: str, schedule_: list[dict], source_revision:
     require(not calls if lane == "joint" else bool(calls) and set(calls) == {"sha "}, lane + ": undeclared fallback")
 
 
+def legacy_retained(path, plan):
+    require(len(plan) <= 110, 'legacy Sprout fixture command limit')
+    capture = legacy_fixture_rows(path, rows=len(plan) + 1, frame_bytes=4 * 1024**2, total_bytes=16 * 1024**2)
+    require(len(capture) == len(plan) + 1, 'incomplete archived Sprout fixture')
+    return capture
+
+
 def verify(root: Path, *, source_revision: str = ORIGINAL_ACTOR_SOURCE,
            boundary_deployment: Path | None = None) -> dict:
     old = archive_reader(root)
@@ -378,11 +388,13 @@ def verify(root: Path, *, source_revision: str = ORIGINAL_ACTOR_SOURCE,
             equal(select(snapshot, FULL_STATE), select(common, FULL_STATE), label + ": common full historical and modern state")
         check_retained_extras(snapshot, initialization, label)
 
-    start, *retained = rows(root / "retained/stdout")
+    retained = (legacy_retained(root / "retained/stdout", retained_plan)
+                if source_revision == ORIGINAL_ACTOR_SOURCE else BranchRows(root / "retained/stdout", retained_plan))
+    start = retained[0]
     equal([start["height"], start["tip"], start["generation"], start["head"], start["occurrence"]],
           [0, init["installed"]["tip"], 0, None, None], "retained genesis")
     published(start, 0, init, "retained genesis")
-    ordinary, failed, healthy = retained[:-2], retained[-2], retained[-1]
+    ordinary, failed, healthy = retained[1:-2], retained[-2], retained[-1]
     equal(len(ordinary), 106, "retained bounded acceptance inventory")
 
     def occurrence(row, frame, issued, label):
@@ -440,8 +452,13 @@ def verify(root: Path, *, source_revision: str = ORIGINAL_ACTOR_SOURCE,
     calls = (initial / "calls").read_text().splitlines()
     require(calls.count("native --note-tree-lines") == 1 and set(calls) == {"sha ", "native --note-tree-lines"},
             "provider boundary must reach just the NU5 note-tree monitor in addition to legacy SHA")
-    observed = rows(initial / "stdout")
-    equal(observed[:-1], [start, *ordinary, failed], "provider boundary changed the original retained prefix")
+    legacy_boundary = boundary_deployment is not None or source_revision == ORIGINAL_ACTOR_SOURCE
+    observed = (legacy_retained(initial / "stdout", longer)
+                if legacy_boundary else BranchRows(initial / "stdout", longer))
+    for actual, expected in zip(observed[:-1], retained[:-1], strict=True):
+        if legacy_boundary:
+            expected = {k: v for k, v in expected.items() if k not in REPORT_FIELDS | {"stage"}}
+        equal(actual, expected, "provider boundary changed the original retained prefix")
     provider = observed[-1]
     equal(select(provider, ("state", "height", "tip", "head", "occurrence")),
           select(failed, ("state", "height", "tip", "head", "occurrence")), "boundary refusal published a private branch")

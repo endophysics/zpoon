@@ -23,6 +23,9 @@ from threading import Timer
 if sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from branch_sessions import iter_reports, iter_rows
+from historical_reports import HistoricalReader
+from report_transport import wire_equal
 from sapling_lifecycle_witness import (
     add, compress, enc, fixture_draws, fixture_key, incoming, le, nfp,
     output_equations, path_for, point, raw_node, require, scale, value_commit, walk,
@@ -65,7 +68,7 @@ def digest(path):
 
 
 def equal(actual, expected, label):
-    require(wire(actual) == wire(expected), label)
+    require(wire_equal(actual, expected), label)
 
 
 def rows(frame):
@@ -421,13 +424,8 @@ def with_actors(command, env, requests, output, timeout):
         alarm = Timer(timeout, actor.kill)
         alarm.start()
         try:
-            def read_reply(label):
-                line = actor.stdout.readline()
-                require(bool(line), f'{label}: retained actor terminated without a reply')
-                replies.write(line)
-                return json.loads(line)
-
-            read_reply('initialize')
+            reader = HistoricalReader()
+            reader.read(actor.stdout, None, capture=replies)
             prepared = None
             for request in requests:
                 if request['op'] == 'resume':
@@ -440,11 +438,13 @@ def with_actors(command, env, requests, output, timeout):
                 actor.stdin.write(data)
                 sent.write(data)
                 actor.stdin.flush()
-                row = read_reply(request['op'])
+                row = reader.read(actor.stdout, request, capture=replies).body
                 prepared = row['jobs'] if request['op'] == 'prepare' else None
             actor.stdin.close()
-            require(not actor.stdout.read(1), 'surplus retained reply')
-            return actor.wait()
+            reader.finish(actor.stdout, capture=replies)
+            status = actor.wait()
+            reader.exited(status)
+            return status
         finally:
             alarm.cancel()
             if actor.poll() is None:
@@ -579,7 +579,8 @@ def _check_sibling_state(state, parent, source, common, init, tree):
 
 
 def check_states(schedule, primary, output):
-    result = iter(records(output / 'branch.stdout.jsonl'))
+    result = (report.body for report in iter_reports(output / 'branch.stdout.jsonl',
+                                                     iter_rows(output / 'branch.stdin.jsonl')))
     initial = next(result)
     equal([initial[k] for k in ('status', 'height', 'tip', 'head', 'generation')],
           ['initialized', 0, primary[0].tip, None, 0], 'actual local initialization')
