@@ -69,12 +69,14 @@ structure SproutInventoryContext.EdgeAt (i : Nat) (edge : Edge) : Prop where
   indexed : path.records.reverse[i]? = some edge
   inScope : ctx.start ≤ i
 
-/-- Select once per reached original coordinate in the opened suffix. The
-given meaning can dispatch to native or Groth16 local constructors; no
-meaning for the certified prefix is needed. -/
+/-- Select once per reached original coordinate in the opened suffix,
+keeping the caller's full predicate in the choice. No meaning for the
+certified prefix is needed. -/
 noncomputable def SproutInventoryContext.ofMeaning (start : Nat) (history : SproutHistory p script path)
+    (meaning : ∀ {i j}, SproutProofAt p.blake path i j →
+      SproutAssignment native circuit sha512 p.blake path i j → Prop)
     (assign : ∀ {i j}, start ≤ i → ∀ call : SproutProofAt p.blake path i j,
-      ∃ selected : SproutAssignment native circuit sha512 p.blake path i j, selected.call = call) :
+      ∃ selected, meaning call selected) :
     SproutInventoryContext p script native circuit sha512 path :=
   ⟨start, history, fun _ _ scope original =>
     Classical.choose (assign scope (Classical.choice (history.proofAt original)))⟩
@@ -107,7 +109,8 @@ noncomputable def SproutInventoryContext.fromAccepted (start : Nat) (history : S
     (meaning : ∀ {i j}, start ≤ i → ∀ call : SproutProofAt p.blake path i j,
       SproutInventoryMeaning native circuit sha512 call) :
     SproutInventoryContext p script native circuit sha512 path :=
-  SproutInventoryContext.ofMeaning start history (fun scope call => (meaning scope call).assignment history)
+  SproutInventoryContext.ofMeaning start history (fun call selected => selected.call = call)
+    (fun scope call => (meaning scope call).assignment history)
 
 /-- Read the fixed family at the physical manifest coordinate. The proof of
 membership is irrelevant, but the original edge and source row are not. -/
