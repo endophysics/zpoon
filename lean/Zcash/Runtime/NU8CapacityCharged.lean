@@ -867,6 +867,9 @@ inductive RecordedPrefix (d : Deployment) (m : Meaning) (root : Chain.Historical
       (prior : RecordedPrefix d m root action old memo book xs origin s trace)
       (limits : Chain.Historical.Selection.Limits) :
       RecordedPrefix d m root action old memo (Selection.configure book limits) xs origin s trace
+  | cancel {book xs origin s trace}
+      (prior : RecordedPrefix d m root action old memo book xs origin s trace) :
+      RecordedPrefix d m root action old memo (attempted book) xs origin s trace
   | mode {book xs origin s t trace mode}
       (prior : RecordedPrefix d m root action old memo book xs origin s trace)
       (ran : NU8BatchOwner.setMode d.handle mode s = .ok () t) :
@@ -902,7 +905,7 @@ theorem RecordedPrefix.accounted {d m root action old memo book xs origin s trac
   | interleave _ later _ ih =>
     obtain ⟨cs,observed,debited⟩ := ih
     exact ⟨cs,observed,debited.frame .same later⟩
-  | receive _ _ ih | detach _ _ ih | configure _ _ ih => exact ih
+  | receive _ _ ih | detach _ _ ih | configure _ _ ih | cancel _ ih => exact ih
   | mode _ ran ih =>
     obtain ⟨cs,observed,debited⟩ := ih
     exact ⟨cs,observed,debited.frame .same (d.lock.mode_history ran)⟩
@@ -1007,7 +1010,8 @@ theorem RecordedPrefix.sound {d m root action old memo book xs origin s trace}
   | interleave _ _ _ ih => exact ih
   | receive _ ran ih => exact ⟨RecordedRetained.receive ih.1 ran,ih.2⟩
   | detach _ ran ih => exact ⟨RecordedRetained.detach ih.1 ran,ih.2⟩
-  | configure _ _ ih | mode _ _ ih => exact ⟨RecordedRetained.reframe ih.1 rfl rfl rfl rfl rfl,ih.2⟩
+  | configure _ _ ih | cancel _ ih | mode _ _ ih =>
+    exact ⟨RecordedRetained.reframe ih.1 rfl rfl rfl rfl rfl,ih.2⟩
   | @complete book _ _ _ _ _ _ _ _ _ actualLog actualBudget _ _ ran evidence ih =>
     have before : RecordedRetained d ⟨old,actualLog,memo,actualBudget⟩ action m root book :=
       RecordedRetained.reinvoke ih.1 rfl rfl
