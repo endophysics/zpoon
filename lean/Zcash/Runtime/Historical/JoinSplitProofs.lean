@@ -9,19 +9,22 @@ namespace Zcash.Runtime.Historical.JoinSplitProofs
 
 open Lean Zcash.Validation.Historical Zcash.Validation.Historical.JoinSplitPlan
 
+private def loadDecoded [Repr ε] (label : String) (decode : Except ε κ) (make : κ → α) : IO α :=
+  match decode with
+  | .error error => throw (IO.userError s!"initialize: {label}: {reprStr error}")
+  | .ok key => pure (make key)
+
 /-- Capability failure is a startup error, never a transaction rejection or
 permission to fall back to the native positive. -/
 def initializeRoute : Groth16Mode → IO Groth16Route
   | .native => pure .native
-  | mode => match Zcash.Primitives.Groth16.selectedSproutKey with
-    | .error error => throw (IO.userError s!"initialize: sprout-groth16-key: {reprStr error}")
-    | .ok key => pure (if mode == .standalone then .standalone key else .compare key)
+  | .standalone => loadDecoded "sprout-groth16-key" Zcash.Primitives.Groth16.selectedSproutKey .standalone
+  | .compare => loadDecoded "sprout-groth16-key" Zcash.Primitives.Groth16.selectedSproutKey .compare
 
 def initializePhgrRoute : PhgrMode → IO PhgrRoute
   | .native => pure .native
-  | mode => match Zcash.Primitives.PHGR.selectedKey with
-    | .error error => throw (IO.userError s!"initialize: sprout-phgr-key: {reprStr error}")
-    | .ok key => pure (if mode == .standalone then .standalone key else .compare key)
+  | .standalone => loadDecoded "sprout-phgr-key" Zcash.Primitives.PHGR.selectedKey .standalone
+  | .compare => loadDecoded "sprout-phgr-key" Zcash.Primitives.PHGR.selectedKey .compare
 
 def fields (mode : Groth16Mode) : List (String × Json) :=
   if mode == .native then [] else [("sproutGroth16Mode", toJson mode.name)]
