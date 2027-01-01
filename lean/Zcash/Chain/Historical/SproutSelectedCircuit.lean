@@ -64,11 +64,34 @@ noncomputable def SproutInventoryContext.fromCertificates {native deployment}
       LocalJoinSplitAuthorization deployment p.blake call.edge.result ∧
       call.row.Knowledge c.key c.artifact) :
     SproutInventoryContext p script native (selectedCircuit c.artifact) Ed25519.concreteSha512 path :=
-  .ofMeaning start history fun scope call => by
-    obtain ⟨installed, revision, signed, knowledge⟩ := reached scope call
-    obtain ⟨_, _, selected, same, _⟩ := call.assignCertified (native := native)
-      history c installed hash revision signed knowledge
-    exact ⟨selected, same⟩
+  .ofMeaning start history
+    (fun call selected => selected.call = call ∧ selected.adapter = deployment.adapter call.edge.result.prepared.era)
+    fun scope call => by
+      obtain ⟨installed, revision, signed, knowledge⟩ := reached scope call
+      exact (call.assignCertified (native := native) history c installed hash revision signed knowledge).2.2
+
+/-- The selected assignment uses the exact deployment adapter at its source
+edge, even when multiple adapters share the same validity predicate. -/
+theorem SproutInventoryContext.fromCertificates_selection_adapter {native deployment}
+    (start : Nat) (history : SproutHistory p script path) (c : CertifiedCircuit)
+    (hash : p.blake = Blake2b256.hash)
+    (reached : ∀ {i j}, start ≤ i → ∀ call : SproutProofAt p.blake path i j,
+      LocalSproutGroth16 p call.edge ∧ call.row.input.revision = .groth16 ∧
+      LocalJoinSplitAuthorization deployment p.blake call.edge.result ∧
+      call.row.Knowledge c.key c.artifact)
+    {edge : Edge} {site : SproutSource.Occurrence} :
+    let ctx := fromCertificates (native := native) start history c hash reached
+    ∀ (issued : ctx.EdgeAt i edge) (row : edge.sproutSites[j]? = some site),
+      (ctx.selection issued row).adapter = deployment.adapter edge.result.prepared.era := by
+  intro ctx issued row
+  let call := Classical.choice (history.proofAt (⟨edge, site, issued.indexed, row⟩ : SproutOriginalAt path i j))
+  have picked : (ctx.selection issued row).call = call ∧
+      (ctx.selection issued row).adapter = deployment.adapter call.edge.result.prepared.era := by
+    dsimp only [ctx, selection, fromCertificates, ofMeaning]
+    obtain ⟨installed, revision, signed, knowledge⟩ := reached issued.inScope call
+    exact Classical.choose_spec (call.assignCertified (native := native)
+      history c installed hash revision signed knowledge).2.2
+  rw [picked.2, ← picked.1, ctx.selection_edge issued row]
 
 /-- Inspect an already selected assignment. In particular restriction or
 extension does not choose a new witness to explain a spent holding. -/
