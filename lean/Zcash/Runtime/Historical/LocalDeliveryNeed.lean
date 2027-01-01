@@ -74,6 +74,101 @@ def noteRounds (p : Interpreters) (mode : MixedBlockValidation.ReceiptMode) (not
   | .ok notes => (NoteTreeStaged.run (fun req => countTurn (NoteTreeStaged.idealExchange p.sinsemilla req))
       (MixedBlockValidation.noteContext noteJob scope) (NoteTreeValidation.plan notes.inputs notes.native) 0).2
 
+/-- Resolved inputs are charged even when the caller supplied no receipts.
+The bytes are those of the spent outputs, not the spending transaction. -/
+def resolvedScripts (contexts : List (List Output)) : Nat :=
+  contexts.foldl (fun n coins => coins.foldl (fun m coin => m + coin.scriptPubKey.size) n) 0
+
+/-- Count actual authorization sites, not just bundle jobs. Script work is
+metered by resolved scripts separately. -/
+def authorizationSites (block : Block) : Nat × Nat :=
+  block.transactions.foldl (fun (proofs, signatures) tx =>
+    let joins := tx.joinSplits.length
+    let spends := tx.saplingSpends.length
+    let outputs := tx.saplingCommitments.length
+    let modern := tx.orchard.isSome.toNat + tx.ironwood.isSome.toNat
+    let actions := Zcash.Pools.Orchard.Historical.actionCount tx.orchard +
+      Zcash.Pools.Orchard.Historical.actionCount tx.ironwood
+    (proofs + joins + spends + outputs + modern,
+      signatures + (if joins = 0 then 0 else 1) + spends +
+        (if spends + outputs = 0 then 0 else 1) + actions + modern)) (0, 0)
+
+/-- Reserve recovery work per original shielded coinbase output, not once
+per bundle. The serialized Action count is an upper bound even when a
+recovery route skips a disabled pool. -/
+def recoverySites (block : Block) : Nat :=
+  block.transactions.head?.elim 0 fun tx =>
+    tx.saplingCommitments.length + Zcash.Pools.Orchard.Historical.actionCount tx.orchard +
+      Zcash.Pools.Orchard.Historical.actionCount tx.ironwood
+
+/-- Source-facing logical units. `scratch` is a peak reservation; other
+coordinates are cumulative within a command. `retained` counts logical
+backing (which may share physical storage). `output` is replay payload,
+not the total framed transport size, which is measured at the sink.
+None of these counters is a consensus gate or a physical heap/time bound. -/
+structure Capacity where
+  work : Nat := 0
+  spentScripts : Nat := 0
+  scratch : Nat := 0
+  retained : Nat := 0
+  diagnostics : Nat := 0
+  spool : Nat := 0
+  output : Nat := 0
+  deriving DecidableEq
+
+def Capacity.Covers (need available : Capacity) : Prop :=
+  need.work ≤ available.work ∧ need.spentScripts ≤ available.spentScripts ∧
+  need.scratch ≤ available.scratch ∧ need.retained ≤ available.retained ∧
+  need.diagnostics ≤ available.diagnostics ∧ need.spool ≤ available.spool ∧ need.output ≤ available.output
+
+instance (need available : Capacity) : Decidable (need.Covers available) := by
+  unfold Capacity.Covers
+  infer_instance
+
+def Capacity.serial (first rest : Capacity) : Capacity :=
+  ⟨first.work + rest.work, first.spentScripts + rest.spentScripts, max first.scratch rest.scratch,
+    first.retained + rest.retained, first.diagnostics + rest.diagnostics, first.spool + rest.spool,
+    first.output + rest.output⟩
+
+def Capacity.total (costs : List Capacity) : Capacity :=
+  costs.foldr Capacity.serial {}
+
+def Capacity.spend (available first : Capacity) : Capacity :=
+  ⟨available.work - first.work, available.spentScripts - first.spentScripts, available.scratch,
+    available.retained - first.retained, available.diagnostics - first.diagnostics,
+    available.spool - first.spool, available.output - first.output⟩
+
+/-- Reserving a command admits its next occurrence and the residual
+reservation after that occurrence. The peak workspace is available again. -/
+theorem Capacity.Covers.split {first rest available : Capacity} (fits : (first.serial rest).Covers available) :
+    first.Covers available ∧ rest.Covers (available.spend first) := by
+  simp only [Covers,serial,spend] at fits ⊢
+  obtain ⟨work,scripts,scratch,retained,diagnostics,spool,output⟩ := fits
+  have peak := Nat.max_le.mp scratch
+  exact ⟨⟨by omega,by omega,peak.1,by omega,by omega,by omega,by omega⟩,
+    ⟨by omega,by omega,peak.2,by omega,by omega,by omega,by omega⟩⟩
+
+def scriptFootprint (contexts : List (List Output)) : Capacity :=
+  let bytes := resolvedScripts contexts
+  { spentScripts := bytes, scratch := bytes, retained := bytes }
+
+theorem Capacity.spool_short {need : Capacity} (nonempty : 0 < need.spool) :
+    ¬ need.Covers {need with spool := need.spool - 1} :=
+  fun paid => by have h := paid.2.2.2.2.2.1; dsimp at h; omega
+
+def inventoryBacking (p : ParentInventory) (historyPeaks : Nat) : Nat :=
+  p.utxos + p.scripts + p.anchors + p.nullifiers + p.frontiers + p.provenance + p.headerWindow + historyPeaks
+
+def backing (state : State) : Nat :=
+  inventoryBacking (parentInventory state) ((state.history.map (·.peaks.size)).getD 0)
+
+/-- Each existing edge retains its immutable original and parent/successor
+views. This counts logical backing, not copies of shared persistent nodes. -/
+def pathBacking (path : Path) : Nat :=
+  path.records.foldl (fun n e => n + 1 + e.source.raw.size + e.result.receipts.length + backing e.before +
+      resolvedScripts e.result.prepared.scriptContexts)
+    (backing path.state)
+
 /-- Logical demand for the reached attempt, not an allocator-size claim or
 a new consensus gate. Counts for primitive work, backing and retained rows
 remain in separate units. Retained publication additionally measures the
@@ -83,13 +178,18 @@ structure Need where
   predecessor : ParentInventory
   successor : ParentInventory
   transactions : Nat
+  headerBytes : Nat
   largestTransaction : Nat
   predecessorHistoryPeaks : Nat
   successorHistoryPeaks : Nat
   resolvedCoins : Nat
-  resolvedScripts : Nat
+  scriptBacking : Capacity
   selectedJobs : List Job
   internalRows : Nat
+  proofs : Nat
+  signatures : Nat
+  recoveries : Nat
+  sproutAppendLeaves : Nat
   preparation : Traffic
   completion : Traffic
   saplingTreeRounds : Nat
@@ -101,15 +201,42 @@ vector is empty. This is a specification, not a prepass in the worker. -/
 def need {p providers equihash replay parent x after}
     (plan : LocalPlan p providers equihash replay parent x after) (job noteJob : Nat) : Need :=
   let prepared := plan.scope.prepared
-  let resolved := prepared.scriptContexts.foldl (fun (count, bytes) coins =>
-    (count + coins.length, coins.foldl (fun n coin => n + coin.scriptPubKey.size) bytes)) (0, 0)
+  let coins := prepared.scriptContexts.foldl (fun count coins => count + coins.length) 0
+  let scripts := scriptFootprint prepared.scriptContexts
   let longest := plan.scope.commitments.projection.view.transactions.foldl (fun n tx => max n tx.span.length) 0
+  let sites := authorizationSites prepared.block
   ⟨inputInventory [x], parentInventory parent, parentInventory after, prepared.block.transactions.length,
-    longest, (parent.history.map (·.peaks.size)).getD 0, (after.history.map (·.peaks.size)).getD 0,
-    resolved.1, resolved.2, prepared.jobs, plan.finishedRows.length,
+    plan.scope.commitments.projection.view.header.span.length, longest,
+    (parent.history.map (·.peaks.size)).getD 0, (after.history.map (·.peaks.size)).getD 0,
+    coins, scripts, prepared.jobs, plan.finishedRows.length, sites.1, sites.2, recoverySites prepared.block,
+    2 * prepared.sproutCommitments,
     (preparationDemand p job x.source).traffic true,
     completionTraffic p providers.receiptMode job noteJob plan.scope plan.finishedRows plan.sprout,
     saplingRounds p noteJob plan.scope, noteRounds p providers.receiptMode noteJob plan.scope plan.finishedRows⟩
+
+/-- Logical capacity for one full-local occurrence. PHGR/Groth16 and
+per-bundle Sapling/Action sites are retained even on an empty external
+schedule. The shared digest and tree schedules are counted at the canonical
+in-range coordinates; identifier room itself is a separate condition. -/
+def occurrenceCapacity {p providers equihash replay parent x after}
+    (plan : LocalPlan p providers equihash replay parent x after) : Capacity :=
+  let n := need plan 0 0
+  let hashes := n.preparation.serial n.completion
+  let parentBytes := inventoryBacking n.predecessor n.predecessorHistoryPeaks
+  let childBytes := inventoryBacking n.successor n.successorHistoryPeaks
+  { work := n.original.sourceBytes + n.headerBytes + n.transactions + n.resolvedCoins + n.selectedJobs.length +
+      n.proofs + n.signatures + n.recoveries + n.sproutAppendLeaves +
+      hashes.calls + hashes.bytes + n.saplingTreeRounds + n.noteTreeRounds
+    spentScripts := n.scriptBacking.spentScripts
+    scratch := parentBytes + childBytes + n.original.sourceBytes + n.largestTransaction +
+      n.original.previousScripts + n.scriptBacking.scratch + n.internalRows + hashes.width + hashes.blakeInput
+    retained := 1 + n.original.sourceBytes + n.original.suppliedRows + n.original.previousScripts +
+      n.scriptBacking.retained + n.internalRows + childBytes
+    diagnostics := 1 + n.internalRows + n.proofs + n.signatures + n.recoveries }
+
+theorem occurrenceCapacity_spentScripts {p providers equihash replay parent x after}
+    (plan : LocalPlan p providers equihash replay parent x after) :
+    (occurrenceCapacity plan).spentScripts = resolvedScripts plan.scope.prepared.scriptContexts := rfl
 
 private theorem localTraffic_wire (turns : List PrepTurn) : (PrepTurn.total true turns).wire = 0 := by
   induction turns with

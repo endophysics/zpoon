@@ -12,12 +12,15 @@ open LocalCompleteness (Host)
 /-- Raw genesis establishes the first parent on the actual local startup
 route. The finite prefix proof then starts at its returned world, without a
 successful startup call or a supplied initial state in the premises. -/
-theorem historicalCoveredLocal_from_genesis {deployment profile raw inputs s}
+theorem historicalCoveredLocal_from_genesis {deployment profile raw inputs s capacity}
     (genesis : RawLocalOpening.Source deployment profile raw)
     (keys : RawLocalOpening.KeySource) (opening : RawLocalOpening.ReferenceHost) (ready : opening.live 9 s)
     (host : Host) (handoff : ∀ t, opening.live 0 t → host.live t)
     (source : ∀ initial, LocalHeader.GenesisSource profile raw initial →
       ∃ child, SequentialSource deployment initial inputs child)
+    (funded : ∀ p initial t (cap : RawLocalOpening.Opened opening keys deployment profile raw p initial t)
+      child (edges : SequentialSource deployment initial inputs child),
+      (sequentialNeed (LocalSource.StartupSelection.ofCapability cap.toCapability) edges).Covers capacity)
     (room : 1 + inputs.length ≤ HistoryStaged.jobBound) (started : Nat → Nat) :
     ∃ p initial child steps t u,
       startLocal LocalDecision.check (.local deployment) profile raw s =
@@ -29,9 +32,9 @@ theorem historicalCoveredLocal_from_genesis {deployment profile raw inputs s}
       host.live u ∧ steps.length = inputs.length ∧ ∀ step ∈ steps, step.finished.isSome = true := by
   obtain ⟨p, initial, t, opened, cap⟩ := RawLocalOpening.startLocal_complete genesis keys opening ready
   obtain ⟨child, edges⟩ := source initial cap.genesis
-  obtain ⟨steps, u, ran, live, linked, length, accepted⟩ :=
+  obtain ⟨steps, u, ran, live, linked, length, accepted,_⟩ :=
     historicalCoveredLocalPrefix_complete (LocalSource.StartupSelection.ofCapability cap.toCapability)
-      edges room started host (handoff t cap.live)
+      edges (funded p initial t cap child edges) room started host (handoff t cap.live)
   exact ⟨p, initial, child, steps, t, u, opened, ran, cap.genesis, edges, edges.invariant cap.invariant,
     linked, live, length, accepted⟩
 

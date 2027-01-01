@@ -3,6 +3,7 @@ import Zcash.Runtime.Historical.LocalHistorySelected
 namespace Zcash.Runtime.Historical.BranchProbe.LocalHistory
 
 open WorkerReplay WorkerPublication WorkerAttempt WorkerAuthorization WorkerDocument WorkerSelected WorkerActor
+open LocalDelivery (Capacity TreeFunded pathBacking)
 open Zcash.Chain.Historical.Branch Zcash.Chain.Historical.Selection
 open Zcash.Validation.Historical Zcash.Validation.Historical.Ironwood
 open Zcash.Runtime.Report Zcash.Runtime.ReportRefinement
@@ -77,22 +78,71 @@ def RetainedMeasurement.rows {sdk providers root book tip context equihash}
   let decision := SelectionDecisionTrace.canonical book.current outcome (publishTransition (ticket book tip) quote.result)
   ⟨quote.attempts.rows,decision.fragments⟩
 
+/-- Existing notices, refusal diagnostics and contender histories remain
+owned by the selection registry even while constructing the private suffix.
+Charge the rewind and replacement alongside the original backing. -/
+def RetainedMeasurement.overhead {sdk providers root book tip context equihash}
+    (quote : RetainedMeasurement sdk providers root book tip context equihash) (bytes : Nat) : Capacity :=
+  let inventory := WorkerResources.selectionInventory book tip quote.base
+  let retained := book.notices.foldl (fun n (_, notice) => n + 1 + notice.source.raw.size)
+    (pathBacking book.current.active + book.refusals.length)
+  let retained := book.tips.foldl (fun n candidate => n + 1 + pathBacking candidate.path) retained
+  { commandOverhead (retained + inventory.undo + inventory.replay) bytes (quote.rows.quota bytes) with
+    work := inventory.tips + inventory.incumbent + inventory.contenderSlots + inventory.undo
+    diagnostics := 1 }
+
+def RetainedMeasurement.need {sdk providers root book tip context equihash}
+    (quote : RetainedMeasurement sdk providers root book tip context equihash) (bytes : Nat) : Capacity :=
+  (quote.overhead bytes).serial (Capacity.total quote.attempts.costs)
+
+theorem RetainedMeasurement.spool {sdk providers root book tip context equihash}
+    (quote : RetainedMeasurement sdk providers root book tip context equihash) (bytes : Nat) :
+    (quote.need bytes).spool = quote.rows.quota bytes := by
+  change quote.rows.quota bytes + (Capacity.total quote.attempts.costs).spool = _
+  rw [quote.attempts.quote.spool,Nat.add_zero]
+
+theorem RetainedMeasurement.output_fits {sdk providers root book tip context equihash capacity}
+    (quote : RetainedMeasurement sdk providers root book tip context equihash)
+    (funded : (quote.need 0).Covers capacity) :
+    fragmentBytes quote.rows.fragments ≤ capacity.output := by
+  rw [quote.rows.fragments_extent]
+  simpa only [RetainedMeasurement.overhead,commandOverhead,Nat.sub_zero] using funded.split.1.2.2.2.2.2.2
+
+/-- Reserving one byte less can still pay for the private replay but
+cannot pay for its mandatory decision. Failure to acknowledge that
+decision is not a consensus refusal or a public state installation. -/
+theorem RetainedMeasurement.decision_short {sdk providers root book tip context equihash}
+    (quote : RetainedMeasurement sdk providers root book tip context equihash) (bytes : Nat)
+    (nonempty : 0 < fragmentBytes quote.rows.decision) :
+    let need := quote.need bytes
+    quote.rows.attempts.foldl rowCharge bytes ≤ need.spool - 1 ∧
+      ¬ need.Covers { need with spool := need.spool - 1 } := by
+  have positive : 0 < (quote.need bytes).spool := by
+    rw [quote.spool]
+    unfold CommandRows.quota rowCharge charge
+    omega
+  refine ⟨?_,Capacity.spool_short positive⟩
+  rw [quote.spool]
+  unfold CommandRows.quota rowCharge charge
+  omega
+
 /-- The selected retained worker returns exactly the source-measured fresh
 result, with established work/tie policy and a nonrefundable attempt spool.
 The final decision row is computed from this result before output; the
 caller supplies only its quota and (at the next stage) physical storage. -/
-theorem choose_retained {sdk providers root book tip s job bytes context spool failed equihash live capacity}
+theorem choose_retained {sdk providers root book tip s job bytes context spool failed equihash live} {capacity : Capacity}
     (selected : LocalSource.StartupSelection sdk providers) (host : LocalDelivery.Host providers live)
     (source : RetainedSource sdk providers root book) (nominated : nominate book = .ok tip)
     (initial : let quote := retainedMeasurement context equihash selected source nominated
-      live .ready ⟨quote.base,book.current.generation⟩ (replacement book tip) job bytes s)
+      TreeFunded providers live .ready ⟨quote.base,book.current.generation⟩ (replacement book tip) job bytes s)
     (issuances : (replacement book tip).length ≤ WorkerResources.availableJobs HistoryStaged.jobBound job)
-    (funded : (retainedMeasurement context equihash selected source nominated).rows.quota bytes ≤ capacity)
-    (storage : QuotedStorage live context spool failed capacity) :
+    (funded : ((retainedMeasurement context equihash selected source nominated).need bytes).Covers capacity)
+    (storage : QuotedStorage providers live context spool failed capacity.spool) :
     let quote := retainedMeasurement context equihash selected source nominated
     let origin := ReplayOrigin.selected book tip job bytes s
     let checker := attemptWith providers origin.limit (configured providers equihash true)
-    let ready := QuotedReady Concrete providers equihash true live context origin quote.rows quote.attempts.terminal
+    let ready := QuotedReady Concrete providers equihash true live context origin quote.rows quote.attempts.costs
+      (capacity.spend (quote.overhead bytes)) quote.attempts.terminal
     let choose := chooseRetained providers (configured providers equihash false) (persistAttempt context spool failed)
       origin.limit book (ticket book tip)
     At choose s (fun out t => out = quote.result ∧ out.status = .published ∧
@@ -110,18 +160,18 @@ theorem choose_retained {sdk providers root book tip s job bytes context spool f
   let delivery : LocalDelivery.Selection LocalDecision.check sdk providers :=
     ⟨selected.startup,selected.script,selected.challenge,_,selected.sapling⟩
   have concrete : LocalDelivery.Meaning Concrete := ⟨rfl,rfl,rfl,rfl⟩
-  have step : CheckedDelivery (LocalLive live (quote.rows.quota bytes) .ready)
-      (fun input => LocalLive live (quote.rows.quota bytes) (.checked input))
+  have step : CheckedDelivery (LocalLive (TreeFunded providers live) (quote.rows.quota bytes) .ready)
+      (fun input => LocalLive (TreeFunded providers live) (quote.rows.quota bytes) (.checked input))
       (ReplaySource sdk providers) (fun _ => True) origin.limit
       (attemptWith providers origin.limit (configured providers equihash true)) :=
     LocalDelivery.checked_from delivery concrete host (realizeReplay selected)
   have checked := checkedDelivery_project (source := LocalSource.Allowed sdk)
     (checkedDelivery_configured (.ofStartup selected.startup) selected.startup.sprout step) (fun proof => proof.1)
-  have attemptsFit : quote.rows.attempts.foldl rowCharge bytes ≤ capacity :=
-    (Nat.le_add_right _ _).trans funded
+  have attemptsFit : quote.rows.attempts.foldl rowCharge bytes ≤ (quote.overhead bytes).spool :=
+    Nat.le_add_right _ _
   obtain ⟨out,t,ran,ok,count,after,active,generation,alive,fresh,path,rawOrder,seen⟩ :=
     measured_cut (origin := origin) (rows := quote.rows) (terminal := quote.attempts.terminal)
-      delivery concrete host quote.restored quote.route quote.attempts.quote checked initial issuances attemptsFit storage
+      delivery concrete host quote.restored quote.route quote.attempts.quote checked initial issuances attemptsFit funded storage
   obtain ⟨other,cut,sameLen,commonOriginals⟩ := common_cut_of_spine ⟨root,_,source.incumbent.records⟩ tip
   have same := Except.ok.inj (cut.symm.trans quote.restored)
   subst other
@@ -161,7 +211,7 @@ theorem choose_retained {sdk providers root book tip s job bytes context spool f
 /-- The measured decision consumes a separate final append. This is the
 commit boundary: successful private replay alone does not install the
 selected book in the actor. -/
-theorem seal_retained {sdk providers root tip s job bytes context spool failed equihash live capacity frame}
+theorem seal_retained {sdk providers root tip s job bytes context spool failed equihash live frame} {capacity : Capacity}
     {run : SelectionProbe.Session}
     (selected : LocalSource.StartupSelection sdk providers) (host : LocalDelivery.Host providers live)
     (source : RetainedSource sdk providers root run.book) (nominated : nominate run.book = .ok tip)
@@ -169,10 +219,10 @@ theorem seal_retained {sdk providers root tip s job bytes context spool failed e
     (unique : ∀ t ∈ run.book.tips, t.rank = tip.rank → t = tip)
     (operation : context.operation = some "workPublish")
     (initial : let quote := retainedMeasurement context equihash selected source nominated
-      live .ready ⟨quote.base,run.book.current.generation⟩ (replacement run.book tip) job bytes s)
+      TreeFunded providers live .ready ⟨quote.base,run.book.current.generation⟩ (replacement run.book tip) job bytes s)
     (issuances : (replacement run.book tip).length ≤ WorkerResources.availableJobs HistoryStaged.jobBound job)
-    (funded : (retainedMeasurement context equihash selected source nominated).rows.quota bytes ≤ capacity)
-    (storage : QuotedStorage live context spool failed capacity)
+    (funded : ((retainedMeasurement context equihash selected source nominated).need bytes).Covers capacity)
+    (storage : QuotedStorage providers live context spool failed capacity.spool)
     (decisionHost :
       let quote := retainedMeasurement context equihash selected source nominated
       let origin := ReplayOrigin.selected run.book tip job bytes s
@@ -205,7 +255,8 @@ theorem seal_retained {sdk providers root tip s job bytes context spool failed e
   let checker := attemptWith providers origin.limit (configured providers equihash true)
   let choose := chooseRetained providers (configured providers equihash false) (persistAttempt context spool failed)
     origin.limit run.book key
-  let ready := QuotedReady Concrete providers equihash true live context origin quote.rows quote.attempts.terminal
+  let ready := QuotedReady Concrete providers equihash true live context origin quote.rows quote.attempts.costs
+    (capacity.spend (quote.overhead bytes)) quote.attempts.terminal
   let outcome := historicalOutcome context.invocation context.owner context.operation
   have chosen := choose_retained selected host source nominated initial issuances funded storage
   have physical : SelectedDecisionStorage (AttemptReady ready HistoryStaged.jobBound origin quote.rows checker context spool failed)
@@ -219,7 +270,7 @@ theorem seal_retained {sdk providers root tip s job bytes context spool failed e
     subst pending
     have extent := acknowledged_attempt_bytes (rows := quote.rows) prior rfl quote.attempts.quote.length
     subst priorBytes
-    obtain ⟨cursor,ops⟩ := decisionHost t liveCut.1.1.1
+    obtain ⟨cursor,ops⟩ := decisionHost t liveCut.1.1.1.1
     exact ⟨cursor,rfl,ops⟩
   let meaning (out : Result) (_ : WorkerReplay.World) := out = quote.result ∧
     Matches out.book.current.active tip.path ∧ Greatest run.book.tips run.book.limits run.book.current.active tip ∧
@@ -238,5 +289,36 @@ theorem seal_retained {sdk providers root tip s job bytes context spool failed e
   subst out
   obtain ⟨controller,session,_⟩ := selectedInstall_exact (run := run) (key := key) published
   exact ⟨rfl,controller,session,matched,best,invariant,ran,ack,path⟩
+
+/-- Continue an acknowledged source-quoted publication through its actual
+actor and sink. Delivery consumes the quoted replay payload and the
+separately bounded frozen report; neither retries the winning suffix. -/
+theorem deliver_retained {sdk providers root book tip context equihash sink snapshot ref actor spool failed
+    width full select s budget} {capacity : Capacity} {acknowledged : WorkerReplay.World → Prop}
+    (quote : RetainedMeasurement sdk providers root book tip context equihash)
+    (funded : (quote.need 0).Covers capacity)
+    (sealed : At (sealSelected spool failed select (selectionEvidence actor.controller actor.selection context.operation
+      (historicalOutcome context.invocation context.owner context.operation))) s (fun out t =>
+        out = (publishTransition (ticket book tip) quote.result,true) ∧ acknowledged t))
+    (output : ∀ t, acknowledged t →
+      sealSelected spool failed select (selectionEvidence actor.controller actor.selection context.operation
+        (historicalOutcome context.invocation context.owner context.operation)) s =
+        .ok (publishTransition (ticket book tip) quote.result,true) t →
+      fragmentBytes quote.rows.fragments ≤ capacity.output →
+      BoundedOutput sink snapshot ref actor context spool width full (publishTransition (ticket book tip) quote.result)
+        t quote.rows.fragments budget) :
+    At (selectedCommand sink snapshot ref actor context spool failed width full select) s (fun _ t =>
+      ∃ u, acknowledged u ∧
+        Delivered sink snapshot ref actor context spool width full (ticket book tip) quote.result u t quote.rows.fragments) := by
+  let meaning (out : Result) (world : WorkerReplay.World) := out = quote.result ∧ acknowledged world
+  have reached := sealed.weaken (next := fun out t =>
+    ∃ result, out = (publishTransition (ticket book tip) result,true) ∧ result.status = .published ∧ meaning result t)
+    (fun _ _ h => ⟨quote.result,h.1,rfl,rfl,h.2⟩)
+  refine (deliver_chosen (budget := budget) reached (quote.output_fits funded) ?_).weaken ?_
+  · rintro out t _ ⟨same,received⟩ ran fits
+    subst out
+    exact output t received ran fits
+  · rintro _ _ ⟨out,u,_,⟨same,received⟩,delivered⟩
+    exact ⟨u,received,same ▸ delivered⟩
 
 end Zcash.Runtime.Historical.BranchProbe.LocalHistory

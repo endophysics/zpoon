@@ -4,6 +4,7 @@ import Zcash.Runtime.Historical.LocalSourceStartupOpening
 namespace Zcash.Runtime.Historical.BranchProbe.LocalHistory
 
 open WorkerReplay WorkerPublication WorkerAttempt WorkerAuthorization
+open LocalDelivery (Capacity TreeFunded)
 open Zcash.Chain.Historical.Branch Zcash.Chain.Historical.Selection
 open Zcash.Validation.Historical Zcash.Validation.Historical.Ironwood
 open Zcash.Runtime.Report
@@ -11,7 +12,7 @@ open Zcash.Runtime.Report
 /-- The append arm is the worker's own `switchM` applied to the controller
 actually produced by raw opening. Later valid occurrences need not supply
 new preparation witnesses, later checker returns, or native receipts. -/
-theorem from_genesis {deployment profile raw world final context spool failed capacity} {inputs : List Input}
+theorem from_genesis {deployment profile raw world final context spool failed} {capacity : Capacity} {inputs : List Input}
     (genesis : RawLocalOpening.Source deployment profile raw) (keys : RawLocalOpening.KeySource)
     (references : RawLocalOpening.ReferenceHost) (physical : references.live 9 world)
     (route : ∀ initial, LocalHeader.GenesisSource profile raw initial →
@@ -21,9 +22,9 @@ theorem from_genesis {deployment profile raw world final context spool failed ca
       let c : Controller := ⟨⟨initial,[]⟩,0⟩
       let selected := LocalSource.StartupSelection.ofCapability opened.toCapability
       ∃ (live : LocalPhase → ReplayState) (_ : LocalDelivery.Host providers live),
-        live .ready c (inputs.map LocalSource.candidate) 0 0 s ∧
-        prefixNeed (c := c) context false 0 selected (route initial opened.genesis) ≤ capacity ∧
-        QuotedStorage live context spool failed capacity)
+        TreeFunded providers live .ready c (inputs.map LocalSource.candidate) 0 0 s ∧
+        (prefixNeed (c := c) context false 0 selected (route initial opened.genesis)).Covers capacity ∧
+        QuotedStorage providers live context spool failed capacity.spool)
     (issuances : inputs.length ≤ WorkerResources.availableJobs HistoryStaged.jobBound 0) :
     let blocks := inputs.map LocalSource.candidate
     At (do
@@ -50,7 +51,7 @@ theorem from_genesis {deployment profile raw world final context spool failed ca
     ready issuances space storage
   apply bind_at opened
   apply run.bind
-  rintro out _ ⟨ok,count,state,_,invariant,_,fresh,suffix,originals,seen⟩
+  rintro out _ ⟨ok,count,state,_,invariant,_,_,fresh,suffix,originals,seen⟩
   have empty : SourceSpine (LocalSource.Allowed deployment) initial ⟨initial,[]⟩ := ⟨.here,by simp⟩
   have spine := empty.extend suffix (fun e mem => (seen e mem).1)
   have observed : ∀ e ∈ fresh, Observed WorkerLocalExecution.interpretations providers e := fun e mem => (seen e mem).2

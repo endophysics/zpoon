@@ -13,47 +13,6 @@ open Zcash.Chain.Historical.Branch Zcash.Chain.Historical.Selection
 open Zcash.Validation.Historical Zcash.Primitives.Historical
 open Zcash.Runtime.ReportRefinement
 
-/-- Logical demand of one occurrence. Hash traffic is charged as in-process
-work, including preimage and batch sizes but not an external frame. Jobs
-preserve the original authorization and state-operation inventory; `count`
-can price either local proofs or other jobs without traversing raw wire again. -/
-structure OccurrenceNeed where
-  originalBytes : Nat
-  headerBytes : Nat
-  transactionSpans : List Nat
-  transactions : Nat
-  previousCoins : Nat
-  spentScripts : Nat
-  shieldedAppends : Nat
-  historyRequests : Nat
-  preparation : Traffic
-  jobs : List Job
-  parent : ParentInventory
-
-/-- Derive the logical demand from the original occurrence and actual
-parent-bound scope. Unlike `inputInventory` this counts prevouts resolved
-from state even when the candidate supplies no receipt rows. -/
-def occurrenceNeed (p : Interpreters) (backend : Backend Transport) (noteJob : Nat)
-    {providers equihash replay parent input after} (plan : LocalPlan p providers equihash replay parent input after) :
-    OccurrenceNeed :=
-  let scope := plan.scope
-  let prepared := scope.prepared
-  ⟨input.source.raw.size,scope.commitments.projection.view.header.span.length,
-    scope.commitments.projection.view.transactions.map (fun tx => tx.span.length),prepared.block.transactions.length,
-    prepared.scriptContexts.foldl (fun n coins => n + coins.length) 0,
-    prepared.scriptContexts.foldl (fun n coins => coins.foldl (fun n coin => n + coin.scriptPubKey.size) n) 0,
-    prepared.sproutCommitments + prepared.saplingCommitments + prepared.orchardCommitments + prepared.ironwoodCommitments,
-    (historyDemand p providers.receiptMode backend.job noteJob scope plan.finishedRows plan.sprout).length,
-    (demand p backend input.source).traffic true,prepared.jobs,parentInventory parent⟩
-
-theorem occurrenceNeed_local {p backend noteJob providers equihash replay parent input after}
-    (plan : LocalPlan p providers equihash replay parent input after) :
-    (occurrenceNeed p backend noteJob plan).preparation.wire = 0 ∧
-      (occurrenceNeed p backend noteJob plan).historyRequests ≤ 2 * HistoryStaged.maxRounds := by
-  refine ⟨?_,(historyDemand_capacity p _ _ _ _ _ _).1⟩
-  change ((demand p backend input.source).traffic true).wire = _
-  rw [localPreparation_traffic]
-
 /-- Exact, nonrefundable mandatory charges on the physically reached
 attempt prefix. No caller-supplied count of serialized callbacks enters
 this calculation, and the decision has not yet been added. -/

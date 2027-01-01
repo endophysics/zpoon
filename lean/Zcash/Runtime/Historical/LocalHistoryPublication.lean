@@ -2,6 +2,8 @@ module
 
 public import Zcash.Runtime.Historical.LocalHistoryCost
 import all Zcash.Runtime.Historical.WorkerServed
+import all Zcash.Runtime.ReportRefinementMeasured
+import all Zcash.Runtime.ReportRefinementDelivery
 import all Init.System.ST
 
 @[expose] public section
@@ -86,26 +88,59 @@ theorem seal_chosen {ready checker context spool failed equihash providers run t
   simp only [EST.bind, actual]
   rfl
 
+/-- At the frozen report cut, derive the framing budget from the exact
+body trace, including the owner, diagnostics, optional state, readback of
+the source-quoted spool, and both envelope frames. The service supplies
+only the reached reference, file and frame effects. -/
+def BoundedOutput (sink : String → IO Unit) (snapshot : State → IO Document)
+    (ref : IO.Ref Actor) (actor : Actor) (context : AttemptContext) (spool : Attempts)
+    (width : Nat) (full : Bool) (step : SelectionProbe.Transition) (s : WorkerReplay.World)
+    (ack : List ByteArray) (budget : ReportStorage) : Prop :=
+  let installed := selectedInstall actor.controller actor.selection step true
+  let updated := actor.afterSelection step installed
+  let outcome := selectionOutcome context step installed
+  let body := selectedBody snapshot updated context full step true
+  ∃ attempts diagnostics u stored fragments ready,
+    (ref.set (updated.installed outcome) : IO Unit) u = .ok () stored ∧
+    WorkerDocument.SelectedReplayReadSupply spool s u attempts diagnostics snapshot updated context full step true
+      outcome width stored fragments sink ready ack ∧
+    let report := WorkerActor.plan updated outcome width attempts diagnostics body
+    let extent := traceExtent report fragments
+    budget.Covers (reportStorage outcome extent) ∧ FrameService sink budget ready ∧
+      ∀ sent, (emit sink outcome width report.document : IO Extent) stored = .ok extent sent →
+        ∃ t, (ref.set (updated.delivered outcome true) : IO Unit) sent = .ok () t
+
+theorem BoundedOutput.supply {sink snapshot ref actor context spool width full step s ack budget}
+    (service : BoundedOutput sink snapshot ref actor context spool width full step s ack budget) :
+    SelectionOutput sink snapshot ref actor context spool width full step s ack := by
+  obtain ⟨attempts,diagnostics,u,stored,fragments,ready,write,read,covered,frames,mark⟩ := service
+  refine ⟨attempts,diagnostics,u,stored,fragments,ready,write,read,?_,mark⟩
+  unfold FrameService
+  intro cut sent line readyToSend fits
+  exact frames cut sent line readyToSend ⟨fits.1.trans covered.frame,fits.2.trans covered.wire⟩
+
 /-- Once acknowledged, publication and physical delivery are separate.
-Any original-source or monetary postcondition is carried on the same book
-rather than reconstructed from fields of its report. -/
+The quote pays for the source-dependent replay bytes; the physical budget
+also admits the complete frozen report. An original-source or monetary
+postcondition stays on the selected book, not on observations of output. -/
 theorem deliver_chosen {meaning : Result → WorkerReplay.World → Prop}
-    {sink snapshot ref actor context spool failed width full select key s ack}
+    {sink snapshot ref actor context spool failed width full select key s ack budget payload}
     (sealed : At (sealSelected spool failed select (selectionEvidence actor.controller actor.selection context.operation
-      (historicalOutcome context.invocation context.owner context.operation))) s (fun out _ =>
-        ∃ result u, out = (publishTransition key result,true) ∧ result.status = .published ∧ meaning result u))
-    (output : WorkerServed.Output sink snapshot ref actor context spool failed width full select key s
-      (fun result _ => ∃ u, meaning result u) ack) :
+      (historicalOutcome context.invocation context.owner context.operation))) s (fun out t =>
+        ∃ result, out = (publishTransition key result,true) ∧ result.status = .published ∧ meaning result t))
+    (funded : fragmentBytes ack ≤ payload)
+    (output : ∀ result t, result.status = .published →
+      meaning result t →
+      sealSelected spool failed select (selectionEvidence actor.controller actor.selection context.operation
+        (historicalOutcome context.invocation context.owner context.operation)) s =
+        .ok (publishTransition key result,true) t →
+      fragmentBytes ack ≤ payload →
+      BoundedOutput sink snapshot ref actor context spool width full (publishTransition key result) t ack budget) :
     At (selectedCommand sink snapshot ref actor context spool failed width full select) s (fun _ t =>
-      ∃ result u v, result.status = .published ∧ meaning result u ∧
-        Delivered sink snapshot ref actor context spool width full key result v t ack) := by
-  have source := sealed.weaken (next := fun out t => ∃ result, out = (publishTransition key result,true) ∧
-      result.status = .published ∧ (fun result (_ : WorkerReplay.World) => ∃ u, meaning result u) result t) (by
-    rintro _ _ ⟨result,u,eq,published,evidence⟩
-    exact ⟨result,eq,published,u,evidence⟩)
-  refine (selectedCommand_served source (fun r t published evidence eq => output r t published eq evidence)).weaken ?_
-  rintro _ _ ⟨result,v,published,⟨u,evidence⟩,delivered⟩
-  exact ⟨result,u,v,published,evidence,delivered⟩
+      ∃ result v, result.status = .published ∧ meaning result v ∧
+        Delivered sink snapshot ref actor context spool width full key result v t ack) :=
+  selectedCommand_served sealed (fun r t published evidence eq =>
+    (output r t published evidence eq funded).supply)
 
 /-- An output exception is handled after installing the acknowledged
 book. It only marks incomplete delivery, retaining the exact committed
