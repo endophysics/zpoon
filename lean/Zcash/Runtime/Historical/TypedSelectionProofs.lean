@@ -126,4 +126,28 @@ theorem retained_result (run : SelectionProbe.Session) (rank : Nat) {parent x} (
       ∃ next, selected.selection = some next ∧ findTip next.book rank = some ⟨rank,(install ok).active⟩ := by
   simp [selectedInstall, retained, retire, findTip]
 
+/-- The selected original suffix, with no caller-supplied JSON frame. The
+default ticket budget is derived from the unique represented rank. -/
+theorem publish_at {p context spool failed run tip s t result capacity priorBytes}
+    (unique : ∀ a ∈ run.book.tips, a.rank = tip.rank → a = tip)
+    (nominated : nominate run.book = .ok tip)
+    (chosen : chooseRetained p (configured p false false) (persistAttempt context spool failed)
+      (run.book.current.generation + (replacement run.book tip).length) run.book (ticket run.book tip) s = .ok result t)
+    (retired : run.book.current.generation < result.book.current.generation)
+    (space : let outcome := historicalOutcome context.invocation context.owner context.operation
+      let trace := SelectionDecisionTrace.canonical run.book.current outcome
+        (publishTransition (ticket run.book tip) result)
+      ∃ cursor, RowPrimitives spool failed capacity t priorBytes (fragmentBytes trace.fragments) cursor) :
+    ∃ u, runSealed p context spool failed run (.publish (ticket run.book tip) none) s =
+      .ok (publishTransition (ticket run.book tip) result,true) u := by
+  let outcome := historicalOutcome context.invocation context.owner context.operation
+  let trace := SelectionDecisionTrace.canonical run.book.current outcome
+    (publishTransition (ticket run.book tip) result)
+  obtain ⟨_,evidence⟩ := WorkerSelected.selectedEvidence_some (run := run) (key := ticket run.book tip)
+    (op := context.operation) (outcome := outcome) retired
+  obtain ⟨_,ready⟩ := space
+  obtain ⟨u,stored⟩ := ready.record (fun w _ => selectionEvidence_append (trace := trace) evidence w)
+  refine ⟨u, sealSelected_at ?_ evidence stored⟩
+  rw [execute_publish, publishAllowance_default unique nominated]
+  simp only [bindIO, EST.bind, chosen, pureIO]
 end Zcash.Runtime.Historical.BranchProbe.TypedSelection
