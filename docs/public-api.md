@@ -144,6 +144,25 @@ do not authenticate the live public chain. The old `maintenance/index.json`
 capsules retain their original identities (including `no_mathlib` where
 recorded) and are not current qualification.
 
+## Historical worker delivery
+
+The [historical branch controller](historical-validation.md#historical-branch-controller)
+stages ordered switches and returns `historical-report-v1` frames. The shared
+`Zcash.Runtime.Report` and `ReportRefinementMeasured` interfaces price one
+fixed document, including the terminal frame. Host services must provide
+reached I/O, storage and truthful primitives. Publication and report delivery
+are different events. An interrupted read is not permission to republish.
+
+Use `python3 -B tools/public_consumer.py --target Branch` for the public
+sealed book projection and staged source entry. The opt-in
+`ActiveSproutMonetary.conservation_on_streamed_replay` client starts with the
+nominated original suffix, indexed feasibility and local services. It returns
+the published book itself. Its conditional opening result uses exactly that
+winner, its paid claims, skips, seed credit and fixed prior inventory. It
+requires extraction and collision premises at the reached fresh sites; no
+assumption says that the worker already published. This is a local-mode
+application, not a proof of provider liveness for every deployment.
+
 ## Historical Equihash
 
 Import `Zcash.Header.Equihash` to verify the original fixed header and
@@ -397,13 +416,19 @@ uses the resulting assignment for the selected old slot. See the
   all wires from `Statement.Holds p w`, with the same `p` and `w` on
   readback. `JoinSplit.represents_iff` fixes both before quantifying over
   auxiliary wires. There is no assumption of a wallet-generated assignment.
-* [SproutSetup](../examples/downstream/SproutSetup.lean) applies
-  `HistoricalSetup.certify_sound` to the complete parameter bytes, selected
-  key, ordered matrix, and original radix-21 and radix-1 bases. This is an
-  offline check. The [capture and full native check](../tools/sapling-setup/README.md#sprout-joinsplit)
-  are separate compiled observations, not kernel evaluation of those files.
+* [SproutSetup](../examples/downstream/SproutSetup.lean) consumes the
+  `CertifiedCircuit` returned by `CertifiedCircuit.ofFileCertificate` or
+  `CertifiedCircuit.load`. The [offline producer](../tools/sapling-setup/README.md#compiled-lean-sprout-certificate)
+  runs `HistoricalSetup.certifyFiles` on the original parameter bytes, ordered
+  matrix and radix-21/radix-1 bases, then recognizes that same matrix. Checker
+  soundness is a theorem about a successful return. A compiled run also trusts
+  file I/O, the compiler and named arithmetic primitives. Neither a Rust report
+  nor a digest constructs this object; execution is not kernel evaluation of
+  embedded historical files.
 * [SproutAssurance](../examples/downstream/SproutAssurance.lean) uses
-  `SproutProofAt.assignCertified` at an installed original proof span.
+  `loadInstalled` to obtain `SproutProofAt.assignCertified` at an original
+  installed proof span. `ActiveSproutMonetary.loadRetained` specializes the
+  same result to the returned winner and the inherited opening cut.
   The physical verification key must be the one selected by the local
   verifier. `ProofCall.Knowledge` is the remaining implication from this
   certified association and this equation to a satisfying assignment.

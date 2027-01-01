@@ -49,11 +49,42 @@ results, past states and changed tree paths alive. Unchanged subtrees can be
 shared; without sharing, retained space can grow with the sum of all images
 and evidence, including speculative work until it is released.
 
-The probe bounds frames at 256 MiB, buffers at 2,100,000 bytes, and each
-command at 1,024 undo handles and 1,024 candidates. A smaller switch `budget`
-can stop checks early. Refusal publishes no partial path; generations, provider
-sequences and diagnostics may advance. The session stops at 4,096 requests
-(send EOF earlier for normal exit); there is no persistence or pruning.
+A command may use one bounded JSONL frame (`--frame-bytes N`, default
+32 MiB of payload, excluding LF). This is an operator quota, not a bound
+on undo length, replacement length or session lifetime. A candidate still needs
+one fitting frame. `workReceive` accepts at most 2,100,000 original block
+bytes and a receipt time below 2^64. The standalone legacy worker retains
+its 256 MiB line limit; branch commands use the structured decoder. The default
+`switch` allowance is one attempt per supplied block. `workCheck` defaults
+to one attempt and `workPublish` to the selected suffix length. An explicit
+smaller `budget` may stop private work; the incumbent remains installed even
+though generations, tickets and provider sequences can advance. End with EOF.
+There is no persistence or pruning.
+
+For larger switches send `switchBegin` with `generation`, `observe`,
+`undoCount`, `blockCount` and optional `budget`. Reuse the returned `stage.owner`
+(generation and opening invocation), generation and observation choice. Send
+`switchAppend` with `owner`, consecutive zero-based `ordinal`, and exactly
+one `undo` handle (newest first) or `block` (forward order, after all handles).
+Finish with `switchCommit` or `switchAbort` and the same owner. No staged
+prefix is installed. EOF discards an unfinished switch. Staging retains the
+decoded inputs; it is not a constant-space representation of history.
+
+Each invocation, including initialization, emits `historical-report-v1`:
+a disposition with owner and `committed`, bounded hex fragments at ordered
+byte offsets, then completion with the exact logical extent and frame peaks.
+Chunks may split UTF-8 or JSON tokens. Use `tools/branch_sessions.py` and
+`tools/historical_reports.py` for file-backed readback. The legacy single-line
+reader is only for bounded, explicitly selected archival inputs. Size disk
+for the actual acknowledged attempt rows, separators, publication decision
+and reader spool; size the sink for the complete wire, not just its payload.
+Mandatory records include entered source, supplied and checked authorization
+and the publication identity. A failed mandatory append is a prepublication
+refusal. The actor installs its decision before emitting it: truncated output
+is **not** a rejection or evidence of rollback. Observe `reportStatus` on the
+same live session for the latest disposition, incomplete delivery and latest
+publication before deciding whether to retry. This is not a crash journal.
+
 For scale, the **reviewed** `original-branch` session on Darwin arm64 took
 24.20 s for 510 commands including forward validation, providers and output.
 At H479 it held 113 headers and 1,810 map entries (1,159 UTXOs, 480 prefix
@@ -513,6 +544,13 @@ constructs both example assignments from independent inputs and checks
 all constraints and the recovered witnesses. The two examples are public
 test inputs, not private openings inferred from historical transactions.
 
+Use the [compiled Lean producer](../tools/sapling-setup/README.md#compiled-lean-sprout-certificate)
+to construct `HistoricalSetup.FileCertificate` and recognize its exact
+`CertifiedCircuit` before projecting original proof sites. The independent
+Rust setup report is not an input. Use the same key and opening family for
+installed and freshly rechecked retained inventories. No transaction worker
+links the offline accelerator or repeats the ceremony scan.
+
 The [pure circuit API](public-api.md#selected-joinsplit-circuit-and-setup)
 uses a single leading one and nine scalars from the original 272 bytes.
 Its common sum must be below 2^64. A zero-valued input may waive membership,
@@ -637,7 +675,7 @@ direct writes and live replies cannot bypass the registry.
   with any representable time returns the same rank and unchanged book.
   No slots are forgotten until session end. `workAnnounce` with `advertised`
   creates no eligible entry.
-- `workCheck` takes `rank`, `block` and `budget` (at most 1,024). In this
+- `workCheck` takes `rank`, `block` and an optional `budget`. In this
   frame `block.receivedAt` is the **validation attempt** time: an unsigned
   64-bit local observation no earlier than first reception. Delayed checks
   and retries need no new registration. The actor requires the same bytes,
@@ -656,7 +694,7 @@ direct writes and live replies cannot bypass the registry.
   `checked` lists *all* successes, including excluded ones, their ranks,
   work, cuts and policy statuses, alongside the full active state.
 - `workPlan` returns the winning rank; retain its `[generation,revision]` as
-  `owner` for `workPublish` with `budget`. The actor keeps the ticket itself.
+  `owner` for `workPublish` with optional `budget`. The actor keeps the ticket itself.
   Empty eligibility yields `empty`; a disallowed incumbent with otherwise
   admissible candidates yields `activeExcluded`. Publication compares the
   current nomination and exact ticket again. A stale selection issues no work.
