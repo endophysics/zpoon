@@ -27,31 +27,62 @@ open Zcash.Chain.Historical.Selection (GenesisWork genesis_work)
 abbrev ActionCheck := Zcash.Primitives.Ironwood.Input →
   Zcash.Validation.Historical.Ironwood.LocalAuthorization.Verdict
 
+/-- The four reference payload types used by local provider startup. -/
+inductive ReferenceFamily where
+  | historySession
+  | noteSession
+  | counter
+  | activeJob
+
+abbrev ReferenceFamily.Value : ReferenceFamily → Type
+  | .historySession => Option History.Session
+  | .noteSession => Option NoteTree.Session
+  | .counter => Nat
+  | .activeJob => Option Nat
+
+/-- Only the actual startup initializers. Job and sequence counters share a
+family so allocation must establish freshness across the two initializers. -/
+inductive ReferenceFamily.Initial : ReferenceFamily → Type where
+  | historySession : Initial .historySession
+  | noteSession : Initial .noteSession
+  | nextJob : Initial .counter
+  | sequence : Initial .counter
+  | activeJob : Initial .activeJob
+
+def ReferenceFamily.Initial.value {family : ReferenceFamily} : Initial family → family.Value
+  | .historySession => none
+  | .noteSession => none
+  | .nextJob => 1
+  | .sequence => 0
+  | .activeJob => none
+
 /-- The selected control path uses only primitive reference allocation after
 checking the immutable key artifacts. Fuel here counts those allocations;
-it is not a block quota. `contents` describes the host's initialized store. -/
+it is not a block quota. `contents` tracks only the initialized startup
+store, not arbitrary values or later writes. -/
 structure ReferenceHost where
   live : Nat → World → Prop
-  contents : {α : Type} → IO.Ref α → α → World → Prop
-  allocate : ∀ {α : Type} {n s}, live (n + 1) s → ∀ value : α, ∃ ref t,
-    IO.mkRef value s = .mk ref t ∧ live n t ∧ contents ref value t ∧
-    (∀ {β : Type} (other : IO.Ref β) (old : β), contents other old s → contents other old t) ∧
-    (∀ (other : IO.Ref α) (old : α), contents other old s → ref ≠ other)
-  read : ∀ {α : Type} {ref : IO.Ref α} {value s}, contents ref value s →
-    ∃ t, (ref.get : IO α) s = .ok value t
+  contents : {family : ReferenceFamily} → family.Initial → IO.Ref family.Value → World → Prop
+  allocate : ∀ {family n s}, live (n + 1) s → ∀ init : ReferenceFamily.Initial family, ∃ ref t,
+    IO.mkRef init.value s = .mk ref t ∧ live n t ∧ contents init ref t ∧
+    (∀ {otherFamily} (old : ReferenceFamily.Initial otherFamily) other,
+      contents old other s → contents old other t) ∧
+    (∀ (old : ReferenceFamily.Initial family) other, contents old other s → ref ≠ other)
+  read : ∀ {family} {init : ReferenceFamily.Initial family} {ref s}, contents init ref s →
+    ∃ t, (ref.get : IO family.Value) s = .ok init.value t
 
 /-- Startup's reference owners are fresh; no session has opened a native
 child and no attempt identifier was charged. -/
 structure ReferencesReady (host : ReferenceHost) (p : Providers) (t : World) : Prop where
-  historySession : host.contents p.history.session none t
-  historyNext : host.contents p.history.nextJob 1 t
-  noteSession : host.contents p.note.session none t
-  noteNext : host.contents p.note.nextJob 1 t
-  noteActive : host.contents p.note.activeJob none t
-  saplingSession : host.contents p.sapling.session none t
-  saplingNext : host.contents p.sapling.nextJob 1 t
-  saplingActive : host.contents p.sapling.activeJob none t
-  sequence : host.contents p.sequence 0 t
+  historySession : host.contents .historySession p.history.session t
+  historyNext : host.contents .nextJob p.history.nextJob t
+  noteSession : host.contents .noteSession p.note.session t
+  noteNext : host.contents .nextJob p.note.nextJob t
+  noteActive : host.contents .activeJob p.note.activeJob t
+  saplingSession : host.contents .noteSession p.sapling.session t
+  saplingNext : host.contents .nextJob p.sapling.nextJob t
+  saplingActive : host.contents .activeJob p.sapling.activeJob t
+  sequence : host.contents .sequence p.sequence t
   distinctCounters : [p.sequence, p.sapling.nextJob, p.note.nextJob, p.history.nextJob].Nodup
   distinctSessions : p.sapling.session ≠ p.note.session
   distinctActive : p.sapling.activeJob ≠ p.note.activeJob
@@ -221,15 +252,15 @@ private theorem create_at {host : ReferenceHost} {s : World} (check : ActionChec
     ∃ (p : Providers) (t : World),
       createProviders check (.local deployment) s = .ok p t ∧
       CapabilityFor check host keys deployment p t := by
-  obtain ⟨hs, s₁, a₁, l₁, h₁, _, _⟩ := host.allocate ready (none : Option History.Session)
-  obtain ⟨hn, s₂, a₂, l₂, h₂, k₂, _⟩ := host.allocate l₁ (1 : Nat)
-  obtain ⟨ns, s₃, a₃, l₃, h₃, k₃, _⟩ := host.allocate l₂ (none : Option NoteTree.Session)
-  obtain ⟨nn, s₄, a₄, l₄, h₄, k₄, f₄⟩ := host.allocate l₃ (1 : Nat)
-  obtain ⟨na, s₅, a₅, l₅, h₅, k₅, _⟩ := host.allocate l₄ (none : Option Nat)
-  obtain ⟨ss, s₆, a₆, l₆, h₆, k₆, f₆⟩ := host.allocate l₅ (none : Option NoteTree.Session)
-  obtain ⟨sn, s₇, a₇, l₇, h₇, k₇, f₇⟩ := host.allocate l₆ (1 : Nat)
-  obtain ⟨sa, s₈, a₈, l₈, h₈, k₈, f₈⟩ := host.allocate l₇ (none : Option Nat)
-  obtain ⟨seq, t, a₉, l₉, h₉, k₉, f₉⟩ := host.allocate l₈ (0 : Nat)
+  obtain ⟨hs, s₁, a₁, l₁, h₁, _, _⟩ := host.allocate ready .historySession
+  obtain ⟨hn, s₂, a₂, l₂, h₂, k₂, _⟩ := host.allocate l₁ .nextJob
+  obtain ⟨ns, s₃, a₃, l₃, h₃, k₃, _⟩ := host.allocate l₂ .noteSession
+  obtain ⟨nn, s₄, a₄, l₄, h₄, k₄, f₄⟩ := host.allocate l₃ .nextJob
+  obtain ⟨na, s₅, a₅, l₅, h₅, k₅, _⟩ := host.allocate l₄ .activeJob
+  obtain ⟨ss, s₆, a₆, l₆, h₆, k₆, f₆⟩ := host.allocate l₅ .noteSession
+  obtain ⟨sn, s₇, a₇, l₇, h₇, k₇, f₇⟩ := host.allocate l₆ .nextJob
+  obtain ⟨sa, s₈, a₈, l₈, h₈, k₈, f₈⟩ := host.allocate l₇ .activeJob
+  obtain ⟨seq, t, a₉, l₉, h₉, k₉, f₉⟩ := host.allocate l₈ .sequence
   let p : Providers := {
     sha := "", blake := "", localHash := true
     history := ⟨"", hs, hn⟩, note := ⟨"", "--note-tree-lines", ns, nn, na⟩

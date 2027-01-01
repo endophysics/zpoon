@@ -607,14 +607,52 @@ theorem conservation_on_streamed_replay {p providers equihash live} {context : A
   exact ⟨sproutRoute, (fun e fresh => (seen e (fresh.on_suffix owned rewound suffix)).2),
     monetary.openedFromReturns sprout sproutRoute sproutSecurity⟩
 
-/-- When two original sites carry the same proof bytes, an opening for the
-first site's owning ordinal still cannot be used at the second. -/
-example {keys e p pool plan ws} {source : ActionAuthorization.Occurrence} {out : Finished LocalDecision.check}
-    {security : FullLocalOpeningSecurity keys p e} (other : ActionAuthorization.Occurrence)
-    (_repeated : other.proofBytes = source.proofBytes) (different : source.job.txIndex ≠ other.job.txIndex) :
-    ¬ JointActionSite out e p security pool other.job.txIndex source plan ws :=
-  JointActionSite.wrongOwner (.inr different)
+open Zcash.Primitives.Ironwood.Deployment (Extracted)
+open Zcash.Pools.Orchard.Statement (AuxiliaryInputs)
+
+-- A proof-only original site does not demand producer evidence.
+example {result raw slot} {site : Zcash.Chain.Historical.Ironwood.LocalSite result}
+    (_original : site.source.Original result.prepared result.commitments.projection raw)
+    (unsigned : site.signatureCheck = none) : ¬ ReturnedActionAt slot site := by
+  intro reached
+  have signed := reached.full
+  simp [LocalAuthorization.Site.Full, unsigned] at signed
+
+/-- Model regression: the two sites come from the same authorized finisher
+inventory and can repeat their public anchor and balance. Even with the
+correct site, slot and producer at each side, swapping their distinct
+designated returns does not satisfy the accounting opening premise. -/
+theorem repeated_action_data_rejects_swapped_returns
+    {keys e primitives sha hash sinsemilla pedersen} {out : Finished LocalDecision.check}
+    (security : FullLocalOpeningSecurity keys primitives e)
+    (same : out.result = e.result)
+    (done : out.Completed .fullLocal (some keys) sha hash sinsemilla pedersen e.before
+      ⟨e.source.raw, 0, e.source.raw.size⟩ e.source.receivedAt)
+    {inventory leftSlot rightSlot} {left right : Zcash.Chain.Historical.Ironwood.LocalSite out.result}
+    (returned : out.action = some inventory)
+    (atLeft : inventory.val[leftSlot]? = some left) (atRight : inventory.val[rightSlot]? = some right)
+    (_repeated : left.plan.anchor = right.plan.anchor ∧ left.source.tail.balance = right.source.tail.balance) :
+    let ran := fullLocalActionRun done.source.action returned
+    let leftProducer := (security.action same leftSlot left ⟨inventory, ran, atLeft⟩).family
+    let rightProducer := (security.action same rightSlot right ⟨inventory, ran, atRight⟩).family
+    ∀ (leftWs rightWs : List AuxiliaryInputs),
+      Extracted (input left.source left.plan) leftProducer primitives leftWs →
+      Extracted (input right.source right.plan) rightProducer primitives rightWs →
+      leftWs ≠ rightWs →
+      leftSlot ≠ rightSlot ∧
+      ¬ Extracted (input left.source left.plan) leftProducer primitives rightWs ∧
+      ¬ Extracted (input right.source right.plan) rightProducer primitives leftWs := by
+  dsimp only
+  intro leftWs rightWs leftReturn rightReturn distinct
+  refine ⟨?_, fun swapped => distinct (extractedInventory_unique leftReturn swapped),
+    fun swapped => distinct (extractedInventory_unique swapped rightReturn)⟩
+  intro sameSlot
+  subst rightSlot
+  have sameSite := Option.some.inj (atLeft.symm.trans atRight)
+  subst right
+  exact distinct (extractedInventory_unique leftReturn rightReturn)
 
 #print axioms conservation_on_streamed_replay
+#print axioms repeated_action_data_rejects_swapped_returns
 
 end Downstream.ActiveSproutMonetary

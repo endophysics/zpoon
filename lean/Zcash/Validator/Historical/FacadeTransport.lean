@@ -100,6 +100,31 @@ def finishCommand (live : RawLive) (command : SelectionProbe.Command) (context :
   let nomination := match command with | .plan => live.invocation | _ => live.nomination
   RawLive.mk live.provider actor rank (live.invocation + 1) nomination live.sink (some last)
 
+/-- Writes to the unique facade payload. A report is *constructed* by
+`finishCommand`; neither a sink, an arbitrary actor/document function nor a
+world predicate can be injected by a command. Cut transfer only drops the
+saved nomination. -/
+inductive CellUpdate (live : RawLive) : RawLive → Prop where
+  | keep : CellUpdate live live
+  | finish (command context step saved output) :
+      CellUpdate live (finishCommand live command context step saved output)
+  | transfer (run : SelectionProbe.Session) (selected : live.actor.selection = some run) :
+      CellUpdate live (RawLive.mk live.provider
+        {live.actor with selection := some {run with saved := none}}
+        live.rank live.invocation live.nomination live.sink live.last)
+
+abbrev Memory := Store RawLive CellUpdate
+
+/-- The single initial value that startup must be able to allocate. -/
+def ReadyToOpen (memory : Memory) (cfg : Config) (p : Providers) (root : Zcash.Validation.Historical.State)
+    (s : World) : Prop :=
+  let c : Controller := ⟨⟨root,[]⟩,0⟩
+  let actor : Actor := {controller := c, selection := some ⟨Selection.start c cfg.limits,none⟩}
+  memory.available s ∧ memory.admits (RawLive.mk p actor 0 1 0 cfg.sink none)
+
+def WriteAt (memory : Memory) (m : Std.BaseMutex) (before after : RawLive) (s : World) : Prop :=
+  memory.held m s ∧ CellUpdate before after
+
 abbrev publicSnapshot := historical% deliverySnapshot
 
 /-- The reached side of a sealed command: optional report storage and
@@ -122,12 +147,13 @@ theorem finishActor_has_delivery (actor : Actor) (context : AttemptContext)
     (step : SelectionProbe.Transition) (saved complete : Bool) :
     (finishActor actor context step saved (some complete)).last.any (·.complete) = complete := rfl
 
-theorem newHandle_at {memory : Memory} {s} (ready : memory.available s) (live : RawLive) :
+theorem newHandle_at {memory : Memory} {s} (ready : memory.available s) (live : RawLive)
+    (ok : memory.admits live) :
     ∃ h t, (historical% newHandle) live s = .ok h t ∧ memory.cell (handleCell h) (some live) t ∧
       memory.unchanged s t ∧ (∀ other, memory.held other s → (handleCell h).mutex ≠ other) ∧
       ∃ u, IO.mkRef () s = .mk (handleKey h) u := by
-  obtain ⟨key,u,keyAt,frame⟩ := memory.allocate ready ()
-  obtain ⟨m,t,make,stored,transfer,fresh⟩ := Memory.new_at (memory.available_of frame ready) (some live)
+  obtain ⟨key,u,keyAt,frame⟩ := memory.allocate ready () .token
+  obtain ⟨m,t,make,stored,transfer,fresh⟩ := Store.new_at (memory.available_of frame ready) live ok
   refine ⟨(historical% Handle.mk) key m,t,?_,stored,memory.trans frame transfer,?_,u,keyAt⟩
   · unfoldHistorical newHandle
     simp only [bindIO, EST.bind, lifted keyAt, lifted make, pureIO]
@@ -150,12 +176,12 @@ theorem perform_at {memory : Memory} {m : Std.BaseMutex} {live : RawLive} {run s
           post (finishCommand live command context sealed.1 sealed.2 output,
             answer (finishCommand live command context sealed.1 sealed.2 output) next sealed.1 sealed.2
               (outputDelivery output)))) :
-    At ((historical% perform) live run command answer) s (fun out t => memory.held m t ∧ post out) := by
+    At ((historical% perform) live run command answer) s (fun out t => WriteAt memory m live out.1 t ∧ post out) := by
   unfoldHistorical perform
   apply withAttempts_at ready
   intro spool t started _ available
-  obtain ⟨failed,u,failedAt,first⟩ := memory.allocate available false
-  obtain ⟨diag,v,diagAt,_⟩ := memory.allocate (memory.available_of first available) (none : Option Report.Document)
+  obtain ⟨failed,u,failedAt,first⟩ := memory.allocate available false .failed
+  obtain ⟨diag,v,diagAt,_⟩ := memory.allocate (memory.available_of first available) (none : Option Report.Document) .diagnostic
   let ctx : AttemptContext := ⟨live.invocation,[run.book.current.generation,run.book.revision],some command.name,
     modeSeries live.provider,diag⟩
   obtain ⟨⟨step,saved⟩,w,ran,output,service,next,selected,ret⟩ :=
@@ -163,7 +189,7 @@ theorem perform_at {memory : Memory} {m : Std.BaseMutex} {live : RawLive} {run s
   obtain ⟨z,report,cleanup,held⟩ := service.reached
   let after := finishCommand live command ctx step saved output
   refine ⟨(after, answer after next step saved (outputDelivery output)),z,?_,cleanup,
-    fun _ frame => ⟨memory.held_of frame held,ret⟩⟩
+    fun _ frame => ⟨⟨memory.held_of frame held,.finish command ctx step saved output⟩,ret⟩⟩
   have nextAt : (finishActor live.actor ctx step saved output).selection = some next :=
     (finishActor_coordinates live.actor ctx step saved output).2.trans selected
   suffices presented :
@@ -206,7 +232,7 @@ theorem withLive_at {memory : Memory} {h : Handle} {live : RawLive} {run s}
     {post : Except Error α → RawLive → World → Prop}
     (current : memory.cell (handleCell h) (some live) s) (session : live.actor.selection = some run)
     (body : ∀ u, memory.held (handleCell h).mutex u → memory.available u →
-      At (action live run) u (fun out v => memory.held (handleCell h).mutex v ∧
+      At (action live run) u (fun out v => WriteAt memory (handleCell h).mutex live out.1 v ∧
         ∀ w, memory.cell (handleCell h) (some out.1) w → memory.available w → post out.2 out.1 w)) :
     At ((historical% withLive) h action) s (fun out t => ∃ next,
       memory.cell (handleCell h) (some next) t ∧ post out next t) := by
@@ -214,7 +240,8 @@ theorem withLive_at {memory : Memory} {h : Handle} {live : RawLive} {run s}
   -- `some live` to specialize the state-ref action before comparing it.
   obtain ⟨t,u,lock,read,owns,ready⟩ := memory.enter current
   obtain ⟨⟨after,out⟩,v,ran,held,done⟩ := body u owns ready
-  obtain ⟨w,z,write,unlock,stored,available,_⟩ := memory.leave (m := handleCell h) held (some after)
+  obtain ⟨w,z,write,unlock,stored,available,_⟩ := memory.leave current held.1 (some after)
+    (fun _ eq => Option.some.inj eq ▸ memory.advance (memory.admitted current) held.2)
   refine ⟨out,z,?_,after,stored,done z stored available⟩
   unfoldHistorical withLive
   rw [mutexAtomic]
@@ -264,8 +291,8 @@ theorem perform_success_readback {memory : Memory} {live : RawLive} {run s t com
       answer after chosen step saved delivery = .ok out := by
   unfoldHistoricalAt perform at ran
   obtain ⟨spool,u,v,_,available,body⟩ := withAttempts_readback ready ran
-  obtain ⟨failed,w,failedAt,first⟩ := memory.allocate available false
-  obtain ⟨diag,z,diagAt,_⟩ := memory.allocate (memory.available_of first available) (none : Option Document)
+  obtain ⟨failed,w,failedAt,first⟩ := memory.allocate available false .failed
+  obtain ⟨diag,z,diagAt,_⟩ := memory.allocate (memory.available_of first available) (none : Option Document) .diagnostic
   let ctx : AttemptContext := ⟨live.invocation,[run.book.current.generation,run.book.revision],some command.name,
     modeSeries live.provider,diag⟩
   simp only [controller,bindIO,EST.bind,lifted failedAt,lifted diagAt] at body

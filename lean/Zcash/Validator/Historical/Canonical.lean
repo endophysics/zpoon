@@ -13,7 +13,7 @@ supplies the original bytes, genesis meaning and primitive reference services. -
 theorem openGenesis_canonical {memory : Memory} {sdk cfg raw s}
     (source : Opening sdk cfg.profile raw) (execution : cfg.execution = .local sdk)
     (refs : StartHost) (physical : refs.live 9 s)
-    (allocation : ∀ p root t, RawLocalOpening.Opened refs RawLocalOpening.canonicalKeys sdk cfg.profile raw p root t → memory.available t) :
+    (allocation : ∀ p root t, RawLocalOpening.Opened refs RawLocalOpening.canonicalKeys sdk cfg.profile raw p root t → ReadyToOpen memory cfg p root t) :
     At (openGenesis cfg raw) s (fun out t => ∃ h i root,
       out = .ok h ∧ i.state = root ∧ i.rank = 0 ∧ i.generation = 0 ∧
       LocalHeader.GenesisSource cfg.profile raw root ∧ GenesisDerived cfg.profile root ∧
@@ -30,14 +30,14 @@ theorem Supply.openGenesis_canonical {memory : Memory} {sdk cfg raw s}
     (execution : cfg.execution = .local sdk)
     (refs : StartHost)
     (physical : refs.live 9 s)
-    (allocation : ∀ p root t, RawLocalOpening.Opened refs RawLocalOpening.canonicalKeys sdk cfg.profile raw p root t → memory.available t) :
+    (allocation : ∀ p root t, RawLocalOpening.Opened refs RawLocalOpening.canonicalKeys sdk cfg.profile raw p root t → ReadyToOpen memory cfg p root t) :
     Supply memory sdk s .start (openGenesis cfg raw)
       (fun out next _ => ∃ h i root,
         out = .ok h ∧ i.state = root ∧ i.rank = 0 ∧ i.generation = 0 ∧
         LocalHeader.GenesisSource cfg.profile raw root ∧ GenesisDerived cfg.profile root ∧
         Selection.findTip i.book 0 = some ⟨0,⟨root,[]⟩⟩ ∧
         (∀ input, i.fresh 0 input) ∧ i.sink = cfg.sink ∧
-        next = .live root h i) :=
+        next = .live root h i ∧ RankCoordinates i) :=
   .openGenesis_complete source execution RawLocalOpening.canonicalKeys refs physical allocation
 
 end Session

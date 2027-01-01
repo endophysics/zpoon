@@ -1,4 +1,4 @@
-import Zcash.Validator.Historical.MonetaryPublication
+import Zcash.Validator.Historical.CertifiedMonetary
 
 namespace Downstream.MonetaryPublication
 
@@ -203,40 +203,41 @@ open Zcash.Validator.Historical Zcash.Validator.Historical.Proofs
 open Zcash.Runtime.Historical.BranchProbe.WorkerReplay
 open Zcash.Validation.Historical (sourceBlockSubsidy)
 
-/-- Start from the actual typed handle and nomination. The observation
-uses the same selected inventories and shows the conditional absolute
-bound on exactly the returned state, with no report-completion premise. -/
-theorem installed_and_observed_bound {memory sdk root h i s ticket winner boundary native circuit}
+/-- Start from the actual typed handle and nomination with the selected
+Action primitives and certified Sprout circuit. The observation uses the
+same selected inventories and bounds exactly the returned state, even
+with incomplete report delivery. -/
+theorem installed_and_observed_bound {memory : Memory} {sdk root h i s ticket winner fallback native}
+    {cut : ConcreteMonetaryBoundary fallback}
+    (c : Zcash.Validation.Historical.JoinSplitPlan.CertifiedCircuit)
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
     (host : PublishHost memory sdk root h i winner current.registry nomination.chosen)
     (finish : Finalize memory h i (publicationCommand i winner))
-    (previous : MonetaryHistory boundary i.provider.script native circuit i.book.current.active)
-    (floor : boundary.base.records.length ≤ i.book.limits.retainedFrom)
-    (security : MonetarySupply sdk previous winner)
-    (backed : 0 ≤ openedLedgerDeficit boundary.base.state boundary.initial boundary.initialSprout) :
+    (previous : MonetaryHistory cut.toMonetaryBoundary i.provider.script native
+      (Zcash.Validation.Historical.JoinSplitPlan.selectedCircuit c.artifact) i.book.current.active)
+    (floor : cut.base.records.length ≤ i.book.limits.retainedFrom)
+    (security : CertifiedMonetarySupply sdk c previous winner floor)
+    (backed : 0 ≤ openedLedgerDeficit cut.base.state cut.toMonetaryBoundary.initial cut.initialSprout) :
     At (do
       let publication ← install h ticket
       let observed ← observe h
       pure (publication, observed)) s (fun out t => ∃ result j chosen next,
       out = (.ok result, .ok result.installed) ∧ LiveAt memory sdk root h j t ∧
-      MonetaryInstalledAt (j := j) (chosen := chosen) (result := result) security next ∧
+      MonetaryInstalledAt (j := j) (chosen := chosen) (result := result) security.toMonetarySupply next ∧
       (result.delivery = .incomplete → result.installed.incomplete = result.installed.last) ∧
       openedAssetValue result.installed.state next.live next.liveSprout +
         skippedValue next.edges + permittedLoss next.edges =
-        openedAssetValue boundary.base.state boundary.initial boundary.initialSprout +
-          scheduledIssuance boundary.base.state result.installed.state + seedCredit boundary.base.state result.installed.state ∧
+        openedAssetValue cut.base.state cut.toMonetaryBoundary.initial cut.initialSprout +
+          scheduledIssuance cut.base.state result.installed.state + seedCredit cut.base.state result.installed.state ∧
       openedAssetValue result.installed.state next.live next.liveSprout ≤
-        scheduledTotal (sourceBlockSubsidy boundary.base.state.profile.consensus) result.installed.state.height +
-          storedNsmSeedCredit boundary.base.state.profile.consensus result.installed.state.height) := by
-  refine (install_monetary_observe current nomination host finish previous floor security).weaken ?_
-  rintro _ _ ⟨result, j, chosen, next, out, live, monetary⟩
-  exact ⟨result, j, chosen, next, out, live, monetary, monetary.incomplete_observed, monetary.conservation,
-    monetary.absoluteBound backed⟩
+        scheduledTotal (sourceBlockSubsidy cut.base.state.profile.consensus) result.installed.state.height +
+          storedNsmSeedCredit cut.base.state.profile.consensus result.installed.state.height) :=
+  install_certified_monetary_bound c current nomination host finish previous floor security backed
 
 /-- A late storage refusal retains the actual old holdings and *both*
 opening families. This does not assume the failing candidate had no
 private effects or that optional delivery succeeded. -/
-theorem late_refusal_and_observe {memory sdk root h i s ticket winner boundary native circuit}
+theorem late_refusal_and_observe {memory : Memory} {sdk root h i s ticket winner boundary native circuit}
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
     (host : PublishDeniedHost memory sdk root h i winner current.registry nomination.chosen)
     (finish : Finalize memory h i (publicationCommand i winner))

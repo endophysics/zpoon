@@ -36,7 +36,7 @@ theorem receive_oversize {memory sdk root h i s parent path} {input : Input}
     rw [retained.key]; exact lifted key
   apply bind_at same
   simp only [↓reduceIte,large]
-  exact At.pure ⟨memory.held_of transfer locked,fun _ stored _ => ⟨rfl,
+  exact At.pure ⟨⟨memory.held_of transfer locked,.keep⟩,fun _ stored _ => ⟨rfl,
     (sessionPrivate% LiveAt.mk) ⟨l,stored,coord,selected,controller⟩ live.selection live.registry⟩⟩
 
 theorem receive_foreign {memory sdk root h i s parent} (live : LiveAt memory sdk root h i s)
@@ -48,7 +48,7 @@ theorem receive_foreign {memory sdk root h i s parent} (live : LiveAt memory sdk
   intro u locked ready
   obtain ⟨v,key,transfer⟩ := foreign u ready
   apply bind_at (lifted key)
-  exact At.pure ⟨memory.held_of transfer locked,fun _ stored _ => ⟨rfl,
+  exact At.pure ⟨⟨memory.held_of transfer locked,.keep⟩,fun _ stored _ => ⟨rfl,
     (sessionPrivate% LiveAt.mk) ⟨l,stored,coord,selected,controller⟩ live.selection live.registry⟩⟩
 
 /-- Read-only at the selection layer, not a pure identity on the reporting
@@ -68,7 +68,7 @@ private theorem reportOnly_at {memory : Memory} {h : Handle} {i : Index} {l : Ra
     (execute : ∀ context spool failed t, TypedSelection.execute i.provider context spool failed i.run cmd t =
       .ok ⟨some i.run,status,rank,0,false,cause⟩ t)
     (flag : FlagRead memory h i cmd) (finish : Finalize memory h i cmd) :
-    At ((historical% checked) l i.run cmd result) s (fun pair u => memory.held (handleCell h).mutex u ∧
+    At ((historical% checked) l i.run cmd result) s (fun pair u => WriteAt memory (handleCell h).mutex l pair.1 u ∧
       ∃ j, SelectedAt j pair.1 ∧ ReportOnly i j cmd ∧
         pair.2 = result i.run ⟨some i.run,status,rank,0,false,cause⟩) := by
   let step : SelectionProbe.Transition := ⟨some i.run,status,rank,0,false,cause⟩

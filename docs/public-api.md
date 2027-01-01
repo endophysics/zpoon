@@ -150,8 +150,10 @@ For the actual returned value, import `Zcash.Validator.Historical.Correspondence
 receipt time and state to an allowed successor. `validate_correspondence`
 relates a particular observed result to that successor under the reached
 service and source-read assumptions. Readback still requires applicable
-parent frontiers, history compatibility, and the original JoinSplit and
-authorization obligations. It does not derive arbitrary external proof truth.
+parent frontiers and history compatibility. The returned checks establish
+JoinSplit, Sapling and Action authorization at their original sites, including
+the Action reader’s representation conditions. This does not derive witness
+knowledge or arbitrary external proof truth.
 
 `Zcash.Validator.Historical.DecisionDomain` gives a different equivalence:
 `validate_rejected_iff_no_allowed` covers supported preparation failures
@@ -206,8 +208,8 @@ programs. Use `Session.Ready.step` with a supplied command case, then use its
 returned value, postcondition and `Owns` certificate in the continuation.
 `Ready.run` constructs a trace; `Ready.readback` identifies an independently
 observed return. [HistoricalValidator](../examples/downstream/HistoricalValidator.lean)
-transfers a handle, tries the old ticket and observes the still-installed
-state. See [command effects](historical-validation.md#typed-local-command-effects).
+checks a quota retry, probes the spent handle and consumed cut across
+transfer, tries the old ticket and observes the still-installed state. See [command effects](historical-validation.md#typed-local-command-effects).
 
 `Zcash.Validator.Historical.MonetaryPublication` provides
 `install_monetary_observe` and `install_spool_denied_monetary_observe`.
@@ -216,7 +218,10 @@ The former uses the exact winning replay and the following observation;
 the caller proceeds. `conservation` is relative to the supplied cut;
 `absoluteBound` additionally requires nonnegative initial backing. The
 [monetary consumer](../examples/downstream/MonetaryPublication.lean) keeps
-that premise even when subsequent validation succeeds.
+that premise even when subsequent validation succeeds. It uses
+`Proofs.install_certified_monetary_bound` from `CertifiedMonetary` with the selected Sprout circuit, returned Action producer
+and concrete tree and nullifier operations. Knowledge, producer correspondence,
+event exclusions and private origin laws remain hypotheses.
 
 The [represented Action producer](../examples/downstream/ActionProducer.lean)
 relates its ordered statement, proof bytes and parsed output to the same

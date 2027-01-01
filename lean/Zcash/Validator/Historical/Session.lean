@@ -1,7 +1,7 @@
-import Zcash.Validator.Historical.Reception
+import Zcash.Validator.Historical.SessionGuards
+import Zcash.Validator.Historical.Capacity
+import Zcash.Validator.Historical.Coordinates
 import Zcash.Validator.Historical.DecisionLoss
-import Zcash.Validator.Historical.AttemptStorage
-import Zcash.Validator.Historical.DecisionDomain
 
 namespace Zcash.Validator.Historical.Proofs.Session
 
@@ -27,6 +27,15 @@ def Owns (memory : Memory) (sdk : Deployment) : Owner → World → Prop
   | .closed h, s => HandleSpent memory h s
   | .disposed cut, s => CutSpent memory cut s
 
+theorem Owns.frame {memory sdk owner s t} (before : Owns memory sdk owner s) (same : memory.unchanged s t) :
+    Owns memory sdk owner t := by
+  cases owner with
+  | start => trivial
+  | live => exact LiveAt.frame before same
+  | cut => exact CutAt.frame before same
+  | closed => exact memory.cell_of same before
+  | disposed => exact memory.cell_of same before
+
 local macro "historical%" n:ident : term =>
   return Lean.mkIdent ((Lean.Name.num `_private.Zcash.Validator.Historical 0) ++
     `Zcash.Validator.Historical ++ n.getId.eraseMacroScopes)
@@ -46,20 +55,64 @@ operations can occur here. Entries require source/capability evidence and
 reached services, not an equation for the requested IO action. -/
 inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
     Owner → {α : Type} → IO (Except Error α) → Effect α → Prop where
+  | openGenesis_oversize (cfg : Config) (raw : ByteArray) (large : Zcash.Types.maxBlockBytes < raw.size) :
+      Supply memory sdk s .start (openGenesis cfg raw)
+        (fun out next t => out = .error (.malformed .caller "genesis bytes") ∧ next = .start ∧ t = s)
+  | openGenesis_configuration_refused {cfg : Config} {raw : ByteArray} {cause}
+      (size : raw.size ≤ Zcash.Types.maxBlockBytes)
+      (bad : cfg.execution.checkProfile cfg.profile = .error cause) :
+      Supply memory sdk s .start (openGenesis cfg raw)
+        (fun out next t => out = .error (.unsupported .deployment (LocalStartupError.configuration cause).message) ∧
+          next = .start ∧ t = s)
+  | openGenesis_genesis_refused {cfg : Config} {raw : ByteArray} {cause}
+      (size : raw.size ≤ Zcash.Types.maxBlockBytes)
+      (selected : cfg.execution.checkProfile cfg.profile = .ok ())
+      (bad : LocalHeader.initializeGenesis cfg.profile raw = .error cause) :
+      Supply memory sdk s .start (openGenesis cfg raw)
+        (fun out next t => out = .error (genesisRefusal cause) ∧ next = .start ∧ t = s)
+  | receive_earlier {root h i parent path input rank}
+      (parentAt : RetainedAt h i parent path) (framed : Framed input) (clock : input.receivedAt < 2 ^ 64)
+      (earlier : EarlierReceipt i rank parent.rank input)
+      (flag : FlagRead memory h i (.receive ⟨parent.rank,input⟩ wireRefusal))
+      (finish : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+      Supply memory sdk s (.live root h i) (receive h parent input)
+        (fun out next _ => ∃ x j, out = .ok x ∧ x.parent = parent.rank ∧ x.source = input ∧ x.rank = rank ∧
+          next = .live root h j ∧ ReportOnly i j (.receive ⟨parent.rank,input⟩ wireRefusal) ∧
+          SubmissionFresh h j x ∧ EarlierReceipt j x.rank x.parent x.source)
+  | validate_checkAt_guard {root h i x status}
+      (issued : SubmissionFresh h i x) (guard : CheckAtGuard i.book x.rank x.source status) (budget : Nat)
+      (flag : FlagRead memory h i (checkWith x budget)) (finish : Finalize memory h i (checkWith x budget)) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => ∃ j, next = .live root h j ∧ ReportOnly i j (checkWith x budget) ∧
+          out = .error (statusError status))
+  | install_required {root h i ticket winner}
+      (nomination : NominatedAt h i ticket winner)
+      (host : ∀ registry : Registry sdk root i,
+          PublishHost memory sdk root h i winner registry nomination.chosen)
+      (finalize : Finalize memory h i (publicationCommand i winner)) :
+      Supply memory sdk s (.live root h i) (install h ticket (some ticket.required))
+        (fun out next _ => ∃ result j, out = .ok result ∧ next = .live root h j ∧
+          InstalledAt i j winner result ∧ j.book.tips = i.book.tips ∧ j.book.notices = i.book.notices)
+  | observe_transferred {owner h} (spent : HandleSpent memory h s) (frame : HandleFrame memory h s) :
+      Supply memory sdk s owner (observe h)
+        (fun out next t => out = .error .closed ∧ next = owner ∧ HandleSpent memory h t)
+  | openCut_transferred {owner cut} (spent : CutSpent memory cut s) (frame : CutFrame memory cut s) :
+      Supply memory sdk s owner (openCut cut)
+        (fun out next t => out = .error .closed ∧ next = owner ∧ CutSpent memory cut t)
   | openGenesis_complete {cfg raw}
       (source : Opening sdk cfg.profile raw)
       (execution : cfg.execution = .local sdk)
       (keys : Parameters)
       (refs : StartHost)
       (physical : refs.live 9 s)
-      (allocation : ∀ p root t, RawLocalOpening.Opened refs keys sdk cfg.profile raw p root t → memory.available t) :
+      (allocation : ∀ p root t, RawLocalOpening.Opened refs keys sdk cfg.profile raw p root t → ReadyToOpen memory cfg p root t) :
       Supply memory sdk s .start (openGenesis cfg raw)
         (fun out next _ => ∃ h i root,
           out = .ok h ∧ i.state = root ∧ i.rank = 0 ∧ i.generation = 0 ∧
           LocalHeader.GenesisSource cfg.profile raw root ∧ GenesisDerived cfg.profile root ∧
           Selection.findTip i.book 0 = some ⟨0,⟨root,[]⟩⟩ ∧
           (∀ input, i.fresh 0 input) ∧ i.sink = cfg.sink ∧
-          next = .live root h i)
+          next = .live root h i ∧ RankCoordinates i)
   | observe_complete {root h i} :
       Supply memory sdk s (.live root h i) (observe h)
         (fun out next _ => out = .ok i.observation ∧ next = .live root h i)
@@ -91,7 +144,7 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
           ReceivedAt h j submitted path ∧
           j.provider = i.provider ∧
           j.book.tips = i.book.tips ∧
-          j.book.current = i.book.current)
+          j.book.current = i.book.current ∧ j.rank = i.rank)
   | receive_spool_denied {root h i parent path input}
       (parentAt : RetainedAt h i parent path)
       (framed : Framed input)
@@ -120,7 +173,7 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
           j.book = i.book ∧
           next = .live root h j ∧
           ReceivedAt h j submitted path ∧
-          j.provider = i.provider ∧
+          j.provider = i.provider ∧ j.rank = i.rank ∧
           ∃ delivery, ReportedAt i j (.receive ⟨parent.rank,input⟩ wireRefusal) false 0 delivery)
   | receive_existing {root h i parent path status rank cause input}
       (retained : RetainedAt h i parent path)
@@ -160,6 +213,59 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
           ((SubmissionFresh h i x → out = .error (.unsupported .mode "external receipts")) ∧
             (¬ SubmissionFresh h i x → out = .error .stale)) ∧
           next = .live root h i)
+  | validate_positive_budget {root h i x path child budget}
+      (received : ReceivedAt h i x path)
+      (positive : 0 < budget) (source : Valid sdk path.state x.source child)
+      (host : BudgetCheckHost memory sdk h i x path child source budget)
+      (finalize : Finalize memory h i (checkWith x budget)) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => ∃ r j,
+          out = .ok r ∧ next = .live root h j ∧ BudgetValidatedAt sdk h i j x path child budget r)
+  | validate_zero_budget_spool_denied {root h i x path stage}
+      (received : ReceivedAt h i x path)
+      (host : ZeroCheckDenialHost memory h i x path stage)
+      (finalize : Finalize memory h i (checkWith x 0)) :
+      Supply memory sdk s (.live root h i) (validate h x 0)
+        (fun out next _ => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
+          next = .live root h j ∧ BudgetWithheldAt i j x path 0 stage (.error .attemptBudget))
+  | validate_positive_budget_spool_denied {root h i x path child budget stage}
+      (received : ReceivedAt h i x path)
+      (positive : 0 < budget) (source : Valid sdk path.state x.source child)
+      (host : BudgetCheckDenialHost memory sdk h i x path child source budget stage)
+      (finalize : Finalize memory h i (checkWith x budget)) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => ∃ (j : Index) (selected : BranchProbe.LocalSource.StartupSelection sdk i.provider),
+          let quote := LocalHistory.checkMeasurement (c := parentController i path) false selected source
+          out = .error (.operational .spool "mandatory spool") ∧ next = .live root h j ∧
+          BudgetWithheldAt i j x path budget stage (.ok quote.checked))
+  | validate_invalid_budget_spool_denied {root h i x path f budget stage}
+      (received : ReceivedAt h i x path)
+      (positive : 0 < budget) (source : BranchProbe.LocalSource.Invalid sdk i.provider path.state x.source f)
+      (host : NegativeCheckDenialHost memory h i x path budget f stage (BranchProbe.LocalSource.IssueAt i.provider))
+      (finalize : Finalize memory h i (checkWith x budget)) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
+          next = .live root h j ∧ BudgetWithheldAt i j x path budget stage (.error f))
+  | validate_late_invalid_spool_denied {root h i x path f budget stage}
+      (received : ReceivedAt h i x path)
+      (positive : 0 < budget) (source : BranchProbe.LocalSource.LateInvalid sdk i.provider path.state x.source f)
+      (host : NegativeCheckDenialHost memory h i x path budget f stage (BranchProbe.LocalSource.FinishIssueAt i.provider))
+      (finalize : Finalize memory h i (checkWith x budget)) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
+          next = .live root h j ∧ BudgetWithheldAt i j x path budget stage (.error f))
+  | validate_no_allowed_spool_denied {root h i x path era commitments budget stage}
+      (received : ReceivedAt h i x path)
+      (positive : 0 < budget)
+      (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
+      (tail : LocalSource.SigopsDecisionSupply sdk i.provider path.state x.source)
+      (host : DecisionCheckDenialHost memory h i x path budget stage)
+      (finalize : Finalize memory h i (checkWith x budget))
+      (no : ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => ∃ j f, out = .error (.operational .spool "mandatory spool") ∧
+          next = .live root h j ∧ DecisionRejection path.state x.source commitments f ∧
+          BudgetWithheldAt i j x path budget stage (.error f))
   | validate_complete {root h i x path child}
       (received : ReceivedAt h i x path)
       (source : Valid sdk path.state x.source child)
@@ -169,7 +275,7 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
         (fun out next t => ∃ retained j,
           out = .ok retained ∧
           next = .live root h j ∧
-          ValidatedAt memory sdk root h i j x path child retained t)
+          ValidatedAt memory sdk root h i j x path child retained t ∧ j.rank = i.rank)
   | validate_no_allowed {root h i x path era commitments}
       (received : ReceivedAt h i x path)
       (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
@@ -292,7 +398,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
           out = .ok ticket ∧
           j.book = i.book ∧
           next = .live root h j ∧ NominatedAt h j ticket winner ∧
-          Selection.Greatest i.book.tips i.book.limits i.book.current.active winner)
+          Selection.Greatest i.book.tips i.book.limits i.book.current.active winner ∧
+          j.rank = i.rank ∧ j.nomination = i.invocation ∧ ∃ delivery, ReportedAt i j .plan false 0 delivery)
   | nominate_refused {root h i status}
       (policy : Selection.plan i.book = .error status)
       (storage : DecisionStorage memory h i .plan (nominationDecision i))
@@ -301,7 +408,7 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
         (fun out next _ => ∃ j,
           out = .error (refusal status) ∧
           next = .live root h j ∧
-          j.book = i.book ∧ j.run.saved = none ∧
+          j.book = i.book ∧ j.run.saved = none ∧ Retains i j ∧
           ∃ delivery, ReportedAt i j .plan false 0 delivery)
   | nominate_spool_denied {root h i}
       (host : DecisionDenial memory h i .plan (nominationDecision i))
@@ -507,10 +614,37 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     (supply : Supply memory sdk s owner command effect) (owned : Owns memory sdk owner s) :
     At command s (fun out t => ∃ next, effect out next t ∧ Owns memory sdk next t) := by
   cases supply with
+  | openGenesis_oversize cfg raw large =>
+    exact (Proofs.openGenesis_oversize cfg raw s large).weaken fun _ _ h => ⟨.start,⟨h.1,rfl,h.2⟩,trivial⟩
+  | openGenesis_configuration_refused size bad =>
+    exact (Proofs.openGenesis_configuration_refused size bad).weaken fun _ _ h => ⟨.start,⟨h.1,rfl,h.2⟩,trivial⟩
+  | openGenesis_genesis_refused size selected bad =>
+    exact (Proofs.openGenesis_genesis_refused size selected bad).weaken fun _ _ h => ⟨.start,⟨h.1,rfl,h.2⟩,trivial⟩
+  | @receive_earlier root h i parent path input rank parentAt framed clock earlier flag finish =>
+    refine (Proofs.receive_earlier owned parentAt framed clock earlier flag finish).weaken ?_
+    rintro _ _ ⟨x,j,p,q,r,e,cert,info⟩
+    exact ⟨.live root h j,⟨x,j,p,q,r,e,rfl,info⟩,cert⟩
+  | @validate_checkAt_guard root h i x status issued guard budget flag finish =>
+    refine (Proofs.validate_checkAt_guard owned issued guard budget flag finish).weaken ?_
+    rintro _ _ ⟨j,cert,report⟩
+    exact ⟨.live root h j,⟨j,rfl,report⟩,cert⟩
+  | @install_required root h i ticket winner nomination host finalize =>
+    refine (Proofs.install_with_allowance (budget := some ticket.required) owned nomination (.inr rfl)
+      (host (LiveAt.registry owned)) finalize).weaken ?_
+    rintro _ _ ⟨result,j,ret,cert,info⟩
+    exact ⟨.live root h j,⟨result,j,ret,rfl,info⟩,cert⟩
+  | observe_transferred spent frame =>
+    refine (Proofs.observe_transferred spent frame).weaken ?_
+    rintro _ _ ⟨ret,same⟩
+    exact ⟨_,⟨ret,rfl,memory.cell_of same spent⟩,Owns.frame owned same⟩
+  | openCut_transferred spent frame =>
+    refine (Proofs.openCut_transferred spent frame).weaken ?_
+    rintro _ _ ⟨ret,same⟩
+    exact ⟨_,⟨ret,rfl,memory.cell_of same spent⟩,Owns.frame owned same⟩
   | @openGenesis_complete cfg raw source execution keys refs physical allocation =>
-    refine (Proofs.openGenesis_complete source execution keys refs physical allocation).weaken ?_
-    rintro _ _ ⟨h,i,root,p0,p1,p2,p3,p4,p5,p6,p7,p8,cert⟩
-    exact ⟨.live root h i,⟨h,i,root,p0,p1,p2,p3,p4,p5,p6,p7,p8,rfl⟩,cert⟩
+    refine (Proofs.openGenesis_complete_coordinates source execution keys refs physical allocation).weaken ?_
+    rintro _ _ ⟨h,i,root,p0,p1,p2,p3,p4,p5,p6,p7,p8,cert,tips⟩
+    exact ⟨.live root h i,⟨h,i,root,p0,p1,p2,p3,p4,p5,p6,p7,p8,rfl,RankCoordinates.genesis cert p2 p1 tips⟩,cert⟩
   | @observe_complete root h i =>
     refine (Proofs.observe_complete owned).weaken ?_
     rintro _ _ ⟨p0,cert⟩
@@ -528,7 +662,7 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     rintro _ _ ⟨p0,cert⟩
     exact ⟨.live root h i,⟨p0,rfl⟩,cert⟩
   | @receive_framed root h i parent path input parentAt framed clock fresh storage finalize =>
-    refine (Proofs.receive_framed owned parentAt framed clock fresh storage finalize).weaken ?_
+    refine (Proofs.receive_framed_coordinates owned parentAt framed clock fresh storage finalize).weaken ?_
     rintro _ _ ⟨submitted,j,p0,p1,p2,p3,cert,p5,p6,p7,p8⟩
     exact ⟨.live root h j,⟨submitted,j,p0,p1,p2,p3,rfl,p5,p6,p7,p8⟩,cert⟩
   | @receive_spool_denied root h i parent path input parentAt framed clock fresh host finalize =>
@@ -536,7 +670,7 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     rintro _ _ ⟨j,cert,p1,p2,p3⟩
     exact ⟨.live root h j,⟨j,rfl,p1,p2,p3⟩,cert⟩
   | @receive_again root h i parent path input original rank parentAt framed attempt seen registered pending position flag finalize =>
-    refine (Proofs.receive_again owned parentAt framed attempt seen registered pending position flag finalize).weaken ?_
+    refine (Proofs.receive_again_coordinates owned parentAt framed attempt seen registered pending position flag finalize).weaken ?_
     rintro _ _ ⟨submitted,j,p0,p1,p2,p3,p4,cert,p6,p7,p8⟩
     exact ⟨.live root h j,⟨submitted,j,p0,p1,p2,p3,p4,rfl,p6,p7,p8⟩,cert⟩
   | @receive_existing root h i parent path status rank cause input retained size clock existing flag finish =>
@@ -563,12 +697,36 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     refine (Proofs.validateHybrid_nonempty owned nonempty budget).weaken ?_
     rintro _ _ ⟨p0,cert⟩
     exact ⟨.live root h i,⟨p0,rfl⟩,cert⟩
+  | @validate_positive_budget root h i x path child budget received positive source host finalize =>
+    refine (Proofs.validate_positive_budget owned received positive source host finalize).weaken ?_
+    rintro _ _ ⟨r,j,ret,cert,info⟩
+    exact ⟨.live root h j,⟨r,j,ret,rfl,info⟩,cert⟩
+  | @validate_zero_budget_spool_denied root h i x path stage received host finalize =>
+    refine (Proofs.validate_zero_budget_spool_denied owned received host finalize).weaken ?_
+    rintro _ _ ⟨j,ret,cert,info⟩
+    exact ⟨.live root h j,⟨j,ret,rfl,info⟩,cert⟩
+  | @validate_positive_budget_spool_denied root h i x path child budget stage received positive source host finalize =>
+    refine (Proofs.validate_positive_budget_spool_denied owned received positive source host finalize).weaken ?_
+    rintro _ _ ⟨j,selected,ret,cert,info⟩
+    exact ⟨.live root h j,⟨j,selected,ret,rfl,info⟩,cert⟩
+  | @validate_invalid_budget_spool_denied root h i x path f budget stage received positive source host finalize =>
+    refine (Proofs.validate_invalid_budget_spool_denied owned received positive source host finalize).weaken ?_
+    rintro _ _ ⟨j,ret,cert,info⟩
+    exact ⟨.live root h j,⟨j,ret,rfl,info⟩,cert⟩
+  | @validate_late_invalid_spool_denied root h i x path f budget stage received positive source host finalize =>
+    refine (Proofs.validate_late_invalid_spool_denied owned received positive source host finalize).weaken ?_
+    rintro _ _ ⟨j,ret,cert,info⟩
+    exact ⟨.live root h j,⟨j,ret,rfl,info⟩,cert⟩
+  | @validate_no_allowed_spool_denied root h i x path era commitments budget stage received positive domain tail host finalize no =>
+    refine (Proofs.validate_no_allowed_spool_denied owned received positive domain tail host finalize no).weaken ?_
+    rintro _ _ ⟨j,f,ret,cert,info⟩
+    exact ⟨.live root h j,⟨j,f,ret,rfl,info⟩,cert⟩
   | @validate_complete root h i x path child received source host finalize =>
-    refine (Proofs.validate_complete owned received source host finalize).weaken ?_
-    rintro _ _ ⟨retained,j,p0,validated⟩
+    refine (Proofs.validate_complete_coordinates owned received source host finalize).weaken ?_
+    rintro _ _ ⟨retained,j,p0,validated,rank⟩
     have cert := validated
     obtain ⟨_,_,_,_,_,_,_,cert,_⟩ := cert
-    exact ⟨.live root h j,⟨retained,j,p0,rfl,validated⟩,cert⟩
+    exact ⟨.live root h j,⟨retained,j,p0,rfl,validated,rank⟩,cert⟩
   | @validate_no_allowed root h i x path era commitments received domain tail host finalize no =>
     refine (Proofs.validate_no_allowed owned received domain tail host finalize no).weaken ?_
     rintro _ _ ⟨j,f,p0,p1,cert,p3⟩
@@ -610,11 +768,11 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     rintro _ _ ⟨j,cert,p1,p2⟩
     exact ⟨.live root h j,⟨j,rfl,p1,p2⟩,cert⟩
   | @nominate_complete root h i policy storage finalize =>
-    refine (Proofs.nominate_complete owned policy storage finalize).weaken ?_
+    refine (Proofs.nominate_complete_coordinates owned policy storage finalize).weaken ?_
     rintro _ _ ⟨ticket,j,winner,p0,p1,cert,p3,p4⟩
     exact ⟨.live root h j,⟨ticket,j,winner,p0,p1,rfl,p3,p4⟩,cert⟩
   | @nominate_refused root h i status policy storage finalize =>
-    refine (Proofs.nominate_refused owned policy storage finalize).weaken ?_
+    refine (Proofs.nominate_refused_coordinates owned policy storage finalize).weaken ?_
     rintro _ _ ⟨j,p0,cert,p2,p3,p4⟩
     exact ⟨.live root h j,⟨j,p0,rfl,p2,p3,p4⟩,cert⟩
   | @nominate_spool_denied root h i host finalize =>
@@ -805,5 +963,14 @@ theorem Trace.execution {memory sdk owner s β} {program : IO β} {a final t}
     refine ⟨owned,?_,ih.2.2⟩
     simp only [bindIO,EST.bind,ran]
     exact ih.2.1
+
+/-- A nonempty trace with no IO assumptions: rejection happens before any
+reference allocation, even if the host offers no usable storage. -/
+theorem oversized_trace (memory : Memory) (sdk : Deployment) (cfg : Config) (raw : ByteArray) (s : World)
+    (large : Zcash.Types.maxBlockBytes < raw.size) :
+    Trace memory sdk .start s (openGenesis cfg raw >>= pure)
+      (.error (.malformed .caller "genesis bytes")) .start s := by
+  obtain ⟨_,_,ran,rfl,rfl⟩ := Proofs.openGenesis_oversize cfg raw s large
+  exact .step trivial (.openGenesis_oversize cfg raw large) ran ⟨rfl,rfl,rfl⟩ (.done trivial)
 
 end Zcash.Validator.Historical.Proofs.Session

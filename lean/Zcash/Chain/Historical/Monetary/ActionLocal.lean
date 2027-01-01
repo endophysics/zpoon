@@ -38,14 +38,50 @@ structure LocalActionOpeningSecurity {result} (site : LocalSite result) (p : Pri
     ResidualConditions Zcash.Primitives.Pallas.group
       (RedPallas.algorithms LocalDecision.aggregate) site.source site.plan site ws
 
-/-- Select one extraction context for each original site. The checked
-aggregate and signature verdicts come from `FullActions`, not this context. -/
+/-- The site was returned at this covered-job slot by full-local Action
+authorization. Being `Original` does not suffice: proof-only sites can also
+be original, but do not carry the local signature checks. -/
+def ReturnedActionAt {result} (slot : Nat) (site : LocalSite result) : Prop :=
+  ∃ inventory, LocalAuthorization.runFor true LocalDecision.check result.checked.scope = .ok inventory ∧
+    inventory.val[slot]? = some site
+
+theorem ReturnedActionAt.full {result slot} {site : LocalSite result}
+    (reached : ReturnedActionAt slot site) : site.Full := by
+  obtain ⟨inventory, ran, atSite⟩ := reached
+  exact LocalAuthorization.runFor_full ran site (List.mem_of_getElem? atSite)
+
+theorem fullLocalActionRun {out : Finished LocalDecision.check} {inventory}
+    (checked : out.ActionChecked .fullLocal) (returned : out.action = some inventory) :
+    LocalAuthorization.runFor true LocalDecision.check out.result.checked.scope = .ok inventory := by
+  obtain ⟨actual, found, ran⟩ := checked
+  cases Option.some.inj (found.symm.trans returned)
+  exact ran
+
+/-- Select one extraction context for each actual full-local Action return.
+Original-byte provenance and authorization are read from the finisher. -/
 structure FullLocalOpeningSecurity (keys : SaplingGroth16.Keys) (p : Primitives) (edge : Branch.Edge) where
   compatible : Compatible p
-  action : ∀ {result}, result = edge.result → ∀ site : LocalSite result,
-    site.source.Original edge.result.prepared edge.result.commitments.projection edge.source.raw →
-    LocalActionOpeningSecurity site p
+  action : ∀ {result}, result = edge.result → ∀ (slot : Nat) (site : LocalSite result),
+    ReturnedActionAt slot site → LocalActionOpeningSecurity site p
   sapling : JointSaplingSecurity keys edge
+
+/-- Two projections of the same designated producer output give the same
+ordered inventory. This uses the returned witness, not public-input equality
+or uniqueness of witnesses satisfying the Action relation. -/
+theorem extractedInventory_unique {b f p left right}
+    (a : Extracted b f p left) (c : Extracted b f p right) : left = right := by
+  obtain ⟨w, aReturned, aRows⟩ := a.returned
+  obtain ⟨v, cReturned, cRows⟩ := c.returned
+  have same := Sum.inl.inj (Option.some.inj (aReturned.symm.trans cReturned))
+  subst v
+  apply List.ext_getElem?
+  intro i
+  by_cases bounded : i < b.actions.length
+  · obtain ⟨_, _, _, _, _, _, aRow⟩ := aRows ⟨i, bounded⟩
+    obtain ⟨_, _, _, _, _, _, cRow⟩ := cRows ⟨i, bounded⟩
+    exact aRow.trans cRow.symm
+  · rw [List.getElem?_eq_none (by rw [← a.ordered.length_eq]; omega),
+      List.getElem?_eq_none (by rw [← c.ordered.length_eq]; omega)]
 
 /-- The returned Action site supplies the actual verification evidence.
 Only the ordered return from the designated producer can enter accounting. -/
@@ -53,27 +89,31 @@ inductive JointActionSite (out : Finished LocalDecision.check) (e : Branch.Edge)
     (p : Primitives) {keys : SaplingGroth16.Keys} (security : FullLocalOpeningSecurity keys p e)
     (pool : Pool) (i : Nat) : ActionAuthorization.Occurrence → Plan → List AuxiliaryInputs → Prop
   | recorded {inventory} {slot : Nat} {site : LocalSite out.result} {ws}
-    (same : out.result = e.result) :
-    out.action = some inventory → inventory.val[slot]? = some site →
+    (same : out.result = e.result)
+    (returned : out.action = some inventory)
+    (ran : LocalAuthorization.runFor true LocalDecision.check out.result.checked.scope = .ok inventory)
+    (atSite : inventory.val[slot]? = some site) :
     site.source.pool = pool → site.source.job.txIndex = i →
-    (original : site.source.Original e.result.prepared e.result.commitments.projection e.source.raw) →
-    Verification (RedPallas.algorithms LocalDecision.aggregate) site.source site.plan →
-    Extracted (input site.source site.plan) (security.action same site original).family p ws →
+    site.source.Original e.result.prepared e.result.commitments.projection e.source.raw →
+    Extracted (input site.source site.plan) (security.action same slot site ⟨inventory, ran, atSite⟩).family p ws →
     JointActionSite out e p security pool i site.source site.plan ws
 
 /-- Read back the designated producer's return and its Binding opening on
-the same Original site and witness list. -/
+the same original, full-local site and witness list. -/
 theorem JointActionSite.certified {keys e p pool i source plan ws} {out : Finished LocalDecision.check}
     {security : FullLocalOpeningSecurity keys p e} (used : JointActionSite out e p security pool i source plan ws) :
-    ∃ (same : out.result = e.result) (site : LocalSite out.result)
-        (original : site.source.Original e.result.prepared e.result.commitments.projection e.source.raw)
-        (extracted : Extracted (input site.source site.plan) (security.action same site original).family p ws),
+    ∃ (same : out.result = e.result) (slot : Nat) (site : LocalSite out.result)
+        (reached : ReturnedActionAt slot site)
+        (extracted : Extracted (input site.source site.plan) (security.action same slot site reached).family p ws),
+      site.source.Original e.result.prepared e.result.commitments.projection e.source.raw ∧
       site.source = source ∧ site.plan = plan ∧
-      ∃ zero, ((security.action same site original).residual ws extracted).bindingReturned zero := by
+      ∃ zero, ((security.action same slot site reached).residual ws extracted).bindingReturned zero := by
   cases used with
-  | @recorded inventory slot site ws same returned atSite samePool sameOrdinal original verified extracted =>
-    obtain ⟨zero, atZero⟩ := ((security.action same site original).residual ws extracted).binding verified.binding
-    exact ⟨same, site, original, extracted, rfl, rfl, zero, atZero⟩
+  | @recorded inventory slot site ws same _ ran atSite _ _ original extracted =>
+    let reached : ReturnedActionAt slot site := ⟨inventory, ran, atSite⟩
+    obtain ⟨zero, atZero⟩ := ((security.action same slot site reached).residual ws extracted).binding
+      (site.localVerification reached.full).binding
+    exact ⟨same, slot, site, reached, extracted, original, rfl, rfl, zero, atZero⟩
 
 /-- Select the original scheduled Action aggregate from the worker's actual
 returned inventory, including both signature roles. This uses the same
@@ -99,10 +139,12 @@ theorem actionOpened_of_fullLocal {sha hash sinsemilla pedersen e keys p} {out :
   obtain ⟨site, member, samePool, sameOrdinal, _, modern⟩ :=
     inventory.atBundle done.source.preparation.binding atOut present policy (.inl coverage) context
   obtain ⟨slot, atSite⟩ := List.getElem?_of_mem member
+  have ran := fullLocalActionRun done.source.action returned
+  let reached : ReturnedActionAt slot site := ⟨inventory, ran, atSite⟩
   obtain ⟨originalOut, inputs, _, verified, _, _⟩ := checked site member
   have original : site.source.Original e.result.prepared e.result.commitments.projection e.source.raw :=
     same ▸ originalOut
-  let selected := security.action same site original
+  let selected := security.action same slot site reached
   obtain ⟨support, linked⟩ := selected.linked
   obtain ⟨ws, extracted⟩ := linked.extract (site.formalPostNu63 modern) security.compatible selected.exclusions
   have net := inventoryBalance original inputs.toSourcePlanFields verified.binding
@@ -114,7 +156,7 @@ theorem actionOpened_of_fullLocal {sha hash sinsemilla pedersen e keys p} {out :
   cases Option.some.inj bundled
   exact ⟨site.source, site.plan, ws,
     ⟨atTx, present, samePool, sameOrdinal, original, inputs, modern.symm ▸ extracted.ordered, balance.trans net⟩,
-    .recorded (slot := slot) same returned atSite samePool sameOrdinal original verified extracted⟩
+    .recorded (slot := slot) same returned ran atSite samePool sameOrdinal original extracted⟩
 
 /-- Local Action and local Sapling openings of the one returned result. The
 concrete Action selector computes its original signing digests with BLAKE2b. -/

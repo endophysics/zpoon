@@ -95,7 +95,7 @@ theorem firstOriginal_complete {memory : Memory} {sdk} {cfg : Config} {genesis} 
     (genesisSource : Opening sdk cfg.profile genesis) (execution : cfg.execution = .local sdk)
     (refs : StartHost) (physical : refs.live 9 s)
     (allocation : ∀ p root t, BranchProbe.RawLocalOpening.Opened refs BranchProbe.RawLocalOpening.canonicalKeys sdk cfg.profile genesis p root t →
-      memory.available t)
+      ReadyToOpen memory cfg p root t)
     (source : ∀ root, LocalHeader.GenesisSource cfg.profile genesis root → Valid sdk root input child)
     (clock : input.receivedAt < 2 ^ 64)
     (services : ∀ h i root t, LiveAt memory sdk root h i t →
@@ -418,9 +418,11 @@ def transferThenObserve (h : Handle) (ticket : Ticket) :
   match ← checkpoint h with
   | .error e => return .error e
   | .ok cut =>
+    let _ ← observe h
     match ← openCut cut with
     | .error e => return .error e
     | .ok fresh =>
+      let _ ← openCut cut
       let answer ← install fresh ticket
       let visible ← observe fresh
       return .ok (fresh,answer,visible)
@@ -428,7 +430,9 @@ def transferThenObserve (h : Handle) (ticket : Ticket) :
 /-- The witness is for the actual public bind program. No caller hypothesis
 that a later operation will succeed, or that a stale ticket fails. -/
 theorem transferThenObserve_checked {memory sdk root h i s} (live : LiveAt memory sdk root h i s)
-    (ticket : Ticket) :
+    (ticket : Ticket)
+    (oldFrame : ∀ t, HandleSpent memory h t → HandleFrame memory h t)
+    (cutFrame : ∀ cut t, CutSpent memory cut t → CutFrame memory cut t) :
     At (transferThenObserve h ticket) s (fun a t => ∃ final,
       (∃ fresh j, a = .ok (fresh,.error .stale,.ok i.observation) ∧
         final = Session.Owner.live root fresh j ∧ j.book = i.book ∧ j.rank = i.rank) ∧
@@ -437,10 +441,14 @@ theorem transferThenObserve_checked {memory sdk root h i s} (live : LiveAt memor
   refine Session.Ready.run (owner := .live root h i) ?_ live
   unfold transferThenObserve
   refine .step .checkpoint_complete ?_
-  rintro _ _ _ _ ⟨cut,j,rfl,book,rank,_,rfl,_,observation,_⟩ checked
+  rintro _ _ _ _ ⟨cut,j,rfl,book,rank,_,rfl,spent,observation,_⟩ checked
   have retired := CutAt.noTicket checked
+  refine .step (.observe_transferred spent (oldFrame _ spent)) ?_
+  rintro _ _ _ _ ⟨rfl,rfl,_⟩ _
   refine .step .openCut_complete ?_
-  rintro _ _ _ _ ⟨fresh,rfl,rfl,_,_⟩ _
+  rintro _ _ _ _ ⟨fresh,rfl,rfl,consumed,_⟩ _
+  refine .step (.openCut_transferred consumed (cutFrame _ _ consumed)) ?_
+  rintro _ _ _ _ ⟨rfl,rfl,_⟩ _
   refine .step (.install_stale_without_nomination retired ticket none) ?_
   rintro _ _ _ _ ⟨rfl,rfl⟩ _
   refine .step .observe_complete ?_

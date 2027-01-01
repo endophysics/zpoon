@@ -73,7 +73,7 @@ import Tests.ScriptLocalDependencies
 import Tests.WorkerCaptureCompatibility
 import Tests.SaplingLifecycleCases
 import Tests.ShieldedLifecycleDependencies
-import Tests.Sha512
+import Tests.Sha512.Kat
 import Tests.Ed25519DecodeBoundary
 import Tests.Ed25519Profiles
 import Tests.SproutStatement

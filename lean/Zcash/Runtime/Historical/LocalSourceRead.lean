@@ -34,12 +34,9 @@ theorem preparation_of_checked {sdk providers equihash replay limit controller i
   obtain ⟨_,_,seen,_,_⟩ := done.localTrees original owned
   exact ⟨scope,preparationReadback original prepared seen invariant⟩
 
-/-- Parent semantics and explicit remaining authorization obligations.
-Frontier and history meanings are independent of local cache checks. The
-JoinSplit and shielded authorization conditions concern the original
-occurrences, not worker success. In particular, `Allowed` quantifies over
-Sapling key packages beyond the one used by the worker; this bridge does
-not infer those equations or Action source equations from its inventory. -/
+/-- Parent semantics and authorization for every independently represented
+preparation. `allowed_of_checked_at` needs authorization only for the actual
+returned preparation, including its resolved previous-output contexts. -/
 structure ReadAssumptions (sdk : JoinSplitPlan.Ed25519Deployment) (parent : State) (input : Input) : Prop where
   sprout : SproutConstruction.ParentFrontiers parent.sprout
   note : NoteParent parent
@@ -99,10 +96,16 @@ set_option maxHeartbeats 1300000 in
 it actually checked. Original preparation, checked deployment, active and
 inactive trees, receipt-derived counts and recovered outputs are read back
 from the worker, not supplied as `CheckedSourceFacts`. -/
-theorem allowed_of_checked {sdk providers equihash replay limit controller input}
+theorem allowed_of_checked_at {sdk providers equihash replay limit controller input}
     {ok : Checked controller (candidate input)} (selection : StartupSelection sdk providers)
     (ran : Returned (attemptWith providers limit (configured providers equihash replay) controller (candidate input)) (.ok ok))
-    (context : ReadContext sdk controller.active.state input) :
+    (sproutMeaning : SproutConstruction.ParentFrontiers controller.active.state.sprout)
+    (noteMeaning : NoteParent controller.active.state)
+    (historyMeaning : HistoryReadDomain controller.active.state input)
+    (parentInvariant : StateInvariant controller.active.state)
+    (authorization : Preparation controller.active.state input (recorded ok).result.checked.scope →
+      (∀ phgr groth, LocalOriginalRows.JoinSplitSource sdk phgr groth (recorded ok).result.checked.scope) ∧
+      (∀ keys, LocalOriginalGates.Source keys (recorded ok).result.checked.scope)) :
     Allowed sdk controller.active.state input (recorded ok).after := by
   have actual := checked_original selection ran
   obtain ⟨scope, packet, original, prepared, done, sprout, finished⟩ := actual.state
@@ -112,8 +115,8 @@ theorem allowed_of_checked {sdk providers equihash replay limit controller input
   have slots := treeSlots done.produced picked done.aligned folded.exactShapes owned
   obtain ⟨_, _, sapling, orchard, ironwood, history⟩ := treeFoldExact original.binding.2.2.2 seen folded slots
   have sproutParent : SproutConstruction.ParentFrontiers scope.prepared.before.sprout :=
-    original.binding.1.symm ▸ context.sprout
-  have noteParent : NoteParent scope.prepared.before := original.binding.1.symm ▸ context.note
+    original.binding.1.symm ▸ sproutMeaning
+  have noteParent : NoteParent scope.prepared.before := original.binding.1.symm ▸ noteMeaning
   have originalTrees := seen.sprout.frontierReadback sproutParent
   have saplingExact : (recorded ok).result.completion.sapling = tree.sapling := by rw [installed]; exact sapling
   have orchardExact : (recorded ok).result.completion.orchard = tree.orchard := by rw [installed]; exact orchard
@@ -124,7 +127,7 @@ theorem allowed_of_checked {sdk providers equihash replay limit controller input
   have roots : tree.roots = CheckedHistory.PoolRoots.ofCompletion (recorded ok).result.completion := by
     simp only [LocalTrees.Result.roots, CheckedHistory.PoolRoots.ofCompletion, saplingExact, orchardExact, ironwoodExact]
   have historyPlan := roots ▸ historyExact.symm ▸ seen.history
-  have preparation := preparationReadback original prepared seen context.parentInvariant
+  have preparation := preparationReadback original prepared seen parentInvariant
   obtain ⟨countPlan, countFound, _, count⟩ := done.sigops finished
   have counts := (sigopsPlan_eq countFound) ▸ count
   have absent (off : scope.selected.headerRoot ≠ .historyAndAuthorization) :
@@ -140,10 +143,10 @@ theorem allowed_of_checked {sdk providers equihash replay limit controller input
   have orchardRecovery : providers.state.orchardRecovery = true := by rw [selection.startup.state]; rfl
   have outputs := WorkerCompletion.LocalSourceRecovery.ofInstalled original done recovery orchardRecovery sCheck iCheck
   have era := supports_of_return selection original ran
-  have historySource := historySource_of_readback context.history original historyPlan done.accepted
+  have historySource := historySource_of_readback historyMeaning original historyPlan done.accepted
   obtain ⟨_,packetSource⟩ := produced_cast (LocalOriginalRows.selectedPlan_eq selection.startup) done.produced
   have stateSource := LocalOriginalRows.statePrimitive_of_produced original packetSource
-  have authSource := context.authorization scope original
+  obtain ⟨joinSource, authSource⟩ := authorization (done.scope_eq.symm ▸ preparation)
   apply actual.allowed
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [MixedBlockValidation.Accepted.prepared, done.scope_eq]; exact preparation.fold
@@ -159,8 +162,17 @@ theorem allowed_of_checked {sdk providers equihash replay limit controller input
   · rw [done.scope_eq]; exact counts
   · rw [done.scope_eq]; exact absent
   · rw [done.scope_eq]; exact outputs
-  · rw [done.scope_eq]
-    exact fun phgr groth => ⟨context.joinSplit scope original phgr groth, stateSource⟩
-  · rw [done.scope_eq]; exact authSource
+  · exact fun phgr groth => ⟨joinSource phgr groth, done.scope_eq.symm ▸ stateSource⟩
+  · exact authSource
+
+/-- Compatibility for callers that already supply authorization on the
+stronger, all-preparations domain. -/
+theorem allowed_of_checked {sdk providers equihash replay limit controller input}
+    {ok : Checked controller (candidate input)} (selection : StartupSelection sdk providers)
+    (ran : Returned (attemptWith providers limit (configured providers equihash replay) controller (candidate input)) (.ok ok))
+    (context : ReadContext sdk controller.active.state input) :
+    Allowed sdk controller.active.state input (recorded ok).after :=
+  allowed_of_checked_at selection ran context.sprout context.note context.history context.parentInvariant
+    (fun preparation => ⟨context.joinSplit _ preparation.original, context.authorization _ preparation.original⟩)
 
 end Zcash.Runtime.Historical.BranchProbe.LocalSource

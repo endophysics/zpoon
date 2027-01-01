@@ -466,7 +466,7 @@ theorem validate_stale_generation {memory sdk root h i j s x path}
       simp [retired]
     simp only [received.generation,bindIO,EST.bind,ptr,pureIO,retiredBit,Bool.false_and]
   apply bind_at owned
-  exact At.pure ⟨memory.held_of transfer locked,fun _ stored _ =>
+  exact At.pure ⟨⟨memory.held_of transfer locked,.keep⟩,fun _ stored _ =>
     ⟨rfl,(sessionPrivate% LiveAt.mk) ⟨live,stored,coordinates,session,controller⟩
       current.selection current.registry⟩⟩
 
@@ -517,7 +517,7 @@ theorem install_stale_after_refusal {memory sdk root h i j s x checkedBudget f t
     rw [stopped.generation]
     simp
   simp only [stale,Bool.and_false,Bool.false_and,Bool.false_eq_true,↓reduceIte]
-  exact At.pure ⟨memory.held_of transfer locked,fun _ stored _ => ⟨rfl,
+  exact At.pure ⟨⟨memory.held_of transfer locked,.keep⟩,fun _ stored _ => ⟨rfl,
     (sessionPrivate% LiveAt.mk) ⟨live,stored,coordinates,session,controller⟩ after.selection after.registry⟩⟩
 
 private theorem classify_stops (f : Failure) :

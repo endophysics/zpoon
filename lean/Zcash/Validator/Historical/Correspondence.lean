@@ -1,11 +1,20 @@
 import Zcash.Validator.Historical.CorrespondenceReadback
-import Zcash.Runtime.Historical.LocalSourceRead
+import Zcash.Runtime.Historical.LocalAuthorizedRead
+import Zcash.Runtime.Historical.LocalRepresentedRead
 
 namespace Zcash.Validator.Historical.Proofs
 
 open Zcash.Chain.Historical Zcash.Chain.Historical.Branch
+open Zcash.Validation.Historical Zcash.Validation.Historical.LocalState
 open Zcash.Runtime.Historical Zcash.Runtime.Historical.BranchProbe Zcash.Runtime.Historical.BranchProbe.LocalSource
-open Zcash.Validation.Historical WorkerReplay
+open WorkerReplay
+
+/-- Parent frontier and history interpretation. All authorization checks
+are recovered from the actual checked scope, not supplied by the caller. -/
+structure ParentRead (parent : State) (input : Input) : Prop where
+  sprout : SproutConstruction.ParentFrontiers parent.sprout
+  note : NoteParent parent
+  history : HistoryReadDomain parent input
 
 /-- A validation output corresponds to an original source successor only
 when the actual returned token identifies this rank, parent, and input. -/
@@ -18,14 +27,14 @@ rank in the live registry; no successful source condition or `CheckHost`
 is needed to invert the operation. -/
 theorem validate_success_sound {memory sdk root h i s t x path r}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
-    (semantic : ReadAssumptions sdk path.state x.source)
+    (semantic : ParentRead path.state x.source)
     (finish : Finalize memory h i (checkCommand x))
     (actual : validate h x 1 s = .ok (.ok r) t) :
     RetainedSuccessor x r.state r ∧ Valid sdk path.state x.source r.state := by
   obtain ⟨selected⟩ := current.selection
   obtain ⟨checked,ran,retained⟩ := validate_retained_readback current received finish actual
   have prior := (current.registry.tips _ (findTip_member received.parent)).invariant current.registry.invariant
-  have source := allowed_of_checked selected ran ⟨semantic,prior⟩
+  have source := allowed_of_checked_authorized selected ran semantic.sprout semantic.note semantic.history prior actionReaderSound
   exact ⟨⟨retained.rank,retained.parent,retained.source,rfl⟩,retained.state.symm ▸ source⟩
 
 /-- Adequately supplied source validity returns the exact retained token and
@@ -49,7 +58,7 @@ and describes primitive service at the reached sites under source validity.
 Neither supportedness nor success is a disjunction of source verdicts. -/
 theorem validate_correspondence {memory sdk root h i s t x path out child}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
-    (semantic : ReadAssumptions sdk path.state x.source)
+    (semantic : ParentRead path.state x.source)
     (host : ∀ source : Valid sdk path.state x.source child, CheckHost memory sdk h i x path child source)
     (finish : Finalize memory h i (checkCommand x))
     (actual : validate h x 1 s = .ok out t) :

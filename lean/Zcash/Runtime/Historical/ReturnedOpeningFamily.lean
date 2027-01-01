@@ -27,18 +27,18 @@ structure ReturnedActionSecurity {result} (site : Zcash.Chain.Historical.Ironwoo
 def FullLocalOpeningSecurity.ofProducer {keys primitives e}
     (era : ActionEra e.result.prepared) (compatible : Zcash.Pools.Orchard.Statement.Ironwood.Compatible primitives)
     (sapling : JointSaplingSecurity keys e)
-    (action : ∀ {result}, result = e.result → ∀ site : Zcash.Chain.Historical.Ironwood.LocalSite result,
-      site.source.Original e.result.prepared e.result.commitments.projection e.source.raw →
-      ReturnedActionSecurity site primitives) :
+    (action : ∀ {result}, result = e.result →
+      ∀ (slot : Nat) (site : Zcash.Chain.Historical.Ironwood.LocalSite result),
+        ReturnedActionAt slot site → ReturnedActionSecurity site primitives) :
     FullLocalOpeningSecurity keys primitives e := by
   refine ⟨compatible, ?_, sapling⟩
-  intro result same site original
+  intro result same slot site reached
   have active : result.checked.scope.prepared.era.hasIronwood = true := by
     change result.prepared.era.hasIronwood = true
     rw [same]
     rcases era with h | h <;> simp [h, Zcash.Upgrades.Historical.Era.hasIronwood]
   have modern := site.postNu63_of_active active
-  let selected := action same site original
+  let selected := action same slot site reached
   exact ⟨selected.run.family, ⟨site.supportedPostNu63 modern, selected.run.matches modern⟩,
     selected.exclusions, selected.residual⟩
 
@@ -81,22 +81,26 @@ theorem JointActionSite.returnedAt {keys e p pool i source plan ws} {out : Finis
     ∃ (same : out.result = e.result)
       (inventory : LocalAuthorization.Inventory LocalDecision.check out.result.checked.scope)
       (slot : Nat) (site : Zcash.Chain.Historical.Ironwood.LocalSite out.result)
-      (original : site.source.Original e.result.prepared e.result.commitments.projection e.source.raw)
+      (ran : LocalAuthorization.runFor true LocalDecision.check out.result.checked.scope = .ok inventory)
+      (indexed : inventory.val[slot]? = some site)
       (output : Zcash.Primitives.Ironwood.Deployment.Extracted
-        (input site.source site.plan) (security.action same site original).family p ws),
-      out.action = some inventory ∧ inventory.val[slot]? = some site ∧
+        (input site.source site.plan) (security.action same slot site ⟨inventory, ran, indexed⟩).family p ws),
+      out.action = some inventory ∧
       (LocalAuthorization.jobs out.result.checked.scope inventory.fullCoverage)[slot]? = some source.job ∧
+      site.source.Original e.result.prepared e.result.commitments.projection e.source.raw ∧
       site.source = source ∧ site.plan = plan ∧ source.pool = pool ∧ source.job.txIndex = i ∧
       ActionAuthorization.Verification (RedPallas.algorithms LocalDecision.aggregate) source plan ∧
-      ∃ zero, ((security.action same site original).residual ws output).bindingReturned zero := by
+      ∃ zero, ((security.action same slot site ⟨inventory, ran, indexed⟩).residual ws output).bindingReturned zero := by
   cases used with
-  | @recorded inventory slot site ws same returned indexed poolEq ordinal original verified output =>
+  | @recorded inventory slot site ws same returned ran indexed poolEq ordinal original output =>
     have jobAt : (LocalAuthorization.jobs out.result.checked.scope inventory.fullCoverage)[slot]? =
         some site.source.job := by
       rw [← inventory.property, List.getElem?_map, indexed]
       rfl
-    obtain ⟨zero, bound⟩ := ((security.action same site original).residual ws output).binding verified.binding
-    exact ⟨same, inventory, slot, site, original, output, returned, indexed, jobAt, rfl, rfl,
+    let reached : ReturnedActionAt slot site := ⟨inventory, ran, indexed⟩
+    have verified := site.localVerification reached.full
+    obtain ⟨zero, bound⟩ := ((security.action same slot site reached).residual ws output).binding verified.binding
+    exact ⟨same, inventory, slot, site, ran, indexed, output, returned, jobAt, original, rfl, rfl,
       poolEq, ordinal, verified, zero, bound⟩
 
 /-- The selected Sapling transcript is found in the returned inventory with
@@ -128,7 +132,7 @@ theorem JointActionSite.wrongOwner {keys e p pool i source plan ws} {out : Finis
     (wrong : source.pool ≠ pool ∨ source.job.txIndex ≠ i) : ¬ JointActionSite out e p security pool i source plan ws := by
   intro used
   cases used with
-  | recorded _ _ _ poolEq ordinal _ _ _ => exact wrong.elim (· poolEq) (· ordinal)
+  | recorded _ _ _ _ poolEq ordinal _ _ => exact wrong.elim (· poolEq) (· ordinal)
 
 /-- Read back a physical retained ordinal on both branches. The whole edge
 is transported, including parent, issuance and accepted transcript, not a

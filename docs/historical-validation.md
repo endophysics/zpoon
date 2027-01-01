@@ -10,15 +10,17 @@ An `Except.ok` publication is not a commitment. Inspect `committed`,
 [session theorem](../lean/Zcash/Validator/Historical/Session.lean) uses
 the actual public IO calls, including the error arms. Its scope is the
 closed list of supplied cases, not every possible defect or host failure.
-No rule relies on the spelling of a diagnostic string.
+Diagnostic text in an exact return is not a classification rule.
 
 | Reached case | Installed state and retained data | Counters, ownership and delivery |
 |---|---|---|
+| Oversize, configuration or genesis refusal | No handle allocated; same entry world. | No invocation or delivery. |
 | Raw genesis | Original genesis at rank zero | Live owner; generation zero. The selected keys are fixed in the canonical specialization. |
 | Read, missing rank, local residual, stale token, wrong receipt mode or caller bounds | Same index. A ready local residual is empty; a nonempty external receipt list is not a local verdict. | No command report. In particular a foreign or stale capability is not a negative consensus result. |
 | Undecodable bytes, repeated notice or already checked rank | No new notice or edge. A repeated notice uses its existing ordinal; checking an occupied rank is a duplicate. | `ReportOnly` keeps the selection session, rank and nomination; reported progress zero. |
+| Same bytes at an earlier time than the first receipt | The notice keeps its original time and ordinal; the check fails association, not consensus. | Reported stale, not the early stale-token exit. |
 | Fresh receipt, then successful validation | Register a notice; retain the exact child of its parent without installing it. A checked side tip can compete later. | Reacquire current coordinates after book changes. Validation reports no publication and zero replacement progress. |
-| Reached semantic refusal, time deferral, context failure or zero attempt quota | Keep incumbent, ranks, notices and limits. Record the reached cause at the submitted ordinal. Only the applicable semantic cases exclude an allowed successor. | `RefusedAt`: generation and revision each advance once; the saved slot may remain but old coordinates are stale. Zero progress. |
+| Reached semantic refusal, time deferral, context failure or zero attempt quota | Keep incumbent, ranks, notices and limits. Record the reached cause at the submitted ordinal. Only the applicable semantic cases exclude an allowed successor. | `RefusedAt`: generation and revision each advance once; the saved slot may remain but old coordinates are stale. Zero progress. If mandatory recording fails, the storage result below takes precedence, including at zero quota. |
 | Mandatory receipt, election, configuration, rewind or validation storage refusal | Keep incumbent, tips, notices, limits and prior refusal history. No pending candidate becomes checked. A denied attempt and a denied final decision are distinct. | Generation advances once; revision unchanged. Clear the saved ticket. Report no commit and zero progress. |
 | Election or policy refusal | Compare only eligible retained paths. Election returns the greatest-work ticket; refusal leaves the book and clears the slot. A denied rewind does not install. | A new nomination replaces the old token even for the same winner. Policy refusal is not invalidity. |
 | Private replacement stopped after `k` successful blocks | Retain the old incumbent, tips and notices, including on failure of the next mandatory append. No suffix of the private replacement becomes active. | `InterruptedAt`: progress `k`, generation advances by `k + 1`, same revision, saved ticket cleared. |
@@ -35,6 +37,13 @@ prefix, a returned error and a committed state with missing output have
 different continuation certificates. `install_committed_replay` identifies
 the winning comparison and replay from the actual committed return;
 `install_returned_at` ties it to a live index under the reached host laws.
+
+`Session.Supply` includes positive check budgets and publication with
+`some ticket.required` as well as the default. `RankCoordinates` tracks
+active ancestors across checks, installation and rewind. A failed read of a
+spent cell preserves the other owner under the stated unlock frame. The
+storage contract admits the startup payload and closed facade updates,
+not allocation of arbitrary predicates on the IO world.
 
 Sequential memory, allocation, reference identity, mutex operations,
 private work budgets, reached storage, report and cleanup services remain

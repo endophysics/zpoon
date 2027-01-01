@@ -38,40 +38,56 @@ private def mutexValue (r : IO.Ref α) (m : Std.BaseMutex) : Std.Mutex α := (mu
 
 private def fileSlot (a : Report.Attempts) : IO.Ref FileSlot := (reportPrivate% Attempts.file) a
 
-/-- The state of the command thread's native resources. `unchanged` describes
-operations that cannot touch any owned handle/cut cell. In particular, it does
-not require arbitrary actions or arbitrary worlds to preserve an owner. -/
-structure Memory where
+/-- Only the actual first allocations. In particular there is no constructor
+for an arbitrary function on the IO world, or even for a nonempty document. -/
+inductive Initial {V : Type} (admits : V → Prop) : {α : Type} → α → Prop where
+  | live {v : V} (ok : admits v) : Initial admits (some v)
+  | token : Initial admits ()
+  | failed : Initial admits false
+  | file : Initial admits (none : FileSlot)
+  | stats : Initial admits ((reportPrivate% AttemptStats.mk) 0 0 0 0 none)
+  | diagnostic : Initial admits (none : Option Report.Document)
+
+/-- One command thread, one payload type and a closed family of writes.
+Only a previously issued cell can be released. Merely knowing a base lock
+is held does not authorize an arbitrary reference with that lock. -/
+structure Store (V : Type) (update : V → V → Prop) where
   available : World → Prop
-  cell : {α : Type} → Std.Mutex α → α → World → Prop
+  admits : V → Prop
+  advance : ∀ {x y}, admits x → update x y → admits y
+  cell : Std.Mutex (Option V) → Option V → World → Prop
+  admitted : ∀ {m x s}, cell m (some x) s → admits x
   held : Std.BaseMutex → World → Prop
   unchanged : World → World → Prop
   refl : ∀ s, unchanged s s
   trans : ∀ {s t u}, unchanged s t → unchanged t u → unchanged s u
   available_of : ∀ {s t}, unchanged s t → available s → available t
-  cell_of : ∀ {α : Type} {m : Std.Mutex α} {x s t}, unchanged s t → cell m x s → cell m x t
+  cell_of : ∀ {m x s t}, unchanged s t → cell m x s → cell m x t
   held_of : ∀ {m s t}, unchanged s t → held m s → held m t
-  allocate : ∀ {α : Type} {s}, available s → ∀ x : α, ∃ r t,
-    (IO.mkRef x) s = .mk r t ∧ unchanged s t
-  mutex : ∀ {α : Type} {r : IO.Ref α} {x s t}, IO.mkRef x s = .mk r t → available s →
-    ∃ m u, Std.BaseMutex.new t = .mk m u ∧ cell (mutexValue r m) x u ∧ unchanged t u
-  enter : ∀ {α : Type} {m : Std.Mutex α} {x s}, cell m x s → ∃ t u,
-    m.mutex.lock s = .mk () t ∧ ((mutexRef m).get : BaseIO α) t = .mk x u ∧
+  allocate : ∀ {α : Type} {s}, available s → ∀ x : α, Initial admits x → ∃ r t,
+    IO.mkRef x s = .mk r t ∧ unchanged s t
+  mutex : ∀ {r : IO.Ref (Option V)} {x s t}, IO.mkRef (some x) s = .mk r t → available s → admits x →
+    ∃ m u, Std.BaseMutex.new t = .mk m u ∧ cell (mutexValue r m) (some x) u ∧ unchanged t u
+  enter : ∀ {m x s}, cell m x s → ∃ t u,
+    m.mutex.lock s = .mk () t ∧ ((mutexRef m).get : BaseIO (Option V)) t = .mk x u ∧
       held m.mutex u ∧ available u
-  leave : ∀ {α : Type} {m : Std.Mutex α} {s}, held m.mutex s → ∀ x : α, ∃ t u,
+  leave : ∀ {m a old s}, cell m old a → held m.mutex s → ∀ x : Option V,
+    (∀ v, x = some v → admits v) → ∃ t u,
     ((mutexRef m).set x : BaseIO Unit) s = .mk () t ∧ m.mutex.unlock t = .mk () u ∧ cell m x u ∧ available u ∧
-    (∀ {β : Type} {other : Std.Mutex β} {old}, other.mutex ≠ m.mutex → cell other old s → cell other old u)
-  freshMutex : ∀ {α : Type} {r : IO.Ref α} {x s t m u other},
-    IO.mkRef x s = .mk r t → Std.BaseMutex.new t = .mk m u → held other s → m ≠ other
+    (∀ {other : Std.Mutex (Option V)} {last}, other.mutex ≠ m.mutex → cell other last s → cell other last u)
+  freshMutex : ∀ {r : IO.Ref (Option V)} {x s t m u other},
+    IO.mkRef (some x) s = .mk r t → Std.BaseMutex.new t = .mk m u → held other s → m ≠ other
   sameKey : ∀ {s} (r : IO.Ref Unit), available s → ∃ t,
     r.ptrEq (m := BaseIO) r s = .mk true t ∧ unchanged s t
   differentKey : ∀ {s} {a b : IO.Ref Unit}, a ≠ b → available s → ∃ t,
     a.ptrEq (m := BaseIO) b s = .mk false t ∧ unchanged s t
 
+variable {V : Type} {update : V → V → Prop}
+
 /-- Primitive cleanup of this particular spool at its reached exit. The
 optional file is read and detached by the production `swap`; if present it
 is removed at that returned world. -/
-structure SpoolClose (memory : Memory) (spool : Report.Attempts) (s : World) : Prop where
+structure SpoolClose (memory : Store V update) (spool : Report.Attempts) (s : World) : Prop where
   physical : ∃ (old : FileSlot) (t : World),
     ((fileSlot spool).swap none : BaseIO FileSlot) s = .mk old t ∧
     memory.unchanged s t ∧
@@ -113,11 +129,11 @@ theorem finallyIO_readback {α β} {act : IO α} {finish : IO β} {s a t}
       exact ⟨u,congrArg (fun x => (EST.Out.ok x u : EST.Out IO.Error IO.RealWorld α))
         (EST.Out.ok.inj actual).1⟩
 
-theorem Memory.new_at {memory : Memory} {s} (ready : memory.available s) (x : α) :
-    ∃ m t, (Std.Mutex.new x : BaseIO (Std.Mutex α)) s = .mk m t ∧ memory.cell m x t ∧
+theorem Store.new_at {memory : Store V update} {s} (ready : memory.available s) (x : V) (ok : memory.admits x) :
+    ∃ m t, (Std.Mutex.new (some x) : BaseIO (Std.Mutex (Option V))) s = .mk m t ∧ memory.cell m (some x) t ∧
       memory.unchanged s t ∧ (∀ other, memory.held other s → m.mutex ≠ other) := by
-  obtain ⟨r,u,alloc,first⟩ := memory.allocate ready x
-  obtain ⟨m,t,new,cell,last⟩ := memory.mutex alloc ready
+  obtain ⟨r,u,alloc,first⟩ := memory.allocate ready (some x) (.live ok)
+  obtain ⟨m,t,new,cell,last⟩ := memory.mutex alloc ready ok
   refine ⟨mutexValue r m,t,?_,cell,memory.trans first last,fun other held => memory.freshMutex alloc new held⟩
   unfold Std.Mutex.new
   have bindST {β γ : Type} {a : BaseIO β} {f : β → BaseIO γ} (s : World) :
@@ -152,15 +168,15 @@ def SpoolStart (s : World) (spool : Report.Attempts) (t : World) : Prop :=
 /-- Opens the wrapper's actual two reference cells and proves that cleanup
 returns the computed value. The body provides file service only at its
 reached acknowledged cut, not at every possible result or every world. -/
-theorem withAttempts_at {memory : Memory} {α : Type} {s : World}
+theorem withAttempts_at {memory : Store V update} {α : Type} {s : World}
     {act : Report.Attempts → IO α} {post : α → World → Prop}
     (ready : memory.available s)
     (body : ∀ spool t, SpoolStart s spool t → memory.unchanged s t → memory.available t →
       At (act spool) t (fun out u => SpoolClose memory spool u ∧
         ∀ v, memory.unchanged u v → post out v)) :
     At (Report.withAttempts act 0) s post := by
-  obtain ⟨file,t,allocate,init⟩ := memory.allocate ready (none : FileSlot)
-  obtain ⟨stats,u,statsAt,more⟩ := memory.allocate (memory.available_of init ready) ({} : reportPrivate% AttemptStats)
+  obtain ⟨file,t,allocate,init⟩ := memory.allocate ready (none : FileSlot) .file
+  obtain ⟨stats,u,statsAt,more⟩ := memory.allocate (memory.available_of init ready) ({} : reportPrivate% AttemptStats) .stats
   let spool : Report.Attempts := (reportPrivate% Attempts.mk) file stats 0
   have both := memory.trans init more
   obtain ⟨out,v,ran,⟨old,w,swap,frame,remove⟩,done⟩ :=
@@ -195,13 +211,13 @@ theorem withAttempts_at {memory : Memory} {α : Type} {s : World}
 
 /-- Removing the spool lifetime from a successful return preserves the
 actual invocation and reached world. This is readback, not a second run. -/
-theorem withAttempts_readback {memory : Memory} {s : World}
+theorem withAttempts_readback {memory : Store V update} {s : World}
     {act : Report.Attempts → IO α} {answer t}
     (ready : memory.available s) (ran : Report.withAttempts act 0 s = .ok answer t) :
     ∃ spool u v, SpoolStart s spool u ∧ memory.available u ∧ act spool u = .ok answer v := by
-  obtain ⟨file,v,allocate,init⟩ := memory.allocate ready (none : FileSlot)
+  obtain ⟨file,v,allocate,init⟩ := memory.allocate ready (none : FileSlot) .file
   obtain ⟨stats,u,statsAt,more⟩ := memory.allocate (memory.available_of init ready)
-    ({} : reportPrivate% AttemptStats)
+    ({} : reportPrivate% AttemptStats) .stats
   let spool : Report.Attempts := (reportPrivate% Attempts.mk) file stats 0
   unfold Report.withAttempts at ran
   simp only [bindIO,EST.bind,lifted allocate] at ran

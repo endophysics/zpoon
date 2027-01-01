@@ -51,8 +51,9 @@ private def phgr (h : Handle) (blocks : System.FilePath) (receivedAt : Nat) : IO
 /-- Supply an exclusive TMPDIR to let this process exercise real mandatory
 spool failure without touching the parent process's temporary storage. -/
 def main (args : List String) : IO Unit := do
-  let [profile, blocks, tmp] := args
-    | throw (IO.userError "expected original profile, blocks directory and exclusive TMPDIR")
+  let sessionOnly := args.drop 3 == ["--session"]
+  let [profile, blocks, tmp] := if sessionOnly then args.take 3 else args
+    | throw (IO.userError "expected original profile, blocks directory, exclusive TMPDIR and optional --session")
   require ((← IO.getEnv "TMPDIR") == some tmp) "TMPDIR is not the exclusive test directory"
   let spool := System.FilePath.mk tmp
   let unavailable := System.FilePath.mk (tmp ++ ".unavailable")
@@ -98,13 +99,30 @@ def main (args : List String) : IO Unit := do
   let .error (.selection .wrongContext) ← validate old orphan
     | throw (IO.userError "framed block checked against the wrong parent did not refuse context")
   let first ← expect "receive" (receive old root one)
+  if sessionOnly then
+    let earlier ← expect "earlier receipt" (receive old root {one with receivedAt := one.receivedAt - 1})
+    let pre ← expect "before earlier check" (observe old)
+    let .error .stale ← validate old earlier | throw (IO.userError "earlier receipt associated")
+    let post ← expect "after earlier check" (observe old)
+    require (earlier.rank == first.rank && post.generation == pre.generation && post.revision == pre.revision &&
+      post.last.any fun d => !d.committed && d.progress == 0 && pre.last.any (·.invocation + 1 == d.invocation))
+      "reported stale treated as an early token error or an attempt"
+    let x ← expect "zero storage occurrence" (receive old root one)
+    IO.FS.rename spool unavailable
+    let denied ← try validate old x 0 finally IO.FS.rename unavailable spool
+    let .error (.operational .spool _) := denied | throw (IO.userError "quota masked mandatory spool denial")
+    let after ← expect "after denied quota" (observe old)
+    require (after.generation == post.generation + 1 && after.revision == post.revision &&
+      after.state.tip == root.state.tip) "denied quota installed or revised the book"
+    IO.println "earlier receipt reported stale; denied zero-budget check withheld; prior rank retained"
+  let first ← if sessionOnly then expect "reacquire receipt" (receive old root one) else pure first
   let .error (.quota quota) ← validate old first 0 | throw (IO.userError "check quota")
   require (quota.resource == .attemptBudget && quota.available == some 0 && quota.reached == some 0)
     "wrong attempt quota kind or counts"
   let .error .stale ← validate old first | throw (IO.userError "consumed occurrence")
   let x ← expect "receive retry" (receive old root one)
   require (x.rank == first.rank) "receipt ordinal changed"
-  let a ← expect "check first" (validate old x)
+  let a ← expect "check first" (validate old x 2)
   let early ← expect "receive early successor" (receive old a {two with receivedAt := 0})
   let .error (.deferred .time) ← validate old early | throw (IO.userError "early receipt was not deferred")
   let .error .stale ← validate old early | throw (IO.userError "deferred submission reused")
@@ -163,7 +181,7 @@ def main (args : List String) : IO Unit := do
     let undo ← expect "rewind" (rewind h h1)
     require (undo.committed && undo.installed.state.tip == a.state.tip) "rewound wrong ancestor"
     let retry ← expect "retry winner" (nominate h)
-    let final ← expect "healthy reinstall" (install h retry)
+    let final ← expect "healthy reinstall" (install h retry (some retry.required))
     let after ← expect "final state" (observe h)
     require (retry.required == 1 && retry.commonHeight == 1 && final.delivery == .complete && final.committed &&
       after.state.tip == b.state.tip && after.state.chainWork == b.state.chainWork &&
@@ -174,6 +192,6 @@ def main (args : List String) : IO Unit := do
       s!"incomplete stream: {count} frames, last={last.take 160}"
     IO.println s!"checked H1,H2 after time/context/quota contrast; quota progress={failed.progress}; mandatory spool withheld progress={notSaved.progress}; installed={after.state.height} tip={after.state.tip.displayHex} generation={after.generation}; incomplete delivery retained; replay={final.progress}; frames={count}"
     IO.println s!"original profile {cfg.profile.profileSha256}; supplied fingerprint and oversize inputs refused"
-    phgr h blocks one.receivedAt
+    unless sessionOnly do phgr h blocks one.receivedAt
   finally discard (close h)
   let .error .closed ← current h | throw (IO.userError "use after close")

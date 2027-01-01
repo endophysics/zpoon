@@ -34,7 +34,7 @@ private theorem withLive_keep {memory sdk root h i s} {α : Type}
   intro u locked ready
   refine (body live selected u locked ready).weaken ?_
   rintro ⟨after,out⟩ _ ⟨same,result,held⟩
-  exact ⟨held,fun _ stored _ => ⟨result,(sessionPrivate% LiveAt.mk)
+  exact ⟨⟨held,by change after = live at same; rw [same]; exact .keep⟩,fun _ stored _ => ⟨result,(sessionPrivate% LiveAt.mk)
     ⟨live,same ▸ stored,selected⟩ liveAt.selection liveAt.registry⟩⟩
 
 /-- `current` reads the installed path even if neither a new attempt nor a
@@ -255,6 +255,57 @@ theorem validateHybrid_nonempty {memory sdk root h i s x receipts} (liveAt : Liv
 
 -- A read of an empty cell returns without a write. This service is
 -- restricted to the lock and empty read reached from the entry world.
+/-- A pure lock/read-empty/unlock path. No assumption about a public
+command, next owner or validator result is made by this frame. -/
+def EmptyFrame (memory : Memory) (m : Std.Mutex (Option RawLive)) (s : World) : Prop :=
+  ∀ v u, m.mutex.lock s = .mk () v →
+    ((mutexRef m).get : BaseIO (Option RawLive)) v = .mk none u →
+    ∃ t, m.mutex.unlock u = .mk () t ∧ memory.unchanged s t
+
+def HandleFrame (memory : Memory) (h : Handle) (s : World) : Prop := EmptyFrame memory (handleCell h) s
+
+def CutFrame (memory : Memory) (cut : CheckedCut) (s : World) : Prop := EmptyFrame memory (cutCell cut) s
+
+private theorem emptyFrame_at {memory : Memory} {m : Std.Mutex (Option RawLive)} {s}
+    {act : Std.AtomicT (Option RawLive) IO α} {answer : α}
+    (spent : memory.cell m none s) (frame : EmptyFrame memory m s)
+    (body : ∀ v u, ((mutexRef m).get : BaseIO (Option RawLive)) v = .mk none u →
+      act (mutexRef m) v = .ok answer u) :
+    At (m.atomically act) s (fun out t => out = answer ∧ memory.unchanged s t) := by
+  obtain ⟨v,u,lock,read,_,_⟩ := memory.enter spent
+  obtain ⟨t,unlock,kept⟩ := frame v u lock read
+  refine ⟨answer,t,?_,rfl,kept⟩
+  rw [mutexAtomic]
+  apply finallyIO _ (lifted unlock)
+  simp only [bindIO, EST.bind, lifted lock, body v u read]
+
+theorem observe_transferred {memory h s} (spent : HandleSpent memory h s) (frame : HandleFrame memory h s) :
+    At (observe h) s (fun out t => out = .error .closed ∧ memory.unchanged s t) := by
+  unfold observe
+  unfoldHistorical withLive
+  apply emptyFrame_at spent frame
+  intro v u read
+  have readIO : ((mutexRef (handleCell h)).get : IO (Option RawLive)) v = .ok none u := lifted read
+  simp only [atomicBind, atomicGet, bindIO, EST.bind, readIO, atomicPure, pureIO]
+
+theorem openCut_transferred {memory cut s} (spent : CutSpent memory cut s) (frame : CutFrame memory cut s) :
+    At (openCut cut) s (fun out t => out = .error .closed ∧ memory.unchanged s t) := by
+  unfold openCut
+  apply emptyFrame_at spent frame
+  intro v u read
+  have readIO : ((mutexRef (cutCell cut)).get : IO (Option RawLive)) v = .ok none u := lifted read
+  simp only [atomicBind, atomicGet, bindIO, EST.bind, readIO, atomicPure, pureIO]
+
+theorem LiveAt.frame {memory sdk root h i s t} (before : LiveAt memory sdk root h i s)
+    (same : memory.unchanged s t) : LiveAt memory sdk root h i t := by
+  obtain ⟨l,cell,selected⟩ := before.storage
+  exact (sessionPrivate% LiveAt.mk) ⟨l,memory.cell_of same cell,selected⟩ before.selection before.registry
+
+theorem CutAt.frame {memory sdk root cut i s t} (before : CutAt memory sdk root cut i s)
+    (same : memory.unchanged s t) : CutAt memory sdk root cut i t := by
+  obtain ⟨l,cell,selected⟩ := before.storage
+  exact (sessionPrivate% CutAt.mk) ⟨l,memory.cell_of same cell,selected⟩ before.selection before.registry before.noTicket
+
 private def EmptyRelease (memory : Memory) (m : Std.Mutex (Option RawLive)) (s : World) : Prop :=
   ∀ t u, m.mutex.lock s = .mk () t →
     ((mutexRef m).get : BaseIO (Option RawLive)) t = .mk none u →

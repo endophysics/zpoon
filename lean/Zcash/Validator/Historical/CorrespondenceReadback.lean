@@ -130,8 +130,8 @@ theorem validate_retained_readback {memory sdk root h i s t x path r}
   change (historical% perform) live i.run (checkCommand x) answer w = .ok (after,.ok r) v at action
   unfoldHistoricalAt perform at action
   obtain ⟨spool,a,b,start,available,body⟩ := withAttempts_readback (memory.available_of transfer ready) action
-  obtain ⟨failed,c,failedAt,first⟩ := memory.allocate available false
-  obtain ⟨diag,d,diagAt,_⟩ := memory.allocate (memory.available_of first available) (none : Option Document)
+  obtain ⟨failed,c,failedAt,first⟩ := memory.allocate available false .failed
+  obtain ⟨diag,d,diagAt,_⟩ := memory.allocate (memory.available_of first available) (none : Option Document) .diagnostic
   let ctx : AttemptContext := ⟨RawLive.invocation live,[i.generation,i.revision],some (checkCommand x).name,
     modeSeries (RawLive.provider live),diag⟩
   simp only [controller,bindIO,EST.bind,lifted failedAt,lifted diagAt] at body

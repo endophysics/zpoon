@@ -335,7 +335,7 @@ theorem performDecision_at {memory h i live s command step next saved}
       ∃ row, selectionEvidence i.book.current (some i.run) ctx.operation
         (historicalOutcome ctx.invocation ctx.owner ctx.operation) step = some row) :
     At ((historical% perform) live i.run command answer) s (fun (after,out) t =>
-      memory.held (handleCell h).mutex t ∧ ∃ j delivery, j.run = decisionSession i next saved ∧
+      WriteAt memory (handleCell h).mutex live after t ∧ ∃ j delivery, j.run = decisionSession i next saved ∧
         DecisionFinished i j after command step saved delivery ∧
         out = answer after j.run step saved delivery) := by
   let certified := fun (pair : RawLive × Except Error α) =>
@@ -705,7 +705,7 @@ theorem install_stale_coordinates {memory sdk root h i j s ticket winner}
   have preserve : ∀ w, memory.cell (handleCell h) (some live) w → LiveAt memory sdk root h j w :=
     fun _ stored => (sessionPrivate% LiveAt.mk) ⟨live,stored,coordinates,session,controller⟩ liveAt.selection liveAt.registry
   cases saved : j.run.saved with
-  | none => exact At.pure ⟨lock,fun w stored _ => ⟨rfl,preserve w stored⟩⟩
+  | none => exact At.pure ⟨⟨lock,.keep⟩,fun w stored _ => ⟨rfl,preserve w stored⟩⟩
   | some key =>
     obtain ⟨v,keyAt,transfer⟩ := memory.sameKey (handleKey h) available
     have ptr : ((handleKey h).ptrEq ((historical% Ticket.key) ticket) : IO Bool) u = .ok true v := by
@@ -723,7 +723,7 @@ theorem install_stale_coordinates {memory sdk root h i j s ticket winner}
       obtain ⟨⟨⟨⟨⟨nom,gen₁⟩,rev₁⟩,_⟩,gen₂⟩,rev₂⟩ := valid
       exact stale.elim (fun h => h (gen₁.trans gen₂)) (fun h => h.elim (fun h => h (rev₁.trans rev₂)) (fun h => h nom))
     simp only [refused,Bool.false_eq_true,↓reduceIte]
-    exact At.pure ⟨memory.held_of transfer lock,fun w stored _ => ⟨rfl,preserve w stored⟩⟩
+    exact At.pure ⟨⟨memory.held_of transfer lock,.keep⟩,fun w stored _ => ⟨rfl,preserve w stored⟩⟩
 
 theorem install_stale_after_configure {memory sdk root h i j s ticket winner limits}
     (live : LiveAt memory sdk root h j s) (configured : ConfiguredAt i j limits)

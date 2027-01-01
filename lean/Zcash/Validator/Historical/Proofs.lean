@@ -135,13 +135,13 @@ def ValidatedAt (memory : Memory) (sdk : Deployment) (root : State) (h : Handle)
 The returned opaque contender identifies the original, its retained parent
 and source successor. Proof evidence is for its exact stored journal head;
 no step of checking installs it as the public chain. -/
-theorem validate_complete {memory sdk root h i s x path child}
+theorem validate_complete_coordinates {memory sdk root h i s x path child}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (source : Valid sdk path.state x.source child)
     (host : CheckHost memory sdk h i x path child source)
     (finalize : Finalize memory h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ retained j,
-      out = .ok retained ∧ ValidatedAt memory sdk root h i j x path child retained t) := by
+      out = .ok retained ∧ ValidatedAt memory sdk root h i j x path child retained t ∧ j.rank = i.rank) := by
   obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
   obtain ⟨selected⟩ := current.selection
   have provider : i.provider = RawLive.provider live := congrArg Index.provider coordinates
@@ -155,11 +155,13 @@ theorem validate_complete {memory sdk root h i s x path child}
       edge.after = child ∧ Evidence j.provider edge ∧ j.provider.wireJobs (edge.result.receipts.map (·.job)) = [] ∧
       j.book.current.active = i.book.current.active ∧ j.book.tips = ⟨x.rank,nextPath⟩ :: i.book.tips ∧
       j.book.notices = i.book.notices ∧ Valid sdk path.state x.source child ∧
-      ∃ delivery, ReportedAt i j (checkCommand x) false 0 delivery
+      j.rank = i.rank ∧ ∃ delivery, ReportedAt i j (checkCommand x) false 0 delivery
   suffices composed : At (validate h x) s post by
     refine composed.weaken ?_
-    rintro _ _ ⟨r,j,edge,nextPath,ret,proof⟩
-    exact ⟨r,j,ret,edge,nextPath,proof⟩
+    rintro _ _ ⟨r,j,edge,nextPath,ret,rank,parent,original,state,stable,live,kept,spine,before,bytes,
+      after,seen,wire,active,tips,notices,source,rankKept,report⟩
+    exact ⟨r,j,ret,⟨edge,nextPath,rank,parent,original,state,stable,live,kept,spine,before,bytes,
+      after,seen,wire,active,tips,notices,source,report⟩,rankKept⟩
   unfold validate
   unfoldHistorical checkInput
   refine (withLive_at (post := fun out _ t => post out t) cell session ?_).weaken ?_
@@ -182,7 +184,7 @@ theorem validate_complete {memory sdk root h i s x path child}
       edge.source = x.source ∧ edge.after = child ∧ Evidence j.provider edge ∧
       j.provider.wireJobs (edge.result.receipts.map (·.job)) = [] ∧
       j.book.current.active = i.book.current.active ∧ j.book.tips = ⟨x.rank,nextPath⟩ :: i.book.tips ∧
-      j.book.notices = i.book.notices ∧ ∃ delivery, ReportedAt i j (checkCommand x) false 0 delivery
+      j.book.notices = i.book.notices ∧ j.rank = i.rank ∧ ∃ delivery, ReportedAt i j (checkCommand x) false 0 delivery
     have ran := perform_at (m := (handleCell h).mutex) (post := meaning) (memory.available_of transfer ready)
       session controller (command := cmd)
       (answer := fun _ selected step saved _ =>
@@ -191,10 +193,10 @@ theorem validate_complete {memory sdk root h i s x path child}
       (fun spool failed ctx t started => ?_)
     · refine ran.weaken ?_
       rintro ⟨after,out⟩ _ ⟨held,j,r,edge,nextPath,ret,rank,parent,original,state,stable,selection,certificate,
-        registry,retained,spine,before,bytes,childAt,seen,wire,active,tips,notices,reported⟩
+        registry,retained,spine,before,bytes,childAt,seen,wire,active,tips,notices,rankKept,reported⟩
       exact ⟨held,fun _ stored _ => ⟨r,j,edge,nextPath,ret,rank,parent,original,state,stable,
         (sessionPrivate% LiveAt.mk) ⟨after,stored,selection⟩ certificate registry,retained,spine,before,bytes,childAt,seen,wire,
-        active,tips,notices,source,reported⟩⟩
+        active,tips,notices,source,rankKept,reported⟩⟩
     · have physical : Started v i.provider i.invocation [i.generation,i.revision] cmd spool failed ctx t := by
         simpa only [provider,invocation] using started
       have atLock := memory.held_of transfer lock
@@ -250,13 +252,24 @@ theorem validate_complete {memory sdk root h i s x path child}
         (congrArg AttemptContext.operation contextEq) (congrArg AttemptContext.invocation contextEq)
       refine ⟨(step,true),w,?_,output,service,next,rfl,j,r,edge,nextPath,?_,rfl,rfl,rfl,state,rfl,coords,
         sameProvider.symm ▸ current.selection,reg,(sessionPrivate% RetainedAt.mk) rfl hit rfl rfl parentEq.symm,
-        rfl,rfl,rfl,state,sameProvider.symm ▸ observed,sameProvider.symm ▸ wire,rfl,rfl,rfl,outputDelivery output,report⟩
+        rfl,rfl,rfl,state,sameProvider.symm ▸ observed,sameProvider.symm ▸ wire,rfl,rfl,rfl,
+        (congrArg Index.rank coordinates).symm,outputDelivery output,report⟩
       · simpa only [provider,cmd,checkCommand,step] using sealed
       · change (historical% checkResult) h x 1 next step = .ok r
         unfoldHistorical checkResult
         exact readBack
   · rintro _ _ ⟨_,_,cert⟩
     exact cert
+
+theorem validate_complete {memory sdk root h i s x path child}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (source : Valid sdk path.state x.source child)
+    (host : CheckHost memory sdk h i x path child source)
+    (finalize : Finalize memory h i (checkCommand x)) :
+    At (validate h x) s (fun out t => ∃ retained j,
+      out = .ok retained ∧ ValidatedAt memory sdk root h i j x path child retained t) :=
+  (validate_complete_coordinates current received source host finalize).weaken
+    (by rintro _ _ ⟨r,j,out,validated,_⟩; exact ⟨r,j,out,validated⟩)
 
 theorem retainedSource {sdk root i} (history : Registry sdk root i) :
     LocalHistory.RetainedSource sdk i.provider root i.book where
@@ -429,12 +442,13 @@ end Openings
 source-measured suffix and publishes the very book used for continuation.
 The readiness assumptions concern the real reached world and mandatory
 spool, rather than a successful prior private or public installation. -/
-theorem install_complete {memory sdk root h i s ticket winner}
+theorem install_with_allowance {memory sdk root h i s ticket winner} {budget : Option Nat}
     (current : LiveAt memory sdk root h i s)
     (nomination : NominatedAt h i ticket winner)
+    (sized : budget = none ∨ budget = some ticket.required)
     (host : PublishHost memory sdk root h i winner current.registry nomination.chosen)
     (finalize : Finalize memory h i (publicationCommand i winner)) :
-    At (install h ticket) s (fun out t => ∃ result j,
+    At (install h ticket budget) s (fun out t => ∃ result j,
       out = .ok result ∧ LiveAt memory sdk root h j t ∧ InstalledAt i j winner result ∧
       j.book.tips = i.book.tips ∧ j.book.notices = i.book.notices) := by
   obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
@@ -443,7 +457,7 @@ theorem install_complete {memory sdk root h i s ticket winner}
   have invocation : i.invocation = RawLive.invocation live := congrArg Index.invocation coordinates
   have nominationId : i.nomination = RawLive.nomination live := congrArg Index.nomination coordinates
   let key := Selection.ticket i.book winner
-  let cmd := publicationCommand i winner
+  let cmd := SelectionProbe.Command.publish key budget
   let post := fun (out : Except Error Publication) (t : World) => ∃ result j,
     out = .ok result ∧ LiveAt memory sdk root h j t ∧ InstalledAt i j winner result ∧
     j.book.tips = i.book.tips ∧ j.book.notices = i.book.notices
@@ -475,11 +489,13 @@ theorem install_complete {memory sdk root h i s ticket winner}
     · have physical : Started v i.provider i.invocation [i.generation,i.revision] cmd spool failed ctx t := by
         simpa only [provider,invocation] using started
       have atLock := memory.held_of transfer lock
+      have standard : Started v i.provider i.invocation [i.generation,i.revision]
+          (publicationCommand i winner) spool failed ctx t := ⟨physical.allocated⟩
       let history := retainedSource current.registry
       let picked := nomination.chosen
       let quote := LocalHistory.retainedMeasurement ctx false selected history picked
       obtain ⟨services,job,capacity,refs,initial,issuances,funded,storage,decision⟩ :=
-        host v spool failed ctx t atLock physical selected
+        host v spool failed ctx t atLock standard selected
       obtain ⟨out,z,checked,exactOut,published,retired,matchesTip,greatest,invariant,spine,marked,fresh⟩ :=
         LocalHistory.choose_retained (bytes := 0) (equihash := false) selected refs history picked initial issuances funded storage
       subst out
@@ -492,7 +508,7 @@ theorem install_complete {memory sdk root h i s ticket winner}
       let step := publishTransition key quote.result
       let next : SelectionProbe.Session := ⟨quote.result.book,none⟩
       obtain ⟨output,service⟩ := finalize live ⟨coordinates,session,controller⟩
-        v spool failed ctx t atLock physical (step,true) w sealed
+        v spool failed ctx t atLock standard (step,true) w sealed
       let after := finishCommand live cmd ctx step true output
       let j := indexOf after next
       have sameProvider : j.provider = i.provider := provider.symm
@@ -532,12 +548,24 @@ theorem install_complete {memory sdk root h i s ticket winner}
         exact current.registry.tips tip mem
       refine ⟨(step,true),w,?_,output,service,next,rfl,j,result,?_,coords,
         sameProvider.symm ▸ current.selection,inventory,?_,rfl,rfl⟩
-      · simpa only [provider,cmd,publicationCommand,step,key,quote] using sealed
+      · have fitsBudget : SelectionProbe.publishAllowance i.run.book key budget =
+            SelectionProbe.publishAllowance i.run.book key none := by
+          rcases sized with rfl | rfl
+          · rfl
+          · exact nomination.suffix.trans (publishAllowance_default (book := i.book) unique picked).symm
+        have same : TypedSelection.runSealed live.provider ctx spool failed i.run cmd =
+            TypedSelection.runSealed i.provider ctx spool failed i.run (publicationCommand i winner) := by
+          rw [← provider]
+          simp only [TypedSelection.runSealed, TypedSelection.execute, SelectionProbe.perform, cmd, fitsBudget]
+          rfl
+        rw [same]
+        exact sealed
       · unfoldHistorical publicationResult
-        simp only [cmd,publicationCommand,result,step,publishTransition,Bool.not_true,
+        simp only [cmd,result,step,publishTransition,Bool.not_true,
           Bool.true_and,quote,LocalHistory.RetainedMeasurement.result]
         rfl
-      · refine ⟨rfl,rfl,rfl,rfl,reported,rfl,rank,rank,rfl,rfl,retired,matchesTip,greatest,invariant,
+      · refine ⟨rfl,rfl,rfl,rfl,⟨reported.invocation,reported.last,reported.incomplete,reported.sink⟩,
+          rfl,rank,rank,rfl,rfl,retired,matchesTip,greatest,invariant,
           ⟨quote.base,edges,quote.restored,suffix,originals,?_⟩,?_⟩
         · intro e mem
           rw [sameProvider]
@@ -546,6 +574,17 @@ theorem install_complete {memory sdk root h i s ticket winner}
             published,rfl,rfl,checked,sealed⟩
   · rintro _ _ ⟨_,_,cert⟩
     exact cert
+
+/-- Default allowance derives the measured suffix length from the retained winner. -/
+theorem install_complete {memory sdk root h i s ticket winner}
+    (current : LiveAt memory sdk root h i s)
+    (nomination : NominatedAt h i ticket winner)
+    (host : PublishHost memory sdk root h i winner current.registry nomination.chosen)
+    (finalize : Finalize memory h i (publicationCommand i winner)) :
+    At (install h ticket) s (fun out t => ∃ result j,
+      out = .ok result ∧ LiveAt memory sdk root h j t ∧ InstalledAt i j winner result ∧
+      j.book.tips = i.book.tips ∧ j.book.notices = i.book.notices) :=
+  install_with_allowance current nomination (.inl rfl) host finalize
 
 open Zcash.Primitives JoinSplitPlan
 
