@@ -36,30 +36,54 @@ example {p providers equihash replay x after b s inspected live deployment} {c :
   simp [JoinSplitPlan.LocalSignatureMode.wireReceipts, kind,
     show (JobKind.joinSplitSignature != JobKind.joinSplitSignature) = false from rfl]
 
-/-- Native capture may replace a stale coinbase transcript with the fresh
-original-site transcript. It cannot change even an opaque annotation on
-that same row. This is the actual zero-input branch of `ReceiptInventory`. -/
-example {p : Providers} {scope : MixedBlockValidation.Prepared} {r : Receipt}
-    {tx : ScriptDigest.TxView} (sha : Sha256.Interpretation) (raw : ByteArray)
-    (prim : Zcash.Pools.Transparent.Script.VM.Primitives) (job : Nat)
-    (native : p.state.verdicts = false)
+/-- Retained native capture replaces the coinbase transcript in its original
+slot, between the header-leading rows and an independently captured tail.
+Even on that selected row it cannot change an opaque annotation. -/
+example {p : Providers} {scope : MixedBlockValidation.Prepared} {header r next : Receipt}
+    {leading trailing enriched replies hashes} {tx : ScriptDigest.TxView}
+    (sha : Sha256.Interpretation) (raw : ByteArray) (prim : Zcash.Pools.Transparent.Script.VM.Primitives)
+    (job oldVersion oldBranch : Nat)
+    (native : p.state.verdicts = false) (isHeader : header.job.kind = .header)
+    (quiet : ∀ row ∈ leading, ScriptExecution.selected scope.commitments.projection scope.prepared row.job = none)
+    (headerClean : header.scriptExecution = none)
+    (prefixClean : ∀ row ∈ leading, row.scriptExecution = none)
     (chosen : ScriptExecution.selected scope.commitments.projection scope.prepared r.job = some tx)
     (admission : ScriptExecution.admitted scope.prepared tx = true)
     (coinbase : r.job.txIndex = 0) (coins : r.job.previousOutputs = [])
-    (ordered : ExactSuccessfulReceipts (externalJobs p.state (p.receiptMode.jobs scope)) [r]) :
+    (ordered : ExactSuccessfulReceipts (externalJobs p.state (p.receiptMode.jobs scope))
+      ((header :: leading) ++ { r with scriptExecution := some ⟨r.job, oldVersion, oldBranch, []⟩ } :: next :: trailing))
+    (tail : ReceiptInventory (VMFact sha raw scope.commitments.projection scope.prepared prim job p.script false)
+      scope.commitments.projection scope.prepared false (next :: trailing) enriched replies hashes)
+    (tailClean : tail.SurvivorsClean) :
+    let beforeRows := header :: leading
+    let stale := { r with scriptExecution := some ⟨r.job, oldVersion, oldBranch, []⟩ }
     let fresh := { r with scriptExecution := some ⟨r.job, ScriptExecution.version tx, tx.branch, []⟩ }
-    CaptureRows p scope [r] [fresh] ∧
+    CaptureRows p scope (beforeRows ++ stale :: next :: trailing) (beforeRows ++ fresh :: enriched) ∧
       ∀ changed : List ByteArray, changed ≠ r.orchardPlaintexts →
-        ¬ CaptureRows p scope [r] [{ fresh with orchardPlaintexts := changed }] := by
-  let fact := VMFact sha raw scope.commitments.projection scope.prepared prim job p.script false
-  let inputs : InputInventory fact r.job tx 0 (ScriptExecution.spends tx r.job.txIndex)
-      r.job.previousOutputs [] #[] #[] false := InputInventory.coinbase coinbase coins
-  let tail : ReceiptInventory fact scope.commitments.projection scope.prepared false [] [] #[] #[] := .nil
-  let inventory := ReceiptInventory.selected chosen admission inputs tail
-  let original := CaptureSource.ofInventory ordered inventory
-  have clean : inventory.SurvivorsClean :=
-    .selected (chosen := chosen) (allowed := admission) (inputs := inputs) (tail := tail) .nil
-  refine ⟨CaptureRows.scripted original native rfl (nonvacant_of_selected (by simp) chosen) clean, ?_⟩
+        ¬ CaptureRows p scope (beforeRows ++ stale :: next :: trailing)
+          (beforeRows ++ { fresh with orchardPlaintexts := changed } :: enriched) := by
+  let stale := { r with scriptExecution := some ⟨r.job, oldVersion, oldBranch, []⟩ }
+  have prefixQuiet : ∀ row ∈ header :: leading,
+      ScriptExecution.selected scope.commitments.projection scope.prepared row.job = none := by
+    intro row mem
+    rcases List.mem_cons.mp mem with rfl | later
+    · simp [ScriptExecution.selected, isHeader]
+    · exact quiet row later
+  have prefixUnannotated : ∀ row ∈ header :: leading, row.scriptExecution = none := by
+    intro row mem
+    rcases List.mem_cons.mp mem with rfl | later
+    · exact headerClean
+    · exact prefixClean row later
+  let original := retainedCoinbaseSource ordered prefixQuiet chosen admission coinbase coins tail
+  have clean : original.inventory.SurvivorsClean :=
+    ReceiptInventory.SurvivorsClean.prependUnselected
+      (.selected (r := stale) (chosen := chosen) (allowed := admission)
+        (inputs := InputInventory.coinbase (j := stale.job) coinbase coins) tailClean)
+      prefixQuiet prefixUnannotated
+  refine ⟨CaptureRows.scripted original native rfl (nonvacant_of_selected (r := stale) (by simp [stale]) chosen) clean, ?_⟩
   intro changed different incompatible
   have immutable := congrArg (List.map Receipt.orchardPlaintexts) incompatible.immutable
-  exact different (by simpa using immutable)
+  have fields : (header :: leading).map Receipt.orchardPlaintexts ++ changed :: enriched.map Receipt.orchardPlaintexts =
+      (header :: leading).map Receipt.orchardPlaintexts ++ r.orchardPlaintexts :: (next :: trailing).map Receipt.orchardPlaintexts := by
+    simpa [List.map_map, Function.comp_def] using immutable
+  exact different (List.cons.inj (List.append_cancel_left fields)).1
