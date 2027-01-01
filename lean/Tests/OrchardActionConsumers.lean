@@ -27,6 +27,7 @@ import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
 import all Zcash.Runtime.Historical.ShieldedPublicationProofs
 import all Zcash.Runtime.LegacyIdentity.Sha256
+import all Zcash.Runtime.NU8Compact
 import all Zcash.Runtime.SignatureDigest.Blake2b
 import all Zcash.Validation.Historical.ActionAuthorizationExec
 import all Zcash.Validation.Historical.ActionAuthorizationOwnership

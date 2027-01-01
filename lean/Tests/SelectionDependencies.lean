@@ -2434,6 +2434,7 @@ import all Zcash.Primitives.Sinsemilla.Concrete
 import all Zcash.Primitives.Sinsemilla.Kernel
 import all Zcash.Runtime.Historical.AuthorizationMode
 import all Zcash.Runtime.Historical.BranchAttemptReport
+import all Zcash.Runtime.Historical.BranchAuthorizationReport
 import all Zcash.Runtime.Historical.BranchDiagnostics
 import all Zcash.Runtime.Historical.BranchProbe
 import all Zcash.Runtime.Historical.BranchReplay
@@ -2465,6 +2466,7 @@ import all Zcash.Runtime.LegacyIdentity.Sha256
 import all Zcash.Runtime.NU8Compact
 import all Zcash.Runtime.Report
 import all Zcash.Runtime.ReportProducer
+import all Zcash.Runtime.ReportSeries
 import all Zcash.Runtime.SignatureDigest.Blake2b
 import all Zcash.Validation.Historical.ActionAuthorizationExec
 import all Zcash.Validation.Historical.ActionAuthorizationOwnership
@@ -2699,7 +2701,12 @@ run_cmd do
   -- dispatch, checker, receipt reuse and the atomic publication path.
   let calls ← closure env ``Zcash.Runtime.Historical.BranchProbe.run true
   for required in [``Zcash.Runtime.Historical.SelectionProbe.operate,
-      ``Zcash.Runtime.Historical.BranchProbe.publishRetained, ``Zcash.Runtime.Historical.BranchProbe.replayBackend,
+      ``Zcash.Runtime.Historical.BranchProbe.selectedCommand,
+      ``Zcash.Runtime.Historical.BranchProbe.WorkerPublication.chooseRetained,
+      ``Zcash.Runtime.Historical.BranchProbe.WorkerPublication.persistAttempt,
+      ``Zcash.Runtime.Historical.BranchProbe.WorkerPublication.sealSelected,
+      ``Zcash.Runtime.Historical.BranchProbe.WorkerPublication.persistPublication,
+      ``Zcash.Runtime.Historical.BranchProbe.replayBackend,
       ``Zcash.Runtime.Historical.JoinSplitSignatures.replayReceipts, ``receive, ``register,
       ``completeM, ``checkedAt, ``plan, ``nominate, ``winner, ``eligible, ``score, ``choose,
       ``publishM, ``ticket, ``handles, ``replacement, ``Edge.result, ``MixedBlockValidation.Accepted.receipts,
