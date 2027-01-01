@@ -10,6 +10,7 @@ import all Zcash.Runtime.NU8LocalSapling
 import all Zcash.Runtime.NU8LocalBatchOwnerSupply
 import all Zcash.Experimental.NU8.Acceptance.LocalActionCheck
 import all Zcash.Validation.Historical.RedPallas.PlanCheck
+import all Zcash.Runtime.NU8SelectedMixedCapacity
 public import Zcash.Runtime.NU8LocalBatchOwnerSupply
 public import Zcash.Runtime.NU8AttemptCapacityBatchSource
 public import Zcash.Runtime.NU8SelectedEvidence
@@ -20,6 +21,7 @@ namespace Zcash.Runtime.NU8LocalBatch
 open Lean Zcash.Experimental.NU8 Acceptance NU8Capacity NU8AttemptCapacity NU8BatchWire
 open Parallel.SpendBatch NU8BatchOwner NU8SelectedEvidence
 open Authorization.Shielded (Receipt)
+open NU8Capacity.Transport
 
 abbrev actionOwner (bp : Parallel.Plan) (i : Nat) := LocalActionCheck.owner bp.owner.session bp.mixed.prepared i
 abbrev saplingOwner (bp : Parallel.Plan) (i : Nat) := LocalSaplingCheck.owner bp.owner.session bp.mixed.prepared i
@@ -133,8 +135,9 @@ private theorem localAction_visit {live : NU8Capacity.World → Prop} {h : Handl
     {check observe sapling log mode} {r : Request bp}
     (io : Diagnostics live lock observe log) (slot : r.group = none)
     (covered : LocalActionCheck.covers r.job = true) (x : ActionSlot check bp r.position r.job) (hs : live s) :
+    let a := MixedShielded.Evidence.localAction (x.input.evidence (actionOwner bp r.position))
     At (selectedVisit h token check observe sapling r) s (fun result z => live z ∧ Still lock s z ∧
-      ∃ e, result = .ok (.individual e false) ∧ BatchSlot mode bp r.position r.job (.individual e false)) := by
+      result = .ok (.individual a false) ∧ BatchSlot mode bp r.position r.job (.individual a false)) := by
   let a := x.input.evidence (actionOwner bp r.position)
   have ran := x.input.run (actionOwner bp r.position)
   have selected := actionSelected (a := .individual a) covered rfl x.input.selected
@@ -147,16 +150,17 @@ private theorem localAction_visit {live : NU8Capacity.World → Prop} {h : Handl
   intro out t ⟨eq,same⟩
   subst t
   rw [eq]
-  exact At.pure ⟨hz,still,_,checked_individual x.layout (actionAccepted a),
+  exact At.pure ⟨hz,still,checked_individual x.layout (actionAccepted a),
     .individual x.layout (actionAccepted a) rfl selected rfl⟩
 
 private theorem localSapling_visit {live : NU8Capacity.World → Prop} {h : Handle} {token : Token bp} {lock : LockModel h}
     {check observe log mode keys} {r : Request bp}
     (io : Diagnostics live lock observe log) (uncovered : LocalActionCheck.covers r.job = false)
     (x : SaplingSlot keys bp r.position r.job) (hs : live s) :
+    let a := MixedShielded.Evidence.localSapling (x.input.evidence (saplingOwner bp r.position))
     At (selectedVisit h token check observe (some (NU8LocalSapling.check keys bp.owner.session bp.mixed log)) r) s
       (fun result z => live z ∧ Still lock s z ∧
-        ∃ e, result = .ok (.individual e false) ∧ BatchSlot mode bp r.position r.job (.individual e false)) := by
+        result = .ok (.individual a false) ∧ BatchSlot mode bp r.position r.job (.individual a false)) := by
   let a := x.input.evidence (saplingOwner bp r.position)
   have selected : ActionLocalSelection.selected bp.mixed.prepared bp.owner.session r.position r.job none = true := by
     simp [ActionLocalSelection.selected,uncovered,MixedShielded.actionOwned]
@@ -173,7 +177,7 @@ private theorem localSapling_visit {live : NU8Capacity.World → Prop} {h : Hand
   intro out t ⟨eq,same⟩
   subst t
   rw [eq]
-  exact At.pure ⟨hz,still,_,checked_individual x.layout (saplingAccepted a),
+  exact At.pure ⟨hz,still,checked_individual x.layout (saplingAccepted a),
     .individual x.layout (saplingAccepted a) owned selected rfl⟩
 
 /-- The actual start and end worlds of the local owner's positive call.
@@ -198,7 +202,8 @@ private theorem group_audit {check : LocalActionCheck.Checker} {bp : Parallel.Pl
     (position : r.position = g.position) (job : r.job = .modern g.modern) (covered : LocalActionCheck.covers r.job = true)
     (rs : AuditSpends g) :
     ∃ row, localJoined r g (x.action.input.residual (actionOwner bp g.position)) (.inl rs) = .ok row ∧
-      BatchSlot .strict bp r.position r.job row ∧ ∃ a, row = .individual (.localAction a) true := by
+      BatchSlot .strict bp r.position r.job row ∧
+      row = .individual (.localAction (x.action.input.evidence (actionOwner bp g.position))) true := by
   let residual := x.action.input.residual (actionOwner bp g.position)
   have accepted : rs.val.all Receipt.accepted = true := by
     rw [rs.property]
@@ -214,7 +219,7 @@ private theorem group_audit {check : LocalActionCheck.Checker} {bp : Parallel.Pl
   have yes := actionAccepted (x.action.input.evidence (actionOwner bp g.position))
   have selected := actionSelected (a := .individual (x.action.input.evidence (actionOwner bp g.position)))
     covered (congrArg (actionOwner bp) position.symm) (by rw [job]; exact x.action.input.selected)
-  refine ⟨_,?_,.individual layout yes rfl selected rfl,_,rfl⟩
+  refine ⟨_,?_,.individual layout yes rfl selected rfl,rfl⟩
   change ((Batch.localOwnerReply g residual (.inl rs)).mapError mixedError).bind (checkedReply r) = _
   rw [joined]
   exact checked_individual layout yes
@@ -222,6 +227,87 @@ private theorem group_audit {check : LocalActionCheck.Checker} {bp : Parallel.Pl
 /-- A funded eligible group must call the actual owner before entering the
 local residual check. On a positive return the same entries, not a second
 run or counterfactual receipts, are retained by the local wire row. -/
+theorem group_visit_records {live : NU8Capacity.World → Prop} {h : Handle} {token : Token bp} {lock : LockModel h}
+    {check observe sapling log mode} {r : Request bp} {g : Batch.Group bp}
+    (io : Diagnostics live lock observe log) (owner : LocalOperations live lock token)
+    (source : GroupSlot check g) (slot : r.group = some g) (position : r.position = g.position)
+    (job : r.job = .modern g.modern) (covered : LocalActionCheck.covers r.job = true)
+    (eligible : Batch.eligible g = true) (opened : Idle lock token mode s) (hs : live s)
+    (session : bp.owner.session = h.session)
+    (room : (lock.state s).owner.issued.size + h.auditAttempts g ≤ h.cap)
+    (quota : g.members.length ≤ h.groupQuota) :
+    At (selectedVisit h token check observe sapling r) s (fun result z => live z ∧ Idle lock token mode z ∧
+      (lock.state s).Continues (lock.state z) ∧
+      (lock.state z).owner.issued.size = (lock.state s).owner.issued.size + h.auditAttempts g ∧
+      ∃ row, result = .ok row ∧ BatchSlot mode bp r.position r.job row ∧ PositiveUse lock token row z ∧
+        (mode = .conditional → ∃ cert,
+          row = .localAggregate g (source.action.input.residual (actionOwner bp g.position)) cert) ∧
+        batchRecordBytes row ≤ evidenceRecordBytes (.localAction (source.action.input.evidence
+          (actionOwner bp g.position))) + h.groupRecordNeed mode g (lock.state s).owner.issued.size) := by
+  let a := source.action.input.residual (actionOwner bp g.position)
+  have residual : LocalActionCheck.runResidual check (actionOwner bp r.position) r.job = .ok (some a) := by
+    rw [position,job]
+    exact source.action.modernResidual
+  obtain ⟨out,u,ran,hu,idle,spent,owned,eq,selected,records⟩ :=
+    owner.group_records session opened hs room quota source.admitted source.spends
+  subst out
+  have ⟨_,_,debited,_⟩ := lock.runChecked_charges ran
+  have checked : NU8LocalAction.checkResidual check bp.owner.session bp.mixed observe r.position r.job u =
+      .ok (.ok a) u := by simp only [NU8LocalAction.checkResidual,residual]; rfl
+  have joined : ∃ row, localJoined r g a owned = .ok row ∧ BatchSlot mode bp r.position r.job row ∧
+      PositiveUse lock token row u ∧ (mode = .conditional → ∃ cert, row = .localAggregate g a cert) ∧
+      batchRecordBytes row ≤ evidenceRecordBytes (.localAction (source.action.input.evidence
+        (actionOwner bp g.position))) + h.groupRecordNeed mode g (lock.state s).owner.issued.size := by
+    cases owned with
+    | inl rs =>
+      cases mode with
+      | conditional => exact (show False from selected).elim
+      | strict =>
+        obtain ⟨row,joined,slot,rfl⟩ := group_audit source position job covered rs
+        exact ⟨_,joined,slot,trivial,(fun no => nomatch no),by
+          simp [batchRecordBytes,Batch.Reply.observed,Batch.Reply.entries,Batch.Reply.observations,
+            Handle.groupRecordNeed]⟩
+    | inr cert =>
+      cases mode with
+      | strict => exact (show False from selected).elim
+      | conditional =>
+        have selected := actionSelected (a := .conditional a) covered (congrArg (actionOwner bp) position.symm)
+          (by rw [job]; exact source.action.input.selected)
+        refine ⟨.localAggregate g a cert,?_,?_,⟨s,u,ran,.same⟩,(fun _ => ⟨cert,rfl⟩),?_⟩
+        · change checkedReply r (.localAggregate g a cert) = _
+          have rest := source.layout
+          have calls := source.calls
+          simp [checkedReply,Batch.check,position,eligible,rest,calls,a,Except.mapError,Except.map]
+        · rw [job] at selected ⊢
+          exact .localAggregate position.symm eligible source.layout source.calls selected rfl
+        · have length := congrArg List.length cert.entriesExact
+          simp only [List.length_map] at length
+          have journal := journalRecordBytes_eq cert.entries
+          simp only [checkedJournalBytes] at records
+          simp only [batchRecordBytes,Batch.Reply.observed,Batch.Reply.entries,Batch.Reply.observations]
+          have residualRoom : evidenceRecordBytes (.conditionalAction a [] (by simp)) ≤
+              evidenceRecordBytes (.localAction (source.action.input.evidence (actionOwner bp g.position))) := by
+            simp only [a,evidenceRecordBytes,MixedShielded.Evidence.derived,MixedShielded.Evidence.receipts,
+              ActionInput.evidence,LocalActionCheck.Evidence.calls,LocalActionCheck.Residual.calls,
+              List.map_cons,List.map_append,List.map_nil,List.sum_cons,List.sum_append,List.sum_nil, Nat.add_zero]
+            omega
+          omega
+  obtain ⟨row,joined,rowSource,ownedUse,positive,priced⟩ := joined
+  have logSuccess : At (NU8LocalAction.accept observe r.position r.job (localDisposition owned) a) u
+      (fun _ z => live z ∧ Still lock u z) := by
+    unfold NU8LocalAction.accept
+    exact io.action _ u hu
+  obtain ⟨⟨⟩,z,logged,hz,still⟩ := logSuccess
+  have frame : (lock.state u).Continues (lock.state z) := still.symm ▸ State.Continues.same
+  refine ⟨.ok row,z,?_,hz,idle_frame idle still,debited.history.trans frame,
+    still.symm ▸ spent,row,rfl,rowSource,ownedUse.frame frame,positive,priced⟩
+  simp only [selectedVisit,visitLocalAction,covered,↓reduceIte,slot]
+  apply bind_run ran
+  apply bind_run checked
+  simp only [localJoined] at joined
+  simp only [joined]
+  cases owned <;> exact bind_run logged rfl
+
 theorem group_visit {live : NU8Capacity.World → Prop} {h : Handle} {token : Token bp} {lock : LockModel h}
     {check observe sapling log mode} {r : Request bp} {g : Batch.Group bp}
     (io : Diagnostics live lock observe log) (owner : LocalOperations live lock token)
@@ -236,53 +322,10 @@ theorem group_visit {live : NU8Capacity.World → Prop} {h : Handle} {token : To
       (lock.state z).owner.issued.size = (lock.state s).owner.issued.size + h.auditAttempts g ∧
       ∃ row, result = .ok row ∧ BatchSlot mode bp r.position r.job row ∧ PositiveUse lock token row z ∧
         (mode = .conditional → ∃ cert,
-          row = .localAggregate g (source.action.input.residual (actionOwner bp g.position)) cert)) := by
-  let a := source.action.input.residual (actionOwner bp g.position)
-  have residual : LocalActionCheck.runResidual check (actionOwner bp r.position) r.job = .ok (some a) := by
-    rw [position,job]
-    exact source.action.modernResidual
-  obtain ⟨out,u,ran,hu,idle,spent,owned,eq,selected⟩ := owner.group session opened hs room quota source.admitted source.spends
-  subst out
-  have ⟨_,_,debited,_⟩ := lock.runChecked_charges ran
-  have checked : NU8LocalAction.checkResidual check bp.owner.session bp.mixed observe r.position r.job u =
-      .ok (.ok a) u := by simp only [NU8LocalAction.checkResidual,residual]; rfl
-  have joined : ∃ row, localJoined r g a owned = .ok row ∧ BatchSlot mode bp r.position r.job row ∧
-      PositiveUse lock token row u ∧ (mode = .conditional → ∃ cert, row = .localAggregate g a cert) := by
-    cases owned with
-    | inl rs =>
-      cases mode with
-      | conditional => exact (show False from selected).elim
-      | strict =>
-        obtain ⟨row,joined,slot,_,rfl⟩ := group_audit source position job covered rs
-        exact ⟨_,joined,slot,trivial,fun no => nomatch no⟩
-    | inr cert =>
-      cases mode with
-      | strict => exact (show False from selected).elim
-      | conditional =>
-        have selected := actionSelected (a := .conditional a) covered (congrArg (actionOwner bp) position.symm)
-          (by rw [job]; exact source.action.input.selected)
-        refine ⟨.localAggregate g a cert,?_,?_,⟨s,u,ran,.same⟩,fun _ => ⟨cert,rfl⟩⟩
-        · change checkedReply r (.localAggregate g a cert) = _
-          have rest := source.layout
-          have calls := source.calls
-          simp [checkedReply,Batch.check,position,eligible,rest,calls,a,Except.mapError,Except.map]
-        · rw [job] at selected ⊢
-          exact .localAggregate position.symm eligible source.layout source.calls selected rfl
-  obtain ⟨row,joined,rowSource,ownedUse,positive⟩ := joined
-  have logSuccess : At (NU8LocalAction.accept observe r.position r.job (localDisposition owned) a) u
-      (fun _ z => live z ∧ Still lock u z) := by
-    unfold NU8LocalAction.accept
-    exact io.action _ u hu
-  obtain ⟨⟨⟩,z,logged,hz,still⟩ := logSuccess
-  have frame : (lock.state u).Continues (lock.state z) := still.symm ▸ State.Continues.same
-  refine ⟨.ok row,z,?_,hz,idle_frame idle still,debited.history.trans frame,
-    still.symm ▸ spent,row,rfl,rowSource,ownedUse.frame frame,positive⟩
-  simp only [selectedVisit,visitLocalAction,covered,↓reduceIte,slot]
-  apply bind_run ran
-  apply bind_run checked
-  simp only [localJoined] at joined
-  simp only [joined]
-  cases owned <;> exact bind_run logged rfl
+          row = .localAggregate g (source.action.input.residual (actionOwner bp g.position)) cert)) :=
+  (group_visit_records io owner source slot position job covered eligible opened hs session room quota).weaken
+    (fun _ _ ⟨ready,idle,steps,count,row,eq,slot,used,positive,_⟩ =>
+      ⟨ready,idle,steps,count,row,eq,slot,used,positive⟩)
 
 /-- A proof refusal is derived from the exact selected and decoded source
 input. No assumed return from the residual gate is needed for this case. -/

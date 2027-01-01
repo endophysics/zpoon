@@ -6,7 +6,12 @@ import all Zcash.Runtime.NU8AttemptCapacity
 import all Zcash.Runtime.NU8AttemptCapacityBatch
 import all Zcash.Runtime.NU8AttemptCapacityBatchSource
 import all Zcash.Runtime.NU8WorkerCapacity
+import all Zcash.Runtime.NU8WorkerSupply
 import all Zcash.Runtime.NU8SelectedMixedCapacity
+import all Zcash.Runtime.NU8SourceOperatingBatch
+import all Zcash.Runtime.NU8LocalBatchSupply
+import all Zcash.Runtime.NU8BatchWire
+import all Zcash.Runtime.NU8RouteCapacity
 
 @[expose] public section
 
@@ -87,9 +92,19 @@ def batchRecordReserve (host : Vector) : Vector
   | .recordEntries => host .recordEntries
   | _ => 0
 
-/-- At the actual installed token, check room against the already-issued
-owner and against the source-selected groups. The row law is only a capacity
-bound; it neither asserts a returned row nor supplies a verification bit. -/
+/-- Pre-execution reserve for local typed rows and, only in conditional mode,
+the prospective owner journal. No successful reply is needed to price it.
+The source plan supplies the row count, including an unentered suffix. -/
+def localBatchNeed (h : NU8BatchOwner.Handle) (mode : Parallel.SpendBatch.Mode) (issued : Nat)
+    (bp : Parallel.Plan) (sapling : Bool) (source : List MixedShielded.Evidence) : Vector
+  | .recordBytes => (source.map Transport.evidenceRecordBytes).sum +
+      h.scheduleRecordNeed mode issued (BatchSchedule.groups bp true sapling)
+  | .recordEntries => bp.shielded.length
+  | _ => 0
+
+/-- At the actual installed token, physical record storage must cover the
+selected source schedule. Distinct from bytes, ticket credit and member
+quota come from the same authoritative owner that will run the batch. -/
 def LocalBatchRoom (live : World → Prop) (p : NU8Acceptance.Providers)
     (h : NU8BatchOwner.Handle) (mode : Parallel.SpendBatch.Mode) (lock : NU8BatchOwner.LockModel h)
     (check : LocalActionCheck.Checker) (session : Nat) (q : Scope) (x : Prescription)
@@ -100,23 +115,27 @@ def LocalBatchRoom (live : World → Prop) (p : NU8Acceptance.Providers)
     let b := config.backend p session h (some check) mode
     let bp := Parallel.Plan.ofPrepared session (Setup.realization p) config.limits c plan
     ∀ u, live u → CollectReached b.ordinary q start c x.header u →
-    ∀ (d : BatchDelivery live config p h (some check) mode lock bp r u) pool limits trace token v,
-    BatchWireAt config p h (some check) mode bp u pool d.coins d.scripts limits trace token v → live v →
-    (lock.state v).owner.issued.size ≤ h.cap ∧
+    ∀ coins, TypedCoinReport.reportDocument (collectorId session c) c.prepared.request.parent
+      c.prepared.proposal = .ok coins →
+    ∀ pool scripts limits trace token v,
+    BatchWireAt config p h (some check) mode bp u pool coins scripts limits trace token v → live v →
     Covers (BatchSchedule.available h lock v)
       (BatchSchedule.reservation h (BatchSchedule.groups bp true p.localSapling.isSome)) ∧
-    bp.shielded.length ≤ host .recordEntries ∧
-    ∀ observed t, batchWire config p h (some check) token limits trace v = .ok (.ok observed) t →
-      (observed.map Transport.batchRecordBytes).sum ≤ host .recordBytes
+    Covers host (localBatchNeed h mode (lock.state v).owner.issued.size bp p.localSapling.isSome r.shielded)
 
-theorem LocalBatchRoom.capacity {live p h mode lock check session q x plan r s job host m}
+theorem LocalBatchRoom.capacity {live p h mode lock check session q x plan r s job host m original}
+    {refs : References live}
     (io : LocalBatchRoom live p h mode lock check session q x plan r s job host)
+    (worker : BatchHostAt refs p check h mode lock m q x session job plan r s)
     (profile : NU8SourceSupply.LocalProfile p check)
-    (admitted : Admitted m q x plan p.scripts.pq.identity r) :
+    (selected : NU8SelectedEvidence.Selected m p.localSapling (some check) session q x plan
+      p.scripts.pq.identity original r)
+    (realization : NU8SelectedEvidence.Realization m p.localSapling (some check) plan) :
     ReachedBatchCapacity live p h mode lock (some check) session q x plan r s job host := by
   intro entry read config start configAt c demand b bp u alive collect d pool limits trace token v wire here
-  obtain ⟨issued,credit,entries,storage⟩ :=
-    io entry read config start configAt c demand u alive collect d pool limits trace token v wire here
+  obtain ⟨credit,storage⟩ :=
+    io entry read config start configAt c demand u alive collect d.coins d.coinReport pool d.scripts limits trace token v wire here
+  have issued := (lock.state v).owner.bounded
   have localOnly : ∀ j ∈ bp.shielded, Transport.localSlot p.localSapling.isSome true j = true :=
     fun j _ => profile.localSlot j
   have noNative : Transport.residualJobs p.localSapling.isSome true bp.shielded = [] := by
@@ -136,21 +155,55 @@ theorem LocalBatchRoom.capacity {live p h mode lock check session q x plan r s j
   refine ⟨?_,?_,issued,credit,batchRecordReserve host,?_,(extent []).mpr (by simp),?_,?_,?_⟩
   · rw [show (some check : Action).isSome = true from rfl, noNative]
     simp [Transport.MixedItems]
-  · exact Transport.mixedOwners_of_source admitted session (Setup.realization p) config.limits
+  · exact Transport.mixedOwners_of_source selected.admitted session (Setup.realization p) config.limits
   · intro axis; cases axis <;> simp [batchRecordReserve]
   · exact .inr (Nat.zero_le _)
   · exact .inr (Nat.zero_le _)
   · intro observed t ran
-    have ⟨groups,funded,_⟩ := funded_local_batch_no_send (p := p) (check := check) (limits := limits)
-      localOnly issued credit
-    obtain ⟨requests,schedule,_,admit,_,_,_,_⟩ := Transport.batch_no_send
+    have funded := BatchSchedule.funded issued credit
+    obtain ⟨requests,schedule,omits,admit,_,_,_,_⟩ := Transport.batch_no_send
       (limits := limits) (rows := ([] : List (Batch.Reply bp))) localOnly
-    have encoded : BatchWireAdmission p (some check) bp limits := ⟨requests,schedule,admit⟩
-    obtain ⟨answer,w,actual,_,rows,eq,source⟩ := d.wire pool limits trace token v wire encoded _ groups funded here
-    rw [eq,ran] at actual
-    have same := Except.ok.inj (EST.Out.ok.inj actual).1
-    subst rows
-    exact (extent observed).mpr ⟨storage observed t ran,(batchRows_length source.checks).symm.trans_le entries⟩
+    simp only [↓reduceIte] at schedule
+    have groups := BatchSchedule.local_groups
+      (show BatchSchedule.localRequests bp limits p.localSapling.isSome = .ok requests from schedule)
+    have packets : ∀ request ∈ requests, NU8BatchWire.Request.packet request = none := by
+      intro request mem
+      have emit := List.mem_map_of_mem (f := NU8BatchWire.Request.emit) mem
+      rw [omits] at emit
+      simp only [NU8BatchWire.Request.packet, (List.eq_of_mem_replicate emit),Option.map_none]
+    have sourceRows : NU8LocalBatch.RecordSchedule p.localSapling check bp 0 bp.shielded r.shielded := by
+      apply NU8LocalBatch.RecordSchedule.ofSlots
+        (ActionLocalSelection.check_length (selected.actionGate check rfl))
+      intro i j e atJob atRow
+      simp only [Nat.zero_add]
+      by_cases cover : LocalActionCheck.covers j = true
+      · obtain ⟨a,rfl,exactRun⟩ := selected.actionAt rfl atJob atRow cover
+        exact .action cover exactRun
+      · have pool : j.pool = .sapling := by
+          simpa [LocalActionCheck.covers] using Bool.eq_false_of_not_eq_true cover
+        have sapling := selected.saplingSource i j e atJob atRow
+        cases e with
+        | localSapling a =>
+          obtain ⟨keys,picked,exactRun⟩ := sapling
+          exact .sapling pool picked exactRun
+        | mk | localAction | conditionalAction =>
+          exact (sapling (by simp [profile.keys_eq]) pool).elim
+    obtain ⟨collector⟩ := worker.collector entry read config start configAt c demand u alive collect d.coins d.coinReport
+    obtain ⟨effects⟩ := collector.wire pool limits trace token v d.scripts wire here
+    have checked := (effects.supply (p := p) (limits := limits) (trace := trace) profile
+      (show NU8SelectedEvidence.Realization m p.localSapling (some check) bp.mixed from realization)).run_records
+        (residual := NU8Acceptance.batchResidualCheck (config.toSetup.observers p (some check)))
+        (native := p.shielded) (full := NU8Acceptance.batchFullCheck p (config.toSetup.observers p (some check)))
+        here schedule admit (by rw [groups]; exact funded.1) (by rw [groups]; exact funded.2)
+    obtain ⟨answer,w,actual,_,rows,eq,source,_,priced⟩ := checked
+    rw [eq] at actual
+    have identical : batchWire config p h (some check) token limits trace v = .ok (.ok rows) w := actual
+    rw [ran] at identical
+    cases Except.ok.inj (EST.Out.ok.inj identical).1
+    have bound := priced packets r.shielded sourceRows
+    rw [groups] at bound
+    exact (extent observed).mpr ⟨bound.trans (storage .recordBytes),
+      (batchRows_length source.checks).symm.trans_le (storage .recordEntries)⟩
 
 /-- Pure specialization of the two batch modes. The quota belongs to the
 same lock whose selected handle will run the batch. -/
@@ -166,7 +219,7 @@ theorem BatchHostAt.mode {m q x plan original r p check session job start live d
   .batch lock assessment io.selected io.rounds (fun _ _ =>
     ⟨batchPrimitives profile concrete selected.admitted.toPreparedSource io.sinks,
       batchWorkerInputs profile concrete selected.admitted realization io.collector⟩)
-    (capacity.capacity profile selected.admitted) io.lifetime
+    (capacity.capacity io profile selected realization) io.lifetime
 
 /-- Selector version of the ordinary specialization. Effects are requested
 only after the selector's own observation references have been created. -/
@@ -199,7 +252,7 @@ theorem batchServices {m q x plan original r p check session job s live determin
       let io := reached u start
       ⟨batchPrimitives profile concrete selected.admitted.toPreparedSource io.sinks,
         batchWorkerInputs profile concrete selected.admitted realization io.collector⟩)
-    (fun u start => (capacity u start).capacity profile selected.admitted)
+    (fun u start => (capacity u start).capacity (reached u start) profile selected realization)
     (fun u start => (reached u start).lifetime)
 
 end Zcash.Runtime.NU8SourceOperating
