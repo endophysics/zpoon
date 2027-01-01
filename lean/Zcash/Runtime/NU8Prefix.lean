@@ -235,7 +235,7 @@ def selectedCandidate (execution : ExecutionConfig) (frame : Json) : Except Stri
     unless (← frame.getObj?).size == 3 && (← request.getObj?).size == 6 &&
         !(← request.getObjValAs? String "id").isEmpty && (← request.getObjValAs? Nat "job") < 2^64 &&
         (← request.getObjValAs? Nat "start") == 0 && (← request.getObjValAs? Nat "limit") == raw.size &&
-        (← request.getObjVal? "parentHistoryRoot") == .null && receivedAt < 2^64 &&
+        (← request.getObjVal? "parentHistoryRoot").isNull && receivedAt < 2^64 &&
         raw.size ≤ 2100000 && (frame.getObjVal? "finalize").isOk do
       throw "expected exact original frame"
     return ⟨⟨raw, receivedAt⟩, []⟩
