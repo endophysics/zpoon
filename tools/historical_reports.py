@@ -6,6 +6,26 @@ from report_transport import (FRAME_BYTES, READ_BYTES, UNBOUND_REQUEST, Incomple
 
 PROTOCOL = 'historical-report-v1'
 REPORT_FIELDS = {'attempts', 'diagnostics', 'publication'}
+SINGLE_CHECK = ('advance', 'resume', 'deliver')
+LIVE_COMPLETION = ('resume', 'deliver')
+SUBMISSION = ('prepare', *LIVE_COMPLETION)
+REPLACEMENT = ('switch', 'switchCommit', 'trial')
+REPLAY = (*SINGLE_CHECK, *REPLACEMENT)
+STAGE_MEMBER = ('switchAppend', 'switchCommit', 'switchAbort')
+SELECTION = {
+    'workOpen': ('checked', 'wrongContext'),
+    'workAnnounce': ('announced',),
+    'workPolicy': ('checked',),
+    'workReceive': ('pending', 'duplicate', 'unknownParent', 'unsupported'),
+    'workRewind': ('checked', 'unknownParent', 'activeExcluded', 'missingAnchor', 'outsideAnchor',
+                   'pruned', 'horizon', 'wrongContext', 'mismatch'),
+    'workPlan': ('checked', 'empty', 'activeExcluded'),
+    'workCheck': ('checked', 'duplicate', 'unknownParent', 'pending', 'rejected', 'timeDeferred', 'unsupported'),
+    'workPublish': ('published', 'mismatch', 'unknownParent', 'rejected', 'timeDeferred', 'unsupported'),
+}
+PASSIVE = ('reportStatus', 'witness', 'witnessSource', 'seedAudit')
+OPERATIONS = frozenset((*PASSIVE, *REPLACEMENT, *STAGE_MEMBER, *SUBMISSION, *SINGLE_CHECK, *SELECTION,
+                        'snapshot', 'switchBegin', 'detach'))
 
 
 class ReportDeliveryFailure(IncompleteReport):
@@ -26,35 +46,90 @@ def checked_attempts(body):
     return (row for row in body['attempts'] if row.get('kind') == 'attempt' and row['status'] == 'checked')
 
 
-def _check_commitment(outcome, request, height=None, before_height=None):
-    """Withhold advice for an ambiguous zero-edge rewind until it is bound."""
+def _check_commitment(outcome, request, stage, before_height, height=None):
+    """Only trust a commitment bit once the outcome is possible for this command."""
     op = outcome.get('operation')
+    owner = outcome['owner']
     status, progress = outcome['status'], outcome['progress']
-    if status == 'published':
-        require(op == 'workPublish', 'publication status for a different operation')
-    if op in ('advance', 'resume', 'deliver'):
-        require(progress <= 1 and (status != 'ok' or progress == 1), 'invalid historical single-check outcome')
-    if status == 'stale':
-        require(progress == 0, 'stale historical command made progress')
-    forward = op in ('advance', 'resume', 'deliver', 'trial', 'switch', 'switchCommit')
-    rewind = ((op == 'workRewind' and status == 'checked')
-              or (op in ('detach', 'switch', 'switchCommit') and status == 'ok'))
-    require(not progress or (forward or op == 'workPublish'), 'unexpected historical progress')
+    if op is None:
+        require(status in ('initialized', 'refused', 'blocked', 'report'), 'missing historical operation')
+    elif op in SELECTION and len(owner) == 2:
+        require(status in ('stale', 'blocked', 'report', *SELECTION[op]), 'invalid historical selection outcome')
+    else:
+        require(op in OPERATIONS and (status in ('ok', 'refused', 'report')
+                or (len(owner) == 2 and status in ('stale', 'blocked'))), 'invalid historical operation outcome')
+        require(status != 'ok' or op not in SELECTION, 'invalid historical selection outcome')
+    if op in SINGLE_CHECK:
+        require(progress <= 1 and (status != 'ok' or progress == 1) and (status != 'refused' or progress == 0),
+                'invalid historical single-check outcome')
+    require(not progress or (op in REPLAY and status in ('ok', 'refused', 'report'))
+            or (op == 'workPublish' and len(owner) == 2 and status != 'stale'), 'unexpected historical progress')
+
+    blocks = undo = None
+    if op == 'switchCommit' and stage is not None:
+        blocks, undo = stage['blockCount'], stage['undoCount']
+        if status == 'ok':
+            require(stage['next'] == blocks + undo, 'historical commit skipped staged input')
+    if isinstance(request, dict):
+        scoped = op is not None and op not in (*PASSIVE, 'snapshot')
+        successful = (status == 'ok' or (op in SELECTION and status not in ('stale', 'blocked', 'refused', 'report')))
+        if scoped and (successful or progress):
+            require(identical(request.get('generation'), owner[0]), 'wrong historical request generation')
+            if op in SELECTION:
+                require(identical(request.get('revision'), owner[1]), 'wrong historical request revision')
+        if op in STAGE_MEMBER and status == 'ok':
+            require(stage is not None, 'missing historical staging owner')
+            require(identical(request.get('owner'), owner), 'wrong historical request owner')
+        if op == 'workPublish' and (successful or progress):
+            require(identical(request.get('owner'), owner), 'wrong historical request owner')
+        if status == 'ok' and op in LIVE_COMPLETION:
+            completion = request.get('completion')
+            require(isinstance(completion, dict) and identical(completion.get('owner'), owner[0]),
+                    'wrong historical completion owner')
+        if op in SINGLE_CHECK or op in ('detach', 'switch', 'trial'):
+            sent = request.get('blocks')
+            if isinstance(sent, list):
+                blocks = len(sent)
+            if status == 'ok' and op in (*SINGLE_CHECK, 'detach'):
+                require(blocks == int(op == 'advance'), 'invalid historical single-check request')
+            if op in ('detach', 'switch', 'trial') and isinstance(request.get('undo'), list):
+                if status == 'ok':
+                    require(all(map(nat, request['undo'])), 'invalid historical undo handle')
+                undo = len(request['undo'])
+        if op == 'workPublish' and nat(request.get('budget')):
+            require(progress <= request['budget'], 'historical replay exceeds its budget')
+        if status == 'ok' and op in (*REPLACEMENT, 'detach'):
+            require(blocks is not None and undo is not None, 'missing historical replacement extent')
+
+    if blocks is not None and op in REPLACEMENT:
+        require(progress <= blocks and (status != 'ok' or progress == blocks)
+                and (status != 'refused' or not progress or progress < blocks),
+                'historical replacement progress differs from its block count')
+    if status == 'ok' and before_height is not None:
+        if undo is not None:
+            require(undo <= before_height, 'historical rewind exceeds its installed height')
+        if height is not None and (undo is not None or op in SINGLE_CHECK):
+            require(height == before_height - (undo or 0) + progress,
+                    'historical replacement height differs from its input extent')
     if op == 'workPublish':
         expected = status == 'published'
-    elif forward and progress:
+    elif op in REPLAY and progress:
         expected = status == 'ok'
-    elif rewind:
-        if nat(height) and nat(before_height):
-            expected = height < before_height
-        elif op in ('detach', 'switch') and isinstance(request, dict) and isinstance(request.get('undo'), list):
-            expected = bool(request['undo'])
-        else:
+    elif op == 'workRewind' and status == 'checked':
+        if height is None or before_height is None:
             return None
+        require(height <= before_height, 'historical rewind increased its height')
+        expected = height < before_height
+    elif op in ('detach', 'switch', 'switchCommit') and status == 'ok':
+        if undo is None:
+            return None
+        expected = bool(undo)
     else:
         expected = False
     require(outcome['committed'] == expected, 'contradictory historical publication outcome')
-    return expected
+    # A missing operation may legitimately report a malformed/oversize input,
+    # but it cannot say what happened to the sent command without the body.
+    return None if request is UNBOUND_REQUEST or (op is None and status != 'initialized') else expected
 
 
 def _check_local_sites(attempt, job):
@@ -104,14 +179,18 @@ def _source_sha256(source_hex):
     return digest.hexdigest()
 
 
-def _check_evidence(body, outcome):
-    before = outcome['owner'][0]
-    op = outcome.get('operation')
+def _check_evidence(body, outcome, request, planned):
+    owner = outcome['owner']
+    before = owner[0]
+    op, status = outcome.get('operation'), outcome['status']
+    progress = outcome['progress']
+    retired = body['generation'] - before
+    require(retired >= 0, 'historical generation went backwards')
     checked = 0
-    last_tip = last_height = selected = None
-    refused = torn = False
+    last_tip = last_height = decision = selected = refusal = submission = None
+    torn = False
     for i, row in enumerate(body['attempts']):
-        require(isinstance(row, dict) and selected is None and not torn, 'misordered historical attempt evidence')
+        require(isinstance(row, dict) and decision is None and not torn, 'misordered historical attempt evidence')
         if row == {'incomplete': 'spool'}:
             require(not outcome['committed'] and body['status'] == 'report', 'torn historical publication evidence')
             torn = True
@@ -120,9 +199,11 @@ def _check_evidence(body, outcome):
                 'historical attempt evidence has a different command owner')
         kind = row.get('kind')
         if kind == 'submission':
-            require(i == 0 and op in ('prepare', 'resume', 'deliver'), 'misordered historical submission')
+            require(i == 0 and op in SUBMISSION, 'misordered historical submission')
+            submission = row
         elif kind == 'attempt':
-            require(not refused and identical(row.get('generation'), before + checked)
+            require(op in (*REPLAY, 'workCheck', 'workPublish') and refusal is None
+                    and identical(row.get('generation'), before + checked)
                     and nat(row.get('height')) and type(row.get('parent')) is str
                     and type(row.get('profileSha256')) is str and type(row.get('sourceHex')) is str
                     and nat(row.get('receivedAt')) and array(row.get('supplied')),
@@ -147,29 +228,120 @@ def _check_evidence(body, outcome):
                 checked += 1
                 last_tip, last_height = job['blockHash'], row['height']
             else:
-                require(row.get('status') == 'refused' and normalized is None and row['localAuthorization'] is None,
-                        'refused historical attempt claims successful authorization')
-                refused = True
+                require(row.get('status') == 'refused' and 'normalized' in row and normalized is None
+                        and row['localAuthorization'] is None, 'refused historical attempt claims successful authorization')
+                refusal = row.get('reason')
+                require(type(refusal) is str and refusal and refusal != 'ok', 'missing historical refusal reason')
         else:
             require(kind == 'decision' and all(identical(row.get(k), outcome[k])
                     for k in ('status', 'progress', 'committed')), 'invalid historical publication decision')
+            decision = row
             selected = row.get('selected')
             require(isinstance(selected, dict) and selected.keys() == {'invocation', 'generation', 'height', 'tip', 'head'}
                     and identical(selected['invocation'], outcome['invocation'])
                     and all(identical(selected[k], body[k]) for k in ('generation', 'height', 'tip'))
+                    and nat(selected['height']) and type(selected['tip']) is str
                     and (selected['head'] is None or nat(selected['head']))
                     and ('head' not in body or identical(selected['head'], body['head'])),
                     'historical publication decision selects a different controller')
-    require(body['diagnostics']['dropped'] == int(torn), 'missing historical spool failure evidence')
+    diag = body['diagnostics']
+    require(torn == (status == 'report') and diag['dropped'] == int(torn)
+            and diag['retainedBytes'] == diag['spoolBytes'], 'missing historical spool failure evidence')
     if op == 'workCheck':
-        require(checked <= 1 and (body['status'] != 'checked' or checked == 1), 'missing historical private check')
-    elif op in ('resume', 'deliver') and body['status'] == 'refused' and body.get('code') == 'stale':
+        require(checked + (refusal is not None) <= 1, 'too many historical private checks')
+    elif op in LIVE_COMPLETION and status == 'refused' and body.get('code') == 'stale':
         # The live-owner gate can withhold an already checked occurrence.
-        require(checked <= 1 and outcome['progress'] == 0, 'invalid stale historical completion')
+        require(checked <= 1 and progress == 0, 'invalid stale historical completion')
     else:
-        require(checked == outcome['progress'], 'historical progress does not match the checked attempts')
+        require(checked == progress, 'historical progress does not match the checked attempts')
+    if op in SUBMISSION:
+        if status == 'ok' or checked or refusal is not None:
+            require(submission is not None, 'missing historical submission')
+        if submission is not None:
+            if op in LIVE_COMPLETION:
+                completion = request.get('completion') if isinstance(request, dict) else None
+                token = submission.get('pendingOwner')
+                require(nat(token) and (request is UNBOUND_REQUEST or (
+                        isinstance(completion, dict) and identical(token, completion.get('owner')))),
+                        'historical submission has a different completion owner')
+            else:
+                require('pendingOwner' in submission and submission['pendingOwner'] is None,
+                        'historical preparation has a completion owner')
+
+    selection = 'rank' in body or (op in SELECTION and len(owner) == 2)
+    if selection:
+        require(len(owner) == 2 and 'rank' in body and (body['rank'] is None or nat(body['rank']))
+                and nat(body.get('revision')), 'missing historical selection rank or revision')
+        rank, revision = body['rank'], body['revision']
+        revised = status != 'report' and ((op == 'workCheck' and retired == 1)
+                  or (op == 'workPolicy' and status == 'checked') or (op == 'workReceive' and status == 'pending'))
+        require(revision == owner[1] + revised, 'wrong historical selection revision')
+        if op in ('workCheck', 'workRewind') and rank is not None and isinstance(request, dict):
+            require(identical(rank, request.get('rank')), 'wrong historical selection rank')
+        if op == 'workPublish' and (retired or progress) and status != 'report':
+            require(nat(rank) and (planned is None or identical((owner, rank), planned)),
+                    'wrong historical publication rank')
+        if op == 'workOpen' and status == 'checked':
+            require(identical(rank, 0), 'wrong historical selection root rank')
+        if op == 'workPlan' and status == 'checked':
+            require(nat(rank), 'missing historical plan rank')
+        if op == 'workCheck' and not torn:
+            if retired:
+                require(retired == 1 and nat(rank) and (checked == 1 if status == 'checked' else refusal is not None),
+                        'missing historical private check or refusal')
+                if refusal is not None:
+                    require(isinstance(body.get('failure'), dict) and type(body['failure'].get('reason')) is str
+                            and body['failure']['reason'], 'missing historical selection failure reason')
+            else:
+                require(status != 'checked' and not checked and refusal is None and (rank is None or 'failure' not in body),
+                        'historical private check did not retire its owner')
+        if op == 'workRewind' and status == 'checked':
+            require(retired == 1 and nat(rank), 'invalid historical rewind count or rank')
+        elif op not in ('workCheck', 'workPublish') and not torn:
+            require(retired == 0, 'unexpected historical selection retirement')
+        if op == 'workPublish' and not torn:
+            if status in ('published', 'mismatch'):
+                require(retired == max(progress, 1) and refusal is None, 'invalid historical replay cardinality')
+            elif retired or progress:
+                require(retired == progress + 1 and refusal is not None, 'missing historical replay refusal')
+                if isinstance(request, dict) and identical(request.get('budget'), progress):
+                    require(refusal == 'resource', 'wrong historical replay budget refusal')
+            else:
+                require(refusal is None and (status == 'stale' or rank is None),
+                        'historical replay refusal did not retire its owner')
+        needs_decision = retired or revised or op == 'workPlan' or (op == 'workOpen' and status == 'checked')
+        reason = refusal if op == 'workCheck' and refusal is not None else status
+        if status == 'blocked' and op == 'workPlan' and 'failure' in body:
+            reason = 'record'
+        if decision is not None:
+            require(all(identical(decision.get(k), body[k]) and k in decision for k in ('rank', 'revision')),
+                    'historical selection decision has a different rank or revision')
+    else:
+        reason = body.get('code')
+        needs_decision = retired or op in SUBMISSION
+        if status == 'ok':
+            expected_retirement = max(progress, 1) if op in (*REPLAY, 'detach') else 0
+            require(retired == expected_retirement, 'wrong historical operation retirement count')
+        if op in REPLAY and status == 'refused':
+            # A preflight refusal can have the same retirement count as a
+            # first checker refusal. Only require the row when distinguishable.
+            preflight = ('stale', 'record', 'unavailable') if op in REPLACEMENT else ('stale', 'record')
+            if op in LIVE_COMPLETION:
+                preflight += ('receipt',)
+            if progress or reason not in preflight:
+                require(refusal is not None, 'missing historical replay refusal')
+            if refusal is not None:
+                require(refusal == reason and retired == progress + 1, 'wrong historical replay refusal reason or count')
+        elif not torn:
+            require(refusal is None, 'unexpected historical refusal evidence')
+    require((decision is not None) == bool(needs_decision and not torn),
+            'missing historical publication decision' if outcome['committed'] else
+            'wrong historical decision count')
+    if decision is not None:
+        require(type(reason) is str and reason and decision.get('reason') == reason,
+                'wrong historical decision reason')
     if outcome['committed']:
-        require(not refused and identical(selected, body['publication']), 'missing historical publication decision')
+        require(refusal is None and identical(selected, body['publication']), 'missing historical publication decision')
         require(selected['generation'] == before + max(checked, 1), 'different historical publication generation')
         if checked:
             require((last_height, last_tip, before + checked) == (selected['height'], selected['tip'], selected['head']),
@@ -184,6 +356,7 @@ class HistoricalReader:
         self.interrupted = None
         self.stage = None
         self.revision = None
+        self.planned = None
         self.delivery_warning = None
 
     @staticmethod
@@ -243,16 +416,19 @@ class HistoricalReader:
                     and (not op_fields or type(value['operation']) is str), 'invalid historical outcome')
             op = value.get('operation')
             if request is None:
-                require(invocation == 0 and op is None and not value['committed'], 'invalid historical startup')
-            elif request is not UNBOUND_REQUEST and (op is not None or value['committed'] or value['status'] == 'ok'):
-                require(op == request.get('op'), 'historical outcome answered a different operation')
+                require(invocation == 0 and op is None and owner == [0] and value['status'] == 'initialized',
+                        'invalid historical startup')
+            else:
+                require(value['status'] != 'initialized', 'unexpected historical startup')
+                if request is not UNBOUND_REQUEST and op is not None:
+                    require(op == request.get('op'), 'historical outcome answered a different operation')
             if op == 'switchBegin' and value['status'] == 'ok':
                 require(owner == [owner[0], invocation], 'wrong staging begin owner')
-            if self.stage is not None and op in ('switchAppend', 'switchCommit', 'switchAbort'):
-                require(identical(owner, self.stage), 'wrong historical staging owner')
+            if self.stage is not None and op in STAGE_MEMBER:
+                require(identical(owner, self.stage['owner']), 'wrong historical staging owner')
             if self.revision is not None:
                 require(owner == [owner[0], self.revision], 'wrong historical selection revision')
-            return _check_commitment(value, request)
+            return _check_commitment(value, request, self.stage, self.height)
 
         def terminal(row, size):
             nonlocal commitment
@@ -267,7 +443,7 @@ class HistoricalReader:
                 self.invocation += 1
                 self.generation = row['owner'][0]
                 self.interrupted = dict(row, committed=committed)
-                self.height = self.stage = self.revision = None
+                self.height = self.stage = self.revision = self.planned = None
                 raise ReportDeliveryFailure(invocation, row, row['message'], commitment=committed)
 
         try:
@@ -284,7 +460,7 @@ class HistoricalReader:
                         and identical(body.get('progress'), outcome['progress']), 'historical outcome/body mismatch')
                 if request is None:
                     require(body['status'] == 'initialized' and body['generation'] == 0, 'invalid historical genesis')
-                _check_commitment(outcome, request, body.get('height'), self.height)
+                _check_commitment(outcome, request, self.stage, self.height, body.get('height'))
                 publication = body.get('publication')
                 require('publication' in body and (publication is not None) == outcome['committed'],
                         'historical publication/outcome mismatch')
@@ -297,9 +473,9 @@ class HistoricalReader:
                         and ('head' not in body or identical(publication['head'], body['head'])),
                         'historical publication has a different identity')
                 require(array(body.get('attempts')) and 'diagnostics' in body, 'missing historical attempt evidence')
-                _check_evidence(body, outcome)
+                _check_evidence(body, outcome, request, self.planned)
+                stage = body.get('stage', self.stage)
                 if 'stage' in body:
-                    stage = body['stage']
                     require(stage is None or (isinstance(stage, dict)
                             and stage.keys() == {'owner', 'next', 'blockCount', 'undoCount'}
                             and type(stage['owner']) is list and len(stage['owner']) == 2
@@ -307,12 +483,26 @@ class HistoricalReader:
                             and all(nat(stage[k]) for k in ('next', 'blockCount', 'undoCount'))
                             and stage['next'] <= stage['blockCount'] + stage['undoCount']),
                             'invalid historical staging status')
-                    self.stage = stage['owner'] if stage is not None else None
+                op = outcome.get('operation')
+                if body['status'] == 'ok' and isinstance(request, dict):
+                    if op == 'switchBegin':
+                        expected = dict(owner=outcome['owner'], next=0,
+                                        blockCount=request.get('blockCount'), undoCount=request.get('undoCount'))
+                        require(stage is not None and identical(stage, expected), 'wrong historical staging extent')
+                    elif op == 'switchAppend':
+                        ordinal = self.stage['next']
+                        kind = 'undo' if ordinal < self.stage['undoCount'] else 'block'
+                        expected = dict(self.stage, next=ordinal + 1)
+                        require(identical(request.get('ordinal'), ordinal) and kind in request and identical(stage, expected),
+                                'wrong historical staging prefix')
+                    elif op in ('switchCommit', 'switchAbort'):
+                        require(stage is None and 'stage' in body, 'historical stage did not close')
                 if (self.revision is not None or (outcome.get('operation') == 'workOpen' and body['status'] == 'checked')
                         or (outcome.get('operation') == 'reportStatus' and body.get('revision') is not None)):
                     if 'revision' in body:
                         require(nat(body['revision']), 'invalid historical selection revision')
                         self.revision = body['revision']
+                self.stage = stage
             except BaseException:
                 owned.close()
                 commitment = None
@@ -324,6 +514,10 @@ class HistoricalReader:
         report = Report(body, volume, outcome, high, owned, outcome['committed'])
         self.invocation += 1
         self.generation = body['generation']
+        if outcome.get('operation') == 'workPlan':
+            self.planned = (outcome['owner'], body['rank']) if outcome['status'] == 'checked' else None
+        elif outcome.get('operation') == 'workPublish' and outcome['status'] != 'stale':
+            self.planned = None
         if outcome.get('operation') not in ('witness', 'witnessSource', 'seedAudit') and nat(body.get('height')):
             self.height = body['height']
         self.last = outcome

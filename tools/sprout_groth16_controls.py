@@ -5,6 +5,7 @@
 unfiltered legacy H599 advance tape from v7-local. No validator state import.
 """
 import argparse
+from itertools import zip_longest
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ironwood_authorization_controls as gate
 from branch_sessions import HistoricalTranscript
+from historical_reports import checked_attempts
 from ironwood_local_controls import ATTEMPTS, equal, frame_with, load_prefix, records, require, rows, tip
 
 
@@ -22,9 +24,12 @@ COMPARE = '--compare-sprout-groth16'
 SIGNATURE = ('--local-joinsplit-signature', 'modern')
 
 
+def _residual_job(job, compare):
+    return not gate.removed(job) and job['kind'] != 2 and (compare or job['kind'] != 5)
+
+
 def residual(original, *, compare=False):
-    return frame_with(original, [r for r in rows(original) if not gate.removed(r['job']) and
-                                 r['job']['kind'] != 2 and (compare or r['job']['kind'] != 5)])
+    return frame_with(original, [r for r in rows(original) if _residual_job(r['job'], compare)])
 
 
 def inventory(original):
@@ -45,6 +50,43 @@ def completed(row, original, *, compare=False):
           'actual residual inventory')
     if expected:
         require(len({p['proof'] for p in expected}) == len(expected), 'non-distinguishing proof fixture')
+
+
+def _checked_proofs(reply, originals, *, compare=False, private=False):
+    """Match mandatory checked occurrences, including private replay prefixes."""
+    equal(reply['progress'], 0 if private else len(originals), 'checked Sprout progress')
+    count = 0
+    for attempt, original in zip_longest(checked_attempts(reply), originals):
+        require(attempt is not None and original is not None, 'checked Sprout attempt count')
+        expected = rows(original)
+        header = expected[0]['job']
+        label = f'H{header["height"]} checked Sprout'
+        equal((attempt['height'], attempt['parent'], attempt['profileSha256'],
+               attempt['sourceHex'], attempt['receivedAt'], attempt['mode']['sproutGroth16Mode']),
+              (header['height'], header['parentHash'], header['profileSha256'],
+               original['request']['sourceHex'], original['receivedAt'], 'compare' if compare else 'local'),
+              label + ' occurrence')
+
+        def ordered(receipts):
+            for receipt in receipts:
+                job = receipt['job']
+                require(('sproutProof' in receipt) == (job['kind'] == 5), label + ' proof site')
+                # Include Sprout proof jobs even when the external wire drops them.
+                if _residual_job(job, True):
+                    yield receipt
+
+        proofs = set()
+        for actual, source in zip_longest(ordered(attempt['normalized']), ordered(expected)):
+            require(actual is not None and source is not None, label + ' receipt count')
+            equal(actual['job'], source['job'], label + ' ordered receipt jobs')
+            if source['job']['kind'] == 5:
+                proof = source['sproutProof']
+                equal(proof['source'], 'sprout-proof-v1', label + ' original proof source')
+                equal((actual['ok'], actual['sproutProof']), (True, proof), label + ' proof statement')
+                require(proof['proof'] not in proofs, 'non-distinguishing proof fixture')
+                proofs.add(proof['proof'])
+        count += len(proofs)
+    return count
 
 
 def foreign_proof(originals):
@@ -92,16 +134,20 @@ def publication(channel, init, originals, *, compare):
     equal((state['sproutGroth16Mode'], state['joinSplitSignatureMode']),
           ('compare' if compare else 'local', 'local'), 'selected owners')
     prefix = [originals[f'h{h}'] for h in range(1, 4)]
+    proofs = 0
     for frame in prefix:
-        state = channel.ask(dict(op='advance', blocks=[residual(frame)], generation=state['generation'], observe=False))
+        state = channel.ask(dict(op='advance', blocks=[residual(frame, compare=compare)],
+                                 generation=state['generation'], observe=False))
         equal((state['status'], state['tip']), ('ok', tip(frame)), 'original predecessor')
+        proofs += _checked_proofs(state, [frame], compare=compare)
     state = state | {'revision': 0}
 
-    def issue(op, status, **fields):
-        nonlocal state
+    def issue(op, status, *, checked_path=(), **fields):
+        nonlocal state, proofs
         state = channel.ask(dict(op=op, generation=state['generation'], revision=state['revision'],
                                  observe=True, **fields))
         equal(state['status'], status, op + ' disposition')
+        proofs += _checked_proofs(state, checked_path, compare=compare, private=op == 'workCheck')
         return state
 
     incumbent = issue('workOpen', 'checked', profile=init['profileId'], digest=init['profileSha256'],
@@ -109,7 +155,6 @@ def publication(channel, init, originals, *, compare):
     path = [originals['h4'], originals['h5']]
     require(inventory(path[0]) and not inventory(path[1]), 'distinguishing original Sprout edge')
     rank = 0
-    expected = []
     for frame in path:
         rank = issue('workReceive', 'pending', parent=rank, sourceHex=frame['request']['sourceHex'],
                      receivedAt=frame['receivedAt'])['rank']
@@ -130,18 +175,16 @@ def publication(channel, init, originals, *, compare):
             equal(blocked['failure'], dict(stage='provider', reason='sprout-groth16-disagreement', detail=detail),
                   'indexed workCheck provider failure')
             equal(blocked['state'], incumbent['state'], 'comparison disagreement cannot install')
-        checked = issue('workCheck', 'checked', rank=rank, block=residual(frame, compare=compare), budget=1)
+        checked = issue('workCheck', 'checked', rank=rank, block=residual(frame, compare=compare),
+                        budget=1, checked_path=[frame])
         equal(checked['state'], incumbent['state'], 'checking cannot publish')
-        if inventory(frame):
-            expected.append((checked['generation'], frame))
 
     def publish(budget, status):
         selected = issue('workPlan', 'checked')
         best = next(t for t in selected['checked'] if t['rank'] == selected['rank'])
         equal((best['rank'], best['cut'], best['tip']), (rank, 3, tip(path[-1])), 'selected original suffix')
         key = [selected['generation'], selected['revision']]
-        result = issue('workPublish', status, owner=key, budget=budget)
-        expected.append((selected['generation'] + 1, path[0]))
+        result = issue('workPublish', status, owner=key, budget=budget, checked_path=path[:budget])
         equal((result['progress'], result['rank']), (budget, rank), 'fresh replay reached the requested edge')
         return key, result, best
 
@@ -166,21 +209,22 @@ def publication(channel, init, originals, *, compare):
     require(meta['sproutRoot'] in {key for key, _ in maps['sproutAnchors']}, 'selected anchor installed')
     equal([entry['blockHash'] for _, entry in maps['prefix'][1:]], [tip(f) for f in prefix + path],
           'original ordered published path')
-    return expected, dict(height=5, tip=installed['tip'], rank=rank, refusedProgress=stopped['progress'])
+    return dict(height=5, tip=installed['tip'], rank=rank, refusedProgress=stopped['progress'], proofs=proofs)
 
 
-def selected_suffix(channel, init, current, expected, incumbent, alternative, continuation):
+def selected_suffix(channel, init, current, proofs, incumbent, alternative, continuation):
     """Use the retained selector for the actual NU6.3 V4 fork, without supplying any path or score."""
     equal(init['consensus']['activations']['nu6_3'], 420, 'original NU6.3 deployment')
     cut = current
     current = current | {'revision': 0}
     checked = {}
 
-    def issue(op, status, *, observe=False, **fields):
-        nonlocal current
+    def issue(op, status, *, observe=False, checked_path=(), **fields):
+        nonlocal current, proofs
         current = channel.ask(dict(op=op, revision=current['revision'], generation=current['generation'],
                                    observe=observe, **fields))
         equal(current['status'], status, op + ' result')
+        proofs += _checked_proofs(current, checked_path, private=op == 'workCheck')
         return current
 
     issue('workOpen', 'checked', profile=init['profileId'], digest=init['profileSha256'],
@@ -190,13 +234,11 @@ def selected_suffix(channel, init, current, expected, incumbent, alternative, co
         rank = issue('workReceive', 'pending', parent=parent, receivedAt=frame['receivedAt'],
                      sourceHex=frame['request']['sourceHex'])['rank']
         supplied = residual(frame)
-        out = issue('workCheck', 'checked', rank=rank, block=supplied, budget=1)
-        attempt, = (r for r in out['attempts'] if r['kind'] == 'attempt')
+        out = issue('workCheck', 'checked', rank=rank, block=supplied, budget=1, checked_path=[frame])
+        attempt, = checked_attempts(out)
         equal([r['job'] for r in attempt['supplied']], [r['job'] for r in rows(supplied)],
               'wrong selected residual')
         checked[tip(frame)] = attempt['normalized']
-        if inventory(frame):
-            expected.append((out['generation'], frame))
         return rank
 
     def publish(rank, path, budget, common):
@@ -208,11 +250,9 @@ def selected_suffix(channel, init, current, expected, incumbent, alternative, co
               'greatest retained work')
         owner = [picked['generation'], picked['revision']]
         success = budget == len(path)
-        out = issue('workPublish', 'published' if success else 'blocked', owner=owner, budget=budget, observe=True)
+        out = issue('workPublish', 'published' if success else 'blocked', owner=owner, budget=budget,
+                    observe=True, checked_path=path[:budget])
         equal((out['rank'], out['progress']), (rank, budget), 'actual fresh recheck length')
-        for gen, frame in enumerate(path[:budget], picked['generation'] + 1):
-            if inventory(frame):
-                expected.append((gen, frame))
         if success:
             equal((out['tip'], out['work']), (tip(path[-1]), contender['work']), 'winner installed')
         else:
@@ -257,8 +297,8 @@ def selected_suffix(channel, init, current, expected, incumbent, alternative, co
         equal(child['state']['maps'][field], installed['state']['maps'][field], 'continued ' + field)
     equal(len(installed['state']['maps']['sproutNullifiers']) - len(old['state']['maps']['sproutNullifiers']),
           6, 'all six serialized nullifiers were inserted')
-    return expected, dict(active=installed['tip'], tip=child['tip'], height=child['height'],
-                          refusedProgress=stopped['progress'], sproutBalance=balance(child), sproutDelta=delta)
+    return dict(active=installed['tip'], tip=child['tip'], height=child['height'],
+                refusedProgress=stopped['progress'], sproutBalance=balance(child), sproutDelta=delta, proofs=proofs)
 
 
 def anchor_summary(anchor):
@@ -275,16 +315,17 @@ def retained(channel, originals, attempts, advance, selected_init=None):
     current = channel.ask()
     equal((current['status'], current['sproutGroth16Mode'], current['joinSplitSignatureMode']),
           ('initialized', 'local', 'local'), 'selected retained session')
-    expected = []
+    proofs = 0
 
-    def step(op, blocks, *, observe=False, **fields):
-        nonlocal current
+    def step(op, blocks, *, observe=False, checked_path=(), **fields):
+        nonlocal current, proofs
         current = channel.ask(dict(op=op, blocks=blocks, generation=current['generation'],
                                    observe=observe, **fields))
+        proofs += _checked_proofs(current, checked_path)
         return current
 
-    def resume(owner, frame):
-        return step('resume', [], completion=dict(owner=owner, response=frame))
+    def resume(owner, frame, *, checked_path=()):
+        return step('resume', [], completion=dict(owner=owner, response=frame), checked_path=checked_path)
 
     for h in range(1, 429):
         original = originals[f'h{h}']
@@ -301,12 +342,10 @@ def retained(channel, originals, attempts, advance, selected_init=None):
             equal((failed['code'], failed['pending'], failed['height'], failed['generation']),
                   ('receipt', None, h - 1, stale + 1), 'surplus native proof retires pending owner')
             equal(resume(stale, frame)['code'], 'stale', 'no completion after retirement')
-            resume(prepare(), frame)
+            resume(prepare(), frame, checked_path=[original])
         else:
-            step('advance', [frame], observe=h == 428)
+            step('advance', [frame], observe=h == 428, checked_path=[original])
         equal((current['status'], current['height'], current['tip']), ('ok', h, tip(original)), f'prefix H{h}')
-        if inventory(original):
-            expected.append((current['generation'], original))
 
     chosen = [f for f in records(attempts) if f['request']['id'] in ('h431', 'h432')]
     triple, continuation = chosen
@@ -317,34 +356,33 @@ def retained(channel, originals, attempts, advance, selected_init=None):
     equal(len(canonical), 53, 'original NU7 crossing suffix')
     require(tip(canonical[0]) != tip(alternative[0]), 'missing competing sibling')
     if selected_init is not None:
-        expected, summary = selected_suffix(channel, selected_init, current, expected, canonical[0],
-                                            alternative, continuation)
-        return expected, summary | counts
-    old = step('advance', [residual(canonical[0])], observe=True)
+        return selected_suffix(channel, selected_init, current, proofs, canonical[0], alternative, continuation) | counts
+    old = step('advance', [residual(canonical[0])], observe=True, checked_path=canonical[:1])
     equal((old['status'], old['tip']), ('ok', tip(canonical[0])), 'incumbent')
     undo = [old['head']]
     attempted = [residual(b) for b in alternative]
-    bad = step('switch', [*attempted[:2], residual(triple, compare=True)], undo=undo, observe=True)
+    bad = step('switch', [*attempted[:2], residual(triple, compare=True)], undo=undo, observe=True,
+               checked_path=alternative[:2])
     equal((bad['status'], bad['progress'], bad['tip'], bad['state'], bad['head']),
           ('refused', 2, old['tip'], old['state'], old['head']), 'failed private suffix discarded')
-    active = step('switch', attempted, undo=undo, observe=True)
+    active = step('switch', attempted, undo=undo, observe=True, checked_path=alternative)
     equal((active['status'], active['progress'], active['tip']), ('ok', 3, tip(triple)), 'active V4 replacement')
-    expected.append((active['generation'], triple))
     for k in ('sproutNullifiers', 'sproutAnchors'):
         require(active['state']['maps'][k] != old['state']['maps'][k], 'missing installed change: ' + k)
-    child = step('advance', [residual(continuation)], observe=True)
+    child = step('advance', [residual(continuation)], observe=True, checked_path=[continuation])
     equal((child['status'], child['tip']), ('ok', tip(continuation)), 'continued from replacement')
     # Rewind the four newly issued edges, not the failed or displaced ones.
     rewind = list(range(child['head'], child['head'] - 4, -1))
-    frozen = step('switch', [residual(f) for f in canonical[:-1]], undo=rewind, observe=True)
+    frozen = step('switch', [residual(f) for f in canonical[:-1]], undo=rewind, observe=True,
+                  checked_path=canonical[:-1])
     equal((frozen['status'], frozen['height'], frozen['tip']), ('ok', 480, tip(canonical[-2])), 'NU7 freeze')
-    following = step('advance', [residual(canonical[-1])], observe=True)
+    following = step('advance', [residual(canonical[-1])], observe=True, checked_path=canonical[-1:])
     equal((following['status'], following['tip']), ('ok', tip(canonical[-1])), 'post-freeze continuation')
     for k in ('sproutNullifiers', 'sproutAnchors'):
         equal(frozen['state']['maps'][k], old['state']['maps'][k], 'removed sibling inventory: ' + k)
         equal(following['state']['maps'][k], frozen['state']['maps'][k], 'frozen projection: ' + k)
-    return expected, dict(active=active['tip'], height=following['height'], tip=following['tip'],
-                          lateRefusal=bad['code'], **counts)
+    return dict(active=active['tip'], height=following['height'], tip=following['tip'],
+                lateRefusal=bad['code'], proofs=proofs, **counts)
 
 
 def main():
@@ -354,11 +392,16 @@ def main():
     p.add_argument('--lane', choices=('installed', 'redpallas', 'redpallas-compare', 'compare',
                                       'retained', 'selected-retained', 'publication', 'publication-compare'), required=True)
     p.add_argument('--timeout', type=int, default=900)
+    p.add_argument('--close-stderr', action='store_true', help='close the branch actor diagnostic descriptor')
     a = p.parse_args()
     fork = a.lane in ('retained', 'selected-retained')
+    short = a.lane.startswith('publication')
+    branch = fork or short
     if fork and a.advance is None:
         p.error('retained controls require --advance')
-    init, original = load_prefix(a.inputs, 430 if fork else 5 if a.lane == 'publication' else 106)
+    if a.close_stderr and not branch:
+        p.error('--close-stderr requires a branch lane')
+    init, original = load_prefix(a.inputs, 430 if fork else 5 if short else 106)
     equal(init['consensus']['activations']['nu7'], 480, 'original freeze deployment')
     a.output.mkdir()
     relay = a.output / 'residual-native'
@@ -368,7 +411,6 @@ def main():
                ZPOON_ACTION_GATE_LOG=str(a.output / 'native-operations.txt'), LEAN_NUM_THREADS='2')
     args = [a.bins / 'sha256-batch', a.bins / 'blake2b256-batch']
     initial = a.inputs / gate.FIXTURES / 'initialize.jsonl'
-    branch = fork or a.lane.startswith('publication')
     compare = a.lane.endswith('compare')
     mode = COMPARE if compare else LOCAL
     if branch:
@@ -383,21 +425,17 @@ def main():
         invalid.insert(invalid.index(COMPARE), LOCAL)
         r = subprocess.run(invalid, input=b'', capture_output=True, timeout=10, env=env)
         equal((r.returncode, len(r.stdout)), (2, 0), 'conflicting proof owner')
+    if a.close_stderr:
+        cmd = ['/bin/sh', '-c', 'exec "$@" 2>&-', 'close-stderr', *cmd]
     transport = HistoricalTranscript if branch else gate.Wire
     with transport(path, list(map(str, cmd)), env=env, timeout=a.timeout).open() as channel:
-        if a.lane.startswith('publication'):
-            expected, summary = publication(channel, init, original, compare=compare)
+        if short:
+            summary = publication(channel, init, original, compare=compare)
         elif fork:
-            expected, summary = retained(channel, original, a.inputs / ATTEMPTS, a.advance,
-                                         init if a.lane == 'selected-retained' else None)
+            summary = retained(channel, original, a.inputs / ATTEMPTS, a.advance,
+                               init if a.lane == 'selected-retained' else None)
         else:
             summary = installed(channel, original, compare=compare, last=106 if a.lane == 'installed' else 4)
-    if branch:
-        trace = [r for r in records(path / 'stderr') if r.get('sproutGroth16Proofs')]
-        equal([r['issued'] for r in trace], [g for g, _ in expected], 'issued and finished proof sites')
-        for r, (_, frame) in zip(trace, expected, strict=True):
-            completed(r, frame, compare=compare)
-        summary['proofs'] = sum(len(r['sproutGroth16Proofs']) for r in trace)
     print(json.dumps(summary, sort_keys=True))
 
 

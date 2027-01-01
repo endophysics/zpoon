@@ -14,8 +14,17 @@ from historical_stream_controls import staged_switch
 from report_transport import FRAME_BYTES, IncompleteReport, SpoolArray, WorkerExit
 
 
+def advance(generation=0):
+    return dict(op='advance', generation=generation, observe=False, blocks=[{}])
+
+
+def work(op, generation=0, revision=0, **extra):
+    return dict(op=op, generation=generation, revision=revision, observe=False, **extra)
+
+
 def physical(invocation, owner, *, operation=None, generation=None, committed=False, terminal=False, stage=None,
-             status=None, revision=None, height=None, progress=None, alter_body=None, alter_outcome=None):
+             status=None, revision=None, rank=None, code='ok', refusal=None, height=None, progress=None,
+             alter_body=None, alter_outcome=None):
     if progress is None:
         progress = int(operation in ('advance', 'resume', 'deliver')
                        or (committed and operation not in ('detach', 'workRewind')))
@@ -27,8 +36,11 @@ def physical(invocation, owner, *, operation=None, generation=None, committed=Fa
                 generation=owner[0] if generation is None else generation, height=height,
                 head=owner[0] + progress if progress else None, tip=selected_tip if height else genesis_tip,
                 stage=stage, attempts=[], evidence=list(range(70)), unicode=selected_tip)
-    if revision is not None:
-        body['revision'] = revision
+    selection = (operation or '').startswith('work')
+    if selection:
+        body.update(rank=rank, revision=owner[1] if revision is None else revision)
+    else:
+        body['code'] = code
     identity = {k: body[k] for k in ('generation', 'height', 'tip', 'head')} | dict(invocation=invocation)
     body['publication'] = identity.copy() if committed else None
     common = dict(protocol=PROTOCOL, invocation=invocation)
@@ -37,8 +49,9 @@ def physical(invocation, owner, *, operation=None, generation=None, committed=Fa
         command['operation'] = operation
     outcome = dict(command, protocol=PROTOCOL, status=body['status'], progress=progress, committed=committed)
     parent = genesis_tip
-    for offset in range(progress):
-        block_height = height - progress + offset + 1
+    for offset in range(progress + (refusal is not None)):
+        checked = offset < progress
+        block_height = height - progress + offset + 1 if committed else offset + 1
         tip = selected_tip if offset == progress - 1 else '11' * 32
         source = b'\xab'
         job = dict(kind=0, height=block_height, parentHash=parent, blockHash=tip, profileSha256='22' * 32,
@@ -46,17 +59,22 @@ def physical(invocation, owner, *, operation=None, generation=None, committed=Fa
         header = dict(job=job, ok=True)
         sapling = dict(job=job | dict(kind=6, txIndex=1), spendProofs=[], outputProofs=[dict(ordinal=0)])
         action = dict(job=job | dict(kind=11, txIndex=2), pool='orchard', txIndex=2, signaturePolicy='local-redpallas')
-        body['attempts'].append(dict(command, kind='attempt', status='checked', reason='ok', receivedAt=4,
+        body['attempts'].append(dict(command, kind='attempt', status='checked' if checked else 'refused',
+                                     reason='ok' if checked else refusal, receivedAt=4,
                                      generation=owner[0] + offset, parent=parent, height=block_height,
                                      profileSha256=job['profileSha256'], sourceHex=source.hex(),
                                      mode=dict(localSapling=True, action='local-action-authorization'),
-                                     supplied=[header], normalized=[header],
-                                     localAuthorization=dict(sapling=[sapling],
-                                                             action=dict(fullCoverage=True, sites=[action]))))
+                                     supplied=[header], normalized=[header] if checked else None,
+                                     localAuthorization=dict(sapling=[sapling], action=dict(fullCoverage=True, sites=[action]))
+                                     if checked else None))
         parent = tip
-    if committed:
-        body['attempts'].append(dict(command, kind='decision', status=body['status'], progress=progress,
-                                     committed=True, selected=identity, reason=body['status']))
+    if (committed or body['generation'] != owner[0] or operation in ('workOpen', 'workPlan')
+            or (selection and body['revision'] != owner[1])):
+        decision = dict(command, kind='decision', status=body['status'], progress=progress,
+                        committed=committed, selected=identity, reason=body['status'] if selection else code)
+        if selection:
+            decision.update(rank=rank, revision=body['revision'])
+        body['attempts'].append(decision)
     if alter_body:
         alter_body(body)
     if alter_outcome:
@@ -92,7 +110,7 @@ class HistoricalReports(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'capture.jsonl'
             path.write_bytes(b''.join(startup + next_frames + last_frames))
-            reports = BranchRows(path, [dict(op='advance'), dict(op='reportStatus')])
+            reports = BranchRows(path, [advance(), dict(op='reportStatus')])
             published = reports.report(1)
             self.assertTrue(published.commitment)
             self.assertEqual(published.body['publication']['invocation'], 1)
@@ -117,7 +135,7 @@ class HistoricalReports(unittest.TestCase):
                 reader = HistoricalReader()
                 reader.read(io.BytesIO(b''.join(physical(0, [0]))), None)
                 with self.assertRaisesRegex(IncompleteReport, message) as caught:
-                    reader.read(io.BytesIO(b''.join(frames)), dict(op='advance'))
+                    reader.read(io.BytesIO(b''.join(frames)), advance())
                 self.assertIsNone(caught.exception.committed)
 
     def test_legacy_fixture_requires_explicit_extent_and_never_accepts_envelopes(self):
@@ -133,7 +151,7 @@ class HistoricalReports(unittest.TestCase):
 
     def test_late_exact_flush_warning_does_not_shift_capture_index(self):
         start = physical(0, [0])
-        sent = [dict(op='advance'), dict(op='reportStatus')]
+        sent = [advance(), dict(op='reportStatus')]
         first = physical(1, [0], operation='advance', generation=1, committed=True)
         second = physical(2, [1], operation='reportStatus')
         flush_one = physical(1, [0], operation='advance', generation=1, committed=True, terminal=True)[-1:]
@@ -150,29 +168,29 @@ class HistoricalReports(unittest.TestCase):
 
     def test_selection_replies_bind_precommand_revision(self):
         reader = HistoricalReader()
-        frames = physical(0, [0]) + physical(1, [0, 0], operation='workOpen', status='checked', revision=0)
-        frames += physical(2, [0, 0], operation='workReceive', status='pending', revision=1)
+        frames = physical(0, [0]) + physical(1, [0, 0], operation='workOpen', status='checked', rank=0)
+        frames += physical(2, [0, 0], operation='workReceive', status='pending', revision=1, rank=1)
         frames += physical(3, [0, 0], operation='workPublish', status='published', generation=1,
                            revision=1, committed=True)
         stream = io.BytesIO(b''.join(frames))
         reader.read(stream, None)
-        reader.read(stream, dict(op='workOpen'))
-        reader.read(stream, dict(op='workReceive'))
+        reader.read(stream, work('workOpen'))
+        reader.read(stream, work('workReceive'))
         with self.assertRaisesRegex(IncompleteReport, 'selection revision') as caught:
-            reader.read(stream, dict(op='workPublish'))
+            reader.read(stream, work('workPublish', revision=1, owner=[0, 1]))
         self.assertIsNone(caught.exception.committed)
 
     def test_truncated_terminal_and_completed_exit_are_distinct(self):
         startup = physical(0, [0]) + physical(1, [0], operation='advance', generation=1, committed=True)
         normal = physical(2, [1], operation='detach', generation=2, committed=True)
         terminal = physical(2, [1], operation='detach', generation=2, committed=True, terminal=True)
-        request = dict(op='detach', undo=[1])
+        request = dict(op='detach', generation=1, blocks=[], undo=[1], observe=False)
 
         def started():
             reader = HistoricalReader()
             stream = io.BytesIO(b''.join(startup))
             reader.read(stream, None)
-            reader.read(stream, dict(op='advance'))
+            reader.read(stream, advance())
             return reader
         for frames, error, commitment in [(normal[:-1], IncompleteReport, True),
                                            (terminal, ReportDeliveryFailure, True),
@@ -202,16 +220,16 @@ class HistoricalReports(unittest.TestCase):
     def test_selected_publication_and_stale_retry_remain_distinct(self):
         frames = physical(0, [0])
         frames += physical(1, [0, 0], operation='workPublish', generation=2, committed=True,
-                           status='published', progress=2)
+                           status='published', progress=2, rank=2)
         frames += physical(2, [2, 0], operation='workPublish', status='stale', height=2)
         stream = io.BytesIO(b''.join(frames))
         reader = HistoricalReader()
         reader.read(stream, None)
-        publication = reader.read(stream, dict(op='workPublish'))
+        publication = reader.read(stream, work('workPublish', owner=[0, 0]))
         self.assertTrue(publication.commitment)
         self.assertEqual(publication.body['publication']['head'], 2)
         self.assertEqual([row['generation'] for row in checked_attempts(publication.body)], [0, 1])
-        stale = reader.read(stream, dict(op='workPublish'))
+        stale = reader.read(stream, work('workPublish', generation=2, owner=[0, 0]))
         self.assertFalse(stale.commitment)
         self.assertIsNone(stale.body['publication'])
 
@@ -221,7 +239,7 @@ class HistoricalReports(unittest.TestCase):
         reader = HistoricalReader()
         reader.read(io.BytesIO(b''.join(physical(0, [0]))), None)
         with self.assertRaisesRegex(IncompleteReport, 'contradictory historical publication') as caught:
-            reader.read(io.BytesIO(frames[0]), dict(op='workPublish'))
+            reader.read(io.BytesIO(frames[0]), work('workPublish', owner=[0, 0]))
         self.assertIsNone(caught.exception.committed)
 
     def test_publication_requires_its_ordered_checked_attempts_and_decision(self):
@@ -240,9 +258,9 @@ class HistoricalReports(unittest.TestCase):
                 reader = HistoricalReader()
                 reader.read(io.BytesIO(b''.join(physical(0, [0]))), None)
                 frames = physical(1, [0, 0], operation='workPublish', generation=2, committed=True,
-                                  status='published', progress=2, alter_body=alter)
+                                  status='published', progress=2, rank=2, alter_body=alter)
                 with self.assertRaisesRegex(IncompleteReport, message) as caught:
-                    reader.read(io.BytesIO(b''.join(frames)), dict(op='workPublish'))
+                    reader.read(io.BytesIO(b''.join(frames)), work('workPublish', owner=[0, 0]))
                 self.assertIsNone(caught.exception.committed)
 
     def test_required_authorization_cannot_be_missing_or_from_another_check(self):
@@ -262,7 +280,93 @@ class HistoricalReports(unittest.TestCase):
                 frames = physical(1, [0], operation='advance', generation=1, committed=True,
                                   alter_body=lambda body: alter(body['attempts'][0]))
                 with self.assertRaisesRegex(IncompleteReport, message) as caught:
-                    reader.read(io.BytesIO(b''.join(frames)), dict(op='advance'))
+                    reader.read(io.BytesIO(b''.join(frames)), advance())
+                self.assertIsNone(caught.exception.committed)
+
+    def test_noncommitting_replay_requires_its_refusal_and_associated_decision(self):
+        for alter, message in (
+            (None, None),
+            (lambda body: body['attempts'][1].pop('reason'), 'missing historical refusal reason'),
+            (lambda body: body['attempts'][1].update(reason='provider'), 'wrong historical replay budget refusal'),
+            (lambda body: body['attempts'].pop(1), 'missing historical replay refusal'),
+            (lambda body: body['attempts'].pop(), 'wrong historical decision count'),
+            (lambda body: body['attempts'][-1].update(revision=1), 'different rank or revision'),
+            (lambda body: body['attempts'][-1].update(rank=1), 'different rank or revision'),
+            (lambda body: body.update(revision=1), 'wrong historical selection revision'),
+            (lambda body: (body.update(rank=1), body['attempts'][-1].update(rank=1)), 'wrong historical publication rank'),
+        ):
+            with self.subTest(case=message):
+                reader = HistoricalReader()
+                plan = physical(0, [0])
+                plan += physical(1, [0, 0], operation='workOpen', status='checked', rank=0)
+                plan += physical(2, [0, 0], operation='workPlan', status='checked', rank=2)
+                stream = io.BytesIO(b''.join(plan))
+                reader.read(stream, None)
+                reader.read(stream, work('workOpen'))
+                reader.read(stream, work('workPlan'))
+                frames = physical(3, [0, 0], operation='workPublish', generation=2, status='blocked',
+                                  rank=2, height=0, progress=1, refusal='resource', alter_body=alter)
+                reply = io.BytesIO(b''.join(frames))
+                request = work('workPublish', owner=[0, 0], budget=1)
+                if message is None:
+                    report = reader.read(reply, request)
+                    self.assertFalse(report.commitment)
+                    self.assertEqual(len(report.body['attempts']), 3)
+                else:
+                    with self.assertRaisesRegex(IncompleteReport, message) as caught:
+                        reader.read(reply, request)
+                    self.assertIsNone(caught.exception.committed)
+
+    def test_stale_selection_owner_cannot_receive_success_even_if_report_is_truncated(self):
+        startup = physical(0, [0]) + physical(1, [0], operation='advance', generation=1, committed=True)
+        for truncate in (True, False):
+            with self.subTest(truncated=truncate):
+                reader = HistoricalReader()
+                wire = io.BytesIO(b''.join(startup))
+                reader.read(wire, None)
+                reader.read(wire, advance())
+                frames = physical(2, [1, 0], operation='workPublish', generation=2,
+                                  status='published', rank=0, height=1, committed=True, progress=0)
+                with self.assertRaisesRegex(IncompleteReport, 'wrong historical request owner') as caught:
+                    reader.read(io.BytesIO(b''.join(frames[:1] if truncate else frames)),
+                                work('workPublish', generation=1, owner=[0, 0]))
+                self.assertIsNone(caught.exception.committed)
+
+    def test_truncated_switch_cannot_claim_no_commit_with_false_zero_progress(self):
+        request = dict(op='switch', generation=0, observe=False, undo=[], blocks=[{}])
+        for progress, committed in ((0, False), (1, True)):
+            with self.subTest(progress=progress):
+                reader = HistoricalReader()
+                reader.read(io.BytesIO(b''.join(physical(0, [0]))), None)
+                frames = physical(1, [0], operation='switch', progress=progress,
+                                  generation=1, committed=committed)
+                with self.assertRaises(IncompleteReport) as caught:
+                    reader.read(io.BytesIO(frames[0]), request)
+                if progress == 0:
+                    self.assertIn('block count', str(caught.exception))
+                    self.assertIsNone(caught.exception.committed)
+                else:
+                    self.assertIs(caught.exception.committed, True)
+
+    def test_truncated_staged_commit_binds_owner_and_started_block_count(self):
+        owner = [0, 1]
+        begin = dict(op='switchBegin', generation=0, observe=False, blockCount=1, undoCount=0)
+        append = dict(op='switchAppend', generation=0, observe=False, owner=owner, ordinal=0, block={})
+        for requested_owner, progress, message in ((owner, 0, 'block count'), ([0, 9], 1, 'request owner')):
+            with self.subTest(progress=progress, owner=requested_owner):
+                reader = HistoricalReader()
+                stage = dict(owner=owner, next=0, blockCount=1, undoCount=0)
+                startup = physical(0, [0]) + physical(1, owner, operation='switchBegin', stage=stage)
+                startup += physical(2, owner, operation='switchAppend', stage=dict(stage, next=1))
+                stream = io.BytesIO(b''.join(startup))
+                reader.read(stream, None)
+                reader.read(stream, begin)
+                reader.read(stream, append)
+                frames = physical(3, owner, operation='switchCommit', generation=1,
+                                  progress=progress, committed=bool(progress))
+                with self.assertRaisesRegex(IncompleteReport, message) as caught:
+                    reader.read(io.BytesIO(frames[0]), dict(op='switchCommit', generation=0, observe=False,
+                                                          owner=requested_owner))
                 self.assertIsNone(caught.exception.committed)
 
     def test_failed_local_capture_keeps_commitment_and_next_read(self):
@@ -283,7 +387,7 @@ class HistoricalReports(unittest.TestCase):
                 reader = HistoricalReader()
                 reader.read(stream, None)
                 with self.assertRaisesRegex(CaptureFailure, 'local capture failed') as caught:
-                    reader.read(stream, dict(op='advance'), capture=sink())
+                    reader.read(stream, advance(), capture=sink())
                 failure = caught.exception
                 self.assertTrue(failure.committed)
                 self.assertEqual(failure.report.body['publication']['head'], 1)
@@ -293,30 +397,33 @@ class HistoricalReports(unittest.TestCase):
                 self.assertEqual(next_report.body['generation'], 1)
 
     def test_staged_command_binds_undo_and_blocks_to_one_generation_and_owner(self):
-        requests = [dict(op='switchBegin', generation=0, observe=False, blockCount=2, undoCount=1, budget=3),
-                    dict(op='switchAppend', generation=0, observe=False, owner=[0, 1], ordinal=0, undo=13),
-                    dict(op='switchAppend', generation=0, observe=False, owner=[0, 1], ordinal=1, block={'raw': '01'}),
-                    dict(op='switchAppend', generation=0, observe=False, owner=[0, 1], ordinal=2, block={'raw': 'ab'}),
-                    dict(op='switchCommit', generation=0, observe=False, owner=[0, 1])]
+        requests = [dict(op='switchBegin', generation=1, observe=False, blockCount=2, undoCount=1, budget=3),
+                    dict(op='switchAppend', generation=1, observe=False, owner=[1, 2], ordinal=0, undo=1),
+                    dict(op='switchAppend', generation=1, observe=False, owner=[1, 2], ordinal=1, block={'raw': '01'}),
+                    dict(op='switchAppend', generation=1, observe=False, owner=[1, 2], ordinal=2, block={'raw': 'ab'}),
+                    dict(op='switchCommit', generation=1, observe=False, owner=[1, 2])]
 
         class Actor:
             def report(self, request):
-                self_request = requests[self.reader.invocation - 1]
+                self_request = requests[self.reader.invocation - 2]
                 self_test.assertEqual(request, self_request)
                 i = self.reader.invocation
-                stage = dict(owner=[0, 1], next=i - 1, blockCount=2, undoCount=1) if i < 5 else None
-                frames = physical(i, [0, 1], operation=request['op'], stage=stage,
-                                  generation=0 if i < 5 else 2, committed=i == 5, progress=2 if i == 5 else 0)
+                stage = dict(owner=[1, 2], next=i - 2, blockCount=2, undoCount=1) if i < 6 else None
+                frames = physical(i, [1, 2], operation=request['op'], stage=stage,
+                                  generation=1 if i < 6 else 3, committed=i == 6,
+                                  progress=2 if i == 6 else 0, height=1 if i < 6 else 2)
                 return self.reader.read(io.BytesIO(b''.join(frames)), request)
 
         self_test = self
         actor = Actor()
         actor.reader = HistoricalReader()
         actor.reader.read(io.BytesIO(b''.join(physical(0, [0]))), None)
-        report = staged_switch(actor, dict(op='switch', generation=0, observe=False, undo=[13],
+        actor.reader.read(io.BytesIO(b''.join(physical(1, [0], operation='advance', generation=1, committed=True))),
+                          advance())
+        report = staged_switch(actor, dict(op='switch', generation=1, observe=False, undo=[1],
                                            blocks=[{'raw': '01'}, {'raw': 'ab'}], budget=3))
         self.assertTrue(report.commitment)
-        self.assertEqual(report.body['generation'], 2)
+        self.assertEqual(report.body['generation'], 3)
 
 
 if __name__ == '__main__':
