@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Build the opt-in Linux Sprout certificate executable, not the Rust scanner."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+
+EXE = "sprout_setup_certificate"
+TOOL = Path(__file__).resolve().parent
+LEAN = TOOL.parents[1] / "lean"
+BASE = "lp_zcashLean_"
+WRAPS = [
+    *("EthLib_Cryptography_Bls_Fp_" + op for op in (
+        "mulWords", "addWords", "addWords___boxed", "subWords", "subWords___boxed")),
+    "EthLib_Cryptography_Bls_G1_inSubgroup", "EthLib_Cryptography_Bls_G2_inSubgroup",
+    "Zcash_Primitives_Groth16_KeyWire_encodeG1", "Zcash_Primitives_Groth16_KeyWire_encodeG2",
+    "Zcash_Primitives_Sha256_Fips_Fast_sha256", "Zcash_Primitives_Blake2b512_unpersonalized",
+]
+
+
+def compiler() -> None:
+    spec = json.loads(Path(os.environ["ZPOON_SETUP_LINK_SPEC"]).read_text())
+    args = sys.argv[1:]
+    expanded = [arg for word in args for arg in (
+        shlex.split(Path(word[1:]).read_text()) if word.startswith("@") else [word])]
+    for i, word in enumerate(expanded[:-1]):
+        if word == "-o" and Path(expanded[i + 1]).name == EXE:
+            args = [spec["object"], "-L", spec["lean_lib"], *args, *spec["libs"], *(
+                "-Wl,--wrap=" + BASE + sym for sym in WRAPS)]
+            Path(spec["marker"]).touch()
+            break
+    os.execvp(spec["cc"], [spec["cc"], *args])
+
+
+def build() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path, help="directory for the executable and native build files")
+    parser.add_argument("--jobs", type=int, default=3, help="Cargo job limit")
+    options = parser.parse_args()
+    if not sys.platform.startswith("linux"):
+        parser.error("this opt-in executable uses Linux GNU-compatible linker wrapping")
+    out = options.output.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, CARGO_TARGET_DIR=os.environ.get("CARGO_TARGET_DIR", str(out / "rust")))
+    cargo = ["cargo", "+1.91.0"]
+    manifest = ["--locked", "--manifest-path", str(TOOL / "Cargo.toml")]
+    rust = subprocess.run([*cargo, "rustc", *manifest, "--release", "--jobs", str(options.jobs),
+                           "--lib", "--", "--print", "native-static-libs"], env=env,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=True)
+    print(rust.stdout, end="", flush=True)
+    flags = next(line.split("native-static-libs:", 1)[1] for line in rust.stdout.splitlines()
+                 if "note: native-static-libs:" in line)
+    meta = json.loads(subprocess.check_output([*cargo, "metadata", *manifest, "--format-version", "1"], env=env))
+    blst = next(Path(pkg["manifest_path"]).parent / "blst" / "bindings"
+                for pkg in meta["packages"] if pkg["name"] == "blst" and pkg["version"] == "0.3.16")
+    prefix = Path(subprocess.check_output(["lean", "--print-prefix"], cwd=LEAN, text=True).strip())
+    cc = os.environ.get("CC", "cc")
+    obj = out / "lean_sprout.o"
+    subprocess.run([cc, "-std=gnu11", "-O3", "-Wall", "-Wextra", "-Werror", "-I", str(prefix / "include"),
+                    "-I", str(blst), "-c", str(TOOL / "lean_sprout.c"), "-o", str(obj)], check=True)
+    marker = out / "linked"
+    marker.unlink(missing_ok=True)
+    spec = out / "link-spec.json"
+    spec.write_text(json.dumps({"cc": cc, "object": str(obj), "marker": str(marker),
+                               "lean_lib": str(prefix / "lib"),
+                               "libs": [str(Path(env["CARGO_TARGET_DIR"]).resolve() / "release" /
+                                            "libsapling_setup.a"), *shlex.split(flags)]}))
+    env.update(LEAN_CC=str(Path(__file__).resolve()), ZPOON_SETUP_LINK_SPEC=str(spec))
+    bin_path = LEAN / ".lake" / "build" / "bin" / EXE
+    bin_path.unlink(missing_ok=True)
+    bin_path.with_suffix(".trace").unlink(missing_ok=True)
+    subprocess.run(["lake", "--offline", "--no-ansi", "--fail-fast", "build", EXE], cwd=LEAN, env=env, check=True)
+    if not marker.is_file():
+        raise SystemExit("offline accelerator linker invocation was not observed")
+    shutil.copy2(bin_path, out / EXE)
+    print(out / EXE)
+
+
+if __name__ == "__main__":
+    if "ZPOON_SETUP_LINK_SPEC" in os.environ:
+        compiler()
+    else:
+        build()

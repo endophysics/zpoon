@@ -112,6 +112,27 @@ structure Evaluator where
 
 def Evaluator.lean : Evaluator := ⟨compare, fun _ _ _ _ => rfl⟩
 
+/-- Independent fixed-size tasks; the result is still the conjunction of
+    every individual slot, not a weighted or probabilistic batch check. -/
+def allSlots (n : Nat) (test : Nat → Bool) : Bool :=
+  let work := (List.range ((n + 4095) / 4096)).map fun k =>
+    Task.spawn fun _ =>
+      (List.range (min 4096 (n - 4096 * k))).all fun j => test (4096 * k + j)
+  work.all Task.get
+
+@[simp] theorem allSlots_eq_true {n : Nat} {test : Nat → Bool} :
+    allSlots n test = true ↔ ∀ i < n, test i = true := by
+  simp only [allSlots, List.all_eq_true, List.mem_map, List.mem_range, forall_exists_index,
+    and_imp, forall_apply_eq_imp_iff₂, Task.spawn]
+  constructor
+  · intro h i hi
+    have eq := Nat.div_add_mod i 4096
+    have a : i / 4096 < (n + 4095) / 4096 := by omega
+    have b : i % 4096 < min 4096 (n - 4096 * (i / 4096)) := by omega
+    simpa only [eq] using h (i / 4096) a (i % 4096) b
+  · intro h k hk j hj
+    exact h _ (by omega)
+
 /-- Fixed native interface for the opt-in external setup evaluator:
     G1(x,y,z), G2(x,y,z), G1(x,y,z), G2(x,y,z). Each Fp limb is
     canonical big endian; each Fp₂ coordinate is `(c1,c0)`. Include z

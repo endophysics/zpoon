@@ -76,14 +76,26 @@ private def sqrt (a : Fp2) : Option Fp2 :=
 private def cofactor : Nat :=
   0x5d543a95414e7f1091d50792876a202cd91de4547085abaa68a205b2e5a7ddfa628f1cb4d9e82ef21537e293a6691ae1616ec6e786f0c70cf1c38e31c7238e5
 
+private def seed (digest : ByteArray) : Seed := Vector.ofFn fun i => wordBE digest (4 * i.val)
+
+private def initialStream : Stream := ⟨0, Vector.replicate 16 0, 16⟩
+
+/-- Includes rejected field draws. Exhaustion is an operational refusal. -/
+def fieldDrawLimit : Nat := 256
+
+/-- Challenge diagnostic: does the first Montgomery-limb draw reject?
+    This shares the seed, stream and field admission used by `hashToG2`. -/
+def startsWithRejectedFieldDraw (digest : ByteArray) : Bool :=
+  digest.size == 64 && (drawFp (seed digest) initialStream).1.isNone
+
 private def draw (digest : ByteArray) : Option G2 := Id.run do
   if digest.size != 64 then return none
-  let key : Seed := Vector.ofFn fun i => wordBE digest (4 * i.val)
-  let mut stream : Stream := ⟨0, Vector.replicate 16 0, 16⟩
+  let key := seed digest
+  let mut stream := initialStream
   let mut pending : Option Fp := none
   -- Charge every field draw, including rejections. Each consumes 12 words,
   -- plus one sign word per pair of accepted coordinates: at most 200 blocks.
-  for _ in [:256] do
+  for _ in [:fieldDrawLimit] do
     let (coordinate, next) := drawFp key stream
     stream := next
     let some coordinate := coordinate | continue

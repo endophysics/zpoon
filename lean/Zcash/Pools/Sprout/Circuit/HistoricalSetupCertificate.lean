@@ -90,6 +90,7 @@ private def parsed {ε α : Type} (result : Except ε α) (onError : ε → Erro
     (raw radix radixOne : ByteArray) (eval : Evaluator := .lean) :
     Except Error (PLift (Certified key artifact raw ∧
       ∃ b m1 final, ReplayPostcondition key artifact raw radix radixOne b m1 final)) := do
+  dbg_trace "sprout setup: checking sizes, dimensions and file identities"
   let ms ← require (artifact.bytes.size = matrixSize) .matrixSize
   let sz ← require (raw.size = parameterSize) .parameterSize
   let kp ← require (raw.extract 0 (keySize (sproutArity + 1)) = sproutKeyBytes) .keyPrefix
@@ -98,17 +99,24 @@ private def parsed {ε α : Type} (result : Except ε α) (onError : ε → Erro
   let ph ← require ((Sha256.hash raw).val = parameterDigest) .parameterIdentity
   let rh ← require ((Sha256.hash radix).val = radixDigest) .radixIdentity
   let r1h ← require ((Sha256.hash radixOne).val = radixOneDigest) .radixOneIdentity
+  dbg_trace "sprout setup: admitting all phase-1 points"
   let ⟨b, hradix⟩ ← parsed (readPhase1 radixExponent radix) .radixWire
   let ⟨m1, hradixOne⟩ ← parsed (readPhase1 1 radixOne) .radixOneWire
+  dbg_trace "sprout setup: admitting all phase-2 points and original records"
   let ⟨final, hfinal⟩ ← parsed (readPhase2 (sproutArity + 1) counts raw) .parameterWire
   let nc ← require (final.contributionCount = contributionCount) .contributionCount
   let rt ← require (final.csHash = transcriptRoot) .pinnedRoot
   let sys := sourceSystem artifact
   let p := points b m1
+  dbg_trace "sprout setup: checking exact radix coherence equations"
   let hb ← require (BellmanSetupBasis.check p sys eval = true) .radixCoherence
+  dbg_trace "sprout setup: evaluating the recorded matrix and density rows"
   let q := BellmanSetupQueries.compute sys p.l1 p.l2 p.alpha1 p.beta1
+  dbg_trace "sprout setup: checking exact ordered query association"
   let hc ← require (BellmanSetupCore.check p q (finalPoints final) raw counts eval = true) .queryAssociation
+  dbg_trace "sprout setup: checking reconstructed initial-core digest"
   let hi ← require (final.csHash = digest (initialCore p.alpha p.betaG1 p.betaG2 p.h q)) .initialCoreHash
+  dbg_trace "sprout setup: replaying every ordered contribution with the historical challenge map"
   let step ← (fromUnit SaplingCeremonyChallenge.hashToG2
     (fun h => let ok := SaplingCeremonyChallenge.hashToG2_sound h; ⟨ok.1, ok.2.1⟩)
     final.csHash (records final) eval).mapError .contribution
@@ -165,11 +173,13 @@ theorem FileCertificate.association (f : FileCertificate) : Association f.key f.
     certificate verdict. This entry point is not called by consensus workers. -/
 @[no_expose] def certifyFiles (matrix params radix radixOne : System.FilePath) (eval : Evaluator := .lean) :
     IO (Except Error FileCertificate) := do
+  IO.eprintln "sprout setup: reading and validating the ordered matrix"
   let matrixBytes ← IO.FS.readBinFile matrix
   match Artifact.validate matrixBytes, selectedSproutKey with
   | .error e, _ => return .error (.matrix e)
   | _, .error e => return .error (.key e)
   | .ok artifact, .ok key =>
+    IO.eprintln "sprout setup: reading original parameters and both phase-1 radices"
     let raw ← IO.FS.readBinFile params
     let b ← IO.FS.readBinFile radix
     let m1 ← IO.FS.readBinFile radixOne
