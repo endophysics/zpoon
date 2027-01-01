@@ -3,7 +3,7 @@ module
 public import Zcash.Chain.Historical.SproutGroth16Installed
 public import Zcash.Chain.Historical.Monetary.SproutInventory
 public import Zcash.Chain.Historical.SproutLifecycle.AssignmentLocal
-public import Zcash.Validation.Historical.JoinSplitPlan.SelectedCircuit
+public import Zcash.Validation.Historical.JoinSplitPlan.CertifiedCircuitLoader
 
 @[expose] public section
 
