@@ -1,6 +1,6 @@
 module
 
-import Zcash.Runtime.NU8FailedCharges
+import Zcash.Runtime.NU8LateCharges
 
 open Lean Zcash.Experimental.NU8 Acceptance Parallel.SpendBatch
 open Zcash.Runtime Zcash.Runtime.NU8BatchPublication
@@ -130,6 +130,30 @@ example {d : Deployment} {session : OwnedSession cap} {path : session.Coordinate
       action site.scope site.start))).Continues (d.lock.state d.last) := by
     simpa only [failed,workerExit] using later
   simpa only [failed,workerExit] using closed.recorded_worker_charges frame rest
+
+/-- Failing original member of a singleton partition: all draws admitted
+by that actual chunk force fallback, and retirement cannot restore its credit. -/
+example {live : NU8Capacity.World → Prop} {h : NU8BatchOwner.Handle} {lock : NU8BatchOwner.LockModel h}
+    {t : NU8BatchOwner.Token p} (io : NU8BatchOwner.LocalOperations live lock t)
+    (retry : NU8BatchOwner.RetiredOperations live lock t) {g : Parallel.SpendBatch.Group p}
+    (session : p.owner.session = h.session) (opened : NU8BatchOwner.Idle lock t .conditional s) (hs : live s)
+    (room : (lock.state s).owner.issued.size + h.auditAttempts g ≤ h.cap)
+    (quota : g.members.length ≤ h.groupQuota) (admitted : g.WorkerAdmitted)
+    (member : [m] ∈ h.groupChunks g) (invalid : m.individual = false) :
+    ∃ (site : Nat) (u z : World) (cs : List NU8BatchOwner.Charge),
+      NU8BatchOwner.runChecked h t g s = .ok (.error (.rejected (.actionSpend g.occurrence .ironwood site))) u ∧
+      NU8BatchOwner.runChecked h t g u = .ok (.error (.stale "SpendAuth batch stale generation")) z ∧
+      NU8BatchOwner.ReachedCharges h t g u [] ∧ (lock.state s).Charges (lock.state z) cs ∧
+      NU8BatchOwner.ConditionalRows (lock.state z).trace (lock.state s).owner.issued.size
+        (h.groupChunks g) (some site) := by
+  obtain ⟨site,u,z,cs,refusal,stale,_,zero,paid,_,_,_,rows⟩ :=
+    io.fallback_then_stale retry session opened hs room quota admitted
+      ⟨_,member,NU8BatchOwner.singleton_forcesFallback invalid⟩
+  exact ⟨site,u,z,cs,refusal,stale,zero,paid,rows⟩
+
+#print axioms NU8BatchOwner.LocalOperations.fallback_then_stale
+#print axioms NU8BatchWire.BeforeLocal.run_refuses
+#print axioms Closed.checked_wire_debits
 
 #print axioms NU8BatchOwner.LockModel.run_underfunded_audit
 #print axioms worker_wire_timeline

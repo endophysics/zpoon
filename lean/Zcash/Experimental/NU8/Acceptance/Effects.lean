@@ -10,9 +10,9 @@ open Zcash.Primitives Zcash.Experimental.NU8.ShieldedState
 
 
 def treeFailure : Trees.Error → Failure
-  | .sapling .resourceLimit | .modern .resourceLimit => .operational "tree representation limit"
-  | .sapling .capacity | .modern (.capacity _) => .rejected "tree capacity"
-  | .sapling (.commitmentEncoding ..) | .modern (.commitmentEncoding ..) => .rejected "commitment encoding"
+  | .sapling .resourceLimit | .modern .resourceLimit => .quota {resource := .checkerBudget}
+  | e@(.sapling .capacity) | e@(.modern (.capacity _)) => .rejected (.tree e)
+  | e@(.sapling (.commitmentEncoding ..)) | e@(.modern (.commitmentEncoding ..)) => .rejected (.tree e)
   | e => .provider (reprStr e)
 
 /-- Only the post-resolution half of the state adapter. No second parse,
@@ -21,8 +21,9 @@ def effects (s : State) (p : Policy.Prepared) : Except Failure Prepared := do
   if !(s.sapling.active && s.orchard.active && s.ironwood.active) then
     throw (.unsupported "inactive retained pool")
   let rows := p.proposal.rows.map events
-  if ¬ ∀ r ∈ rows, OrchardRule r then throw (.rejected "Orchard restriction")
-  let fresh ← (Inventory.check s.asState rows).mapError (.rejected ∘ reprStr)
+  if let some row := rows.find? (fun row => !decide (OrchardRule row)) then
+    throw (.rejected (.orchardRestriction row.ordinal))
+  let fresh ← (Inventory.check s.asState rows).mapError (.rejected ∘ .inventory)
   let inputs ← (Trees.prepare s.asState rows).mapError treeFailure
   return ⟨p.block,p.request,p.proposal,rows,fresh,inputs⟩
 

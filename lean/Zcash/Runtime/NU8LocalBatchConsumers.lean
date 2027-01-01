@@ -126,14 +126,14 @@ theorem funded_single_invalid_proof {live : NU8Capacity.World → Prop} {h : Han
     (quota : g.members.length ≤ h.groupQuota) (admitted : g.WorkerAdmitted)
     (spends : g.members.all Member.individual = true) :
     At (runLocalAction h token limits native trace full residual sapling check observe) s (fun result z =>
-      live z ∧ result = .error (.rejected "local-action-proof") ∧
+      live z ∧ result = .error (NU8LocalAction.failure (.modern g.modern) .invalidProof) ∧
       (lock.state z).owner.issued.size = (lock.state s).owner.issued.size + h.auditAttempts g ∧
       ∃ (call : CheckedOwnerCall h token) (charges : List Charge),
         LocalRunTrace h token limits native trace full residual sapling check observe s z result [.inr call] ∧
         call.atWorld = s ∧ ReachedCharges h token g s charges ∧ (lock.state s).Charges (lock.state z) charges ∧
         (∃ cert, call.result = .ok (.inr cert)) ∧
         NU8LocalAction.checkResidual check bp.owner.session bp.mixed observe 0 (.modern g.modern) call.afterWorld =
-          .ok (.error (.rejected "local-action-proof")) z) := by
+          .ok (.error (NU8LocalAction.failure (.modern g.modern) .invalidProof)) z) := by
   have covered : LocalActionCheck.covers (.modern g.modern) = true := by
     simp [LocalActionCheck.covers,MixedShielded.Job.pool,g.bundleAt,g.ironwood]
   have bad := invalid_modern_residual (owner := actionOwner bp 0) source decoded invalid

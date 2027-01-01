@@ -61,17 +61,26 @@ def intervals (source : Cursor) : Nat → List PQ.Record → Bool
     decide (lo ≤ span.start ∧ span.start ≤ span.stop ∧ span.stop ≤ source.limit ∧
       r.input.script = span.extract source.bytes) && intervals source span.stop rs
 
+inductive ChargeFailure where
+  | association | interval | sigops
+  deriving DecidableEq, Repr
+
+def ChargeFailure.code : ChargeFailure → String
+  | .association => "association"
+  | .interval => "interval"
+  | .sigops => "sigops"
+
 def charge (source : Cursor) (xs : List Tx) (out : Coins.Proposal)
-    (records : List PQ.Record) : Except String Charges := do
+    (records : List PQ.Record) : Except ChargeFailure Charges := do
   if !rowsAgree source xs out.rows || !PQ.supported out ||
       records.map PQ.Record.input != PQ.jobs out then
-    throw "association"
+    throw .association
   if !source.Valid || !intervals source source.position records then
-    throw "interval"
+    throw .interval
   let c : Charges := ⟨staticLegacy xs, (out.rows.map p2shRow).sum,
     (records.map fun r => r.resource.sigops).sum,
     (records.map fun r => r.resource.dynamic).sum,
     (records.map fun r => r.input.span.length).sum⟩
-  if c.total ≤ 20000 then return c else throw "sigops"
+  if c.total ≤ 20000 then return c else throw .sigops
 
 end Zcash.Experimental.NU8.Policy

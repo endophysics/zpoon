@@ -38,7 +38,7 @@ open NU8MixedShieldedWire (decodeEvidence decodeResidual collectChecked collectC
 rejection as the ordinary native finisher. No provider, resource, transport,
 unsupported, or stale result is normalized, even when it mentions RedPallas. -/
 @[expose] def verdict : Failure → Failure
-  | .rejected "RedPallas signature" | .rejected "shielded aggregate proof" => mixedError .invalid
+  | .rejected (.comparedRedPallas tx) | .rejected (.comparedActionProof tx) => mixedError (.invalid tx)
   | other => other
 
 /-- The comparison retains the complete consensus state, not just its root,
@@ -332,7 +332,7 @@ private theorem compareVisitUsing {p : Parallel.Plan} {provider h}
     have assoc := residualAssociated (g := g) (e := ⟨e.derived,proof,binding⟩) associated order
     have no := residualFalse (e := ⟨e.derived,proof,binding⟩) (spends := spends) negative
     rw [same,groupSlot _ slot]
-    exact .negative assoc no (show mixedError .invalid = .rejected "shielded authorization" from rfl)
+    exact .negative assoc no rfl
   | owner call slot decoded cards associated reached accepted =>
     cases outcome : call.result with
     | error f =>
@@ -360,13 +360,13 @@ receipt is negative, or this audit execution returned a nonsemantic stop. -/
 inductive WireVerdict (p : Parallel.Plan) : List MixedShielded.Job → Nat → List MixedShielded.Evidence →
     Except Failure (List (Batch.Reply p)) → Prop
   | completed (reached : Batch.AuditRows p i jobs serial (.ok rows)) : WireVerdict p jobs i serial (.ok rows)
-  | rejected (reached : Batch.AuditRows p i jobs serial (.error .invalid)) :
+  | rejected (reached : Batch.AuditRows p i jobs serial (.error (.invalid tx))) :
       WireVerdict p jobs i serial (.error (.rejected reason))
   | stopped (refusal : Refusal f) : WireVerdict p jobs i serial (.error f)
 
 theorem WireVerdict.serial_rejected {p jobs i serial}
-    (h : Batch.AuditRows p i jobs serial (.error .invalid)) :
-    MixedShielded.scan jobs serial = .error .invalid := h.scan_eq.symm
+    (h : Batch.AuditRows p i jobs serial (.error (.invalid tx))) :
+    MixedShielded.scan jobs serial = .error (.invalid tx) := h.scan_eq.symm
 
 /-- A packet decoded or checked at a position reached by the typed audit
 loop. Merely receiving the rest of the frame does not visit its packets. -/
@@ -652,7 +652,7 @@ can report the same negative with a different diagnostic. An earlier
 provider disagreement or another stop is retained as its exact failure,
 rather than being recast as a consensus rejection. -/
 theorem local_negative {plan : MixedShielded.Plan} {es}
-    (native : MixedShielded.finish plan es = .error .invalid) :
+    (native : MixedShielded.finish plan es = .error (.invalid tx)) :
     ∃ f, (RedPallas.inspect plan es).result = .error f := by
   cases h : (RedPallas.inspect plan es).result with
   | error f => exact ⟨f,rfl⟩
@@ -668,8 +668,8 @@ from the shielded decisions and recovery need not be run by strict audit. -/
 theorem native_authorize_negative {build c w session realization limits r checked}
     (transparent : Transparent.check c.prepared build r.scripts r.old = .ok checked)
     (actual : Batch.AuditRows (Parallel.Plan.ofPrepared session realization limits c w.plan) 0
-      (MixedShielded.jobs w.plan) r.shielded (.error .invalid)) :
-    authorize build c w r = .error (mixedError .invalid) :=
+      (MixedShielded.jobs w.plan) r.shielded (.error (.invalid tx))) :
+    authorize build c w r = .error (mixedError (.invalid tx)) :=
   (Batch.AuditCollection.negative (p := Parallel.Plan.ofPrepared session realization limits c w.plan)
     transparent actual).authorize_eq.symm
 
@@ -838,7 +838,7 @@ inductive CollectionVerdict (build : Authorization.PQ.Build) (p : Parallel.Plan)
   | matched (rows : Batch.AuditCollection build p strict serial) :
       CollectionVerdict build p strict serial
   | earlyNegative (passed : Transparent.check p.owner.candidate.prepared build a.scripts a.old = .ok checked)
-      (rows : Batch.AuditRows p 0 p.shielded a.shielded (.error .invalid)) :
+      (rows : Batch.AuditRows p 0 p.shielded a.shielded (.error (.invalid tx))) :
       CollectionVerdict build p (.error (.rejected reason)) (.ok a)
   | rejected : CollectionVerdict build p (.error (.rejected first)) (.error (.rejected second))
   | strictStop (stop : Refusal f) : CollectionVerdict build p (.error f) serial

@@ -8,22 +8,31 @@ public import Zcash.Transaction.V7.Envelope.Maps
 namespace Zcash.Transaction.V7.Envelope
 open Zcash.Encoding.Fields
 
+inductive Cause where
+  | field (cause : DecodeError)
+  | unsupported
+  | intrinsic
+  deriving DecidableEq, Repr
+
 /-- Absolute field start for individual errors; the check point for whole-map
 and trailing-data errors. Never a consensus rejection. -/
 structure Error where
-  reason : String
+  cause : Cause
   position : Nat
   deriving DecidableEq, Repr
 
-def fieldError (c : Cursor) (err : DecodeError) : Error :=
-  let reason := match err with
-    | .truncated => "truncated"
-    | .nonCanonical => "nonCanonical"
-    | .outOfRange => "outOfRange"
-    | .invalidCursor => "invalidCursor"
-    | .trailingBytes => "trailingBytes"
-    | .resourceRefused => "resourceRefused"
-  ⟨reason, c.position⟩
+def Error.reason (e : Error) : String :=
+  match e.cause with
+  | .field .truncated => "truncated"
+  | .field .nonCanonical => "nonCanonical"
+  | .field .outOfRange => "outOfRange"
+  | .field .invalidCursor => "invalidCursor"
+  | .field .trailingBytes => "trailingBytes"
+  | .field .resourceRefused => "resourceRefused"
+  | .unsupported => "unsupported"
+  | .intrinsic => "intrinsic"
+
+def fieldError (c : Cursor) (err : DecodeError) : Error := ⟨.field err, c.position⟩
 
 def readHeader (c : Cursor) : Except Error (Header × Cursor) := do
   let (w, a) ← (readLE 4 c).mapError (fieldError c)
@@ -32,7 +41,7 @@ def readHeader (c : Cursor) : Except Error (Header × Cursor) := do
     let (branch, d) ← (readLE 4 b).mapError (fieldError b)
     let (expiry, n) ← (readLE 4 d).mapError (fieldError d)
     return (⟨w, g, branch, expiry⟩, n)
-  else .error ⟨"unsupported", c.position⟩
+  else .error ⟨.unsupported, c.position⟩
 
 def readRecord {α} (readBody : Cursor → Except Error (α × Cursor)) (c : Cursor) :
     Except Error (Located α × Cursor) := do
@@ -76,7 +85,7 @@ def decodeExactWithBudget (budget : Budget) (c : Cursor) : Except Error (View ×
 height-, coinbase- or deployment-dependent condition. -/
 def decodeCheckedWithBudget (budget : Budget) (c : Cursor) : Except Error (View × Cursor) := do
   let (v, n) ← decodeExactWithBudget budget c
-  if v.header.Intrinsic then .ok (v, n) else .error ⟨"intrinsic", c.position⟩
+  if v.header.Intrinsic then .ok (v, n) else .error ⟨.intrinsic, c.position⟩
 
 def decodePrefix (c : Cursor) := decodePrefixWithBudget (.forCursor c) c
 def decodeExact (c : Cursor) := decodeExactWithBudget (.forCursor c) c

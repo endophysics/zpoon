@@ -106,7 +106,7 @@ private def rawRoleControls (p : ActionPlan) : IO Unit := do
   let .ok original := test p | throw (IO.userError "original Action plan refused")
   require (identityCv.val.derived != original.val.derived) "identity commitment must enter the fold"
   let malformed := fun effect => match test (setEffect effect) with
-    | .error (.rejected "shielded input") => true
+    | .error (.rejected .shieldedInput) => true
     | _ => false
   require (malformed {first.effect with rk := 0}) "identity randomized key admitted"
   require (malformed {first.effect with ephemeralKey := 0}) "identity ephemeral key admitted"
@@ -159,7 +159,7 @@ private def run (root : System.FilePath) (native : String) : IO Unit := do
       let .ok () := checked | throw (IO.userError (case.name ++ ": concrete route refused"))
     else
       let .error .invalid := baseline | throw (IO.userError (case.name ++ ": default verdict"))
-      let .error (.rejected "shielded authorization") := checked
+      let .error (.rejected (.shieldedAuthorization _)) := checked
         | throw (IO.userError (case.name ++ ": concrete verdict"))
     IO.println (Json.mkObj [("case", .str case.name), ("sourceSha256", .str case.sha),
       ("jobs", toJson case.jobs), ("default", .str (if case.valid then "accepted" else "invalid")),

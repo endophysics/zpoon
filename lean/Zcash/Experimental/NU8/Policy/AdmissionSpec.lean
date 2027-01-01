@@ -184,32 +184,47 @@ def oldShape (b : Fees.LegacyBody) : Bool :=
     (!x.inputs.isEmpty || !x.sapling.spends.isEmpty || x.orchardBundle.any (·.enableSpends) || x.ironwoodBundle.any (·.enableSpends)) &&
     (!x.outputs.isEmpty || !x.sapling.outputs.isEmpty || x.orchardBundle.any (·.enableOutputs) || x.ironwoodBundle.any (·.enableOutputs))
 
-def AdmissionChecks (c : Context) (i : Nat) : Tx → List (String × Bool)
+inductive TxRule where
+  | branch | format | registry | activation | map | companion | metadata | pqOutput
+  | coinbase | bip34 | shape | sapling | orchard | flags | proofLength | height | pqScriptSize
+  | nonfinal | coinbaseExpiry | expiry
+  deriving DecidableEq, Repr
+
+def TxRule.code : TxRule → String
+  | .branch => "branch" | .format => "format" | .registry => "registry"
+  | .activation => "activation" | .map => "map" | .companion => "companion"
+  | .metadata => "metadata" | .pqOutput => "pqOutput" | .coinbase => "coinbase"
+  | .bip34 => "bip34" | .shape => "shape" | .sapling => "sapling" | .orchard => "orchard"
+  | .flags => "flags" | .proofLength => "proofLength" | .height => "height"
+  | .pqScriptSize => "pqScriptSize" | .nonfinal => "nonfinal"
+  | .coinbaseExpiry => "coinbaseExpiry" | .expiry => "expiry"
+
+def AdmissionChecks (c : Context) (i : Nat) : Tx → List (TxRule × Bool)
   | .old b => [
-      ("coinbase", b.coinbase == (i == 0)),
-      ("coinbase", !b.coinbase || (oldCoinbaseShape b && b.noCoinbaseSpends)),
-      ("bip34", !b.coinbase || oldBip34 c.height b),
-      ("shape", oldShape b), ("sapling", oldSapling b),
-      ("orchard", oldOrchard b), ("flags", oldFlags b), ("proofLength", oldProofLengths b)]
+      (.coinbase, b.coinbase == (i == 0)),
+      (.coinbase, !b.coinbase || (oldCoinbaseShape b && b.noCoinbaseSpends)),
+      (.bip34, !b.coinbase || oldBip34 c.height b),
+      (.shape, oldShape b), (.sapling, oldSapling b),
+      (.orchard, oldOrchard b), (.flags, oldFlags b), (.proofLength, oldProofLengths b)]
   | .v7 v => [
-      ("registry", (allKeys v.envelope).all knownKey),
-      ("activation", (allKeys v.envelope).all activeKey),
-      ("map", mapsAllowed v.envelope), ("companion", companionsAllowed v.envelope),
-      ("companion", typedAllowed v), ("metadata", metadataAllowed v),
-      ("pqOutput", pqOutputsAllowed v),
-      ("coinbase", Fees.isCB7 v.envelope == (i == 0)),
-      ("height", v.coinbase.all (fun x => x.height == c.height)),
-      ("coinbase", v.coinbase.all (fun x => decide (Coinbase.Shape c.profile.consensus.subsidy.maxMoney x))),
-      ("coinbase", !Fees.isCB7 v.envelope || modernCoinbase v),
-      ("flags", protocolFlags .orchard v.shielded.orchard && protocolFlags .ironwood v.shielded.ironwood),
-      ("shape", modernShape v && balanceDirections v),
-      ("sapling", Fees.ownedBalance v.shielded.sapling ≥ 0 &&
+      (.registry, (allKeys v.envelope).all knownKey),
+      (.activation, (allKeys v.envelope).all activeKey),
+      (.map, mapsAllowed v.envelope), (.companion, companionsAllowed v.envelope),
+      (.companion, typedAllowed v), (.metadata, metadataAllowed v),
+      (.pqOutput, pqOutputsAllowed v),
+      (.coinbase, Fees.isCB7 v.envelope == (i == 0)),
+      (.height, v.coinbase.all (fun x => x.height == c.height)),
+      (.coinbase, v.coinbase.all (fun x => decide (Coinbase.Shape c.profile.consensus.subsidy.maxMoney x))),
+      (.coinbase, !Fees.isCB7 v.envelope || modernCoinbase v),
+      (.flags, protocolFlags .orchard v.shielded.orchard && protocolFlags .ironwood v.shielded.ironwood),
+      (.shape, modernShape v && balanceDirections v),
+      (.sapling, Fees.ownedBalance v.shielded.sapling ≥ 0 &&
         (!Fees.isCB7 v.envelope || v.shielded.sapling.all
           (fun s => s.body.effects.spends.isEmpty && s.body.effects.outputs.isEmpty))),
-      ("orchard", Fees.ownedBalance v.shielded.orchard ≥ 0 &&
+      (.orchard, Fees.ownedBalance v.shielded.orchard ≥ 0 &&
         (!Fees.isCB7 v.envelope || v.shielded.orchard.isNone)),
-      ("proofLength", protocolLength v.shielded.orchard && protocolLength v.shielded.ironwood),
-      ("pqScriptSize", pqScriptSizeAllowed v)]
+      (.proofLength, protocolLength v.shielded.orchard && protocolLength v.shielded.ironwood),
+      (.pqScriptSize, pqScriptSizeAllowed v)]
 
 /-- Each named condition is available separately to downstream consumers. The
 parser/source association of the typed projections remains a separate premise. -/

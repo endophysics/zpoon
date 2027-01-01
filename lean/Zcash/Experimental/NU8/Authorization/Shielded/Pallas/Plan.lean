@@ -58,7 +58,7 @@ theorem SourceRows.at {effects inputs} (rows : SourceRows effects inputs)
       exact ⟨input, rfl, source⟩
     | succ i => exact ih found
 
-private def malformed : Failure := .rejected "shielded input"
+private def malformed : Failure := .rejected .shieldedInput
 private def mismatch : Failure := .provider "shielded concrete correspondence"
 
 private def readPoint (r : Zcash.Validation.Historical.Pallas.Realization) (raw : Hash32) :

@@ -149,13 +149,13 @@ def flight (q : Policy.Request) : Run Policy.Failure Policy.Flight :=
 
 def resolve (q : Policy.Request) (f : Policy.Flight) (send : Block.Staged.ShaExchange) :
     Run Policy.Failure Policy.Prepared :=
-  chain (lift (if q.parent.economics.cut ≠ f.context.block.cut then .error (.resolver "context") else .ok ())) fun _ =>
-  chain (classify (built send q.input f.plan) (fun _ => .header "provider")) fun b =>
+  chain (lift (if q.parent.economics.cut ≠ f.context.block.cut then .error (.resolverContext) else .ok ())) fun _ =>
+  chain (classify (built send q.input f.plan) (fun _ => .buildProvider)) fun b =>
   chain (lift ((Block.check Zcash.Primitives.Blake2b256.Model.hash f.context.block b).mapError
-    (fun _ => .header "commitments"))) fun checked =>
-  chain (lift (if ¬(b.rows.map Block.Row.txid).Nodup then .error (.header "duplicate") else .ok ())) fun _ =>
+    Policy.Failure.header)) fun checked =>
+  chain (lift (if ¬(b.rows.map Block.Row.txid).Nodup then .error (.duplicate) else .ok ())) fun _ =>
   chain (classify (inspected b f.context.block q)
-    (fun e => .resolver (match e with | .context => "context" | _ => "inventory"))) fun r =>
+    (fun e => match e with | .context => .resolverContext | _ => .resolverInventory)) fun r =>
   chain (classify (resolveCoins f.context.profile r) .resolver) fun out =>
     lift (.ok ⟨f,b,checked,r,out⟩)
 

@@ -356,7 +356,7 @@ theorem group_residual_refused {live : NU8Capacity.World → Prop} {h : Handle} 
     (quota : g.members.length ≤ h.groupQuota) (admitted : g.WorkerAdmitted)
     (valid : g.members.all Member.individual = true) :
     At (selectedVisit h token check observe sapling r) s (fun result z => live z ∧
-      result = .error (NU8LocalAction.failure cause) ∧
+      result = .error (NU8LocalAction.failure r.job cause) ∧
       (lock.state z).owner.issued.size = (lock.state s).owner.issued.size + h.auditAttempts g ∧
       ∃ (call : CheckedOwnerCall h token) (charges : List Charge),
         call.group = g ∧ call.atWorld = s ∧
@@ -364,7 +364,7 @@ theorem group_residual_refused {live : NU8Capacity.World → Prop} {h : Handle} 
         ReachedCharges h token g s charges ∧ (lock.state s).Charges (lock.state z) charges ∧
         (∃ cert, call.result = .ok (.inr cert)) ∧
         NU8LocalAction.checkResidual check bp.owner.session bp.mixed observe r.position r.job call.afterWorld =
-          .ok (.error (NU8LocalAction.failure cause)) z) := by
+          .ok (.error (NU8LocalAction.failure r.job cause)) z) := by
   obtain ⟨result,u,ran,hu,_,count,owned,rfl,selected⟩ :=
     owner.group session opened hs room quota admitted valid
   cases owned with
@@ -372,7 +372,7 @@ theorem group_residual_refused {live : NU8Capacity.World → Prop} {h : Handle} 
   | inr cert =>
     obtain ⟨charges,reached,charged,_⟩ := lock.runChecked_charges ran
     have rejected : At (NU8LocalAction.checkResidual check bp.owner.session bp.mixed observe r.position r.job) u
-        (fun a z => live z ∧ a = .error (NU8LocalAction.failure cause) ∧ Still lock u z) := by
+        (fun a z => live z ∧ a = .error (NU8LocalAction.failure r.job cause) ∧ Still lock u z) := by
       simp only [NU8LocalAction.checkResidual,invalid,NU8LocalAction.reject]
       exact (io.action _ u hu).bind (fun _ _ ⟨hz,frame⟩ => At.pure ⟨hz,rfl,frame⟩)
     obtain ⟨_,z,checked,hz,rfl,frame⟩ := rejected

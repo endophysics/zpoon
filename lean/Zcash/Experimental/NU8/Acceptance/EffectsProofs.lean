@@ -48,16 +48,20 @@ theorem effects_adapter {sha q f p candidate}
   have agreed := q.before.agreement p.flight.context.block (bound_of_prepared policy).cut selected history
     active.1.1 active.1.2 active.2
   dsimp only at ok
-  split at ok
-  · contradiction
-  rename_i orchard
-  simp only [bind_ok,map_ok,pure_ok] at ok
+  have found : (p.proposal.rows.map events).find? (fun row => !decide (OrchardRule row)) = none := by
+    cases h : (p.proposal.rows.map events).find? (fun row => !decide (OrchardRule row))
+    · rfl
+    · simp [h, throw, bind, Except.bind] at ok
+  simp only [found, bind_ok, map_ok, pure_ok] at ok
+  have orchard : ∀ row ∈ p.proposal.rows.map events, OrchardRule row := by
+    intro row mem
+    simpa using List.find?_eq_none.mp found row mem
   obtain ⟨fresh,checked,inputs,built,rfl⟩ := ok
   simp only [fromBlock, agreed, not_true_eq_false, ↓reduceIte, bind_ok,map_ok]
   refine ⟨_,policy.matched,_,policy.requested,_,submitted,?_⟩
   split
   · contradiction
-  simp only [bind_ok,map_ok,pure_ok]
+  simp only [bind_ok, map_ok, pure_ok]
   exact ⟨fresh,checked,inputs,built,rfl⟩
 
 theorem effects_sound {sha q f p candidate}

@@ -1,5 +1,6 @@
 module
 
+public import Zcash.Runtime.Historical.AttemptCause
 public import Zcash.Runtime.Historical.BranchReport
 public import Zcash.Runtime.Historical.BranchAttemptReport
 public import Zcash.Runtime.Historical.BranchReplay
@@ -46,7 +47,8 @@ finisher receipts and the local authorizations absent from that schedule. -/
         localAuthorizationSeries ok)
   Series.object (attemptIdentity context c input ++ [("kind", Series.value "attempt"), ("sourceHex", Series.hex input.source.raw),
     ("supplied", Protocol.receiptsSeries input.receipts), ("normalized", normalized),
-    ("localAuthorization", localAuthorization), ("status", Series.value status), ("reason", Series.value reason)])
+    ("localAuthorization", localAuthorization), ("status", Series.value status), ("reason", Series.value reason),
+    ("cause", Series.value (match answer with | .error e => historicalCause e | .ok _ => Lean.Json.null))])
 
 @[no_expose] def attemptDocument (context : AttemptContext) (c : Controller) (input : Candidate)
     (answer : Except Failure (Checked c input)) : Document :=
@@ -62,7 +64,7 @@ metadata only; it is not replayable evidence and never licenses publication. -/
   context.failedAttempt.set (some (object ((attemptIdentity context c input).map (fun r => (r.1,r.2.document)) ++
     [("incomplete", value "spool"), ("sourceBytes", value input.source.raw.size),
      ("reason", value (match answer with | .error e => code e | .ok _ => "checked"))])))
-  return .error .resource
+  return .error .spool
 
 /-- Actual retained replay uses freshly checked occurrences and the selected
 provider's residual receipt projection at the original normalization site. -/

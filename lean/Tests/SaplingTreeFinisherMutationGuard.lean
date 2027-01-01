@@ -116,8 +116,10 @@ import all Zcash.Primitives.Blake2b256.Compression.Spec
 import all Zcash.Primitives.Blake2b256.Exec
 import all Zcash.Primitives.Blake2b256.Model
 import all Zcash.Primitives.Blake2b256.Spec
+import all Zcash.Primitives.Groth16.Errors
 import all Zcash.Primitives.Historical
 import all Zcash.Primitives.Historical.Types
+import all Zcash.Primitives.PHGR.Errors
 import all Zcash.Primitives.Sha256.Batch.Exec
 import all Zcash.Primitives.Sha256.Batch.Spec
 import all Zcash.Primitives.Sha256.Exec

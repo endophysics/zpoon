@@ -3,6 +3,7 @@ import Zcash.Runtime.NU8SelectionSessionHistory
 import Zcash.Runtime.NU8SourceSupplyConcrete
 import Zcash.Runtime.NU8SourceHistoricalDelivery
 import Zcash.Runtime.NU8SourceHistoricalFinish
+import Zcash.Runtime.Historical.LocalOriginalFailuresAction
 import Zcash.Runtime.NU8AcceptanceSessionLocal
 
 namespace Zcash.Runtime.NU8Capacity.Selection
@@ -282,23 +283,80 @@ theorem LocalSelectorHistoricalQuota.run {e m live limit c x s} {host : Vector}
     (profile : LocalSelectorProfile m e) (refs : NU8AttemptCapacity.References live)
     (cover : Covers host quota.need) (initial : live s) :
     At (checkM (e.validators limit) c x) s (fun r t =>
-      live t ∧ r = .error (.historical .resource) ∧ SelectorStopCause.Reached e limit c x s t .historicalQuota) := by
+      live t ∧ r = .error (.historical .attemptBudget) ∧ SelectorStopCause.Reached e limit c x s t .historicalQuota) := by
   obtain ⟨_,u,ran,alive,rfl,recorded⟩ :=
     reached_historical_quota profile.historical.execution refs quota.trace quota.short initial
       (quota.spool.modern (cover.trans (left _ _)))
   exact ⟨_,u,selector_historical_refuses quota.lane ran,alive,rfl,.historicalQuota quota.lane quota.short recorded⟩
 
-/-- Refusals before a check enters validation. Only the historical quota
-branch has a mandatory diagnostic append. -/
+/-- The selected historical Action refusal is a preauthorization failure,
+    with a reached issuer and diagnostic append but no residual proof work. -/
+structure LocalHistoricalActionStop (e : Endpoint) (live : World → Prop) (limit : Nat)
+    (c : Controller) (x : Request) (s : World) (disk : Nat) (m : Meaning)
+    (why : Ironwood.LocalAuthorization.Error) where
+  cut : AttemptCut
+  width : Nat
+  config : ExecutionConfig
+  scope : MixedBlockValidation.Prepared
+  lane : route c.active.image = .ok .historical
+  room : c.generation < limit
+  input : HistoricalPrepare.Inputs m.sha (historicalParent c).active.state
+    ⟨x.block.source.raw,0,x.block.source.raw.size⟩ x.block.source.receivedAt scope
+  sprout : ∃ ready, MixedBlockValidation.prepareSprout scope = .ok ready
+  source : BranchProbe.LocalOriginalFailuresAction.Failure scope why
+  selected : HistoricalLocalMode m e.historical config (NU8Acceptance.historicalAction Ironwood.LocalDecision.check)
+  supported : config.supportsEra scope.prepared.era = true
+  allocate : ∀ t, (∃ rows, (IO.mkRef (#[] : Array Lean.Json) : IO (IO.Ref (Array Lean.Json))) s = .ok rows t) →
+    live t → HistoricalLocalBackendTurns e.historical live t
+  bounds : SourceHistorical.StagedBounds x.block.source
+  spool : SpoolSupply live e.attempts
+    (historicalPreparation e.historical e.providers e.action e.memo limit c.session (historicalParent c) x.block)
+    s cut width disk
+
+def LocalHistoricalActionStop.need {e live limit c x s disk m why}
+    (stop : LocalHistoricalActionStop e live limit c x s disk m why) : Vector :=
+  historicalQuotaNeed x stop.cut stop.width
+
+def LocalHistoricalActionStop.cause {e live limit c x s disk m why}
+    (stop : LocalHistoricalActionStop e live limit c x s disk m why) : SelectorStopCause :=
+  .historicalAction Ironwood.LocalDecision.check stop.scope (BranchProbe.LocalOriginalFailuresAction.AtSite stop.scope) why
+
+theorem LocalHistoricalActionStop.run {e live limit c x s m why profileMeaning} {host : Vector}
+    (stop : LocalHistoricalActionStop e live limit c x s (host .attemptSpoolBytes) m why)
+    (profile : LocalSelectorProfile profileMeaning e) (refs : NU8AttemptCapacity.References live)
+    (cover : Covers host stop.need) (initial : live s) :
+    At (checkM (e.validators limit) c x) s (fun r t =>
+      live t ∧ r = .error (.historical (.localAction why)) ∧ stop.cause.Reached e limit c x s t) := by
+  have source : SourceHistorical.ActionRefusal m (historicalParent c) x.block Ironwood.LocalDecision.check stop.scope
+      (BranchProbe.LocalOriginalFailuresAction.AtSite stop.scope) why :=
+    ⟨stop.input,stop.sprout,stop.source,fun bad => bad.occurrence_error⟩
+  have prepared := prepared_local_historical (p := e.providers) (action := e.action) (memo := e.memo)
+    (budget := limit) (session := c.session) (c := historicalParent c) (x := x.block)
+    (post := fun result => result = .error (.localAction why))
+    stop.selected.execution refs (fun t trace alive => by
+      rw [profile.action]
+      exact source.attempt stop.selected stop.supported (stop.allocate t trace alive)
+        (fun _ ran => stop.bounds.forPlan ran) stop.room) initial
+  have selected := reached_historical (post := fun result => result = .error (.localAction why))
+    prepared (stop.spool.modern (cover.trans (left _ _)))
+  obtain ⟨_,u,ran,alive,rfl⟩ := selected
+  have actual : (e.validators limit).historical c.session (historicalParent c) x.block s =
+      .ok (.error (.localAction why)) u := ran
+  exact ⟨_,u,selector_historical_refuses stop.lane actual,alive,rfl,.historicalAction stop.lane source⟩
+
+/-- Stops on the selected route. Preflight refusals issue no modern
+    checker; the historical branches include their mandatory diagnostic. -/
 inductive LocalSelectorStop (e : Endpoint) (live : World → Prop) (limit : Nat)
     (c : Controller) (x : Request) (s : World) (disk : Nat) : Vector → SelectorStopCause → Prop where
   | route {reason} (bad : route c.active.image = .error reason) :
       LocalSelectorStop e live limit c x s disk zero (.route reason)
   | quota (lane : route c.active.image = .ok .activation ∨ route c.active.image = .ok .modern)
       (empty : x.block.receipts.isEmpty = true) (short : limit ≤ c.generation) :
-      LocalSelectorStop e live limit c x s disk zero .modernQuota
+      LocalSelectorStop e live limit c x s disk zero (.modernQuota (modernScope c x).input.job limit)
   | historicalQuota (quota : LocalSelectorHistoricalQuota e (live := live) limit c x s disk) :
       LocalSelectorStop e live limit c x s disk quota.need .historicalQuota
+  | historicalAction {m why} (stop : LocalHistoricalActionStop e live limit c x s disk m why) :
+      LocalSelectorStop e live limit c x s disk stop.need stop.cause
 
 theorem LocalSelectorStop.run {e m live limit c x s price cause} {host : Vector}
     (stop : LocalSelectorStop e live limit c x s (host .attemptSpoolBytes) price cause)
@@ -310,11 +368,12 @@ theorem LocalSelectorStop.run {e m live limit c x s price cause} {host : Vector}
   | route bad => exact ⟨_,s,selector_route_refuses bad,initial,rfl,.route bad⟩
   | quota lane empty short =>
     have noCheck : (e.validators limit).modern c.session (modernScope c x) s =
-        .ok (.error (.operational "attempt budget")) s :=
+        .ok (.error (attemptQuota (modernScope c x).input.job limit)) s :=
       modern_attempt_refused (old := e.historical) (p := e.providers) (memo := e.memo)
         (action := e.action) (attempts := e.attempts) (session := c.session) (q := modernScope c x) s short
     exact ⟨_,s,selector_modern_refuses lane empty noCheck,initial,rfl,.modernQuota lane short⟩
   | historicalQuota quota => exact quota.run profile refs cover initial
+  | historicalAction stop => exact stop.run profile refs cover initial
 
 /-- An original candidate can fail its independent admission/economic/header
 rules inside the selected worker. Its exact diagnostic row is appended
@@ -384,6 +443,53 @@ theorem LocalSelectorRejection.run {e m live effects limit c x s} {host : Vector
       .ok (.error reject.why) u := ran
   exact ⟨_,u,selector_modern_refuses reject.lane reject.empty actual,alive,rfl,earlyCause reject.source⟩
 
+/-- Failed authorization/finalization uses the reached worker services
+    and mandatory record append. The measured selector reserve below is
+    for the original preparation and diagnostics, not a successor. -/
+structure LocalSelectorLateRejection (e : Endpoint) (live : World → Prop)
+    (limit : Nat) (c : Controller) (x : Request) (s : World) (disk : Nat) where
+  why : Acceptance.Failure
+  cut : AttemptCut
+  width : Nat
+  lane : route c.active.image = .ok .activation ∨ route c.active.image = .ok .modern
+  empty : x.block.receipts.isEmpty = true
+  room : c.generation < limit
+  source : NU8AcceptanceSession.LateRefusal (modernScope c x) why
+  services : ∀ u, ModernStart s u → live u →
+    NU8AcceptanceSession.LateWorkerServices e.providers Ironwood.LocalDecision.check (modernScope c x)
+      c.session live u why
+  spool : SpoolSupply live e.attempts
+    (modernPreparation e.historical e.providers e.action e.memo limit c.session (modernScope c x)) s cut width disk
+
+def LocalSelectorLateRejection.need {e live limit c x s disk}
+    (reject : LocalSelectorLateRejection e live limit c x s disk) : Vector :=
+  schedule [selectorEarlyWork (modernScope c x),selectorDiagnosticNeed x.block.source.raw,
+    spoolRowNeed reject.cut reject.width]
+
+theorem LocalSelectorLateRejection.run {e m live limit c x s} {host : Vector}
+    (reject : LocalSelectorLateRejection e live limit c x s (host .attemptSpoolBytes))
+    (profile : LocalSelectorProfile m e) (effects : NU8AttemptCapacity.Effects e.providers live)
+    (cover : Covers host reject.need) (initial : live s) :
+    At (checkM (e.validators limit) c x) s (fun r t =>
+      live t ∧ r = .error (.modern reject.why) ∧ (.late reject.why : SelectorStopCause).Reached e limit c x s t) := by
+  have pq : e.providers.scripts.pq.mode.localHash = true := by
+    simp [profile.modern.pq_eq,V7PQ.VerifyMode.localHash]
+  have room : (modernScope c x).input.job < limit := reject.room
+  have prepared : At (modernPreparation e.historical e.providers e.action e.memo limit c.session (modernScope c x)) s
+      (fun paired t => live t ∧ paired.1 = .error reject.why) := by
+    apply selector_prepare_local (old := e.historical) (action := e.action) (memo := e.memo)
+      (session := c.session) (post := fun result => result = .error reject.why) room pq effects.refs ?_ initial
+    intro rows extra u started alive outputs
+    rw [profile.action]
+    exact reject.source.worker profile.modern effects (reject.services u started alive) outputs alive
+  have selected := reached_modern (post := fun result => result = .error reject.why)
+    room prepared (reject.spool.modern (cover.trans (schedule_member (by simp))))
+  obtain ⟨result,u,ran,alive,failed⟩ := selected
+  rw [failed] at ran
+  have actual : (e.validators limit).modern c.session (modernScope c x) s =
+      .ok (.error reject.why) u := ran
+  exact ⟨_,u,selector_modern_refuses reject.lane reject.empty actual,alive,rfl,.late reject.lane reject.empty reject.source⟩
+
 inductive LocalSelectorIntent where
   | complete
   | interrupted (cause : SelectorStopCause) (progress : Nat)
@@ -408,6 +514,10 @@ inductive LocalSelectorSuffix (e : Endpoint) (m : Meaning) (recipes : SourcePlan
   | reject (reason : LocalSelectorRejection e effects (book.current.generation + budget) c x s (host .attemptSpoolBytes)) :
       LocalSelectorSuffix e m recipes profile deterministic effects host book budget paid root
         c (x :: xs) s (serial reason.need zero) (.interrupted (.early reason.why) 0)
+  | rejectLate (reason : LocalSelectorLateRejection e live (book.current.generation + budget) c x s
+      (host .attemptSpoolBytes)) :
+      LocalSelectorSuffix e m recipes profile deterministic effects host book budget paid root
+        c (x :: xs) s (serial reason.need zero) (.interrupted (.late reason.why) 0)
   | next {c x xs s price envelope good}
       (source : LocalSelectorCandidate e m recipes profile deterministic effects host book budget paid c x s price)
       (room : c.generation < book.current.generation + budget)
@@ -468,6 +578,11 @@ theorem LocalSelectorSuffix.lower {e m recipes profile deterministic live effect
       (q := fun r t => live t ∧ r = .error (.modern reason.why)) fun _ _ h => ⟨h.1,h.2.1⟩
     exact .next (.refused refused) (fun _ _ => zero) (fun _ _ => Covers.refl _)
       (fun _ _ ran _ _ => (stoppedNoChild refused ran).elim)
+  | rejectLate reason =>
+    have refused := localStopRefusal (cause := .late reason.why)
+      (reason.run profile effects (funded.trans (left _ _)) initial)
+    exact .next (.refused refused) (fun _ _ => zero) (fun _ _ => Covers.refl _)
+      (fun _ _ ran _ _ => (stoppedNoChild refused ran).elim)
   | next item room cost bound later ih =>
     exact .next (item.checked (root := root) room (funded.trans (left _ _)) initial).1 cost bound
       (fun ok t ran fresh active => ih ok t ran fresh active (funded.trans ((right _ _).trans (bound ok t))) active)
@@ -483,7 +598,7 @@ theorem LocalSelectorSuffix.success {e m recipes profile deterministic live effe
         sequence out.active = sequence c.active ++ xs.map requestOriginal) := by
   induction source generalizing n with
   | done => exact At.pure ⟨initial,_,rfl,prior,by simp⟩
-  | halt | reject => cases valid
+  | halt | reject | rejectLate => cases valid
   | @next c x xs s price envelope good source room cost bound later ih =>
     have tailValid : good = .complete := by cases good <;> cases valid; rfl
     obtain ⟨_,u,ran,alive,ok,rfl,authorized⟩ :=
@@ -509,6 +624,10 @@ theorem LocalSelectorSuffix.interrupted {e m recipes profile deterministic live 
   | reject reason =>
     cases interrupted
     obtain ⟨_,t,ran,alive,rfl,reached⟩ := reason.run profile (funded.trans (left _ _)) initial
+    exact ⟨t,alive,.here ran reached⟩
+  | rejectLate reason =>
+    cases interrupted
+    obtain ⟨_,t,ran,alive,rfl,reached⟩ := reason.run profile effects (funded.trans (left _ _)) initial
     exact ⟨t,alive,.here ran reached⟩
   | @next c x xs s price envelope good source room cost bound later ih =>
     cases good with
@@ -695,10 +814,36 @@ def SelectorPublicationSource (e : Endpoint) (m : Meaning) (recipes : SourcePlan
       r = ⟨{book with current := {book.current with generation := book.current.generation + k + 1}},
         classify cause.reason,k⟩)
 
+/-- Registry and checked outcomes need no failed source occurrence. If the
+actual selector check refused, retain the cause at that precise dispatch. -/
+def SelectorCompletionSource (e : Endpoint) (m : Meaning) (recipes : SourcePlan)
+    (root : Branch.Path) (paid : OwnedEntry → Prop) (book : Book) (key : Owner) (x : Request)
+    (budget : Nat) (s t : World) (r : Book × Chain.Historical.Selection.Status) : Prop :=
+  SelectorCompletionOutcome e m recipes root paid book key x budget s t r ∧
+  ∀ parent why, checkedAt book key x = .ok parent →
+    checkM (e.validators (book.current.generation + budget)) (parentAt book parent) x s = .ok (.error why) t →
+    ∃ cause : SelectorStopCause, cause.reason = why ∧ cause.Reached e (book.current.generation + budget)
+      (parentAt book parent) x s t
+
+theorem SelectorCompletionSource.refusal {e m recipes root paid book key x budget s t r}
+    (source : SelectorCompletionSource e m recipes root paid book key x budget s t r)
+    (failed : r.2 ≠ .checked) :
+    (checkedAt book key x = .error r.2 ∧ r.1 = book ∧ t = s) ∨
+    ∃ (parent : Tip) (cause : SelectorStopCause),
+      checkedAt book key x = .ok parent ∧ r = (attempted book,classify cause.reason) ∧
+      cause.Reached e (book.current.generation + budget) (parentAt book parent) x s t := by
+  obtain ⟨outcome,reached⟩ := source
+  cases outcome with
+  | registry status lookup world => exact .inl ⟨lookup,rfl,world⟩
+  | refused parent reason lookup ran =>
+    obtain ⟨cause,same,source⟩ := reached parent reason lookup ran
+    exact .inr ⟨parent,cause,lookup,by rw [same],source⟩
+  | checked => exact (failed rfl).elim
+
 def selectorSourceObservations (m : Meaning) (recipes : SourcePlan) (root : Branch.Path)
     (paid : OwnedEntry → Prop) : SelectorObservations where
   check := fun e state key x budget s r t =>
-    SelectorCompletionOutcome e m recipes root paid state.book key x budget s t r
+    SelectorCompletionSource e m recipes root paid state.book key x budget s t r
   publish := fun e state saved budget s r t =>
     SelectorPublicationSource e m recipes root paid state.book saved budget s t r
 
@@ -720,6 +865,8 @@ structure LocalSelectorLine (e : Endpoint) (m : Meaning) (recipes : SourcePlan)
         LocalSelectorStop e live (state.book.current.generation + budget) c x s (host .attemptSpoolBytes) price cause) ∨
       (∃ rejection : LocalSelectorRejection e effects (state.book.current.generation + budget) c x s
           (host .attemptSpoolBytes), Covers host rejection.need) ∨
+      (∃ rejection : LocalSelectorLateRejection e live (state.book.current.generation + budget) c x s
+          (host .attemptSpoolBytes), Covers host rejection.need) ∨
         ∃ price, Covers host price ∧ c.generation < state.book.current.generation + budget ∧
           LocalSelectorCandidate e m recipes profile deterministic effects host state.book budget paid c x s price
   publish : ∀ claim budget saved, input.command = .publish claim budget → input.key = owner state.book →
@@ -729,6 +876,24 @@ structure LocalSelectorLine (e : Endpoint) (m : Meaning) (recipes : SourcePlan)
   mode : ∀ mode handle, input.command = .batchMode mode → input.key = owner state.book →
     state.batch = some handle → At (NU8BatchOwner.setMode handle mode) s (fun _ t => live t)
 
+theorem local_completion_refuses {e m recipes paid root book key x budget parent s} {live : World → Prop}
+    {cause : SelectorStopCause}
+    (prior : SelectorHistory m recipes root paid book)
+    (registry : checkedAt book key x = .ok parent)
+    (refused : At (checkM (e.validators (book.current.generation + budget)) (parentAt book parent) x) s
+      (fun r t => live t ∧ r = .error cause.reason ∧ cause.Reached e (book.current.generation + budget)
+        (parentAt book parent) x s t)) :
+    At (completeM (e.validators (book.current.generation + budget)) book key x) s
+      (fun r t => live t ∧ SelectorHistory m recipes root paid r.1 ∧
+        SelectorCompletionSource e m recipes root paid book key x budget s t r) := by
+  obtain ⟨_,t,ran,alive,rfl,reached⟩ := refused
+  simp only [completeM,registry]
+  refine ⟨_,t,bind_run ran rfl,alive,prior.attempted,.refused parent _ registry ran,?_⟩
+  intro other why found failed
+  cases Except.ok.inj (registry.symm.trans found)
+  cases Except.error.inj (EST.Out.ok.inj (ran.symm.trans failed)).1
+  exact ⟨cause,rfl,reached⟩
+
 theorem LocalSelectorLine.dispatch {e m recipes deterministic root paid live host state input s}
     (source : LocalSelectorLine e m recipes deterministic root paid live host state input s)
     (prior : SelectorHistory m recipes root paid state.book) (initial : live s) :
@@ -737,14 +902,29 @@ theorem LocalSelectorLine.dispatch {e m recipes deterministic root paid live hos
   refine ⟨prior,prior.configure,prior.attempted,fun _ _ _ h => prior.receive h,
     fun _ _ h => prior.detach h,?_,?_,source.mode⟩
   · intro rank original budget command owner
-    apply prior.complete (effects := source.effects) (host := host) (deterministic := deterministic) ?_ initial
-    intro parent ready
-    rcases source.check rank original budget command owner parent ready with
-      ⟨price,cause,covered,stop⟩ | ⟨rejection,covered⟩ | ⟨price,funded,room,valid⟩
-    · exact ⟨price,covered,.refused ((stop.run source.profile source.effects.refs covered initial).weaken
-        fun _ _ h => ⟨h.1,h.2.1⟩)⟩
-    · exact ⟨_,covered,.refused ((rejection.run source.profile covered initial).weaken fun _ _ h => ⟨h.1,h.2.1⟩)⟩
-    · exact ⟨price,funded,(valid.checked (root := root) room funded initial).1⟩
+    let x : Request := ⟨rank,⟨original,[]⟩⟩
+    change At (completeM (e.validators (state.book.current.generation + budget)) state.book input.key x) s _
+    cases registry : checkedAt state.book input.key x with
+    | error status =>
+      simp only [completeM,registry]
+      exact At.pure ⟨initial,prior,.registry status registry rfl,fun _ _ found _ => by rw [registry] at found; cases found⟩
+    | ok parent =>
+      rcases source.check rank original budget command owner parent registry with
+        ⟨price,cause,covered,stop⟩ | ⟨rejection,covered⟩ | ⟨rejection,covered⟩ | ⟨price,funded,room,valid⟩
+      · exact local_completion_refuses prior registry (stop.run source.profile source.effects.refs covered initial)
+      · exact local_completion_refuses (cause := .early rejection.why) prior registry
+          (rejection.run source.profile covered initial)
+      · exact local_completion_refuses (cause := .late rejection.why) prior registry
+          (rejection.run source.profile source.effects covered initial)
+      · obtain ⟨supply,_,t,ran,_,ok,rfl,_⟩ := valid.checked (root := root) room funded initial
+        refine (prior.complete (effects := source.effects) (host := host) (deterministic := deterministic)
+          (fun other found => by cases Except.ok.inj (registry.symm.trans found); exact ⟨price,funded,supply⟩)
+          initial).weaken ?_
+        intro r u ⟨alive,history,checked⟩
+        refine ⟨alive,history,checked,?_⟩
+        intro other why found failed
+        cases Except.ok.inj (registry.symm.trans found)
+        cases (EST.Out.ok.inj (ran.symm.trans failed)).1
   · intro claim budget saved command owner known same allowed
     have supplied : SelectorPublishSupply e m recipes deterministic source.effects host paid root
         state.book saved budget input.line s := by

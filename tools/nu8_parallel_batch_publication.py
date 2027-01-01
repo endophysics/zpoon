@@ -1044,6 +1044,18 @@ def check_recovery_control(receipt, trace, raw):
     return original
 
 
+def check_failure(row, legacy, code, label, *, tx=None, item=None):
+    # Archived packets predate causeSchema. Never infer a typed rule from their prose.
+    if 'cause' not in row:
+        equal(row['reason'], legacy, label + ' legacy diagnostic')
+        return
+    cause = row['cause']
+    equal(cause['code'], code, label + ' typed cause')
+    if tx is not None:
+        equal(cause.get('txIndex'), tx, label + ' transaction ordinal')
+        equal(cause.get('itemIndex'), item, label + ' member ordinal')
+
+
 def check_attempt(trace, expected, block, lane, session, generation, height, consensus, *, local_pallas=()):
     from nu8_acceptance_scripts import charges, check_scripts
     from nu8_acceptance_stages import original_tx
@@ -1058,6 +1070,8 @@ def check_attempt(trace, expected, block, lane, session, generation, height, con
     equal([trace[k] for k in fields.split()],
           [generation, height, parent, profile, block.clock, expected.status],
           name + ' attempted original parent, deployment, owner or outcome')
+    if 'cause' in trace:
+        fields += ' cause'
     if height < 600:
         keys(trace, fields + ' session raw', name + ' historical attempt')
         equal([trace['session'], trace['raw']], [session, fingerprint], name + ' historical original')
@@ -1073,7 +1087,12 @@ def check_attempt(trace, expected, block, lane, session, generation, height, con
     if success or refused_recovery:
         fields += ' recovery'
     if expected.reason:
-        equal(trace['reason'], expected.reason, name + ' rejection attribution')
+        if expected.name in ('invalid', 'malformed'):
+            check_failure(trace, expected.reason, 'local-action-spend', name, tx=3, item=1)
+        else:
+            code = {CAP: 'spend-auth-lifetime', AUDIT_QUOTA: 'spend-auth-strict-audit',
+                    FALLBACK_QUOTA: 'spend-auth-fallback', RECOVERY_ERROR: 'provider', 'funding': 'resolution'}
+            check_failure(trace, expected.reason, code[expected.reason], name)
     if not success:
         equal([trace['sapling'], trace['action']], [[], []], name + ' construction before authorization')
     if expected.reason == 'funding':
@@ -1348,7 +1367,10 @@ class Replay:
         equal([row['status'], row['progress'], len(row['attempts'])],
               [step.status, step.progress, len(step.attempts)], label + ' verdict/progress/extent')
         if not self.selection:
-            equal(row['reason'], step.reason, label + ' acceptance reason')
+            if 'causeSchema' in row and step.attempts and step.attempts[-1].reason:
+                equal(row['cause'], row['attempts'][-1]['cause'], label + ' acceptance failure')
+            else:
+                equal(row['reason'], step.reason, label + ' acceptance reason')
         check_from = self.generation
         planned = []
         for i, (trace, expected) in enumerate(zip(row['attempts'], step.attempts, strict=True)):

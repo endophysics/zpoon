@@ -628,6 +628,9 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
             "Zcash.Validator.NU8.Opening",
             "Zcash.Validator.NU8.OpeningAccess",
             "Zcash.Validator.NU8.Typed",
+            "Zcash.Validator.NU8.RefusalAccess",
+            "Zcash.Validation.Historical.ActionFailureOrder",
+            "Zcash.Experimental.NU8.Acceptance.LateRecovery",
         ))
     elif legacy and legacy.startswith("Zcash.Runtime."):
         bridges = frozenset((legacy,))

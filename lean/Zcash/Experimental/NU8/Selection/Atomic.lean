@@ -238,7 +238,10 @@ private theorem classify_ne (f : Refusal) : classify f ≠ .published := by
     change Zcash.Chain.Historical.Selection.classify e ≠ .published
     unfold Zcash.Chain.Historical.Selection.classify
     split <;> first | decide | split <;> decide
-  | modern e => cases e <;> simp [classify]
+  | modern e =>
+    cases e <;> simp [classify]
+    rename_i reason
+    cases reason <;> simp [classify]
   | context => decide
 
 private theorem finish_success {s : Book} {t : Tip} {o : Outcome}

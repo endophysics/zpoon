@@ -179,6 +179,15 @@ private def State.finishGroup (state : State session cap) (live : Live) : State 
 private def finishGroup (h : Handle) (t : Token p) : IO Bool :=
   withLive h t false fun state live => (true, some (state.finishGroup live))
 
+def lifetimeQuota (requested available reached : Nat) : Acceptance.Failure :=
+  .quota ⟨.spendAuthLifetime, some requested, some available, some reached⟩
+
+def fallbackQuota (requested available : Nat) : Acceptance.Failure :=
+  .quota ⟨.spendAuthFallback, some requested, some available, none⟩
+
+def strictAuditQuota (requested available : Nat) : Acceptance.Failure :=
+  .quota ⟨.spendAuthStrictAudit, some requested, some available, none⟩
+
 private abbrev State.auditShort (state : State session cap) (request : ReservedChunk) : Prop :=
   request.mode = .strict ∧ request.opportunity.before.isEmpty ∧
     cap < state.owner.issued.size + (request.opportunity.after.length + 1)
@@ -188,11 +197,13 @@ private def State.reserve (state : State session cap) (live : Live) (request : R
   if live.pending.isSome then return (.error stale, none)
   -- Budget the entire strict group at its first reservation. Another group
   -- cannot spend from this owner without superseding this busy token.
-  if state.auditShort request then return (.error (.operational "SpendAuth batch attempt cap"), none)
+  if state.auditShort request then
+    return (.error (lifetimeQuota (request.opportunity.after.length + 1)
+      (cap - state.owner.issued.size) state.owner.issued.size), none)
   let gate : EntryGate := ⟨session, request.invocation, request.requestBytes, request.lane,
     request.range, request.mode, request.quota, request.opportunity.width⟩
   let some (ticket, owner) := state.owner.reserveEntered (some gate) (some request)
-    | return (.error (.operational "SpendAuth batch attempt cap"), none)
+    | return (.error (lifetimeQuota 1 (cap - state.owner.issued.size) state.owner.issued.size), none)
   let row : TicketReadback := ⟨ticket.sequence, gate, request.opportunity.members, none, none,
     .missing .notDispatched, .missing .notDispatched, .notRun⟩
   return (.ok ticket, some { state with owner, live := some { live with pending := some ⟨ticket, row⟩ } })
@@ -286,7 +297,7 @@ private def complete (r : ReservedChunk) (left : Nat) (count : Nat)
           return (row, .ok ⟨hmode.symm ▸ ChunkAnswer.positive e sample exactRead
             (found.trans (congrArg Except.ok yes)) agrees, next, rfl, allBytes⟩)
         else if left < s.members.length then
-          return (row, .error (.operational "SpendAuth batch fallback quota"))
+          return (row, .error (fallbackQuota s.members.length left))
         else
           let rs := serialReceipts Member.individual s.members
           have notAll : s.members.all Member.individual ≠ true := by
@@ -445,7 +456,7 @@ private def Collected.result (g : Parallel.SpendBatch.Group p) (width : Width) (
     (mode : Mode) → Collected g mode (g.chunks width) → Except Acceptance.Failure (Sum α (Positive g))
   | .strict, rs => .ok (.inl (audit ⟨rs.val,rs.property.trans (congrArg (serialReceipts Member.individual)
       (partition_exact width g.members))⟩))
-  | .conditional, .error i => .error (.rejected s!"Ironwood SpendAuth Action {g.occurrence}:{i}")
+  | .conditional, .error i => .error (.rejected (.actionSpend g.occurrence .ironwood i))
   | .conditional, .ok r => .ok (.inr ⟨r.observations,
       r.ordered.trans (partition_exact width g.members), r.bound, r.positive, r.matching, r.entries, r.entriesExact⟩)
 
@@ -464,9 +475,9 @@ private def collectWithResult (h : Handle) (t : Token p) (g : Parallel.SpendBatc
             let out ← walk h t g admitted mode invocation funded [] (g.chunks h.config.width) rfl
               DrawHistory.empty (Nat.le_refl 0) ByteArray.empty h.config.quota.val
             return out.bind (Collected.result g h.config.width audit mode)
-          else return .error (.operational "SpendAuth strict audit quota")
+          else return .error (strictAuditQuota members.length h.config.quota.val)
         else return .error (.provider "SpendAuth batch signature size")
-      else return .error (.rejected "Ironwood SpendAuth Action randomized key")
+      else return .error (.rejected (.actionKey g.occurrence .ironwood))
     else return .error (.unsupported "SpendAuth batch group size")
   else return .error (.unsupported "SpendAuth batch group size")
 

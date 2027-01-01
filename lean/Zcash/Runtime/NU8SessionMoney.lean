@@ -254,6 +254,23 @@ path's absence of conditional ancestry. -/
 def DeterministicChecks (v : Validators IO) : Prop :=
   ∀ {session q} {out : Ready q}, Returned (v.modern session q) (.ok out) → out.batch = []
 
+/-- On the reached modern lane, an individual/strict check adds no
+conditional rows; it does not discharge those inherited from its parent. -/
+theorem deterministicModern_inherits {v : Validators IO} {c x}
+    {ok : Checked c x} (ran : Returned (checkM v c x) (.ok ok))
+    (lane : route c.active.image = .ok .activation ∨ route c.active.image = .ok .modern)
+    (fresh : DeterministicChecks v) :
+    (Selection.install ok).active.image.batch = c.active.image.batch := by
+  change ok.image.batch = c.active.image.batch
+  have observed := observed_edge ran
+  generalize ok.image = after at observed ⊢
+  cases observed with
+  | historical _ old _ =>
+    rcases lane with lane | lane <;> rw [old] at lane <;> cases lane
+  | modern out _ _ checked =>
+    change out.batch ++ c.active.image.batch = _
+    rw [fresh checked,List.nil_append]
+
 private theorem DeterministicPath.install {v : Validators IO} {c x} {ok : Checked c x}
     (prior : DeterministicPath c.active) (edge : ObservedEdge v c x ok.image)
     (fresh : DeterministicChecks v) : DeterministicPath (Selection.install ok).active := by

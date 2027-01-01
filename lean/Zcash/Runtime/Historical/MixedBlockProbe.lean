@@ -396,13 +396,13 @@ private def validationFailure : MixedBlockValidation.Error → Refusal
         detail := some (JoinSplitSignatures.signatureDetail tx adapter input) }
   | .joinSplitInputs (.localPhgrInvalid tx index reason) =>
       { attributed tx ("complete", "sprout-phgr") with detail := some (Json.mkObj
-          [("txIndex", toJson tx), ("joinSplitIndex", toJson index), ("checkError", toJson reason)]) }
+          [("txIndex", toJson tx), ("joinSplitIndex", toJson index), ("checkError", toJson (reprStr reason))]) }
   | .joinSplitInputs (.localPhgrDisagreement tx index) =>
       { attributed tx ("provider", "sprout-phgr-disagreement") with detail := some (Json.mkObj
           [("txIndex", toJson tx), ("joinSplitIndex", toJson index)]) }
   | .joinSplitInputs (.localGroth16Invalid tx index reason) =>
       { attributed tx ("complete", "sprout-groth16") with detail := some (Json.mkObj
-          [("txIndex", toJson tx), ("joinSplitIndex", toJson index), ("checkError", toJson reason)]) }
+          [("txIndex", toJson tx), ("joinSplitIndex", toJson index), ("checkError", toJson (reprStr reason))]) }
   | .joinSplitInputs (.localGroth16Disagreement tx index) =>
       { attributed tx ("provider", "sprout-groth16-disagreement") with detail := some (Json.mkObj
           [("txIndex", toJson tx), ("joinSplitIndex", toJson index)]) }

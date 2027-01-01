@@ -4,6 +4,7 @@ public import Zcash.Experimental.NU8.Selection.Path
 public import Zcash.Runtime.Historical.ExecutionConfig
 public import Zcash.Validation.Historical.LocalHeader
 public import Zcash.Runtime.NU8Selection
+public import Zcash.Validator.Historical.Cause
 import all Zcash.Runtime.NU8Prefix
 import all Zcash.Runtime.NU8Acceptance
 import all Zcash.Runtime.NU8BatchOwner
@@ -42,16 +43,73 @@ structure Config where
   /-- The existing pinned overlay for the otherwise unscheduled H600 fixture. -/
   legacyH600 : Bool := false
 
+inductive Rejection where
+  | modern (rule : Acceptance.Rule)
+  | historical (cause : Branch.Failure)
+
+def Rejection.code : Rejection → String
+  | .modern rule => rule.code
+  | .historical cause => Historical.branchRuleCode cause
+
+def Rejection.occurrence : Rejection → Option Nat
+  | .modern rule => rule.occurrence
+  | .historical cause => (Historical.branchSite cause).txIndex
+
+def Rejection.site : Rejection → Option Nat
+  | .modern rule => rule.site
+  | .historical cause => (Historical.branchSite cause).itemIndex
+
+inductive WireFailure where
+  | modern (cause : Acceptance.WireFailure)
+  | historical (cause : Zcash.Block.Supported.Error)
+
 inductive Error where
-  | malformed (reason : String)
+  | malformed (provenance : Outcome.Representation) (reason : String)
+  | wire (cause : WireFailure)
   | receivedAtOutOfRange
   | genesis (error : LocalHeader.Error)
-  | unsupported (reason : String)
-  | quota (reason : String)
-  | rejected (status : Status)
-  | operational (reason : String)
-  | selection (status : Status)
+  | unsupported (kind : Outcome.Unsupported) (reason : String)
+  | deferred (kind : Outcome.Deferred)
+  | quota (cause : Outcome.Quota)
+  | rejected (cause : Rejection)
+  | operational (kind : Outcome.Operational) (reason : String)
+  | selection (cause : Outcome.Context)
   | stale | closed
+
+def Error.category : Error → Outcome.Category
+  | .malformed .. | .wire _ | .receivedAtOutOfRange => .malformed
+  | .genesis e => (Historical.Error.genesis e).category
+  | .unsupported .. => .unsupported
+  | .deferred _ => .deferred
+  | .quota _ => .quota
+  | .rejected _ => .rejected
+  | .operational .. => .operational
+  | .selection _ => .context
+  | .stale | .closed => .ownership
+
+def Error.provenance : Error → Option Outcome.Representation
+  | .malformed provenance _ => some provenance
+  | .wire _ => some .wire
+  | .receivedAtOutOfRange => some .caller
+  | _ => none
+
+def Error.code : Error → String
+  | .malformed provenance _ => provenance.code
+  | .wire _ => Outcome.Representation.wire.code
+  | .receivedAtOutOfRange => "received-at-out-of-range"
+  | .genesis _ => "genesis"
+  | .unsupported kind _ => kind.code
+  | .deferred kind => kind.code
+  | .quota cause => cause.resource.code
+  | .rejected cause => cause.code
+  | .operational kind _ => kind.code
+  | .selection cause => cause.code
+  | .stale => Outcome.Ownership.stale.code
+  | .closed => Outcome.Ownership.closed.code
+
+@[expose] def Error.rejection : Error → Option Rejection
+  | .rejected cause => some cause
+  | _ => none
 
 structure Accounting where
   authorization : Authorization
@@ -117,6 +175,11 @@ def Ticket.required (t : Ticket) : Nat := t.slots
 inductive Delivery where
   | notRequested | complete | incomplete (reason : IO.Error)
 
+def Delivery.status : Delivery → Outcome.Delivery
+  | .notRequested => .notRequested
+  | .complete => .complete
+  | .incomplete _ => .incomplete
+
 /-- The selected state and charges are available even after a refused
 private suffix or an incomplete delivery. -/
 structure Publication where private mk ::
@@ -181,14 +244,15 @@ private def authorizationOf : Option Parallel.SpendBatch.Mode → Authorization
 
 private def Config.batchOptions (c : Config) : Except Error (Option NU8BatchOwner.Options) := do
   let some q := c.batch |
-    if c.authorization = .individual then return none else throw (.unsupported "missing batch budget")
-  unless q.attempts ≤ 1024 do throw (.quota "batch attempt limit exceeds 1024")
+    if c.authorization = .individual then return none else throw (.unsupported .mode "missing batch budget")
+  unless q.attempts ≤ 1024 do throw (.quota ⟨.spendAuthLifetime, some q.attempts, some 1024, none⟩)
   if width : 0 < q.width ∧ q.width ≤ 16 then
     if quota : q.groupQuota ≤ 16 then
       return some ⟨q.attempts, ⟨q.width, width⟩, ⟨q.groupQuota, quota⟩,
         c.authorization.mode.getD .strict⟩
-    else throw (.quota "batch group quota exceeds 16")
-  else throw (.quota "batch width outside 1..16")
+    else throw (.quota ⟨.checkerBudget, some q.groupQuota, some 16, none⟩)
+  else if q.width = 0 then throw (.malformed .caller "batch width must be positive")
+  else throw (.quota ⟨.checkerBudget, some q.width, some 16, none⟩)
 
 private def Live.stop (live : Live) : IO Unit := do
   try
@@ -198,12 +262,15 @@ private def Live.stop (live : Live) : IO Unit := do
 
 private def openCheckedGenesis (c : Config) (raw : ByteArray) : Except Error
     (NU8Prefix.LocalReplayOpening c.execution) := do
-  let admission ← (NU8Prefix.admitReplay c.profile c.legacyH600 (some 0)).mapError fun reason =>
-    if reason == "unsupported: parameters" then .malformed "deployment parameters"
-    else if reason.startsWith "unsupported:" then .unsupported reason else .malformed reason
-  let checked ← (NU8Prefix.checkLocalReplay c.execution admission).mapError (.unsupported ∘ NU8Prefix.LocalStartupError.message)
+  let admission ← (NU8Prefix.admitReplayTyped c.profile c.legacyH600 (some 0)).mapError fun reason =>
+    match reason with
+    | .malformed detail => .malformed .caller detail
+    | .deployment .parameters => .malformed .caller "deployment parameters"
+    | .deployment cause => .unsupported .deployment cause.code
+  let checked ← (NU8Prefix.checkLocalReplay c.execution admission).mapError
+    (.unsupported .deployment ∘ NU8Prefix.LocalStartupError.message)
   let initial ← (NU8Prefix.localGenesis admission raw).mapError .genesis
-  unless initial.profile = admission.deployment do throw (.malformed "genesis deployment")
+  unless initial.profile = admission.deployment do throw (.selection .wrongContext)
   return ⟨admission, checked.down, initial⟩
 
 private def cleanupOnError (cleanup : IO Unit) (act : IO α) : IO α := do
@@ -232,7 +299,7 @@ private def openSelected (check : NU8Acceptance.ActionCheck)
       let modern ← NU8Selection.setupSelectionProviders options paths setup.providers monitor batch
       cleanupOnError (NU8Acceptance.close modern)
         (newHandle check {old := setup.providers, modern, monitor, session := {book, batch}})
-  return (← start.toBaseIO).mapError (.operational ∘ IO.Error.toString)
+  return (← start.toBaseIO).mapError (.operational .io ∘ IO.Error.toString)
 
 /-- Core opening indexed by the Action checker. The explicit `NU8` entry
 point fixes this index to the selected formal verifier. The other keys are
@@ -265,7 +332,7 @@ def CheckedCut.close (cut : CheckedCut check) : IO (Except Error Unit) := do
     set (none : Option Live)
     return live
   let some live := live | return .error .stale
-  try live.stop; return .ok () catch e => return .error (.operational e.toString)
+  try live.stop; return .ok () catch e => return .error (.operational .io e.toString)
 
 private def accounting (batch : Option NU8BatchOwner.Handle) : IO Accounting := do
   let some h := batch | return ⟨.individual, 0, 0, 0⟩
@@ -303,20 +370,33 @@ def retained (h : Handle check) (rank : Nat) : IO (Except Error Retained) := rea
   let some tip := Selection.findTip book rank | return .error (.selection .unknownParent)
   return .ok (atRank h.key book tip)
 
-private def statusError : Status → Error
+def ofHistoricalError : Historical.Error → Error
+  | .malformed provenance detail => .malformed provenance detail
+  | .wire cause => .wire (.historical cause)
+  | .genesis cause => .genesis cause
+  | .unsupported kind detail => .unsupported kind detail
+  | .deferred kind => .deferred kind
+  | .quota cause => .quota cause
+  | .rejected cause => .rejected (.historical cause)
+  | .operational kind detail => .operational kind detail
+  | .selection kind => .selection kind
   | .stale => .stale
-  | .rejected => .rejected .rejected
-  | .timeDeferred => .rejected .timeDeferred
-  | .unsupported => .unsupported "candidate or deployment not supported"
-  | .blocked => .operational "attempt did not complete"
-  | status => .selection status
+  | .closed => .closed
+
+def statusError (status : Status) : Error := ofHistoricalError (Historical.statusError status)
+
+@[simp] theorem ofHistoricalError_category (e : Historical.Error) :
+    (ofHistoricalError e).category = e.category := by cases e <;> rfl
+
+@[simp] theorem statusError_noRejection (status : Status) :
+    (statusError status).rejection = none := by cases status <;> rfl
 
 private def receiveAt (h : Handle check) (key : IO.Ref Unit) (parent : Nat) (source : Branch.Input) :
     IO (Except Error Submission) := withLive h fun live => do
   unless ← h.key.ptrEq key do return (live, .error .stale)
   if source.receivedAt ≥ 2^64 then return (live, .error .receivedAtOutOfRange)
   if source.raw.isEmpty || source.raw.size > 2100000 then
-    return (live, .error (.malformed "block representation"))
+    return (live, .error (.malformed .wire "block representation"))
   match Selection.receive live.session.book ⟨parent, source⟩ with
   | .error e => return (live, .error (statusError e))
   | .ok (book, rank) =>
@@ -339,50 +419,39 @@ The selector still checks the clock against the immutable first reception. -/
 def refresh (h : Handle check) (x : Submission) (receivedAt : Nat) : IO (Except Error Submission) :=
   receiveAt h x.key x.parent {x.source with receivedAt}
 
-private def modernError : Acceptance.Failure → Error
+@[expose] def modernError : Acceptance.Failure → Error
   | .stale _ => .stale
-  | .unsupported why => .unsupported why
-  | .timeDeferred => .rejected .timeDeferred
-  | .rejected "wire" => .malformed "block wire"
-  | .rejected _ => .rejected .rejected
-  | .operational why =>
-    if why == "attempt budget" || why == "SpendAuth batch attempt cap" ||
-        why == "SpendAuth batch fallback quota" || why == "SpendAuth strict audit quota"
-    then .quota why else .operational why
-  | .provider why => .operational why
+  | .unsupported why => .unsupported .deployment why
+  | .deployment cause => .unsupported .deployment cause.code
+  | .unsupportedCause kind why => .unsupported kind why
+  | .timeDeferred => .deferred .time
+  | .malformed cause => .wire (.modern cause)
+  | .rejected rule => .rejected (.modern rule)
+  | .context reason => .selection reason
+  | .quota cause => .quota cause
+  | .operational why => .operational .incomplete why
+  | .operation kind why => .operational kind why
+  | .provider why => .operational .provider why
 
-private def decodeError : Zcash.Encoding.Fields.DecodeError → Error
-  | .resourceRefused => .operational "historical wire count"
-  | e => .malformed (reprStr e)
+def historicalError (e : Branch.Failure) : Error := ofHistoricalError (Historical.branchError e)
 
-private def envelopeError : Zcash.Transaction.Envelope.Error → Error
-  | .version e | .group e => decodeError e
-  | .trailingBytes => .malformed "trailing transaction envelope bytes"
+@[simp] theorem modernError_category (failure : Acceptance.Failure) :
+    (modernError failure).category = failure.category := by cases failure <;> rfl
 
-private def transactionError : Zcash.Transaction.Supported.Error → Error
-  | .envelope e | .v3 (.envelope e) | .v4 (.envelope e) | .v5 (.envelope e) | .v6 (.envelope e) =>
-    envelopeError e
-  | .v1 (.malformed e) | .effectiveV2 (.malformed e) | .v3 (.malformed e) | .v4 (.malformed e)
-  | .v5 (.malformed e) | .v6 (.malformed e) => decodeError e
-  | .unsupported _ | .v1 (.unsupportedVersion _) | .effectiveV2 (.unsupportedVersion _)
-  | .v3 (.unsupported _) | .v4 (.unsupported _) | .v5 (.unsupported _) | .v6 (.unsupported _) =>
-    .unsupported "historical transaction version"
-  | .v1 .resourceRefused | .effectiveV2 .resourceRefused | .v3 .resourceRefused | .v4 .resourceRefused
-  | .v5 .resourceRefused | .v6 .resourceRefused => .operational "historical transaction count"
-  | .trailingBytes => .malformed "trailing transaction bytes"
+@[simp] theorem modernError_rejection (rule : Acceptance.Rule) :
+    (modernError (.rejected rule)).rejection = some (.modern rule) := rfl
 
-private def blockWireError : Zcash.Block.Supported.Error → Error
-  | .malformed e => decodeError e
-  | .transaction _ e => transactionError e
-  | .resourceRefused => .operational "historical block count"
+@[simp] theorem modernError_quota (quota : Outcome.Quota) :
+    modernError (.quota quota) = .quota quota := rfl
 
-private def historicalError (e : Branch.Failure) : Error :=
-  match e with
-  | .prepare (.staged (.projection (.wire wire)))
-  | .prepare (.commitments (.projection (.wire wire))) => blockWireError wire
-  | .prepare (.prepare (.rejected _ .parent)) => .rejected .unknownParent
-  | .localSapling _ (.signature _) | .localSapling _ (.proof ..) => .rejected .rejected
-  | _ => statusError (Zcash.Chain.Historical.Selection.classify e)
+theorem historicalError_rejection {e cause : Branch.Failure}
+    (kept : historicalError e = .rejected (.historical cause)) :
+    cause = e ∧ Historical.branchSite cause = Historical.branchSite e := by
+  unfold historicalError at kept
+  cases h : Historical.branchError e <;> simp only [h, ofHistoricalError, reduceCtorEq] at kept
+  rename_i checked
+  cases kept
+  exact Historical.rejected_site h
 
 private def Live.hybrid (live : Live) : Bool :=
   match live.old.execution with | some (.hybrid _) => true | _ => false
@@ -390,7 +459,7 @@ private def Live.hybrid (live : Live) : Bool :=
 private def routeError : Selection.Refusal → Error
   | .historical e => historicalError e
   | .modern e => modernError e
-  | .context => .stale
+  | .context => .selection .wrongContext
 
 /-- Request the exact residual historical PHGR jobs for a live hybrid
 submission. These jobs are bound to its original bytes and checked parent.
@@ -398,7 +467,7 @@ This does not validate or publish an edge or spend an authorization charge. -/
 def phgrJobs (h : Handle check) (x : Submission) :
     IO (Except Error (List Zcash.Primitives.Historical.Job)) := readLive h fun live => do
   unless ← h.key.ptrEq x.key do return .error .stale
-  unless live.hybrid do return .error (.unsupported "PHGR receipt route not selected")
+  unless live.hybrid do return .error (.unsupported .mode "PHGR receipt route not selected")
   let book := live.session.book
   match Selection.checkedAt book x.owner ⟨x.rank, ⟨x.source, []⟩⟩ with
   | .error status => return .error (statusError status)
@@ -428,7 +497,9 @@ recorded validator's result. The reached failing call is the only writer. -/
 private def observeFailures (v : Selection.Validators IO) (reason : IO.Ref (Option Error))
     (limit : Nat) : Selection.Validators IO :=
   { historical := fun session c x =>
-      noteFailure reason (fun e => if c.generation ≥ limit then .quota "attempt budget" else historicalError e)
+      noteFailure reason (fun e => match e with
+        | .attemptBudget => modernError (Acceptance.attemptQuota c.generation limit)
+        | e => historicalError e)
         (v.historical session c x)
     modern := fun session q => noteFailure reason modernError (v.modern session q) }
 
@@ -464,26 +535,26 @@ private def validationPreflight (live : Live) (x : Submission) (request : Select
   let book := live.session.book
   unless x.owner = Selection.owner book do throw .stale
   unless request.block.receipts.isEmpty do
-    unless live.hybrid do throw (.unsupported "receipts in local mode")
+    unless live.hybrid do throw (.unsupported .mode "receipts in local mode")
     if request.block.receipts.any (fun r => r.job.kind != .phgr) then
-      throw (.unsupported "non-PHGR receipt in hybrid mode")
+      throw (.unsupported .mode "non-PHGR receipt in hybrid mode")
     let parent ← (Selection.checkedAt book x.owner request).mapError statusError
     match Selection.route parent.path.image with
     | .error e => throw (routeError e)
-    | .ok .activation | .ok .modern => throw (.unsupported "PHGR receipts outside historical validation")
+    | .ok .activation | .ok .modern => throw (.unsupported .mode "PHGR receipts outside historical validation")
     | .ok .historical => pure ()
 
 private def finishValidate (key : IO.Ref Unit) (x : Submission) (live : Live)
     (recorded : Except IO.Error ((Zcash.Experimental.NU8.Selection.Book × Status) × Option Error)) :
     Live × Except Error Retained :=
   match recorded with
-  | .error e => (live, .error (.operational e.toString))
+  | .error e => (live, .error (.operational .io e.toString))
   | .ok ((after, _), failure) =>
     let live := {live with session.book := after}
     match failure with
     | some error => (live, .error error)
     | none => match Selection.findTip after x.rank with
-      | none => (live, .error (.operational "checked selection missing"))
+      | none => (live, .error (.operational .incomplete "checked selection missing"))
       | some tip => (live, .ok (atRank key after tip))
 
 def validateTurn (check : NU8Acceptance.ActionCheck) (key : IO.Ref Unit)
@@ -529,11 +600,20 @@ private def selected (live : Live) (committed : Bool) (refusal : Option Error) (
     IO Publication := do
   return ⟨committed, refusal, progress, ← snapshot live.session, .notRequested⟩
 
+def Publication.withDelivery (result : Publication) (output : Except IO.Error Unit) : Publication :=
+  {result with delivery := match output with | .ok _ => .complete | .error e => .incomplete e}
+
+theorem Publication.withDelivery_preserves (result : Publication) (output : Except IO.Error Unit) :
+    let returned := result.withDelivery output
+    returned.committed = result.committed ∧ returned.refusal = result.refusal ∧
+      returned.progress = result.progress ∧ returned.installed = result.installed :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
 /-- Delivery is after publication. It takes the single returned observation,
 never rereads the handle or reruns validation. -/
 def Publication.deliver (result : Publication) (sink : Publication → IO Unit) : IO Publication := do
   let output ← ((sink result).toBaseIO.toEIO : IO _)
-  return {result with delivery := match output with | .ok _ => .complete | .error e => .incomplete e}
+  return result.withDelivery output
 
 private def refuseInstall (live : Live) (reason : Error) : IO (Live × Except Error Publication) := do
   return (live, .ok (← selected live false (some reason)))
@@ -548,12 +628,13 @@ def installTurn (check : NU8Acceptance.ActionCheck) (ticket : Ticket) (budget ca
   let some saved ← live.liveTicket ticket | return ← refuseInstall live .stale
   -- `liveTicket` already checked this owner; only the deliberate capacity
   -- restriction remains before entering the selector.
-  if capacity.getD saved.required < saved.required then return ← refuseInstall live (.quota "replacement capacity")
+  if capacity.getD saved.required < saved.required then
+    return ← refuseInstall live (.quota ⟨.replacementBudget, some saved.required, capacity, none⟩)
   try
     let (result, failure) ← withRecords fun attempts reason =>
       publishRecorded check live (budget.getD saved.required) attempts reason saved
     finishInstall live result failure
-  catch e => refuseInstall live (.operational e.toString)
+  catch e => refuseInstall live (.operational .io e.toString)
 
 /-- Recheck the nominated suffix privately, then publish its actual state.
 The optional deliberate capacity gate is checked without spending owner
@@ -577,7 +658,7 @@ def rewind (h : Handle check) (target : Retained) : IO (Except Error Publication
 def setAuthorization (h : Handle check) (mode : Authorization) : IO (Except Error Unit) :=
   withLive h fun live => do
     let some batch := live.session.batch |
-      return (live, if mode = .individual then .ok () else .error (.unsupported "no batch owner"))
+      return (live, if mode = .individual then .ok () else .error (.unsupported .mode "no batch owner"))
     NU8BatchOwner.setMode batch mode.mode
     return ({live.forgetNomination with session.book := Selection.attempted live.session.book}, .ok ())
 
@@ -587,6 +668,6 @@ def close (h : Handle check) : IO (Except Error Unit) := do
     set (none : Option Live)
     return live
   let some live := live | return .error .closed
-  try live.stop; return .ok () catch e => return .error (.operational e.toString)
+  try live.stop; return .ok () catch e => return .error (.operational .io e.toString)
 
 end Zcash.Validator.NU8Core

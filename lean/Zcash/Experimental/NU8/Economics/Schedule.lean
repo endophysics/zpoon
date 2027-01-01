@@ -28,7 +28,7 @@ def plan (s : Acceptance.State) : Except Acceptance.Failure Plan :=
   let co := s.profile.consensus
   let h := s.height + 1
   if (Zip219.resolve s.profile s.cut.candidate).toOption ≠ some true then .error (.unsupported "deployment")
-  else if ¬ Opening s then .error (.rejected "fdldfOpening")
+  else if ¬ Opening s then .error (.rejected .fdldfOpening)
   else if scheduledLockboxDisbursements co h ≠ [] then .error (.unsupported "disbursement")
   else match Fees.reserve co h s.reserve 0 0 with
     | none => .error (.unsupported "subsidyDomain")

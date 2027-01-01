@@ -22,20 +22,22 @@ example {build} {c : Economics.Candidate} {w : Work}
     authorize build c w
       ⟨scripts,old,before :: .mk residual.derived
         (residual.proof :: (serialReceipts Member.individual g.members ++ [residual.binding])) :: later,recovery⟩ =
-      .error (mixedError .invalid) := by
+      .error (mixedError (.invalid g.occurrence)) := by
   let p := Parallel.Plan.ofPrepared session realization limits c w.plan
   let row : MixedShielded.Evidence := .mk residual.derived
     (residual.proof :: (serialReceipts Member.individual g.members ++ [residual.binding]))
   let original : Answers := ⟨scripts,old,before :: row :: later,recovery⟩
   have reached : m.receipt m.individual ∈ row.receipts :=
     List.mem_cons_of_mem _ (List.mem_append_left _ (List.mem_map_of_mem site))
-  have negative : Batch.AuditRows p 1 (.modern g.modern :: jobs) (row :: later) (.error .invalid) :=
-    Batch.AuditRows.negative_of_receipt associated true reached falseIndividual
-  have rows : Batch.AuditRows p 0 p.shielded original.shielded (.error .invalid) := by
-    change Batch.AuditRows p 0 p.shielded (before :: row :: later) (.error .invalid)
+  have negative : Batch.AuditRows p 1 (.modern g.modern :: jobs) (row :: later) (.error (.invalid g.occurrence)) := by
+    simpa only [Group.occurrence, Parallel.Task.occurrence, g.modernAt, MixedShielded.Job.occurrence] using
+      Batch.AuditRows.negative_of_receipt (p := p) (i := 1) (js := jobs) (es := later)
+        associated true reached falseIndividual
+  have rows : Batch.AuditRows p 0 p.shielded original.shielded (.error (.invalid g.occurrence)) := by
+    change Batch.AuditRows p 0 p.shielded (before :: row :: later) (.error (.invalid g.occurrence))
     rw [show p.shielded = _ from schedule]
     exact .next earlier negative
-  have matched : Batch.AuditCollection build p (.error (mixedError .invalid)) (.ok original) :=
+  have matched : Batch.AuditCollection build p (.error (mixedError (.invalid g.occurrence))) (.ok original) :=
     .negative transparent rows
   exact matched.authorize_eq.symm
 
@@ -47,16 +49,16 @@ example {p : Parallel.Plan} {g : Group p} {e : Batch.Residual} {spends js es}
     (ordinary : MixedShielded.association (.modern g.modern)
       (.mk e.derived (e.proof :: (spends ++ [e.binding]))) = true) :
     MixedShielded.scan (.modern g.modern :: js) (.mk e.derived (e.proof :: (spends ++ [e.binding])) :: es) =
-      .error .invalid := by
+      .error (.invalid g.occurrence) := by
   have reached : Batch.AuditRows p g.position (.modern g.modern :: js)
-      (.mk e.derived (e.proof :: (spends ++ [e.binding])) :: es) (.error .invalid) :=
+      (.mk e.derived (e.proof :: (spends ++ [e.binding])) :: es) (.error (.invalid g.occurrence)) :=
     .residualNegative rfl admitted residual (by simp [Batch.Residual.accepted,binding]) ordinary
   exact reached.scan_eq.symm
 
 /-- A malformed or foreign row at the first differing slot cannot supply
 an individual consensus rejection, even if it reports a negative bit. -/
 example {p i j js e es} (foreign : MixedShielded.association j e = false) :
-    ¬ Batch.AuditRows p i (j :: js) (e :: es) (.error .invalid) := by
+    ¬ Batch.AuditRows p i (j :: js) (e :: es) (.error (.invalid j.occurrence)) := by
   intro matched
   simpa [Except.bind,MixedShielded.scan,foreign] using matched.scan_eq
 

@@ -27,7 +27,7 @@ private def localWorkers (p : NU8Acceptance.Providers) : NU8Acceptance.Providers
 error and by the local-signature join as an input error. In the parallel
 local-RedJubjub and local-Sinsemilla combination, these are distinct retained
 diagnostics, not a byte-for-byte result equality or a provider refusal. -/
-example {audit normal : NU8BatchPublication.Configuration} {p h session ref q past s o t u}
+example {audit normal : NU8BatchPublication.Configuration} {p h session ref q past s o t u ordinal}
     (shared : SharedIO (audit.backend (localWorkers p) session h).ordinary
       (selectedBackend normal (localWorkers p) session h ref) q past)
     (primitives : PreparedSelected audit (localWorkers p) h session normal.log (configuredObservers normal (localWorkers p))
@@ -37,14 +37,14 @@ example {audit normal : NU8BatchPublication.Configuration} {p h session ref q pa
         (NU8RedPallas.observe ref)) past)
     (start : past s o)
     (auditRun : validateBatchM (audit.backend (localWorkers p) session h) q s =
-      .ok (.error (.rejected "shielded authorization")) t)
+      .ok (.error (.rejected (.shieldedAuthorization ordinal))) t)
     (normalRun : validateM (selectedBackend normal (localWorkers p) session h ref) q o =
-      .ok (.error (.rejected "shielded input")) u) :
+      .ok (.error (.rejected .shieldedInput)) u) :
     ValidationVerdict (validateBatchM (audit.backend (localWorkers p) session h) q)
       (validateM (selectedBackend normal (localWorkers p) session h ref) q) s o t u
-      (.error (.rejected "shielded authorization")) (.error (.rejected "shielded input")) ∧
-    verdict (.rejected "shielded authorization") ≠ verdict (.rejected "shielded input") :=
-  ⟨validateIO_strict_selected rfl (configured_selected rfl) shared primitives frame start auditRun normalRun, by decide⟩
+      (.error (.rejected (.shieldedAuthorization ordinal))) (.error (.rejected .shieldedInput)) ∧
+    verdict (.rejected (.shieldedAuthorization ordinal)) ≠ verdict (.rejected .shieldedInput) :=
+  ⟨validateIO_strict_selected rfl (configured_selected rfl) shared primitives frame start auditRun normalRun, by simp [verdict]⟩
 
 #print axioms Zcash.Runtime.NU8StrictAdapters.selected_collectors
 #print axioms Zcash.Runtime.NU8StrictAdapters.validateIO_strict_selected

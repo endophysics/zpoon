@@ -1052,7 +1052,7 @@ theorem recorded_stale_completion {d i action attempts book key x s}
   have check := checkedAt_stale (x := x) stale
   exact ⟨by simp only [completeM,check]; rfl,by simp only [recordedCompleteVisits,projectedComplete,check]⟩
 
-private abbrev spoolRefusal : Failure := .operational "attempt spool"
+private abbrev spoolRefusal : Failure := .operation .spool "attempt spool"
 
 /-- Exact endpoints of an accepted private modern worker that the outer
     selector must refuse because its own spool rejected the diagnostic row. -/
@@ -1066,7 +1066,8 @@ structure RecordedSpoolRefusal (d : Deployment) (i : Invocation) (action : Optio
 
 theorem RecordedSpoolRefusal.returned {d i action attempts book session q s t}
     (spool : RecordedSpoolRefusal d i action attempts book session q s t) :
-    (recordedSelector d i action attempts book).modern session q s = .ok (.error (.operational "attempt spool")) t := by
+    (recordedSelector d i action attempts book).modern session q s =
+      .ok (.error (.operation .spool "attempt spool")) t := by
   obtain ⟨_,_,_,_,prepared,rejected,closed⟩ := spool.stopped
   unfold recordedSelector recordedSelectionChecks NU8Selection.observedValidators
   dsimp only

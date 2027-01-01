@@ -22,7 +22,12 @@ open Zcash.Commitments.History (HashCall)
 inductive SaplingFailure where
   | association | source | signature (spend : Option Nat)
   | inventory (circuit : Zcash.Pools.Sapling.SaplingCircuitKind) (ordinal : Nat)
-  | proof (circuit : Zcash.Pools.Sapling.SaplingCircuitKind) (ordinal : Nat) (error : String)
+  | proof (circuit : Zcash.Pools.Sapling.SaplingCircuitKind) (ordinal : Nat)
+      (error : Zcash.Primitives.Groth16.CheckError)
+  deriving DecidableEq
+
+inductive HeaderFailure where
+  | equihash | proofOfWork | merkle | mutated
   deriving DecidableEq
 
 /-- Preserve the actual locally reached prefix at the original recovery slot. -/
@@ -37,7 +42,9 @@ def RecoveryFailure.contractFailure : RecoveryFailure → Bool
   | .orchard _ _ stop | .ironwood _ _ stop => decide (stop.stage = .transcript ∨ stop.stage = .actionWidth)
 
 inductive Failure where
-  | stale | record | unavailable | resource | provider | signatureDeployment
+  | stale | record | unavailable | resource | attemptBudget | spool | provider | signatureDeployment
+  | wire (reason : Zcash.Block.Supported.Error)
+  | localHeader (reason : HeaderFailure)
   | prepare (reason : MixedBlockValidation.Error)
   | finish (reason : MixedBlockValidation.Error)
   | localSapling (job : Job) (reason : SaplingFailure)
@@ -53,7 +60,7 @@ def localSaplingFailure : SaplingGroth16.LocalFinishError → Failure
       | .signature (.invalid _ spend) => .signature spend
       | .signature _ => .source
       | .shape circuit ordinal => .inventory circuit ordinal
-      | .proof circuit ordinal error => .proof circuit ordinal (reprStr error))
+      | .proof circuit ordinal error => .proof circuit ordinal error)
 
 /-- A request for a particular retained occurrence, not an image to install.
 Even a matching key never supplies the restored bytes. -/
@@ -147,7 +154,7 @@ def equihashFailure : ConcreteEquihash.Refusal → Failure
   | .unsupportedProfile | .header (.verifier .unsupportedProfile) => .unavailable
   | .header (.verifier .budget) => .resource
   | .association => .record
-  | .invalidSolution => .finish (.completion .nativeInvalid)
+  | .invalidSolution => .localHeader .equihash
   | .nativeDisagreement | .header _ | .genesis _ => .provider
 
 /-- Opt into the original-header gate after ordinary source preparation,

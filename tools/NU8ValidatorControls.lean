@@ -4,7 +4,8 @@ import Tests.NU8ValidatorOutcomes
 /-! Typed runtime controls on the original campaign inputs. From `lean/`,
 run `lake env lean --run ../tools/NU8ValidatorControls.lean MODE GENESIS INPUTS`.
 `smoke`, `outcomes` and `activation` use the Wave 4 `v7-activation/inputs` directory;
-`charged` uses `v7-local/inputs/legacy`. `GENESIS` is the Wave 9 raw genesis.
+`charged` uses `v7-local/inputs/legacy` and a fourth argument naming the
+mined local Action controls directory. `GENESIS` is the Wave 9 raw genesis.
 No captured receipts or consensus-verdict services are supplied. -/
 
 open Lean Zcash.Validator.NU8
@@ -15,17 +16,7 @@ private def failAt (label detail : String) : IO α :=
 private def ensure (label : String) (p : Prop) [Decidable p] : IO Unit :=
   unless p do failAt label "assertion failed"
 
-private def describe : Error → String
-  | .malformed why => s!"malformed: {why}"
-  | .receivedAtOutOfRange => "receipt time outside representation"
-  | .genesis _ => "genesis refusal"
-  | .unsupported why => s!"unsupported: {why}"
-  | .quota why => s!"quota: {why}"
-  | .rejected status => s!"rejected: {reprStr status}"
-  | .operational why => s!"operational: {why}"
-  | .selection status => s!"selection: {reprStr status}"
-  | .stale => "stale"
-  | .closed => "closed"
+private def describe (e : Error) : String := s!"{e.category.code}: {e.code}"
 
 private def call (label : String) (action : IO (Except Error α)) : IO α := do
   match ← action with
@@ -167,9 +158,9 @@ private def smoke (config : Config) (raw : ByteArray) (root : System.FilePath) :
     refused "unrepresentable original H1 receipt time" (fun | .receivedAtOutOfRange => true | _ => false)
       (receive h genesis ⟨x1.raw, 2^64⟩)
     let malformed ← submit h genesis {x1 with raw := x1.raw.extract 0 (x1.raw.size - 1)}
-    refused "truncated historical transaction" (fun | .malformed _ => true | _ => false) (validate h malformed)
+    refused "truncated historical transaction" (fun | .wire (.historical _) => true | _ => false) (validate h malformed)
     let wrongParent ← submit h genesis x2
-    refused "original H2 at genesis" (fun | .rejected .unknownParent => true | _ => false)
+    refused "original H2 at genesis" (fun | .selection .wrongContext => true | _ => false)
       (validate h wrongParent)
     sameInstalled "historical refusals preserve genesis" initial (← call "observe refusals" (observe h))
     let h1 ← admit h genesis x1 1
@@ -290,24 +281,51 @@ private def activation (config : Config) (raw : ByteArray) (root : System.FilePa
       (hash = "0062e5e36fc306db61afb48984e13435a4eaba1b5fe8a699977f3b3ea93707bd")
     IO.println s!"typed NU8 activation: mixed V5/V6/V7 H600 {hash}"
 
-private def charged (config : Config) (raw : ByteArray) (root : System.FilePath) : IO Unit :=
-  withGenesis {config with legacyH600 := true, batch := some ⟨16, 2, 2⟩} raw fun h => do
+/-- The selected header and the preceding transactions are genuine. On a
+rejected site only the owner retires; the attached charging owner survives. -/
+private def invalid601 (h : Handle) (parent : Retained) (path : System.FilePath)
+    (cause : Error → Bool) (issued : Nat) : IO Unit := do
+  let x ← submit h parent (← rawOriginal path)
+  let before ← call "observe validation owner" (observe h)
+  refused s!"reject {path.fileName}" cause (validate h x)
+  let after ← call "observe failed validation" (observe h)
+  sameInstalled "rejected H601 did not publish" before after
+  ensure "late validation retired the turn and settled reached work"
+    (after.generation = before.generation + 1 ∧ after.accounting.issued = issued ∧ after.accounting.pending = 0)
+  refused "cannot mint a retained failed candidate" isUnknownRank (retained h x.rank)
+  refused "stale failed H601" isStale (validate h x)
+  let stale ← call "observe stale validation" (observe h)
+  ensure "no second debit, refund or retirement"
+    (stale.generation = after.generation ∧ stale.accounting.issued = issued ∧ stale.accounting.pending = 0)
+
+private def charged (config : Config) (raw : ByteArray) (root controls : System.FilePath) : IO Unit :=
+  withGenesis {config with legacyH600 := true, batch := some ⟨9, 2, 2⟩} raw fun h => do
     let genesis ← call "charged genesis" (current h)
     let h599 ← tape h genesis (root / "advance.jsonl") 1 599
     let initial ← published h (← nomination h h599 0 599) h599
     IO.println s!"typed NU8 charged: installed original H599 {tipHex initial.state}"
     let h600 ← admit h h599 (← rawOriginal (root / "h600.raw")) 600 true
+    invalid601 h h600 (root / "h601-bad-sapling-binding.raw")
+      (fun | .rejected (.modern (.saplingBinding 4)) => true | _ => false) 0
+    call "conditional negative controls" (setAuthorization h .conditional)
+    invalid601 h h600 (controls / "h601-bad-action-spend.raw")
+      (fun | .rejected (.modern (.actionSpend 3 .ironwood 0)) => true | _ => false) 1
+    Tests.NU8ValidatorOutcomes.fallbackRows h 0 [([0, 1], [false, false])]
+    invalid601 h h600 (controls / "h601-bad-action-proof.raw")
+      (fun | .rejected (.modern (.actionProof 3 .ironwood)) => true | _ => false) 2
+    IO.println "typed NU8 H601 refused: Sapling Binding tx4, Ironwood SpendAuth tx3:0 (fallback false/false), Ironwood proof tx3; issued 0/1/2"
+    call "individual staging" (setAuthorization h .individual)
     let x601 ← rawOriginal (root / "h601.raw")
     let input601 ← submit h h600 x601
     Tests.NU8ValidatorOutcomes.strictQuota h input601
-    IO.println "typed NU8 charged: H601 strict quota refused before debit (0 issued, 0 pending)"
+    IO.println "typed NU8 charged: H601 strict quota refused on separate underfunded owner (0 issued, 0 pending)"
     let h601 ← call "validate original H601" (validate h input601)
     checkSource "H601 originals" h601 h600 x601
     ensure "H601 modern continuation" (phaseAt h601.state 601 true)
     let h602 ← admit h h601 (← rawOriginal (root / "h602.raw")) 602 true
     let checked ← call "individual staging observation" (observe h)
     ensure "individual staging did not issue batch credits"
-      (checked.accounting.authorization = .individual ∧ checked.accounting.issued = 0)
+      (checked.accounting.authorization = .individual ∧ checked.accounting.issued = 2)
     call "conditional authorization" (setAuthorization h .conditional)
     let plan ← nomination h h602 599 3
     let stopped ← call "funded private suffix" (install h plan (budget := some 2))
@@ -315,13 +333,13 @@ private def charged (config : Config) (raw : ByteArray) (root : System.FilePath)
     sameInstalled "charged refusal preserves H599" initial stopped.installed
     let paid := stopped.installed.accounting
     ensure "failed private suffix consumed H601 charge"
-      (paid.authorization = .conditional ∧ paid.cap = 16 ∧ paid.issued = 1 ∧ paid.pending = 0)
+      (paid.authorization = .conditional ∧ paid.cap = 9 ∧ paid.issued = 3 ∧ paid.pending = 0)
     let stale ← call "stale funded publication" (install h plan)
     noCommit "funded ticket retired" stale isStale
     ensure "stale publication did not issue credit" (stale.installed.accounting.issued = paid.issued ∧
       stale.installed.generation = stopped.installed.generation)
     let installed ← published h (← nomination h h602 599 3) h602
-    ensure "retry charges are fresh and settled" (paid.issued < installed.accounting.issued ∧
+    ensure "retry charges are fresh and settled" (installed.accounting.issued = 5 ∧
       installed.accounting.pending = 0 ∧ installed.conditionalAncestry = true)
     let ancestor ← call "rewind to conditional H601" (rewind h h601)
     ensure "rewind kept conditional H601 and lifetime credit" (ancestor.committed = true ∧
@@ -342,6 +360,26 @@ private def charged (config : Config) (raw : ByteArray) (root : System.FilePath)
     ensure "strict audit of the full suffix spends credit and removes conditional ancestry"
       (audited.accounting.authorization = .strictAudit ∧ audited.accounting.issued = strictChild.accounting.issued + 2 ∧
         audited.accounting.pending = 0 ∧ audited.conditionalAncestry = false)
+    let back ← call "rewind to H600 for final debit" (rewind h h600)
+    ensure "rewind kept cumulative charges" (back.committed = true ∧ back.installed.accounting.issued = 8)
+    let finalPlan ← nomination h h602 600 2
+    let limited ← call "reach H602 with empty lifetime quota" (install h finalPlan)
+    noCommit "lifetime quota at H602 after private H601" limited
+      (fun | .quota ⟨.spendAuthLifetime, some 1, some 0, some 9⟩ => true | _ => false) 1
+    sameInstalled "private H601 withheld" back.installed limited.installed
+    ensure "late refusal kept debit without residual reservations"
+      (limited.installed.accounting.issued = 9 ∧ limited.installed.accounting.pending = 0)
+    let retired ← call "retry lifetime refusal" (install h finalPlan)
+    noCommit "exhausted replay retires its ticket" retired isStale
+    ensure "stale quota ticket neither reissued nor refunded"
+      (retired.installed.accounting.issued = 9 ∧ retired.installed.generation = limited.installed.generation)
+    call "continue individually" (setAuthorization h .individual)
+    let recovered ← published h (← nomination h h602 600 2) h602
+    sameInstalled "individual continuation from unchanged H600" audited recovered
+    ensure "no conditional ancestry after unbatched recovery"
+      (recovered.conditionalAncestry = false ∧ recovered.accounting.issued = 9 ∧ recovered.accounting.pending = 0)
+    IO.println "typed NU8 charged: withheld private H601 at H602 lifetime cap (9/9, pending 0); stale replay, individual continuation"
+    call "retain audit mode across cut" (setAuthorization h .strictAudit)
     let cut ← call "checkpoint charged handle" (checkpoint h)
     try
       let reopened ← call "open charged cut" (openCut cut)
@@ -349,22 +387,23 @@ private def charged (config : Config) (raw : ByteArray) (root : System.FilePath)
         let live ← call "observe charged cut" (observe reopened)
         sameInstalled "charged cut kept audited path" audited live
         ensure "checked cut preserved mode and cumulative credit" (live.accounting.authorization = .strictAudit ∧
-          live.accounting.issued = audited.accounting.issued ∧ live.accounting.cap = paid.cap ∧ live.accounting.pending = 0)
+          live.accounting.issued = recovered.accounting.issued ∧ live.accounting.cap = paid.cap ∧ live.accounting.pending = 0)
       finally release reopened
     finally releaseCut cut
     IO.println s!"typed NU8 charged: H602 {tipHex audited.state}; private/retry/strict child/full audit issued = {paid.issued}/{installed.accounting.issued}/{strictChild.accounting.issued}/{audited.accounting.issued}"
 
 def main (args : List String) : IO Unit := do
-  let [mode, genesis, inputs] := args | failAt "usage" "smoke|outcomes|activation|charged GENESIS INPUTS"
+  let usage := "smoke|outcomes|activation GENESIS INPUTS or charged GENESIS INPUTS ACTION_CONTROLS"
+  let mode :: genesis :: inputs :: extra := args | failAt "usage" usage
   let root : System.FilePath := inputs
   let raw ← IO.FS.readBinFile genesis
   let config : Config := {
     profile := ← IO.FS.readBinFile (root / "profile.json")
     execution := .local .modern
     limits := ⟨.research, 0, none⟩ }
-  match mode with
-  | "smoke" => smoke config raw root
-  | "outcomes" => outcomes config raw root
-  | "activation" => activation config raw root
-  | "charged" => charged config raw root
-  | _ => failAt "usage" "smoke|outcomes|activation|charged GENESIS INPUTS"
+  match mode, extra with
+  | "smoke", [] => smoke config raw root
+  | "outcomes", [] => outcomes config raw root
+  | "activation", [] => activation config raw root
+  | "charged", [controls] => charged config raw root controls
+  | _, _ => failAt "usage" usage

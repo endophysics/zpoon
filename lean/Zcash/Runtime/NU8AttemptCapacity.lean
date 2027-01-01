@@ -908,7 +908,8 @@ private def finishAttempt (p : NU8Acceptance.Providers) (session : Nat) (localSi
         ("charges",NU8Acceptance.charges verified.charges)]
     | .error e => do
       NU8Acceptance.close p
-      pure [("status",.str (NU8Acceptance.failure e).1),("reason",.str (NU8Acceptance.failure e).2)]
+      pure [("status",.str (NU8Acceptance.failure e).1),("reason",.str (NU8Acceptance.failure e).2),
+        ("cause",NU8Acceptance.modernCause e)]
   let trace : Report.AttemptRecord := ⟨.mkObj (details ++ fields), ← a.log.documents.get⟩
   match record with
   | none =>

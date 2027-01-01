@@ -16,7 +16,7 @@ theorem checkEnvelope_iff (v : Envelope.View) :
   cases h₄ : companionsAllowed v <;>
     simp [checkEnvelope, EnvelopeAllowed, h₁, h₂, h₃, h₄]
 
-theorem checkAdmission_iff (xs : List (String × Bool)) :
+theorem checkAdmission_iff (xs : List (TxRule × Bool)) :
     checkAdmission xs = .ok () ↔ ∀ x ∈ xs, x.2 = true := by
   induction xs with
   | nil => simp [checkAdmission]

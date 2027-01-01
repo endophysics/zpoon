@@ -60,11 +60,21 @@ private def channel (j : Json) : Except String Block.Staged.ShaExchange := do
 
 private def refused : Failure → String × String
   | .selection x => ("selection",x.code)
-  | .preflight x => ("preflight",x)
-  | .header x => ("header",x)
+  | .wire _ => ("preflight","wire")
+  | .v7Payload .. => ("preflight","payload")
+  | .quota q => ("preflight", match q.resource with
+    | .wireCount => "countBudget"
+    | .checkerBudget => "messageBudget"
+    | e => e.code)
+  | .preflight rule => ("preflight",rule.code)
+  | .header _ => ("header","commitments")
+  | .buildProvider => ("header","provider")
+  | .duplicate => ("header","duplicate")
+  | .resolverContext => ("resolver","context")
+  | .resolverInventory => ("resolver","inventory")
   | .resolver x => ("resolver",x)
-  | .authorization x => ("authorization",x)
-  | .resource x => ("resource",x)
+  | .authorization cause => ("authorization",cause.code)
+  | .resource cause => ("resource",cause.code)
 
 private def result (common : Fields) (stage code : String) : Json :=
   .mkObj (("stage", .str stage) :: ("code", .str code) :: common)
@@ -94,7 +104,7 @@ private def observations (p : Prepared) (a : Collected) : Charges :=
 
 /-- These controls challenge the component *after* genuine replay. They can
 never turn an untrusted proposal into PolicyChecked. -/
-private def challenge (mode : String) (p : Prepared) (a : Collected) : Except String Charges :=
+private def challenge (mode : String) (p : Prepared) (a : Collected) : Except ChargeFailure Charges :=
   let rows := p.proposal.rows
   let proposed := match mode with
     | "proposal-omit" => { p.proposal with rows := rows.tail }
@@ -149,13 +159,13 @@ private def complete (providers : Backends) (common : Fields) (id mode : String)
     let fields := match reason with
       | none => common
       | some name => ("reason",.str ((name.splitOn ".").getLast?.getD "")) :: common
-    return result fields "authorization" code
+    return result fields "authorization" code.code
   | .error e => return failure (observed (observations p actual) ++ common) e
   | .ok checked =>
     let fields := observed checked.charges ++ common
     if control then
       match challenge mode p actual with
-      | .error code => return result fields "resource" code
+      | .error code => return result fields "resource" code.code
       | .ok _ => return result fields "resource" "survived"
     return result (("outstanding",toJson (checked.obligations.map reprStr)) :: fields) "complete" "ok"
 

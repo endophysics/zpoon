@@ -2,26 +2,49 @@ module
 
 public import Zcash.Experimental.NU8.Economics.Payouts
 public import Zcash.Experimental.NU8.Economics.Recovery
+public import Zcash.Validator.Historical.Cause
 
 @[expose] public section
 
 namespace Zcash.Experimental.NU8.Economics
 open Zcash.Primitives
+open Zcash.Validator
 
-/-- Preflight resource refusals are operational failures, not invalid blocks. -/
+def wireFailure (e : Block.Wire.Error) : Acceptance.Failure :=
+  match e with
+  | .resourceRefused | .malformed .resourceRefused
+  | .transaction _ (.v7 ⟨.field .resourceRefused, _⟩) => .quota {resource := .wireCount}
+  | .transaction _ (.v7 ⟨.unsupported, _⟩) => .unsupportedCause .transactionVersion "V7 envelope"
+  | .transaction _ (.old cause) =>
+    match Historical.transactionKind cause with
+    | .resource => .quota {resource := .wireCount}
+    | .unsupported => .unsupportedCause .transactionVersion "historical transaction version"
+    | .malformed => .malformed (.block e)
+  | _ => .malformed (.block e)
+
+/-- Only associated checks on source data report rejection. Context and the
+local ability to run a check are separate from the rule under evaluation. -/
 def classify : Policy.Failure → Acceptance.Failure
-  | .selection .parent => .rejected "parent"
-  | .selection .source => .rejected "source"
-  | .selection .overflow => .operational "height"
-  | .selection e => .unsupported e.code
-  | .preflight x => if x = "treeBudget" ∨ x = "countBudget" ∨ x = "messageBudget" then
-      .operational x else .rejected x
-  | .header "provider" => .provider "header"
-  | .resolver "context" => .provider "context"
-  | .resolver "budget" | .resolver "digestWidth" => .operational "representation"
-  | .authorization "association" => .provider "association"
-  | .authorization "unsupported" => .unsupported "authorization"
-  | .header x | .resolver x | .authorization x | .resource x => .rejected x
+  | .selection .parent | .header .parent => .context .wrongContext
+  | .selection .source => .operation .association "source cursor"
+  | .selection .history => .context .pending
+  | .selection .overflow => .unsupportedCause .era "height"
+  | .selection .before | .selection .unsupported => .unsupportedCause .era "NU8 activation interval"
+  | .selection e => .unsupportedCause .deployment e.code
+  | .wire e => wireFailure e
+  | .v7Payload _ (.unsupported _) => .unsupportedCause .mode "V7 bundle"
+  | .v7Payload i e => .malformed (.v7Payload i e)
+  | .quota q => .quota q
+  | .buildProvider => .provider "block construction"
+  | .header .unsupportedMode => .unsupportedCause .mode "header commitment mode"
+  | .resolverContext => .context .wrongContext
+  | .resolverInventory => .operation .association "resolver inventory"
+  | .authorization .association
+  | .authorization (.legacyAssociation _)
+  | .authorization (.pqAssociation _) => .operation .association "transparent authorization"
+  | .authorization .unsupported => .unsupportedCause .mode "transparent authorization"
+  | .resource .association | .resource .interval => .operation .association "authorization charges"
+  | e => .rejected (.policy e)
 
 /-- Only the two entry points below can construct this nonpublishing object.
 Neither accepts a prepared DTO, funding record, nor ledger proposal. -/
@@ -52,7 +75,7 @@ private def prepareWith (s : Acceptance.Scope) (build : Policy.Builder) : Except
 @[no_expose] def finish (c : Candidate) (r : Replies) : Except Acceptance.Failure Checked := do
   checkRecovery c.job r
   if paid c.schedule.required c.prepared.proposal.rows then return ⟨c,r⟩
-  else throw (.rejected "payout")
+  else throw (.rejected .payout)
 
 theorem finish_iff (c r x) : finish c r = .ok x ↔
     checkRecovery c.job r = .ok () ∧ Payouts c.schedule.required c.prepared.proposal.rows ∧

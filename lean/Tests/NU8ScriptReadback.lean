@@ -69,10 +69,9 @@ private meta def prepare (pqBody : ByteArray) : IO Policy.Prepared := do
     merkleRoot := roots.transactionTree.root
     commitment := Zcash.Commitments.HistoryAuthorization.combine Blake2b256.Model.hash Hash32.zero roots.authorizationRoot}
   let request : Policy.Request := ⟨d,blockInput source,parent,.feesAndFields ⟨cut,subsidy,deposits⟩⟩
-  match Policy.prepare request (Policy.pureBuilder Sha256.hash request.input) with
-  | .ok p => return p
-  | .error e => throw (IO.userError (match e with
-    | .selection x => x.code | .preflight x | .header x | .resolver x | .authorization x | .resource x => x))
+  let .ok p := Policy.prepare request (Policy.pureBuilder Sha256.hash request.input)
+    | throw (IO.userError "policy refused the Script readback fixture before authorization")
+  return p
 
 private meta def probe : IO Unit := do
   -- A committed OP_0 OP_NOP parses and finishes with a false top, not an association error.
@@ -99,20 +98,20 @@ private meta def probe : IO Unit := do
   let poisoned := answer wrong
   for a in [honest,poisoned] do
     let .ok () := Legacy.scan [job] a.legacy.records | throw (IO.userError "ordinary width-only replay")
-    let .error (.consensusPolicy (.authorization "pqScript")) := Transparent.check p build a old
+    let .error (.consensusPolicy (.authorization (.pqScript 1 0 .falseTop))) := Transparent.check p build a old
       | throw (IO.userError "ordinary check did not reach PQ")
-  let .error (.consensusPolicy (.authorization "pqScript")) :=
+  let .error (.consensusPolicy (.authorization (.pqScript 1 0 .falseTop))) :=
       Transparent.checkLocal ScriptLocal.combined p build honest old
     | throw (IO.userError "honest V7 readback changed the subsequent PQ refusal")
-  let .error (.providerPolicy (.authorization "association")) :=
+  let .error (.providerPolicy (.authorization .association)) :=
       Transparent.checkLocal ScriptLocal.combined p build poisoned old
     | throw (IO.userError "PQ masked the substituted V7 digest")
-  let .error (.consensusPolicy (.authorization "pqScript")) :=
+  let .error (.consensusPolicy (.authorization (.pqScript 1 0 .falseTop))) :=
       Transparent.checkLocal {} p build poisoned old
     | throw (IO.userError "the native default performed local readback")
   -- Deliberately attach an unrelated old record: it is not reached, even if it would fail readback.
   let foreignOld : OldScript.Transcript := ⟨scope,[⟨9,0,[.hash site .sha256 input wrong]⟩]⟩
-  let .error (.consensusPolicy (.authorization "pqScript")) :=
+  let .error (.consensusPolicy (.authorization (.pqScript 1 0 .falseTop))) :=
       Transparent.checkLocal ScriptLocal.combined p build honest foreignOld
     | throw (IO.userError "scanned an unreached old record")
   let ordinary := Transparent.check p build honest foreignOld
@@ -121,7 +120,7 @@ private meta def probe : IO Unit := do
       (measured {} honest foreignOld ordinary).2 == 0)
   let unrelated := {honest with legacy := {honest.legacy with scope := {scope with job := scope.job + 1}}}
   let early := Transparent.check p build unrelated old
-  let .error (.providerPolicy (.authorization "association")) :=
+  let .error (.providerPolicy (.authorization (.legacyAssociation .association))) :=
       Transparent.checkLocal ScriptLocal.combined p build unrelated old
     | throw (IO.userError "the earlier association failure was masked")
   require "no local evaluation after early association failure" ((measured ScriptLocal.combined unrelated old early).2 == 0)

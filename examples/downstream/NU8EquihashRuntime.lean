@@ -55,7 +55,7 @@ example {observe : ProtocolEquihash.Observer IO} {r : Header.Request}
     (observed : Returned (observe r (ProtocolEquihash.evaluate r budget)) ())
     (invalid : ¬ ProtocolEquihash.Valid r) :
     Returned (ProtocolEquihash.exchange observe r budget) (.result r false) ∧
-      Header.complete r record (.result r false) = .error (.rejected "equihash") := by
+      Header.complete r record (.result r false) = .error (.rejected (.header .equihash)) := by
   have ran : Returned (ProtocolEquihash.exchange observe r budget) (.result r false) :=
     (ProtocolEquihash.exchange_io_result_iff selected adequate framed).mpr
       ⟨observed, rfl, by simpa using invalid⟩

@@ -36,11 +36,11 @@ def run (s : Acceptance.State) (b : Block.Result) (rows : List ShieldedState.Eve
   | .ok p =>
     let parentCalls := HistoryCost.calls hash (parentPlan s p)
     match Plan.eval hash (parentPlan s p) with
-    | .error _ => (.error (.rejected "parent history cache"), parentCalls)
+    | .error cause => (.error (.operation .association ("parent history cache: " ++ reprStr cause)), parentCalls)
     | .ok retained =>
       let childCalls := HistoryCost.calls hash (childPlan s p retained)
       ((Plan.eval hash (childPlan s p retained)).mapError
-        (fun _ => .rejected "child history construction"), parentCalls + childCalls)
+        (fun cause => .operation .association ("child history construction: " ++ reprStr cause)), parentCalls + childCalls)
 
 theorem run_erases (s : Acceptance.State) (b : Block.Result)
     (rows : List ShieldedState.Events) (roots : PoolRoots) :

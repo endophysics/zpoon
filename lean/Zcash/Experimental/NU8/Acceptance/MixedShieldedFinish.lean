@@ -59,7 +59,7 @@ def association : Job → Evidence → Bool
   | .modern j, e => (Answer.mk j e.derived e.receipts).checked
 
 inductive Failure where
-  | association | invalid
+  | association | invalid (ordinal : Nat) | invalidSpend (ordinal index : Nat)
   deriving DecidableEq, Repr
 
 /-- The order and cardinality are fixed by the prepared block, not by the
@@ -68,7 +68,7 @@ def scan : List Job → List Evidence → Except Failure Unit
   | [], [] => .ok ()
   | j :: js, e :: es =>
     if association j e then
-      if e.receipts.all Receipt.accepted then scan js es else .error .invalid
+      if e.receipts.all Receipt.accepted then scan js es else .error (.invalid j.occurrence)
     else .error .association
   | _, _ => .error .association
 

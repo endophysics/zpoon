@@ -161,19 +161,21 @@ public def main : IO Unit := do
   let some foreignSource := foreign.shielded.sapling | throw (IO.userError "altered Sapling bundle missing")
   let .sapling alteredPlan := Shielded.fill (.sapling foreignSource) [] message |
     throw (IO.userError "altered Sapling plan missing")
-  let .error (.unsupported "Sapling signature variant") :=
+  let .error (.unsupported _) :=
     (checkJob 0 (.modern {job with bundle := .sapling alteredPlan}) e).result |
       throw (IO.userError "typed checker did not refuse unsupported metadata")
   let .ok () := Policy.checkEnvelope v.envelope | throw (IO.userError "supported envelope policy prerequisite")
   unless Policy.metadataAllowed v do throw (IO.userError "supported metadata policy prerequisite")
-  let .error metadata := Policy.checkAdmission [("metadata",Policy.metadataAllowed foreign)] |
+  let .error metadataRule := Policy.checkAdmission [(.metadata,Policy.metadataAllowed foreign)] |
     throw (IO.userError "policy accepted unknown metadata")
-  let .rejected "metadata" := Economics.classify (.preflight metadata) |
+  let .rejected (.policy (.preflight (.onTransaction _ .metadata))) :=
+      Economics.classify (Policy.transactionError job.ordinal metadataRule) |
     throw (IO.userError "unknown metadata was not a policy rejection")
   let inactive := {v.envelope with effects := v.envelope.effects.map (fun x =>
     {x with item := {x.item with key := {x.item.key with variant := 1}}})}
   let .error inactiveReason := Policy.checkEnvelope inactive |
     throw (IO.userError "policy accepted inactive bundle key")
-  let .rejected "activation" := Economics.classify (.preflight inactiveReason) |
+  let .rejected (.policy (.preflight (.onTransaction _ .activation))) :=
+      Economics.classify (Policy.transactionError job.ordinal inactiveReason) |
     throw (IO.userError "inactive registry entry was not a policy rejection")
   IO.println "ok: genuine concrete Binding callback; unsupported typed metadata, rejected policy metadata and inactive key"

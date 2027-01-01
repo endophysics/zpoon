@@ -270,7 +270,7 @@ theorem header_complete_io {observe : Observer IO} {r : Header.Request} {budget 
     (framed : Wire.decodeExact (cursor r) = .ok v)
     (ran : Returned (exchange observe r budget) reply) :
     (Header.complete r record reply = .ok record ↔ Valid r) ∧
-      (Header.complete r record reply = .error (.rejected "equihash") ↔ ¬ Valid r) := by
+      (Header.complete r record reply = .error (.rejected (.header .equihash)) ↔ ¬ Valid r) := by
   obtain ⟨value,result,meaning⟩ := evaluate_realization selected adequate framed
   have same := (exchange_returned ran).2
   rw [same]

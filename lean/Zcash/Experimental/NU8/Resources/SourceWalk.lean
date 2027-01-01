@@ -38,7 +38,7 @@ theorem mapM_refines (f : α → Except ε β) (xs : List α) :
 
 /-- The policy inspector stops at the first rejection, and charges that
 entry. As above, nested work performed by `f` remains outside this meter. -/
-def inspect (f : α → Except String Unit) : List α → Except String Unit × Nat
+def inspect (f : α → Except ε Unit) : List α → Except ε Unit × Nat
   | [] => (.ok (), 0)
   | x :: xs =>
     match f x with
@@ -47,7 +47,7 @@ def inspect (f : α → Except String Unit) : List α → Except String Unit × 
       let r := inspect f xs
       (r.1, r.2 + 1)
 
-theorem inspect_refines (f : α → Except String Unit) (xs : List α) :
+theorem inspect_refines (f : α → Except ε Unit) (xs : List α) :
     (inspect f xs).1 = Policy.inspectAll f xs ∧
       (inspect f xs).2 ≤ xs.length := by
   induction xs with
@@ -167,30 +167,30 @@ theorem chain_bound (m : Meter α) (next : α → Meter β)
     exact ⟨Nat.add_le_add h.1 t.1, Nat.add_le_add h.2.1 t.2.1,
       Nat.add_le_add h.2.2.1 t.2.2.1, Nat.add_le_add h.2.2.2 t.2.2.2⟩
 
-def inspectStage (f : α → Except String Unit) (xs : List α) : Meter Unit :=
+def inspectStage (f : α → Except Policy.Failure Unit) (xs : List α) : Meter Unit :=
   let r := inspect f xs
-  ⟨r.1.mapError Policy.Failure.preflight, ⟨r.2, 0, 0, 0⟩, ⟨xs.length, 0, 0, 0⟩⟩
+  ⟨r.1, ⟨r.2, 0, 0, 0⟩, ⟨xs.length, 0, 0, 0⟩⟩
 
-def mapStage (f : α → Except ε β) (error : ε → Policy.Failure) (xs : List α) :
+def mapStage (f : α → Except Policy.Failure β) (xs : List α) :
     Meter (List β) :=
   let r := mapM f xs
   let produced := match r.1 with | .error _ => r.2 - 1 | .ok _ => r.2
-  ⟨r.1.mapError error, ⟨r.2, produced, 0, 0⟩, ⟨xs.length, xs.length, 0, 0⟩⟩
+  ⟨r.1, ⟨r.2, produced, 0, 0⟩, ⟨xs.length, xs.length, 0, 0⟩⟩
 
-theorem inspectStage_result (f : α → Except String Unit) (xs : List α) :
-    (inspectStage f xs).result = (Policy.inspectAll f xs).mapError Policy.Failure.preflight := by
+theorem inspectStage_result (f : α → Except Policy.Failure Unit) (xs : List α) :
+    (inspectStage f xs).result = Policy.inspectAll f xs := by
   simp only [inspectStage, (inspect_refines f xs).1]
 
-theorem inspectStage_bound (f : α → Except String Unit) (xs : List α) :
+theorem inspectStage_bound (f : α → Except Policy.Failure Unit) (xs : List α) :
     (inspectStage f xs).work.Below (inspectStage f xs).allowance := by
   exact ⟨(inspect_refines f xs).2, Nat.le_refl 0, Nat.le_refl 0, Nat.le_refl 0⟩
 
-theorem mapStage_result (f : α → Except ε β) (error : ε → Policy.Failure) (xs : List α) :
-    (mapStage f error xs).result = (xs.mapM f).mapError error := by
+theorem mapStage_result (f : α → Except Policy.Failure β) (xs : List α) :
+    (mapStage f xs).result = xs.mapM f := by
   simp only [mapStage, (mapM_refines f xs).1]
 
-theorem mapStage_bound (f : α → Except ε β) (error : ε → Policy.Failure) (xs : List α) :
-    (mapStage f error xs).work.Below (mapStage f error xs).allowance := by
+theorem mapStage_bound (f : α → Except Policy.Failure β) (xs : List α) :
+    (mapStage f xs).work.Below (mapStage f xs).allowance := by
   have h := (mapM_refines f xs).2
   refine ⟨h, ?_, Nat.le_refl 0, Nat.le_refl 0⟩
   change (match (mapM f xs).1 with
@@ -202,19 +202,19 @@ theorem mapStage_bound (f : α → Except ε β) (error : ε → Policy.Failure)
 
 /-- Sum a weight for every callback entered, including the callback returning
 the first error. No weight is charged for the unvisited suffix. -/
-def prefixWeight (f : α → Except String Unit) (weight : α → Nat) : List α → Nat
+def prefixWeight (f : α → Except ε Unit) (weight : α → Nat) : List α → Nat
   | [] => 0
   | x :: xs => weight x + match f x with
     | .error _ => 0
     | .ok _ => prefixWeight f weight xs
 
-theorem prefixWeight_first_error (f : α → Except String Unit) (weight : α → Nat)
-    (x : α) (xs : List α) (e : String) (h : f x = .error e) :
+theorem prefixWeight_first_error (f : α → Except ε Unit) (weight : α → Nat)
+    (x : α) (xs : List α) (e : ε) (h : f x = .error e) :
     prefixWeight f weight (x :: xs) = weight x := by
   simp [prefixWeight, h]
 
-theorem prefixWeight_failed_after (f : α → Except String Unit) (weight : α → Nat)
-    (xs : List α) (x : α) (rest : List α) (e : String)
+theorem prefixWeight_failed_after (f : α → Except ε Unit) (weight : α → Nat)
+    (xs : List α) (x : α) (rest : List α) (e : ε)
     (prior : ∀ y ∈ xs, f y = .ok ()) (failed : f x = .error e) :
     prefixWeight f weight (xs ++ x :: rest) = (xs.map weight).sum + weight x := by
   induction xs with
@@ -226,7 +226,7 @@ theorem prefixWeight_failed_after (f : α → Except String Unit) (weight : α �
       exact prior z (by simp [hz])
     simp [prefixWeight, hy, ih ht, Nat.add_assoc]
 
-theorem prefixWeight_bound (f : α → Except String Unit) (weight : α → Nat)
+theorem prefixWeight_bound (f : α → Except ε Unit) (weight : α → Nat)
     (xs : List α) : prefixWeight f weight xs ≤ (xs.map weight).sum := by
   induction xs with
   | nil => simp [prefixWeight]
@@ -257,26 +257,26 @@ theorem admissionInputBytes_v6 (b : Zcash.Validation.Historical.V6Projection.Bod
     Zcash.Validation.Historical.V6Projection.Body.transparentInputs, List.map_map, Function.comp_def]
 
 def admissionStage (c : Policy.Context) (xs : List (Policy.Tx × Nat)) : Meter Unit :=
-  let f := Policy.inspectTx c
+  let f := Policy.inspectTransaction c
   let r := inspect f xs
-  ⟨r.1.mapError Policy.Failure.preflight,
+  ⟨r.1,
     ⟨r.2, 0, 0, prefixWeight f admissionInputBytes xs⟩,
     ⟨xs.length, 0, 0, (xs.map admissionInputBytes).sum⟩⟩
 
 theorem admissionStage_result (c : Policy.Context) (xs : List (Policy.Tx × Nat)) :
     (admissionStage c xs).result =
-      (Policy.inspectAll (Policy.inspectTx c) xs).mapError .preflight := by
+      Policy.inspectAll (Policy.inspectTransaction c) xs := by
   simp only [admissionStage, (inspect_refines _ _).1]
 
 /-- In particular, even a rejection by the first inspection keeps that
 callback's old-source payload charge. -/
 theorem admissionStage_first_error (c : Policy.Context) (x : Policy.Tx × Nat)
-    (xs : List (Policy.Tx × Nat)) (e : String)
+    (xs : List (Policy.Tx × Nat)) (e : Policy.TxRule)
     (failed : Policy.inspectTx c x = .error e) :
-    (admissionStage c (x :: xs)).result = .error (.preflight e) ∧
+    (admissionStage c (x :: xs)).result = .error (Policy.transactionError x.2 e) ∧
     (admissionStage c (x :: xs)).work.calls = 1 ∧
     (admissionStage c (x :: xs)).work.admissionBytes = admissionInputBytes x := by
-  simp [admissionStage, inspect, prefixWeight, failed, Except.mapError]
+  simp [admissionStage, inspect, prefixWeight, Policy.inspectTransaction, failed, Except.mapError]
 
 theorem admissionStage_bound (c : Policy.Context) (xs : List (Policy.Tx × Nat)) :
     (admissionStage c xs).work.Below (admissionStage c xs).allowance := by
@@ -318,22 +318,21 @@ actually reached, so it is a post-decode logical envelope, not yet an
 independently selected source-byte bound. -/
 def run (d : Policy.Deployment) (q : Block.Input) : Meter Policy.Flight :=
   chain (pureStage (if q.cursor.remaining > 2_000_000 then
-      .error (.preflight "blockSize") else .ok ())) fun _ =>
+      .error (.preflight .blockSize) else .ok ())) fun _ =>
   chain (pureStage ((Block.Wire.decodeExactWithBudget q.countBudget q.cursor).mapError
-      (.preflight ∘ Policy.wireError))) fun view =>
+      (Policy.wireError q.countBudget))) fun view =>
   chain (pureStage ((Policy.select d q.cursor view.header).mapError .selection)) fun c =>
-  chain (pureStage (if view.transactions.isEmpty then .error (.preflight "empty") else .ok ())) fun _ =>
+  chain (pureStage (if view.transactions.isEmpty then .error (.preflight .empty) else .ok ())) fun _ =>
   chain (pureStage (if view.transactions.length.nextPowerOfTwo >
       Zcash.Validation.Historical.MixedBlockCommitments.maxPaddedLeaves then
-      .error (.preflight "treeBudget") else .ok ())) fun _ =>
-  chain (inspectStage (Policy.checkFormat c) view.transactions) fun _ =>
-  chain (mapStage (Block.prepare q.budget) (.preflight ∘ Policy.payloadError)
-      view.transactions.zipIdx) fun items =>
-  chain (mapStage Policy.project .preflight items) fun xs =>
+      .error (Policy.treeQuota view.transactions.length) else .ok ())) fun _ =>
+  chain (inspectStage (Policy.inspectFormat c) view.transactions.zipIdx) fun _ =>
+  chain (mapStage (Policy.prepareTransaction q.budget) view.transactions.zipIdx) fun items =>
+  chain (mapStage Policy.projectTransaction items.zipIdx) fun xs =>
   chain (admissionStage c xs.zipIdx) fun _ =>
-  chain (pureStage ((Policy.checkLimits xs).mapError .preflight)) fun _ =>
+  chain (pureStage ((Policy.checkLimits xs).mapError (.preflight ∘ .limits))) fun _ =>
   chain (sigopsStage xs) fun cost =>
-  chain (pureStage (if cost > c.maxSigops then .error (.preflight "sigops") else .ok ())) fun _ =>
+  chain (pureStage (if cost > c.maxSigops then .error (.preflight .sigops) else .ok ())) fun _ =>
   pureStage (.ok ⟨c, ⟨view, items⟩, xs, cost⟩)
 
 def budget (d : Policy.Deployment) (q : Block.Input) : Work :=
@@ -352,7 +351,7 @@ theorem run_bound (d : Policy.Deployment) (q : Block.Input) :
   repeat' (apply chain_bound <;> try intros)
   all_goals first
     | exact inspectStage_bound _ _
-    | exact mapStage_bound _ _ _
+    | exact mapStage_bound _ _
     | exact admissionStage_bound _ _
     | exact sigopsStage_bound _
     | simp [pureStage, Work.Below]
@@ -391,16 +390,11 @@ private theorem chain_countBound (m : Meter α) (next : α → Meter β) (a b : 
     simp only [chain, r, countBound, Work.add]
     exact ⟨Nat.add_le_add h.1 t.1, Nat.add_le_add h.2 t.2⟩
 
-private theorem mapStage_length {α β ε : Type} (f : α → Except ε β) (error : ε → Policy.Failure)
-    (xs : List α) (ys : List β) (h : (mapStage f error xs).result = .ok ys) :
+private theorem mapStage_length {α β : Type} (f : α → Except Policy.Failure β)
+    (xs : List α) (ys : List β) (h : (mapStage f xs).result = .ok ys) :
     ys.length = xs.length := by
   rw [mapStage_result] at h
-  cases r : xs.mapM f with
-  | error e => simp [r, Except.mapError] at h
-  | ok y =>
-    have eq : y = ys := by simpa [r, Except.mapError] using h
-    subst y
-    exact (Block.traversal r).1
+  exact (Block.traversal h).1
 
 private theorem wire_count (q : Block.Input) (view : Block.Wire.View)
     (h : Block.Wire.decodeExactWithBudget q.countBudget q.cursor = .ok view) :
@@ -413,18 +407,18 @@ private theorem chain_pure_count (r : Except Policy.Failure α) (next : α → M
   have b := chain_countBound (pureStage r) next 0 n (by simp [countBound, pureStage]) h
   simpa using b
 
-private theorem chain_map_count {α β ε : Type} (f : α → Except ε β)
-    (error : ε → Policy.Failure) (xs : List α) (next : List β → Meter γ) (n b : Nat)
+private theorem chain_map_count {α β : Type} (f : α → Except Policy.Failure β)
+    (xs : List α) (next : List β → Meter γ) (n b : Nat)
     (size : xs.length ≤ n)
     (h : ∀ ys, ys.length = xs.length → countBound (next ys) b) :
-    countBound (chain (mapStage f error xs) next) (n + b) := by
+    countBound (chain (mapStage f xs) next) (n + b) := by
   apply chain_countBound
-  · have t := mapStage_bound f error xs
+  · have t := mapStage_bound f xs
     exact ⟨Nat.le_trans t.1 size, Nat.le_trans t.2.1 size⟩
   · intro ys hy
-    exact h ys (mapStage_length f error xs ys hy)
+    exact h ys (mapStage_length f xs ys hy)
 
-private theorem chain_inspect_count (f : α → Except String Unit) (xs : List α)
+private theorem chain_inspect_count (f : α → Except Policy.Failure Unit) (xs : List α)
     (next : Unit → Meter β) (n b : Nat) (size : xs.length ≤ n)
     (h : ∀ x, countBound (next x) b) :
     countBound (chain (inspectStage f xs) next) (n + b) := by
@@ -465,7 +459,7 @@ private theorem run_countBound (d : Policy.Deployment) (q : Block.Input) :
   intro _ _
   apply chain_pure_count
   intro _ _
-  have hformat : view.transactions.length ≤ q.countBudget := size
+  have hformat : view.transactions.zipIdx.length ≤ q.countBudget := by simpa using size
   have : 4 * q.countBudget = q.countBudget + (q.countBudget + (q.countBudget + (q.countBudget + 0))) := by omega
   rw [this]
   apply chain_inspect_count _ _ _ _ _ hformat
@@ -475,7 +469,7 @@ private theorem run_countBound (d : Policy.Deployment) (q : Block.Input) :
   · intro items hi
     simp only [List.length_zipIdx] at hi
     apply chain_map_count
-    · omega
+    · simpa [hi] using size
     · intro xs hx
       apply chain_admission_count
       · simpa [hx, hi] using size

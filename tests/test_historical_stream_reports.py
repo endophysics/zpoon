@@ -283,6 +283,33 @@ class HistoricalReports(unittest.TestCase):
                     reader.read(io.BytesIO(b''.join(frames)), advance())
                 self.assertIsNone(caught.exception.committed)
 
+    def test_typed_refusal_is_bound_to_attempt_not_diagnostic(self):
+        def read_refusal(cause, schema=1):
+            def update(body):
+                body['causeSchema'] = schema
+                body['attempts'][0].update(cause=cause, message='provider renamed its explanation')
+            frames = physical(0, [0], alter_body=lambda body: body.update(causeSchema=1))
+            frames += physical(1, [0], operation='advance', generation=1, progress=0,
+                               status='refused', code='local-sapling-proof', refusal='local-sapling-proof',
+                               alter_body=update)
+            stream = io.BytesIO(b''.join(frames))
+            reader = HistoricalReader()
+            reader.read(stream, None).logical.close()
+            return reader.read(stream, advance())
+
+        cause = dict(category='rejected', code='sapling-proof', txIndex=2, itemIndex=0)
+        report = read_refusal(cause)
+        try:
+            self.assertEqual(report.body['attempts'][0]['cause'], cause)
+            self.assertFalse(report.outcome['committed'])
+        finally:
+            report.logical.close()
+        for bad in (None, dict(cause, code='unknown'), dict(cause, category='quota'), dict(cause, txIndex=True)):
+            with self.subTest(bad=bad), self.assertRaisesRegex(IncompleteReport, 'cause'):
+                read_refusal(bad)
+        with self.assertRaisesRegex(IncompleteReport, 'schema'):
+            read_refusal(cause, True)
+
     def test_noncommitting_replay_requires_its_refusal_and_associated_decision(self):
         for alter, message in (
             (None, None),

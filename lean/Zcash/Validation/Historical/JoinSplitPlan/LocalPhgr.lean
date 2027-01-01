@@ -24,12 +24,6 @@ instance (call : ProofCall) : Decidable call.PhgrProfile := by
   unfold ProofCall.PhgrProfile
   infer_instance
 
-inductive LocalPhgrError where
-  | profile
-  | keyIdentity
-  | hSig
-  | verifier (error : PHGR.CheckError)
-  deriving Repr
 
 /-- Local PHGR on an existing original plan row. The key is the selected
 key decoded from checked bytes; a caller-supplied digest label is not a key.

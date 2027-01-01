@@ -12,21 +12,21 @@ def projected (d : Policy.Deployment) (q : Block.Input) : Option (Policy.Context
   if !PreflightSchedule.entered d q then none else
   let view ← (Block.Wire.decodeExactWithBudget q.countBudget q.cursor).toOption
   let c ← (Policy.select d q.cursor view.header).toOption
-  let items ← (view.transactions.zipIdx.mapM (Block.prepare q.budget)).toOption
-  let xs ← (items.mapM Policy.project).toOption
+  let items ← (view.transactions.zipIdx.mapM (Policy.prepareTransaction q.budget)).toOption
+  let xs ← (items.zipIdx.mapM Policy.projectTransaction).toOption
   some (c, xs)
 
 /-- The scripts are scanned only after the inspection and limits guards. -/
 def sigopsInput (d : Policy.Deployment) (q : Block.Input) : Option (List Policy.Tx) := do
   let (c, xs) ← projected d q
-  let _ ← (Policy.inspectAll (Policy.inspectTx c) xs.zipIdx).toOption
+  let _ ← (Policy.inspectAll (Policy.inspectTransaction c) xs.zipIdx).toOption
   let _ ← (Policy.checkLimits xs).toOption
   some xs
 
 def admissionSpent (d : Policy.Deployment) (q : Block.Input) : Nat :=
   match projected d q with
   | none => 0
-  | some (c, xs) => SourceWalk.prefixWeight (Policy.inspectTx c)
+  | some (c, xs) => SourceWalk.prefixWeight (Policy.inspectTransaction c)
       SourceWalk.admissionInputBytes xs.zipIdx
 
 def admissionBudget (d : Policy.Deployment) (q : Block.Input) : Nat :=
@@ -114,7 +114,7 @@ theorem sigopsInput_projected {d : Policy.Deployment} {q : Block.Input} {xs : Li
   | none => simp [hp, bind, Option.bind] at h
   | some p =>
     obtain ⟨c, ys⟩ := p
-    cases hi : Policy.inspectAll (Policy.inspectTx c) ys.zipIdx with
+    cases hi : Policy.inspectAll (Policy.inspectTransaction c) ys.zipIdx with
     | error e => simp [hp, hi, bind, Option.bind, Except.toOption] at h
     | ok u =>
       cases hl : Policy.checkLimits ys with

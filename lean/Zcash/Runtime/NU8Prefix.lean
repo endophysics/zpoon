@@ -55,29 +55,41 @@ structure Admission where
   deployment : Zcash.Network.Historical.Profile
   last : Nat
 
+inductive AdmissionError where
+  | malformed (reason : String)
+  | deployment (cause : Acceptance.DeploymentFailure)
+
+def AdmissionError.message : AdmissionError → String
+  | .malformed reason => reason
+  | .deployment cause => "unsupported: " ++ cause.code
+
 private def admit (profile : Zcash.Network.Historical.Profile) (original : Json)
-    (legacyH600 : Bool) (cut : Option Nat) : Except String Admission := do
+    (legacyH600 : Bool) (cut : Option Nat) : Except AdmissionError Admission := do
   let (deployment, consensus) ← if legacyH600 then do
       unless profile.profileSha256 == FeesProfile.baseSha256 && profile.consensus.activations.nu8.isNone do
-        throw "legacy overlay requires the original unscheduled fixture"
-      let activations ← original.getObjVal? "activations"
+        throw (.malformed "legacy overlay requires the original unscheduled fixture")
+      let activations ← (original.getObjVal? "activations").mapError .malformed
       let consensus := original.setObjVal! "activations" (activations.setObjVal! "nu8" (toJson (600 : Nat)))
-      pure ({profile with consensus := ← Protocol.decodeConsensus consensus}, consensus)
+      pure ({profile with consensus := ← (Protocol.decodeConsensus consensus).mapError .malformed}, consensus)
     else pure (profile, original)
-  let some activation := deployment.consensus.activations.nu8 | throw "unsupported: unscheduled"
+  let some activation := deployment.consensus.activations.nu8 | throw (.deployment .unscheduled)
   match Acceptance.Deployment.select deployment activation with
   | .ok (.modern _) => pure ()
-  | .error (.unsupported reason) => throw ("unsupported: " ++ reason)
-  | _ => throw "invalid deployment"
+  | .error (.deployment cause) => throw (.deployment cause)
+  | _ => throw (.malformed "invalid deployment")
   let last := cut.getD (activation - 1)
-  unless last < activation do throw "not a historical cut"
+  unless last < activation do throw (.malformed "not a historical cut")
   return ⟨consensus, deployment, last⟩
 
 /-- Select the actual scheduled deployment before checking genesis. An
 unscheduled profile is not a modern deployment without the pinned overlay. -/
-def admitReplay (bytes : ByteArray) (legacyH600 : Bool) (cut : Option Nat) : Except String Admission := do
-  let (profile, consensus) ← profileDocument bytes
+def admitReplayTyped (bytes : ByteArray) (legacyH600 : Bool) (cut : Option Nat) :
+    Except AdmissionError Admission := do
+  let (profile, consensus) ← (profileDocument bytes).mapError .malformed
   admit profile consensus legacyH600 cut
+
+def admitReplay (bytes : ByteArray) (legacyH600 : Bool) (cut : Option Nat) : Except String Admission :=
+  (admitReplayTyped bytes legacyH600 cut).mapError AdmissionError.message
 
 def localGenesis (admission : Admission) (raw : ByteArray) : Except LocalHeader.Error State :=
   LocalHeader.initializeGenesis admission.deployment raw
@@ -106,7 +118,7 @@ def prepareReplay (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
       (init.getObjValAs? String "profileSha256").toOption == some profile.profileSha256 &&
       (init.getObjValAs? Bool "zebraCompatible").toOption == some profile.zebraCompatible do
     throw (IO.userError "foreign genesis deployment")
-  let a ← IO.ofExcept (admit profile original legacyH600 cut)
+  let a ← IO.ofExcept ((admit profile original legacyH600 cut).mapError AdmissionError.message)
   if localPedersen && !ConcretePedersen.checkProfile a.deployment then
     throw (IO.userError "Sapling profile")
   let changed := init.setObjVal! "consensus" a.consensus

@@ -112,10 +112,10 @@ inductive Phase where
 
 /-- Classify an unsupported *deployment*, never an invalid block. The CLI
 also distinguishes malformed parameters from unavailable capabilities. -/
-def exclusion (p : Profile) (a : Nat) : String :=
-  if ¬ Equihash p.consensus.pow then "equihash parameters"
-  else if ¬ Parameters p.consensus a ∨ Zip219.validProfile p = false then "parameters"
-  else "historical window"
+def exclusion (p : Profile) (a : Nat) : DeploymentFailure :=
+  if ¬ Equihash p.consensus.pow then .equihashParameters
+  else if ¬ Parameters p.consensus a ∨ Zip219.validProfile p = false then .parameters
+  else .historicalWindow
 
 def Within (p : Profile) (height : Nat) : Prop :=
   height < heightLimit ∧ p.consensus.nu8Stop.all (fun stop => height < stop) = true
@@ -127,11 +127,11 @@ modern deployment; this endpoint neither guesses a date nor changes the
 historical era selector. -/
 def select (p : Profile) (height : Nat) : Except Failure Phase :=
   match p.consensus.activations.nu8 with
-  | none => .error (.unsupported "unscheduled")
+  | none => .error (.deployment .unscheduled)
   | some a =>
-    if enabled p a = false then .error (.unsupported (exclusion p a))
+    if enabled p a = false then .error (.deployment (exclusion p a))
     else if ¬ Within p height then
-      .error (.unsupported (if heightLimit ≤ height then "height" else "successor"))
+      .error (.deployment (if heightLimit ≤ height then .height else .successor))
     else if a ≤ height then .ok (.modern a) else .ok .historical
 
 end Deployment
@@ -164,7 +164,7 @@ def domainFailure (q : Scope) : Failure :=
   | .ok (.modern _) =>
     if q.stop ≠ q.before.profile.consensus.nu8Stop then .stale "deployment boundary"
     else if q.before.history.isNone || q.before.headers.size != Deployment.required q.before.profile.consensus (q.before.height + 1)
-      then .unsupported "retained context"
+      then .context .pending
     else .operational "input extent or owner coordinates"
 
 end Zcash.Experimental.NU8.Acceptance

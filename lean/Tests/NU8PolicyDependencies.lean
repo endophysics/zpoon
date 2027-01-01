@@ -332,8 +332,10 @@ import all Zcash.Primitives.EthLib.Cryptography.Secp256k1.MulAdd
 import all Zcash.Primitives.EthLib.Cryptography.Secp256k1.Sqrt
 import all Zcash.Primitives.EthLib.Cryptography.ShortWeierstrass
 import all Zcash.Primitives.EthLib.Cryptography.Word64
+import all Zcash.Primitives.Groth16.Errors
 import all Zcash.Primitives.Historical
 import all Zcash.Primitives.Historical.Types
+import all Zcash.Primitives.PHGR.Errors
 import all Zcash.Primitives.ScriptHash.Padding
 import all Zcash.Primitives.ScriptHash.Ripemd160
 import all Zcash.Primitives.ScriptHash.Sha1
@@ -660,6 +662,7 @@ import all Zcash.Validation.Historical.V6ProjectionExec
 import all Zcash.Validation.Historical.V6ProjectionProofs
 import all Zcash.Validation.Historical.V6ProjectionSpec
 import all Zcash.Validation.Historical.V6SignatureDigestSpec
+import all Zcash.Validator.Outcome
 -- END generated private audit imports
 
 namespace Tests.NU8PolicyDependencies

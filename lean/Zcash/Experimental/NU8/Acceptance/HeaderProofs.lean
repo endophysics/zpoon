@@ -44,7 +44,10 @@ theorem check_sound (equihash : Request → Prop) (q : Scope) (block : Block.Res
       q.before.profile.consensus.pow.equihashK = 9 ∧ block.view.header.solution.length = 1344)
   · simp only [check, checkM, prepare, params, not_true_eq_false, ↓reduceIte, bind, pure] at accepted
     cases ctx : headerChecks q.before.asState (projected block) (projected block).time with
-    | error e => cases e <;> simp [ctx] at accepted
+    | error e =>
+      cases e with
+      | rejected stage cause => cases cause <;> simp [ctx] at accepted
+      | localFuture | unsupported => simp [ctx] at accepted
     | ok valid =>
       cases valid
       simp only [ctx] at accepted
@@ -199,7 +202,10 @@ theorem prepare_deferred_cheap (q : Scope) (block : Block.Result)
       q.before.profile.consensus.pow.equihashK = 9 ∧ block.view.header.solution.length = 1344)
   · simp only [prepare, params, not_true_eq_false, ↓reduceIte] at deferred
     cases ctx : headerChecks q.before.asState (projected block) (projected block).time with
-    | error e => simp [ctx] at deferred
+    | error e =>
+      cases e with
+      | rejected stage cause => cases cause <;> simp [ctx] at deferred
+      | localFuture | unsupported => simp [ctx] at deferred
     | ok valid =>
       cases valid
       cases decoded : decodeCompact block.view.header.nBits.toNat with
@@ -245,9 +251,11 @@ theorem invalid_time_rejected (q : Scope) (block : Block.Result) (reply : Reply)
     (version : 4 ≤ (projected block).version)
     (invalid : ¬ ((projected block).time < 2 ^ 32 ∧
       Zcash.Header.Historical.medianTimePast q.before.asState.headers < (projected block).time)) :
-    check q block reply = .error (.rejected "header context") := by
+    check q block reply = .error (.rejected (.header (.context (.rejected .prepare .headerTime)))) := by
+  have invalid' : ¬ ((projected block).time < 4294967296 ∧
+      Zcash.Header.Historical.medianTimePast q.before.asState.headers < (projected block).time) := invalid
   simp [check, checkM, prepare, params, headerChecks, require, bind, pure, Except.bind,
-    parent, version, invalid]
+    parent, version, invalid']
 
 /-- A locally premature otherwise-admissible header is refused before the
 Equihash reply is inspected, rather than marked permanently invalid. -/

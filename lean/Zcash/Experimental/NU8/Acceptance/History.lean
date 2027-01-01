@@ -61,15 +61,15 @@ def prepare (s : State) (b : Block.Result) (rows : List ShieldedState.Events)
   let some old := parentWindow s start
     | throw (.unsupported "missing predecessor history window")
   let some parent := s.history
-    | throw (.rejected "missing parent history")
+    | throw (.context .pending)
   let ctx := Policy.selectedContext (s.deployment none) b.view.cursor b.view.header parent.root
   let _ ← (Block.check Zcash.Primitives.Blake2b256.Model.hash ctx.block b).mapError
-    (fun _ => Failure.rejected "history header commitment")
-  if !associated b.rows rows then throw (.rejected "history event occurrences")
+    (fun cause => Failure.rejected (.history (.commitment cause)))
+  if !associated b.rows rows then throw (.operation .association "history event occurrences")
   if !cacheCapacity (s.height + 1 - start + 1) then
-    throw (.operational "history capacity")
+    throw (.quota {resource := .checkerBudget})
   let leaf ← (makeLeaf .v3 (fields s b rows roots)).mapError
-    (fun _ => Failure.rejected "history leaf metadata")
+    (fun cause => Failure.rejected (.history (.leaf cause)))
   return ⟨start, old, parent, leaf⟩
 
 /-- Cache geometry and byte width are selected directly by the checked epoch
@@ -120,9 +120,9 @@ def construct (s : State) (b : Block.Result) (rows : List ShieldedState.Events)
     (roots : PoolRoots) : Except Failure Zcash.Commitments.Historical.History := do
   let p ← prepare s b rows roots
   let retained ← (Plan.eval Zcash.Primitives.Blake2b256.Model.hash (parentPlan s p)).mapError
-    (fun _ => Failure.rejected "parent history cache")
+    (fun cause => Failure.operation .association ("parent history cache: " ++ reprStr cause))
   (Plan.eval Zcash.Primitives.Blake2b256.Model.hash (childPlan s p retained)).mapError
-    (fun _ => Failure.rejected "child history construction")
+    (fun cause => Failure.operation .association ("child history construction: " ++ reprStr cause))
 
 /-- An optional native answer is only a comparison, never the constructed value. -/
 def compare (built reported : Zcash.Commitments.Historical.History) : Except Failure

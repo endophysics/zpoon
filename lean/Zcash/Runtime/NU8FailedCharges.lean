@@ -1366,6 +1366,23 @@ private theorem OwnerCharges.append {h : NU8BatchOwner.Handle} {live : NU8BatchO
   | nil => exact more
   | cons reached _ ih => simpa only [List.cons_append, List.append_assoc] using OwnerCharges.cons reached ih
 
+/-- A reached checked call's reservations form a contiguous slice of the
+wire's own chronological debits, although other concurrent work may be
+interleaved on the lifetime ledger. -/
+theorem OwnerCharges.checked_slice {h : NU8BatchOwner.Handle} {live : NU8BatchOwner.Token plan}
+    {calls : List (NU8BatchWire.ReachedOwnerCall h live)} {cs : List Charge}
+    {call : NU8BatchWire.CheckedOwnerCall h live}
+    (charged : OwnerCharges h live calls cs) (seen : .inr call ∈ calls) :
+    ∃ before own after, cs = before ++ own ++ after ∧ ReachedCharges h live call.group call.atWorld own := by
+  induction charged with
+  | nil => simp at seen
+  | @cons _ xs _ _ first later ih =>
+    rcases List.mem_cons.mp seen with rfl | tail
+    · cases first with
+      | checked reached => exact ⟨[],_,_,rfl,reached⟩
+    · obtain ⟨before,own,after,rfl,reached⟩ := ih tail
+      exact ⟨xs ++ before,own,after,by simp only [List.append_assoc],reached⟩
+
 private theorem visit_charges {d : Deployment} {w : FailedWireCall d}
     {r : NU8BatchWire.Request w.plan} {calls : List (NU8BatchWire.OwnerCall d.handle w.token)}
     {result : Except Failure (Batch.Reply w.plan)} (visit : WireVisit w r packet u v result calls)
@@ -1442,6 +1459,29 @@ private theorem LocalOwnerTailFrame.history {d : Deployment}
   | ownerRefused passive | rejected passive => exact passive.at_return (by assumption)
   | joinRefused checked logged | accepted checked logged =>
     exact (checked.at_return (by assumption)).trans (logged.at_return (by assumption))
+
+/-- A reached positive SpendAuth certificate does not prevent an independent
+later check from refusing. The checked call still contributes its original
+debits and its positive observations stay embedded in the closed experiment. -/
+theorem Closed.positive_then_local_refusal {d : Deployment} {owner : OwnedSession cap} {path : owner.Coordinates}
+    (closed : Closed d path) {token : NU8BatchOwner.Token p} {g : Batch.Group p} {cert : Positive g}
+    (ran : NU8BatchOwner.runChecked d.handle token g s = .ok (.ok (.inr cert)) u)
+    {failure : Failure} {tail : NU8BatchWire.LocalOwnerTail p check observe r g (.ok (.inr cert)) u v (.error failure)}
+    (framed : LocalOwnerTailFrame d tail)
+    (later : (d.lock.state v).Continues (d.lock.state d.last)) :
+    ∃ cs, ReachedCharges d.handle token g s cs ∧ (d.lock.state s).Charges (d.lock.state v) cs ∧
+      (∀ c ∈ cs, ∃ e : OwnedEntry, path.entries[c.ticket.sequence]? = some e ∧ e.request = c.request) ∧
+      ∀ e ∈ cert.entries, e.row.sequence < d.handle.cap ∧ e.observation ∈ path.observations := by
+  obtain ⟨cs,reached,debit,positive⟩ := d.lock.runChecked_charges ran
+  have continued := framed.history
+  have paid := debit.frame .same continued
+  refine ⟨cs,reached,paid,fun c mem => closed.charged later (paid.issued c mem).2,?_⟩
+  intro e mem
+  have seen : e.observation ∈ cert.observations := by
+    rw [← cert.entriesExact]
+    exact List.mem_map_of_mem mem
+  exact closed.embedded ⟨(continued.trans later).hasEntry (positive cert rfl e mem),
+    cert.matching _ seen,cert.positive _ seen⟩
 
 /-- The actual checked call contributes its exact reservations before the
 later proof/Binding result is used. Even `LocalOwnerTail.rejected` has the
@@ -1531,18 +1571,17 @@ private theorem FailedWireCall.native_charges {d : Deployment} (frame : ScopedFa
   | incremental built _ visits =>
     exact incrementalVisits_charges visits (fun used => incremental rfl built used)
 
-private theorem FailedWireCall.local_charges {d : Deployment} (frame : ScopedFailureFrame d site)
+/-- It is possible to account for a supplied exact reached local trace,
+rather than discarding an already-known failed slot and rediscovering it. -/
+theorem FailedWireCall.local_trace_charges {d : Deployment} (frame : ScopedFailureFrame d site)
     (w : FailedWireCall d) (selected : w.route = some (check,mode))
-    (entered : site.Enters d w.operationKind w.action w.start) :
-    ∃ cs, w.Charges cs ∧ (d.lock.state w.start).Charges (d.lock.state w.finish) cs := by
-  have ran : NU8BatchWire.runLocalAction d.handle w.token w.limits d.providers.shielded w.log
+    (entered : site.Enters d w.operationKind w.action w.start)
+    {calls : List (NU8BatchWire.ReachedOwnerCall d.handle w.token)}
+    (wire : NU8BatchWire.LocalRunTrace d.handle w.token w.limits d.providers.shielded w.log
       (workerFull d w.config w.route) (workerResidual d w.config w.route) (w.config.saplingGate d.providers w.plan)
-      check (workerActionObserver w.config) w.start = .ok w.result w.finish := by
-    simpa only [workerWire,selected] using w.returned
-  obtain ⟨calls, wire⟩ := NU8BatchWire.local_wire_returned ran
-  suffices ∃ cs, OwnerCharges d.handle w.token calls cs ∧ (d.lock.state w.start).Charges (d.lock.state w.finish) cs by
-    obtain ⟨cs,actual,holds⟩ := this
-    exact ⟨cs,.localAction selected wire actual,holds⟩
+      check (workerActionObserver w.config) w.start w.finish w.result calls) :
+    ∃ cs, OwnerCharges d.handle w.token calls cs ∧
+      (d.lock.state w.start).Charges (d.lock.state w.finish) cs := by
   have reached {requests calls}
       (built : NU8BatchWire.localRequestsFor w.plan w.limits (w.config.saplingGate d.providers w.plan).isSome =
         .ok requests) {visits : LocalVisits w check requests 0 #[] w.start w.finish w.result calls} :
@@ -1551,6 +1590,18 @@ private theorem FailedWireCall.local_charges {d : Deployment} (frame : ScopedFai
   cases wire with
   | requests | admission => exact ⟨[],.nil,.empty .same⟩
   | visited built _ visits => exact (reached built (visits := visits)).charges
+
+private theorem FailedWireCall.local_charges {d : Deployment} (frame : ScopedFailureFrame d site)
+    (w : FailedWireCall d) (selected : w.route = some (check,mode))
+    (entered : site.Enters d w.operationKind w.action w.start) :
+    ∃ cs, w.Charges cs ∧ (d.lock.state w.start).Charges (d.lock.state w.finish) cs := by
+  have ran : NU8BatchWire.runLocalAction d.handle w.token w.limits d.providers.shielded w.log
+      (workerFull d w.config w.route) (workerResidual d w.config w.route) (w.config.saplingGate d.providers w.plan)
+      check (workerActionObserver w.config) w.start = .ok w.result w.finish := by
+    simpa only [workerWire,selected] using w.returned
+  obtain ⟨calls,wire⟩ := NU8BatchWire.local_wire_returned ran
+  obtain ⟨cs,actual,holds⟩ := w.local_trace_charges frame selected entered wire
+  exact ⟨cs,.localAction selected wire actual,holds⟩
 
 theorem FailedWireCall.charges {d : Deployment} (frame : ScopedFailureFrame d site) (w : FailedWireCall d)
     (entered : site.Enters d w.operationKind w.action w.start) :

@@ -395,9 +395,9 @@ private def ownerFallbackControls (p : Parallel.Plan) : IO Unit := do
   let single : Width := ⟨1, by decide, by decide⟩
   let one : Quota := ⟨1, by decide⟩
   let two : Quota := ⟨2, by decide⟩
-  let rejected := Failure.rejected s!"Ironwood SpendAuth Action {bad.occurrence}:0"
-  let exhausted := Failure.operational "SpendAuth batch attempt cap"
-  let unbudgeted := Failure.operational "SpendAuth batch fallback quota"
+  let rejected := Failure.rejected (.actionSpend bad.occurrence .ironwood 0)
+  let exhausted := Failure.quota ⟨.spendAuthLifetime, some 1, some 0, some 1⟩
+  let unbudgeted := Failure.quota ⟨.spendAuthFallback, some 1, some 0, none⟩
   for (cap, budget, expected, individuals) in [
       (2, one, unbudgeted, [.reply [false], .notRun]),
       (2, two, rejected, [.reply [false], .reply [false]]),
@@ -418,6 +418,11 @@ private def ownerFallbackControls (p : Parallel.Plan) : IO Unit := do
       rows.map (·.history) == (List.range cap).map (fun i => some (if i == 0 then ByteArray.empty else limbs 1)) &&
       trace.all (fun (r,row) => row.check r && row.aggregate == .reply ⟨.ok false, some 16⟩))
       "fallback lost ordered decisions, coefficient history or debits"
+    if expected == rejected then
+      let before ← NU8BatchOwner.report owner
+      require (failedAs (.stale "SpendAuth batch stale generation") (← NU8BatchOwner.runChecked owner token bad) &&
+        (← NU8BatchOwner.report owner) == before && (← fills.get) == 3)
+        "stale funded fallback retry requested coefficients or changed the paid terminal rows"
 
 private def strictAttemptControls (p : Parallel.Plan) : IO Unit := do
   let some g := select p 0 | throw (IO.userError "missing original group for strict attempt controls")
@@ -449,7 +454,8 @@ private def strictAttemptControls (p : Parallel.Plan) : IO Unit := do
       count "logicalCoefficientBytes" == .ok (16 * used))
       "strict audit report disagrees with the initial or depleted budget"
     if cap != used then
-      require (failedAs (.operational "SpendAuth batch attempt cap") (← NU8BatchOwner.run owner token g) &&
+      let exhausted := Failure.quota ⟨.spendAuthLifetime, some 2, some (cap - used), some used⟩
+      require (failedAs exhausted (← NU8BatchOwner.run owner token g) &&
         (← NU8BatchOwner.report owner) == before && (← fills.get) == used &&
         !(← NU8BatchOwner.claim owner token))
         s!"strict group started an underfunded prefix with {cap - used} attempt left"
@@ -462,7 +468,7 @@ private def ownerControls (p : Parallel.Plan) : IO Unit := do
   let some g := select p 0 | throw (IO.userError "missing original group for owner controls")
   let session := p.owner.session
   let stale := Failure.stale "SpendAuth batch stale generation"
-  let exhausted := Failure.operational "SpendAuth batch attempt cap"
+  let exhausted := Failure.quota ⟨.spendAuthLifetime, some 1, some 0, some 2⟩
   let hook ← IO.mkRef (pure () : IO Unit)
   let next ← IO.mkRef (none : Option (NU8BatchOwner.Token p))
   let owner ← NU8BatchOwner.createForTest session ⟨2, width, quota, .conditional⟩ fun n => do
@@ -516,7 +522,8 @@ private def ownerControls (p : Parallel.Plan) : IO Unit := do
   let audit ← NU8BatchOwner.createForTest session ⟨2, single, ⟨1, by decide⟩, .strict⟩
     (fun _ => throw (IO.userError "strict underquota requested entropy"))
   let auditToken ← NU8BatchOwner.begin audit p
-  require (failedAs (.operational "SpendAuth strict audit quota") (← NU8BatchOwner.run audit auditToken g) &&
+  let underfunded := Failure.quota ⟨.spendAuthStrictAudit, some 2, some 1, none⟩
+  require (failedAs underfunded (← NU8BatchOwner.run audit auditToken g) &&
     (← NU8BatchOwner.sessionRows audit).isEmpty) "strict audit entered an underfunded prefix"
 
   let screened := Failure.operational "SpendAuth batch coefficient screening"

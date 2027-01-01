@@ -2,10 +2,11 @@
 from hashlib import sha256
 
 from report_transport import (FRAME_BYTES, READ_BYTES, UNBOUND_REQUEST, IncompleteReport, ProtocolError,
+                              cause_schema, check_cause,
                               Report, WorkerExit, array, decode_frame, identical, nat, read_report, require)
 
 PROTOCOL = 'historical-report-v1'
-REPORT_FIELDS = {'attempts', 'diagnostics', 'publication'}
+REPORT_FIELDS = {'attempts', 'diagnostics', 'publication', 'causeSchema'}
 SINGLE_CHECK = ('advance', 'resume', 'deliver')
 LIVE_COMPLETION = ('resume', 'deliver')
 SUBMISSION = ('prepare', *LIVE_COMPLETION)
@@ -188,6 +189,7 @@ def _check_evidence(body, outcome, request, planned):
     require(retired >= 0, 'historical generation went backwards')
     checked = 0
     last_tip = last_height = decision = selected = refusal = submission = None
+    failed_cause = None
     torn = False
     for i, row in enumerate(body['attempts']):
         require(isinstance(row, dict) and decision is None and not torn, 'misordered historical attempt evidence')
@@ -202,6 +204,7 @@ def _check_evidence(body, outcome, request, planned):
             require(i == 0 and op in SUBMISSION, 'misordered historical submission')
             submission = row
         elif kind == 'attempt':
+            failed_cause = check_cause(row, 'causeSchema' in body and row.get('status') == 'refused')
             require(op in (*REPLAY, 'workCheck', 'workPublish') and refusal is None
                     and identical(row.get('generation'), before + checked)
                     and nat(row.get('height')) and type(row.get('parent')) is str
@@ -305,7 +308,8 @@ def _check_evidence(body, outcome, request, planned):
             elif retired or progress:
                 require(retired == progress + 1 and refusal is not None, 'missing historical replay refusal')
                 if isinstance(request, dict) and identical(request.get('budget'), progress):
-                    require(refusal == 'resource', 'wrong historical replay budget refusal')
+                    require((failed_cause['code'] == 'attempt-budget' if failed_cause is not None
+                             else refusal == 'resource'), 'wrong historical replay budget refusal')
             else:
                 require(refusal is None and (status == 'stale' or rank is None),
                         'historical replay refusal did not retire its owner')
@@ -351,6 +355,7 @@ def _check_evidence(body, outcome, request, planned):
 class HistoricalReader:
     def __init__(self):
         self.invocation = self.generation = 0
+        self.cause_schema = None
         self.height = None
         self.last = None
         self.interrupted = None
@@ -473,6 +478,7 @@ class HistoricalReader:
                         and ('head' not in body or identical(publication['head'], body['head'])),
                         'historical publication has a different identity')
                 require(array(body.get('attempts')) and 'diagnostics' in body, 'missing historical attempt evidence')
+                schema = cause_schema(body, self.cause_schema)
                 _check_evidence(body, outcome, request, self.planned)
                 stage = body.get('stage', self.stage)
                 if 'stage' in body:
@@ -513,6 +519,7 @@ class HistoricalReader:
             raise IncompleteReport(invocation, outcome, exc, commitment=commitment) from exc
         report = Report(body, volume, outcome, high, owned, outcome['committed'])
         self.invocation += 1
+        self.cause_schema = schema
         self.generation = body['generation']
         if outcome.get('operation') == 'workPlan':
             self.planned = (outcome['owner'], body['rank']) if outcome['status'] == 'checked' else None

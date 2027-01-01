@@ -5,8 +5,9 @@ import Zcash.Runtime.NU8SourceOpening
 namespace Zcash.Runtime.NU8Capacity.Selection
 
 /-- Dedicated local startup obtains its keys and original historical replay
-from the selected raw deployment. The same concrete primitive
-interpretation is used by subsequent source commands. -/
+from the selected raw deployment. The same concrete primitive interpretation
+is used for subsequent mixed commands, including reached original refusals
+and stopped private replacements before or after activation. -/
 abbrev selector_worker_concrete_source_session {startup sdk profileBytes raw overlay height live paths lines residual}
     {s : World}
     (opening : NU8SourceOpening.LocalOpening startup sdk profileBytes raw overlay (some height) live)
@@ -19,7 +20,8 @@ abbrev selector_worker_concrete_source_session {startup sdk profileBytes raw ove
     (host.prefix (NU8SourceSupply.concreteMeaning.operations opening.keys.sapling residual))
 
 /-- The selected concrete startup and its actual live owner feed the same
-source prefix induction; the result includes the cumulative debit ledger. -/
+source prefix induction. Refused work contributes its actual debit slice to
+the cumulative ledger without installing its private checked prefix. -/
 abbrev selector_worker_concrete_recorded_source_session
     {startup sdk profileBytes raw overlay height live paths lines residual} {s : World}
     (opening : NU8SourceOpening.LocalOpening startup sdk profileBytes raw overlay (some height) live)

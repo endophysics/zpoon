@@ -96,7 +96,7 @@ private theorem checkedGenesis {sdk c raw}
   obtain ⟨_,_,_,_,_,origin,_⟩ := source.original
   have initialized' : NU8Prefix.localGenesis deployment.admission raw = .ok genesis := initialized
   refine ⟨⟨deployment.admission,check.down,genesis⟩,?_,rfl,source⟩
-  simp [NU8Core.openCheckedGenesis,deployment.admitted,supported,initialized',origin.1,Except.mapError,
+  simp [NU8Core.openCheckedGenesis,deployment.admittedTyped,supported,initialized',origin.1,Except.mapError,
     bind,Except.bind,pure,Except.pure]
   rfl
 
@@ -315,9 +315,9 @@ theorem openGenesis_complete {sdk c raw live s check}
   have mapReturn {act : IO (Handle check)} (ran : act s = .ok h t) :
       ((do
         let result ← act.toBaseIO
-        return result.mapError (Error.operational ∘ IO.Error.toString)) : IO _) s = .ok (.ok h) t := by
+        return result.mapError (Error.operational .io ∘ IO.Error.toString)) : IO _) s = .ok (.ok h) t := by
     change EST.bind (BaseIO.toEIO act.toBaseIO) (fun result => EST.pure
-      (result.mapError (Error.operational ∘ IO.Error.toString))) s = _
+      (result.mapError (Error.operational .io ∘ IO.Error.toString))) s = _
     simp only [BaseIO.toEIO,EIO.toBaseIO,EST.bind,EST.pure,ran]
     rfl
   apply mapReturn

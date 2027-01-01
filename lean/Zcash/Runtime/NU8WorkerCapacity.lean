@@ -494,7 +494,7 @@ failure rule. -/
 theorem modern_attempt_refused {old p action attempts memo budget session q} (s : World)
     (short : q.input.job ≥ budget) :
     (recordedValidators old p action attempts id (fun _ => none) memo budget).modern session q s =
-      .ok (.error (.operational "attempt budget")) s := by
+      .ok (.error (Acceptance.attemptQuota q.input.job budget)) s := by
   simp only [recordedValidators,NU8Selection.observedValidators,short,↓reduceIte]
   rfl
 

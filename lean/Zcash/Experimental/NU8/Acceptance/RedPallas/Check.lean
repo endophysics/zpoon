@@ -39,7 +39,7 @@ def checkCalls (i : Nat) (j : Job) : List Call → List Receipt → Report
   | [], [] => { result := .ok () }
   | c :: cs, r :: rs =>
     match operation i j c with
-    | none => if r.accepted then checkCalls i j cs rs else stop (.rejected "shielded aggregate proof")
+    | none => if r.accepted then checkCalls i j cs rs else stop (.rejected (.comparedActionProof j.occurrence))
     | some op =>
       let accepted := op.verify
       let row : Observation := ⟨op, accepted, r.accepted⟩
@@ -47,7 +47,7 @@ def checkCalls (i : Nat) (j : Job) : List Call → List Receipt → Report
       else if accepted then
         let rest := checkCalls i j cs rs
         ⟨rest.result, row :: rest.observations⟩
-      else ⟨.error (.rejected "RedPallas signature"), [row]⟩
+      else ⟨.error (.rejected (.comparedRedPallas j.occurrence)), [row]⟩
   | _, _ => mismatch
 
 /-- A hand-built plan cannot turn an unknown sighash variant into an arbitrary
@@ -73,7 +73,7 @@ can neither choose its key nor truncate the signature demand. -/
         | none =>
           if j.pool = .sapling then
             if e.receipts.all Receipt.accepted then { result := .ok () }
-            else stop (mixedError .invalid)
+            else stop (mixedError (.invalid j.occurrence))
           else mismatch
       else mismatch
   else stop (.unsupported "shielded signature variant")

@@ -19,15 +19,43 @@ private theorem format_iff (c t) : checkFormat c t = .ok () ↔ Format c t := by
 private theorem unit_exists (p : Unit → Prop) : (∃ x, p x) ↔ p () :=
   ⟨fun ⟨_, h⟩ => h, fun h => ⟨(),h⟩⟩
 
-private theorem all_iff {α : Type} (f : α → Except String Unit) (xs : List α) :
+private theorem all_iff {α ε : Type} (f : α → Except ε Unit) (xs : List α) :
     inspectAll f xs = .ok () ↔ ∀ x ∈ xs, f x = .ok () := by
   induction xs with
   | nil => simp [inspectAll]
   | cons a xs ih => simp only [inspectAll, bind_ok, unit_exists, ih, List.forall_mem_cons]
 
-private theorem inspect_iff (c) (xs : List Tx) : inspectAll (inspectTx c) xs.zipIdx = .ok () ↔
+private theorem formats_iff (c) (xs : List Block.Wire.Tx) :
+    inspectAll (inspectFormat c) xs.zipIdx = .ok () ↔ ∀ t ∈ xs, Format c t := by
+  simp only [all_iff, Prod.forall, inspectFormat, map_ok, format_iff]
+  constructor
+  · intro h t ht
+    obtain ⟨i, hit⟩ := List.mem_iff_getElem?.mp ht
+    exact h t i (by simp [List.mem_zipIdx_iff_getElem?, hit])
+  · intro h t i hit
+    exact h t (List.mem_of_getElem? (by simpa [List.mem_zipIdx_iff_getElem?] using hit))
+
+private theorem fmap_ok {α β ε : Type} (x : Except ε α) (f : α → β) (y : β) :
+    f <$> x = .ok y ↔ ∃ z, x = .ok z ∧ f z = y := by
+  cases x <;> simp [Functor.map, Except.map]
+
+private theorem project_zipIdx (xs : List Block.Item) (start : Nat) (ts : List Tx) :
+    (xs.zipIdx start).mapM projectTransaction = .ok ts ↔ xs.mapM project = .ok ts := by
+  induction xs generalizing start ts with
+  | nil => simp [List.zipIdx_nil, List.mapM_nil, pure_ok]
+  | cons x xs ih =>
+    simp [List.zipIdx_cons, List.mapM_cons, projectTransaction, bind_ok, map_ok, fmap_ok, ih]
+
+private theorem prepare_zipIdx (xs : List (Block.Wire.Tx × Nat)) (budget : Nat) (items : List Block.Item) :
+    xs.mapM (prepareTransaction budget) = .ok items ↔ xs.mapM (Block.prepare budget) = .ok items := by
+  induction xs generalizing items with
+  | nil => simp [List.mapM_nil, pure_ok]
+  | cons x xs ih =>
+    simp [List.mapM_cons, prepareTransaction, bind_ok, map_ok, fmap_ok, ih]
+
+private theorem inspect_iff (c) (xs : List Tx) : inspectAll (inspectTransaction c) xs.zipIdx = .ok () ↔
     ∀ (i : Nat) t, xs[i]? = some t → Admitted c i t ∧ Eligible c.height c.time t := by
-  simp only [all_iff, Prod.forall, inspectTx, bind_ok, unit_exists, admit_iff, timing_iff]
+  simp only [all_iff, Prod.forall, inspectTransaction, map_ok, inspectTx, bind_ok, unit_exists, admit_iff, timing_iff]
   constructor
   · intro h i t hit
     exact h t i (by simp [List.mem_zipIdx_iff_getElem?, hit])
@@ -53,7 +81,7 @@ structure Ready (d : Deployment) (q : Block.Input) (f : Flight) : Prop where
 
 theorem preflight_iff (d q f) : preflight d q = .ok f ↔ Ready d q f := by
   simp only [preflight, thrown, reject_iff, bind_ok, map_ok, pure_ok, Nat.not_lt, select_iff,
-    inspect_iff, checkLimits_iff, all_iff (checkFormat _), format_iff, unit_exists]
+    inspect_iff, checkLimits_iff, formats_iff, project_zipIdx, prepare_zipIdx, unit_exists]
   constructor
   · rintro ⟨size, v, wire, c, selected, ne, pad, fmt, items, planned, xs, proj, eligible,
       within, cost, rfl⟩

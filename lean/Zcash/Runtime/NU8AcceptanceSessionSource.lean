@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Runtime.NU8AcceptanceReturn
+public import Zcash.Runtime.NU8LateSource
 import all Zcash.Runtime.NU8Acceptance
 import all Init.System.IO
 import all Init.System.ST
@@ -32,8 +33,10 @@ inductive Candidate (m : Meaning) (build : Authorization.PQ.Build) (parent : Sta
       (staged : Economics.staged (Digest.send Digest.sha) (scope parent generation raw) = .ok prepared)
       (refused : Header.prepare (scope parent generation raw) prepared.prepared.block = .error reason) :
       Candidate m build parent generation raw (.error reason)
+  | late {reason} (refused : LateRefusal (scope parent generation raw) reason) :
+      Candidate m build parent generation raw (.error reason)
   | spool {child} (validity : Candidate m build parent generation raw (.ok child)) :
-      Candidate m build parent generation raw (.error (.operational "attempt spool"))
+      Candidate m build parent generation raw (.error (.operation .spool "attempt spool"))
 
 abbrev Judgment := State → Nat → Retained.Input → Except Failure State → Prop
 
@@ -54,7 +57,7 @@ def expected (m : Meaning) (build : Authorization.PQ.Build) (script : Script) : 
       | .accept i => ∃ trees mmr, SourceHistory.Canonical m parent generation raw i trees mmr ∧
           result = .ok ((i.fill trees mmr).after parent)
       | .reject why => result = .error why
-      | .spoolRefusal _ => result = .error (.operational "attempt spool")
+      | .spoolRefusal _ => result = .error (.operation .spool "attempt spool")
 
 theorem expected_success {m build script parent generation raw result i}
     (judged : expected m build script parent generation raw result)

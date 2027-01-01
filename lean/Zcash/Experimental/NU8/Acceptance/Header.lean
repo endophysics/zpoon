@@ -46,19 +46,22 @@ def prepare (q : Scope) (block : Block.Result) : Except Failure HeaderRecord :=
   if ¬ ((p.equihashN = 48 ∧ p.equihashK = 5 ∧ h.solution.length = 36) ∨
       (p.equihashN = 200 ∧ p.equihashK = 9 ∧ h.solution.length = 1344)) then
     if (p.equihashN = 48 ∧ p.equihashK = 5) ∨ (p.equihashN = 200 ∧ p.equihashK = 9)
-    then .error (.rejected "equihash solution length")
+    then .error (.rejected (.header .solutionLength))
     else .error (.unsupported "equihash parameters")
   else
     match headerChecks q.before.asState (projected block) (projected block).time with
-    | .error _ => .error (.rejected "header context")
+    | .error (.rejected _ .parent) => .error (.context .wrongContext)
+    | .error .localFuture => .error (.operation .association "contextual header clock")
+    | .error (.unsupported _) => .error (.unsupportedCause .era "contextual header")
+    | .error cause => .error (.rejected (.header (.context cause)))
     | .ok () =>
       match decodeCompact h.nBits.toNat with
-      | none => .error (.rejected "target")
+      | none => .error (.rejected (.header .target))
       | some target =>
-        if target > p.powLimit ∨ block.headerId.value > target then .error (.rejected "proof of work")
+        if target > p.powLimit ∨ block.headerId.value > target then .error (.rejected (.header .proofOfWork))
         else
           match Zcash.Header.Compact.workFor h.nBits.toNat with
-          | none => .error (.rejected "work")
+          | none => .error (.rejected (.header .work))
           | some work =>
             if (projected block).time ≤ q.receivedAt + q.before.profile.consensus.exceptions.localFutureSeconds then
               .ok ⟨block.headerId, h.time.toNat, h.nBits.toNat, work⟩
@@ -71,7 +74,7 @@ def complete (expected : Request) (record : HeaderRecord) (reply : Reply) :
   | .operational reason => .error (.operational reason)
   | .result owner valid =>
     if owner ≠ expected then .error (.stale "equihash request")
-    else if valid = false then .error (.rejected "equihash")
+    else if valid = false then .error (.rejected (.header .equihash))
     else .ok record
 
 def checkM [Monad m] (exchange : Request → m Reply) (q : Scope) (block : Block.Result) :

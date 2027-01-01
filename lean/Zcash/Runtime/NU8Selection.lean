@@ -170,6 +170,7 @@ private def reportFields (r : NU8Prefix.Replay) (s : Session) (response : Respon
   let issued := visible (array fun emit => Report.chronological active.frames fun f =>
     emit (value [f.request.rank,f.session,f.generation,f.request.block.source.receivedAt]))
   [("status",value (label response.status)),("rank",value response.rank),
+    ("causeSchema",value (1 : Nat)),
     ("owner",value [key.session,key.generation,key.revision]),("notices",value s.book.journal.notices.length),
     ("height",value active.image.height),("phase",value (phase active.image)),
     ("tip",value (tip active.image)),("work",value (toString active.image.work)),
@@ -230,6 +231,7 @@ private def validators (old : BranchProbe.Providers) (modern : NU8Acceptance.Pro
           ("parent",.str c.active.state.tip.displayHex),("height",toJson (c.active.state.height + 1)),
           ("receivedAt",toJson x.source.receivedAt),("profile",.str c.active.state.profile.profileSha256),
           ("raw",.str (NU8Prefix.sourceDigest x.source.raw)),("phase",.str "historical"),
+          ("cause",match outcome with | .error e => historicalCause e | .ok _ => .null),
           ("status",.str code)] ++ exchange)))
       if old.execution.isSome then
         let outcome ← historicalLocal old actions budget c x
@@ -258,7 +260,7 @@ private def validators (old : BranchProbe.Providers) (modern : NU8Acceptance.Pro
         observe outcome exchange
         return outcome
     modern := fun session q => do
-      if q.input.job ≥ budget then return .error (.operational "attempt budget")
+      if q.input.job ≥ budget then return .error (Zcash.Experimental.NU8.Acceptance.attemptQuota q.input.job budget)
       if modern.scripts.pq.mode.localHash then return ← check modern session traces exchange q
       withTree modern.sapling tree q.input.job traces fun sapling =>
         check {modern with sapling} session traces exchange q }
@@ -299,6 +301,7 @@ def observedModernPrepare (old : BranchProbe.Providers) (modern : NU8Acceptance.
         ("height",toJson (q.before.height + 1)),("parent",toJson q.before.tip.displayHex),
         ("receivedAt",toJson q.receivedAt),("profile",toJson q.before.profile.profileSha256),
         ("phase",toJson "modern"),("raw",toJson raw),("earlySource",toJson raw),
+        ("cause",match result with | .error e => NU8Acceptance.modernCause e | .ok _ => .null),
         ("status",toJson (match result with | .ok _ => "ok" | .error e => (NU8Acceptance.failure e).1))]
   return (result, NU8Prefix.withAttemptFields old.execution ⟨row,← extra.get⟩)
 
@@ -320,6 +323,7 @@ def observedHistoricalPrepare (old : BranchProbe.Providers) (modern : NU8Accepta
         ("height",toJson (c.active.state.height + 1)),("parent",toJson c.active.state.tip.displayHex),
         ("receivedAt",toJson x.source.receivedAt),("profile",toJson c.active.state.profile.profileSha256),
         ("phase",toJson "historical"),("raw",toJson raw),
+        ("cause",match result with | .error e => historicalCause e | .ok _ => .null),
         ("status",toJson (match result with | .ok _ => "ok" | .error e => BranchProbe.code e))]
   return (result,⟨row,[]⟩)
 
@@ -331,15 +335,15 @@ def observedValidators (old : BranchProbe.Providers) (modern : NU8Acceptance.Pro
   { historical := fun session c x => do
       let (result,row) ← observedHistoricalPrepare old modern action exchange tree memo budget session c x
       if ← attempts.record row then return result
-      return .error .resource
+      return .error .spool
     modern := fun session q => do
       -- A budget refusal retires the owner, but reaches no validator.
       -- Do not turn that preflight into a synthetic provider attempt.
-      if q.input.job ≥ budget then return .error (.operational "attempt budget")
+      if q.input.job ≥ budget then return .error (Zcash.Experimental.NU8.Acceptance.attemptQuota q.input.job budget)
       let (result,row) ← observedModernPrepare old modern action exchange tree memo budget session q
       if ← attempts.record row then return result
       NU8Acceptance.close modern
-      return .error (.operational "attempt spool") }
+      return .error (.operation .spool "attempt spool") }
 
 /-- Stable, streaming identity of exactly the reached publication inputs.
 The report and its measured demand use this same plan. -/

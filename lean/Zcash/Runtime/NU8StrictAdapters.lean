@@ -1073,12 +1073,12 @@ private theorem selected_returned {p session log observe action c plan s out t}
 
 private theorem post_negative {p plan build reason answers checked}
     (passed : Transparent.check plan.owner.candidate.prepared build answers.scripts answers.old = .ok checked)
-    (rows : Batch.AuditRows plan 0 plan.shielded answers.shielded (.error .invalid)) :
+    (rows : Batch.AuditRows plan 0 plan.shielded answers.shielded (.error (.invalid tx))) :
     CollectionVerdict build plan (.error (.rejected reason)) (postInspect p plan.mixed (.ok answers)) := by
   unfold postInspect
   split
-  · have scanned : MixedShielded.scan plan.shielded answers.shielded = .error .invalid := rows.scan_eq.symm
-    have negative : MixedShielded.finish plan.mixed answers.shielded = .error .invalid := by
+  · have scanned : MixedShielded.scan plan.shielded answers.shielded = .error (.invalid tx) := rows.scan_eq.symm
+    have negative : MixedShielded.finish plan.mixed answers.shielded = .error (.invalid tx) := by
       change MixedShielded.scan (MixedShielded.jobs plan.mixed) answers.shielded = _ at scanned
       simp only [MixedShielded.finish,scanned,bind,Except.bind]
     obtain ⟨f,checked⟩ := local_negative negative

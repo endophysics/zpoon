@@ -667,6 +667,17 @@ theorem Reached.audit_empty {p session h q out check}
   simp [Ready.batch,Assurance.batch,r.assurance,Batch.Answers.entries,
     ActionLocalSelection.audit_no_entries wire.selected]
 
+/-- Strict checking discharges the new edge's SpendAuth, not authorization
+already retained on the actual parent path. -/
+theorem Reached.audit_keeps_ancestor {p session h} {parent : Selection.Image} {generation source out check}
+    {a : BatchReadback p session h (scope parent.phase.view generation source) out (some (check,.strict))}
+    (r : Reached a) :
+    (Selection.extend parent generation source out).batchEntries = parent.batchEntries := by
+  have empty : out.assurance.entries = [] := by
+    have audit := r.audit_empty
+    simpa [Ready.batch, Assurance.batch] using audit
+  simp [Selection.extend, Selection.Image.batchEntries, empty]
+
 /-- The locally checked row is included in the published evidence at its
 actual candidate/position, after the owner's association gate in `Ready`. -/
 theorem Reached.local_owner {p session h q out} {a : BatchReadback p session h q out}

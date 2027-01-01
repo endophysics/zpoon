@@ -54,12 +54,12 @@ def stagedBuilder (send : Block.Staged.ShaExchange) (q : Block.Input) : Builder 
 /-- Shared post-preflight consumer. The parameters of `Resolver.request`,
 including the selection of every signing site, do not come from a caller. -/
 def resolve (q : Request) (f : Flight) (build : Builder) : Except Failure Prepared := do
-  if q.parent.economics.cut ≠ f.context.block.cut then throw (.resolver "context")
-  let b ← (build f.plan).mapError (fun _ => .header "provider")
-  let checked ← (Block.check Blake2b256.Model.hash f.context.block b).mapError (fun _ => .header "commitments")
-  if ¬(b.rows.map Block.Row.txid).Nodup then throw (.header "duplicate")
+  if q.parent.economics.cut ≠ f.context.block.cut then throw .resolverContext
+  let b ← (build f.plan).mapError (fun _ => .buildProvider)
+  let checked ← (Block.check Blake2b256.Model.hash f.context.block b).mapError .header
+  if ¬(b.rows.map Block.Row.txid).Nodup then throw .duplicate
   let r ← (Block.Resolver.request b f.context.block q.parent q.funding q.input.job q.input.budget).mapError
-    (fun e => .resolver (match e with | .context => "context" | _ => "inventory"))
+    (fun e => match e with | .context => .resolverContext | _ => .resolverInventory)
   let out ← (Authorization.submit f.context.profile r).2.mapError .resolver
   return ⟨f,b,checked,r,out⟩
 
@@ -72,13 +72,13 @@ def prepareState (sha : Sha256.Interpretation) (state : Zcash.Validation.Histori
   prepare (.ofState state stop input parent funding) (pureBuilder sha input)
 
 def legacyError : Legacy.Error → Failure
-  | .script .. => .authorization "legacyScript"
-  | _ => .authorization "association"
+  | .script tx input cause => .authorization (.legacyScript tx input cause)
+  | e => .authorization (.legacyAssociation e)
 
 def pqError : PQ.Error → Failure
-  | .unsupported => .authorization "unsupported"
-  | .script .. => .authorization "pqScript"
-  | _ => .authorization "association"
+  | .unsupported => .authorization .unsupported
+  | .script tx input cause => .authorization (.pqScript tx input cause)
+  | e => .authorization (.pqAssociation e)
 
 /-- Replay on the proposal for which the work was collected. No second
 resolution or separately supplied cost is permitted on this path. -/

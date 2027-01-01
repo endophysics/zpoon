@@ -189,12 +189,12 @@ private def ProofRoute.check (route : ProofRoute) (call : ProofCall) (native : O
     match route.phgr with
     | .native => .error .receipt
     | .standalone key | .compare key => finishProof call native (call.checkPhgr key)
-        (fun reason => .localPhgrInvalid tx js (reprStr reason)) (.localPhgrDisagreement tx js)
+        (Error.localPhgrInvalid tx js) (.localPhgrDisagreement tx js)
   | .sproutGroth16 =>
     match route.groth16 with
     | .native => .error .receipt
     | .standalone key | .compare key => finishProof call native (call.checkGroth16 key)
-        (fun reason => .localGroth16Invalid tx js (reprStr reason)) (.localGroth16Disagreement tx js)
+        (Error.localGroth16Invalid tx js) (.localGroth16Disagreement tx js)
   | _ => .error .receipt
 
 private def ProofStep.check (route : ProofRoute) : ProofStep → Except Error Receipt

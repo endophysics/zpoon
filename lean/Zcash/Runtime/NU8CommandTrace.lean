@@ -105,7 +105,7 @@ private theorem routed_timeline {d session budget log q s t result} {worker : No
       d.providers.scripts.pq.mode.localHash = false →
       d.providers.sapling.supervision = some monitor → monitor.confirm s = .ok () t → OwnerContinues d s t)
     (ran : ((do
-      if q.input.job ≥ budget then return .error (.operational "attempt budget")
+      if q.input.job ≥ budget then return .error (Zcash.Experimental.NU8.Acceptance.attemptQuota q.input.job budget)
       if d.providers.scripts.pq.mode.localHash then return ← worker d.providers.sapling session log q
       NU8Selection.withTree d.providers.sapling (fun _ => none) q.input.job log
         (fun b => worker b session log q)) : IO (Except Failure (Ready q))) s = .ok result t) :

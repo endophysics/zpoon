@@ -2767,6 +2767,7 @@ import all Zcash.Primitives.Pallas.Order.Trace
 import all Zcash.Primitives.Pallas.Representation
 import all Zcash.Primitives.Pallas.Wire
 import all Zcash.Primitives.Pedersen.Exec
+import all Zcash.Primitives.Pedersen.FixedWindows
 import all Zcash.Primitives.Pedersen.Proofs
 import all Zcash.Primitives.Pedersen.Protocol
 import all Zcash.Primitives.Pedersen.Spec
@@ -2792,6 +2793,7 @@ import all Zcash.Primitives.Sinsemilla.EmptyRoot
 import all Zcash.Primitives.Sinsemilla.EmptyRootCheck
 import all Zcash.Primitives.Sinsemilla.Kernel
 import all Zcash.Runtime.FeesProfile
+import all Zcash.Runtime.Historical.AttemptCause
 import all Zcash.Runtime.Historical.AuthorizationMode
 import all Zcash.Runtime.Historical.BlakeEnvelopeCapacity
 import all Zcash.Runtime.Historical.BranchAttemptReport
@@ -3036,6 +3038,8 @@ import all Zcash.Validation.Historical.SproutSourceProofs
 import all Zcash.Validation.Historical.TransparentValue
 import all Zcash.Validation.Historical.TreeRoundBounds
 import all Zcash.Validation.Historical.V5PreparedContextProofs
+import all Zcash.Validator.Historical.Cause
+import all Zcash.Validator.Outcome
 -- END generated private audit imports
 
 namespace Tests.NU8LocalRecoveryDependencies

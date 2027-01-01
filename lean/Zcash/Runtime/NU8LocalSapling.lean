@@ -10,24 +10,25 @@ open Zcash.Runtime.WireV7.Transport
 abbrev Trace := IO.Ref (Array Json)
 abbrev Gate := Nat → MixedShielded.Job → IO (Except Failure MixedShielded.Evidence)
 
-def failure : LocalSaplingCheck.Error → Failure
+def failure (j : MixedShielded.Job) : LocalSaplingCheck.Error → Failure
   | .association => .provider "local-sapling-association"
-  | .fields => .rejected "local-sapling-source"
-  | .variant => .unsupported "Sapling signature variant"
-  | .spend _ => .rejected "local-sapling-spend"
-  | .proof .. => .rejected "local-sapling-proof"
-  | .binding => .rejected "local-sapling-binding"
+  | .fields => .rejected (.saplingSource j.occurrence)
+  | .variant => .unsupportedCause .mode "Sapling signature variant"
+  | .spend i => .rejected (.saplingSpend j.occurrence i)
+  | .proof _ _ (.key _) => .provider "local-sapling-key"
+  | .proof output i cause => .rejected (.saplingProof j.occurrence output i cause)
+  | .binding => .rejected (.saplingBinding j.occurrence)
 
 def wireFailure : String → Failure
-  | "limit" => .operational "shielded representation"
-  | "timeout" => .operational "shielded timeout"
-  | "cancelled" => .operational "shielded cancelled"
+  | "limit" => .quota {resource := .checkerBudget}
+  | "timeout" => .operation .provider "shielded timeout"
+  | "cancelled" => .operation .cancelled "shielded cancelled"
   | "retirement" => .operational "shielded retirement"
   | "capability" => .operational "shielded capability"
   | "unsupported" => .unsupported "shielded request"
   | "operational" => .operational "shielded provider"
   | "foreign" => .stale "shielded association"
-  | "invalid" => .rejected "shielded input"
+  | "invalid" => .rejected .shieldedInput
   | e => .provider ("shielded: " ++ e)
 
 private def position : MixedShielded.Job → Nat × Nat
@@ -53,7 +54,7 @@ def check (keys : Zcash.Validation.Historical.SaplingGroth16.Keys) (session : Na
   match LocalSaplingCheck.run keys owner j with
   | .error e =>
     trace.modify (·.push (.mkObj (("accepted",toJson false) :: fields ++ refused e)))
-    return .error (failure e)
+    return .error (failure j e)
   | .ok none => return .error (.provider "local-sapling-association")
   | .ok (some checked) =>
     let w := checked.site.wire
@@ -91,7 +92,7 @@ private def nativeCheck (observe : NU8RedJubjub.Observers) (i : Nat) (j : MixedS
   match observe.action with
   | none =>
     if !(MixedShielded.association j e) then return .error (mixedError .association)
-    if !(e.receipts.all Authorization.Shielded.Receipt.accepted) then return .error (mixedError .invalid)
+    if !(e.receipts.all Authorization.Shielded.Receipt.accepted) then return .error (mixedError (.invalid j.occurrence))
     return .ok ()
   | some report =>
     let checked := RedPallas.checkJob i j e

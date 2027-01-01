@@ -37,7 +37,7 @@ Proof decisions are never attributed to a signature. -/
 def checkCalls (i : Nat) (j : Job) : List Step → List Receipt → Report
   | [], [] => ⟨.ok (),[]⟩
   | .proof _ _ _ :: ps, r :: rs =>
-    if r.accepted then checkCalls i j ps rs else stop (.rejected "Sapling proof")
+    if r.accepted then checkCalls i j ps rs else stop (.rejected (.comparedSaplingProof j.occurrence))
   | .signature site use :: ps, r :: rs =>
     let computed := use.verify site
     let obs : Observation := ⟨i,j,site,use,computed,r.accepted⟩
@@ -45,13 +45,13 @@ def checkCalls (i : Nat) (j : Job) : List Step → List Receipt → Report
     else if computed then
       let next := checkCalls i j ps rs
       ⟨next.result,obs :: next.observations⟩
-    else ⟨.error (.rejected "RedJubjub signature"),[obs]⟩
+    else ⟨.error (.rejected (.comparedRedJubjub j.occurrence)),[obs]⟩
   | _, _ => mismatch
 
 def unrelated (j : Job) (e : Evidence) : Report :=
   if !MixedShielded.association j e then mismatch
   else if e.receipts.all Receipt.accepted then ⟨.ok (),[]⟩
-  else stop (mixedError .invalid)
+  else stop (mixedError (.invalid j.occurrence))
 
 /-- An independently derived key, exact arguments and order are mandatory,
 including on a negative individual receipt. Transport separately checks the
@@ -63,14 +63,14 @@ def checkInputs (i : Nat) (j : Job) (e : Evidence) {w : Wire} (x : Inputs w) : R
     checkCalls i j steps e.receipts
   else mismatch
 
-def prepareFailure : Refusal → Failure
+def prepareFailure (j : Job) : Refusal → Failure
   | .shape => .provider "Sapling source inventory"
-  | .fields _ => .rejected "Sapling representation"
+  | .fields _ => .rejected (.saplingSource j.occurrence)
   | .variant => .unsupported "Sapling signature variant"
 
 @[no_expose] def checkJob (i : Nat) (j : Job) (e : Evidence) : Report :=
   match prepare j with
-  | .error f => stop (prepareFailure f)
+  | .error f => stop (prepareFailure j f)
   | .ok none => unrelated j e
   | .ok (some ⟨_,x⟩) => checkInputs i j e x
 

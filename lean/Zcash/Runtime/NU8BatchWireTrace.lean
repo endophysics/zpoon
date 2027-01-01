@@ -72,7 +72,7 @@ inductive Visit (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p)
       (associated : (Batch.Residual.mk e.derived proof binding).associated g = true)
       (reached : residual r.position r.job e s = .ok (.ok ()) t)
       (negative : (Batch.Residual.mk e.derived proof binding).accepted = false) :
-      Visit h live full residual r packet s t (.error (mixedError .invalid)) []
+      Visit h live full residual r packet s t (.error (mixedError (.invalid r.job.occurrence))) []
   | owner (call : OwnerCall h live) (slot : r.group = some call.group)
       (decoded : decodeResidual packet = .ok e) (cards : e.receipts = [proof,binding])
       (associated : (Batch.Residual.mk e.derived proof binding).associated call.group = true)

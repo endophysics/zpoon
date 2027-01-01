@@ -69,11 +69,16 @@ inductive Refusal where
 
 def classify : Refusal → Status
   | .historical e => Zcash.Chain.Historical.Selection.classify e
-  | .modern (.rejected _) => .rejected
+  | .modern (.rejected _) | .modern (.malformed _) => .rejected
   | .modern .timeDeferred => .timeDeferred
-  | .modern (.unsupported _) => .unsupported
-  | .modern (.provider _) | .modern (.operational _) => .blocked
-  | .modern (.stale _) | .context => .stale
+  | .modern (.unsupported _) | .modern (.deployment _) | .modern (.unsupportedCause ..) => .unsupported
+  | .modern (.context .unknownParent) => .unknownParent
+  | .modern (.context .pending) => .pending
+  | .modern (.context _) => .wrongContext
+  | .modern (.provider _) | .modern (.operational _) | .modern (.operation ..)
+  | .modern (.quota _) => .blocked
+  | .modern (.stale _) => .stale
+  | .context => .wrongContext
 
 structure Checked (c : Controller) (x : Request) where private mk ::
   image : Image

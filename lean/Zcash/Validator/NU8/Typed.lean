@@ -346,7 +346,7 @@ theorem CheckedSource.ownership {h before x budget spool m recipes root paid ent
     (bound : OwnedBy before d) : OwnedBy after d :=
   ⟨checked.providers.2.trans bound.providers,checked.batch.trans bound.owner⟩
 
-private theorem ownerEndpoint {state : NU8Core.Live} {d : Deployment} {budget spool log}
+theorem OwnedBy.validators {state : NU8Core.Live} {d : Deployment} {budget spool log}
     (bound : OwnedBy state d) :
     (endpointFor state spool).validators (state.session.book.current.generation + budget) =
       recordedSelector d ⟨state.old,log,none,budget⟩ (some LocalDecision.check) spool state.session.book := by
@@ -373,7 +373,7 @@ theorem CheckedSource.debits {h before x budget spool m recipes root paid entry 
         (owner before.session.book) (request x) entry) cs ∧ SessionDebits d entry exit cs path := by
   obtain ⟨_,t,_,_,_,_,_,_,ran,_,_⟩ := checked.reached
   have observed := ran
-  rw [ownerEndpoint (log := log) bound] at observed
+  rw [bound.validators (log := log)] at observed
   obtain ⟨cs,seen,charges⟩ := recorded_completion_charges frame observed
   exact ⟨checked.ownership bound,cs,seen,sessionDebits (charges.frame .same (outside t ran)) closed later⟩
 
@@ -396,7 +396,7 @@ theorem InstalledSource.debits {h before tip budget spool m recipes root paid en
         (ticket before.session.book tip) entry) cs ∧ SessionDebits d entry exit cs path := by
   obtain ⟨out,t,_,_,ran,_,_,_,_,_,_⟩ := published.reached
   have observed := ran
-  rw [ownerEndpoint (log := log) bound] at observed
+  rw [bound.validators (log := log)] at observed
   obtain ⟨cs,seen,charges⟩ := recorded_publication_charges frame observed
   exact ⟨(published.ownership bound).1,cs,seen,sessionDebits (charges.frame .same (outside out t ran)) closed later⟩
 

@@ -138,6 +138,10 @@ public theorem blakeExchange_concrete {p : Providers} {trace requests}
   | .ironwood job (.note index stop) => .localRecovery (.ironwood job index stop)
   | .orchard job (.note index stop) => .localRecovery (.orchard job index stop)
   | .header _ (.equihash .unsupportedProfile) => .provider
+  | .header _ (.equihash .invalidSolution) => .localHeader .equihash
+  | .header _ .proofOfWork => .localHeader .proofOfWork
+  | .header _ .merkle => .localHeader .merkle
+  | .header _ .mutated => .localHeader .mutated
   | .commitment _ .mismatch => .prepare .headerCommitment
   | error => .finish error.validation
 
@@ -244,7 +248,7 @@ provider, authorizer, job allocation or historical issuance path. -/
 public def attemptWith (p : Providers) (limit : Nat)
     (realize : Backend Transport → Backend Transport) (localSprout : Bool := false)
     (actions : Option ActionPolicy := none) : Checker IO := fun c input => do
-  if c.generation ≥ limit then return .error .resource
+  if c.generation ≥ limit then return .error .attemptBudget
   if p.rejectsNextEra c.active.state then return .error .signatureDeployment
   try
     let mode := (actions.map ActionPolicy.mode).getD .native
@@ -336,7 +340,10 @@ public def observe (initial : State) (consensus : Json) (s : State) : IO Json :=
 
 public def code : Failure → String
   | .stale => "stale" | .record => "record" | .unavailable => "unavailable"
-  | .provider => "provider" | .resource => "resource"
+  | .provider => "provider" | .resource | .attemptBudget => "resource"
+  | .spool => "report"
+  | .wire _ => "wire"
+  | .localHeader _ => "finish"
   | .signatureDeployment => "joinsplit-signature-unsupported"
   | .prepare (.prepare (.unsupported .nu8)) => "capability"
   | .prepare (.prepare .localFuture) => "local-future"
@@ -382,7 +389,7 @@ public def localSaplingDetail (job : Job) (error : SaplingFailure) : Json :=
   | .signature spend => [("spend", toJson spend)]
   | .inventory circuit ordinal => [("role", toJson (RedJubjub.role circuit)), ("ordinal", toJson ordinal)]
   | .proof circuit ordinal error =>
-    [("role", toJson (RedJubjub.role circuit)), ("ordinal", toJson ordinal), ("checkError", toJson error)]
+    [("role", toJson (RedJubjub.role circuit)), ("ordinal", toJson ordinal), ("checkError", toJson (reprStr error))]
 
 public def prepare (p : Providers) (c : Controller) (source : Input)
     (actions : Option ActionPolicy := none) : IO (Except Failure Pending) := do

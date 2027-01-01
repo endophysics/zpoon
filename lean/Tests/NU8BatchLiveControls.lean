@@ -210,7 +210,7 @@ private def aba (oldProviders newProviders : Providers) (parent : Retained.Contr
         request1.opportunity.plan.owner.generation == returned.generation &&
         installed.checked.assurance.tickets == [1]) "wrong ticket was retained after the late callback"
       let exhausted ← change newProviders published [installed.issued] [h601]
-      refused published exhausted (.operational "SpendAuth batch attempt cap")
+      refused published exhausted (.quota ⟨.spendAuthLifetime, some 1, some 0, some 2⟩)
       residual exhausted originalJob earlyStages
       require ((← draw.get) == 2) "abandonment restored attempt credit"
       let last ← ticketState h 2 0 1
@@ -253,7 +253,7 @@ private def groupLimit (p : Providers) (plan : Parallel.Plan) (n : Nat) : IO Jso
   let seen : List Json ← field bundle "actions"
   let (kind, code, expectedFailure) := if n == 16 then
     ("unsupported", "capability", Failure.unsupported "shielded request")
-    else ("invalid", "proof-length", Failure.rejected "shielded input")
+    else ("invalid", "proof-length", Failure.rejected .shieldedInput)
   require (seen.length == n && (q.getObjValAs? Bool "skipSpendAuth").toOption == (if n == 16 then some true else none) &&
     (← field fault "kind") == kind && (← field fault "code") == code &&
     (match r with | .error e => decide (e = expectedFailure) | .ok _ => false))

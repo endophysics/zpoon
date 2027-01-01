@@ -157,7 +157,8 @@ private theorem Live.atTicket_some {pending : Pending} (ok : live.atTicket ticke
 
 private theorem State.reserve_audit_short {s : State session cap} {r : ReservedChunk}
     (empty : live.pending = none) (short : s.auditShort r) :
-    s.reserve live r = (.error (.operational "SpendAuth batch attempt cap"), none) := by
+    s.reserve live r = (.error (lifetimeQuota (r.opportunity.after.length + 1)
+      (cap - s.owner.issued.size) s.owner.issued.size), none) := by
   simp only [State.reserve, empty, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, if_pos short]
   rfl
 
@@ -984,6 +985,20 @@ private theorem LockModel.walk_underfunded_audit {h : Handle} (model : LockModel
 public def Handle.auditAttempts (h : Handle) (g : Parallel.SpendBatch.Group p) : Nat :=
   (g.chunks h.config.width).length
 
+private theorem LockModel.underfunded_audit_trace {h : Handle} (model : LockModel h) {t : Token p}
+    {g : Parallel.SpendBatch.Group p} (strict : StrictStart h t u)
+    (short : h.cap < (model.state u).owner.issued.size + h.auditAttempts g)
+    (trace : ReachedCharges h t g u cs) : cs = [] := by
+  rcases trace with ⟨_,_,_,rfl⟩ | ⟨mode,invocation,a,started,collected⟩
+  · rfl
+  have := strict mode invocation a started
+  subst mode
+  rcases collected with ⟨_,rfl⟩ | ⟨_,_,walked⟩
+  · rfl
+  have spent : (model.state u).owner.issued.size ≤ (model.state a).owner.issued.size := by
+    simpa using (model.start_history started).monotone.1.length_le
+  exact model.walk_underfunded_audit (short.trans_le (Nat.add_le_add_right spent _)) walked
+
 /-- If the live strict owner's remaining budget cannot fund the whole group,
 the actual call reaches no debit of its own. The ledger may still advance
 through other legal interleavings. -/
@@ -994,18 +1009,36 @@ public theorem LockModel.run_underfunded_audit {h : Handle} (model : LockModel h
     (ran : run h t g u = .ok result v) :
     ReachedCharges h t g u [] ∧ (model.state u).Charges (model.state v) [] := by
   obtain ⟨cs,trace,paid,_⟩ := model.run_charges ran
+  exact (model.underfunded_audit_trace strict short trace) ▸ ⟨trace,paid⟩
+
+/-- The selected local-Action checked entrypoint has the same whole-group
+preflight, without any individual or aggregate attempt on a short cap. -/
+public theorem LockModel.runChecked_underfunded_audit {h : Handle} (model : LockModel h) {t : Token p}
+    {g : Parallel.SpendBatch.Group p} {result : Except Failure (CheckedSpends g)}
+    (strict : StrictStart h t u)
+    (short : h.cap < (model.state u).owner.issued.size + h.auditAttempts g)
+    (ran : runChecked h t g u = .ok result v) :
+    ReachedCharges h t g u [] ∧ (model.state u).Charges (model.state v) [] := by
+  obtain ⟨cs,trace,paid,_⟩ := model.runChecked_charges ran
+  exact (model.underfunded_audit_trace strict short trace) ▸ ⟨trace,paid⟩
+
+/-- Rejected preflight admission or a short strict signature budget cannot
+issue a chunk for this actual checked call. Concurrent owner operations may
+still advance the ledger at their own indices. -/
+private theorem LockModel.runChecked_preflight {h : Handle} (model : LockModel h) {t : Token p}
+    {g : Parallel.SpendBatch.Group p} {result : Except Failure (CheckedSpends g)}
+    (preflight : ∀ mode ix w, StartedIn h t u mode ix w →
+      ¬ (g.WorkerAdmitted ∧ (mode = .strict → g.members.length ≤ h.config.quota.val)))
+    (ran : runChecked h t g u = .ok result v) :
+    ReachedCharges h t g u [] ∧ (model.state u).Charges (model.state v) [] := by
+  obtain ⟨cs,trace,paid,_⟩ := model.runChecked_charges ran
   have empty : cs = [] := by
-    rcases trace with ⟨_,_,_,rfl⟩ | ⟨mode,invocation,a,started,collected⟩
+    rcases trace with ⟨_,_,_,rfl⟩ | ⟨mode,invocation,_,started,collected⟩
     · rfl
-    have := strict mode invocation a started
-    subst mode
-    rcases collected with ⟨_, rfl⟩ | ⟨_,_,walked⟩
+    rcases collected with ⟨_,rfl⟩ | ⟨admitted,funded,_⟩
     · rfl
-    have spent : (model.state u).owner.issued.size ≤ (model.state a).owner.issued.size := by
-      simpa using (model.start_history started).monotone.1.length_le
-    exact model.walk_underfunded_audit (short.trans_le (Nat.add_le_add_right spent _)) walked
-  subst cs
-  exact ⟨trace,paid⟩
+    · exact (preflight mode invocation _ started ⟨admitted,funded⟩).elim
+  exact empty ▸ ⟨trace,paid⟩
 
 /-- Entries actually returned by the real group collector name the exact
 charged requests and finalized rows. No provider/entropy correctness is required. -/

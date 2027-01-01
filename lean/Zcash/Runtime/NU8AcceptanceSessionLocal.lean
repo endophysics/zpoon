@@ -5,6 +5,7 @@ public import Zcash.Runtime.NU8AcceptanceSessionTrio
 public import Zcash.Runtime.NU8SourceOperating
 public import Zcash.Runtime.NU8SourceOperatingModes
 public import Zcash.Runtime.NU8SourceSupplyStartup
+public import Zcash.Runtime.NU8LateWorker
 import all Zcash.Runtime.NU8ServeProof
 import all Zcash.Runtime.NU8Acceptance
 import all Zcash.Runtime.NU8AttemptCapacity
@@ -228,7 +229,7 @@ private theorem observed_spool_refuses {p check session attempts execution live 
       At (attempts.record row) t (fun accepted u => accepted = false ∧ live u))
     (cleanup : Live live (closeRefused p)) (initial : live s) :
     At (observedWorker p (some check) session attempts execution q) s
-      (fun r t => live t ∧ r = .error (.operational "attempt spool")) := by
+      (fun r t => live t ∧ r = .error (.operation .spool "attempt spool")) := by
   unfold observedWorker NU8Acceptance.observedCheck
   apply (At.capture (refs.allocOwned (none : Option Report.AttemptRecord) s initial)).bind
   intro record u ⟨created,owned,hu⟩
@@ -260,7 +261,7 @@ theorem valid_spool_refuses {m p check action parent generation raw i session at
     (cleanup : Live live (closeRefused p)) (initial : live s) :
     ∃ trees mmr, SourceHistory.Canonical m parent generation raw i trees mmr ∧
       At (observedWorker p (some check) session attempts execution (scope parent generation raw)) s
-        (fun r t => live t ∧ r = .error (.operational "attempt spool")) := by
+        (fun r t => live t ∧ r = .error (.operation .spool "attempt spool")) := by
   obtain ⟨trees,mmr,plan,original,r,canon,realization,selected⟩ := source.selected session
   refine ⟨trees,mmr,canon,observed_spool_refuses effects.refs ?_ spool cleanup initial⟩
   intro cell trace world cells alive output
@@ -336,7 +337,9 @@ structure LocalSources (cfg : Context) (m : Meaning) (check : ActionCheck)
         WorkHost m cfg.providers check (deterministic c) provisioned (effects remaining).refs parent generation raw i session s ∧
         (∀ row t, ObservedAt cfg.providers (some check) session q s row t cfg.execution → live remaining t →
           At (attempts.record row) t (fun accepted u => accepted = true ∧ live remaining u))
-    | .reject why => EarlyRefusal q why ∧ EarlyServices cfg.providers check q session attempts cfg.execution s (live remaining)
+    | .reject why =>
+        (EarlyRefusal q why ∧ EarlyServices cfg.providers check q session attempts cfg.execution s (live remaining)) ∨
+        (LateRefusal q why ∧ LateServices cfg.providers check q session attempts cfg.execution s (live remaining) why)
     | .spoolRefusal i => SourceCandidate m profile rules parent generation raw i ∧
         WorkHost m cfg.providers check (deterministic c) provisioned (effects remaining).refs parent generation raw i session s ∧
         (∀ row t, ObservedAt cfg.providers (some check) session q s row t cfg.execution → live remaining t →
@@ -365,13 +368,17 @@ theorem LocalSources.deliver {cfg m check profile rules script deterministic pro
       exact ⟨.valid source.domain source.allowed canonical,by rw [intended]; exact ⟨trees,mmr,canonical,rfl⟩⟩
   | reject why =>
     rw [intended] at supply
-    obtain ⟨source,services⟩ := supply
-    exact (early_refuses profile source (localSource.effects remaining) services initial).weaken
-      fun _ _ ⟨alive,returned⟩ => by
-        refine ⟨alive,?_⟩
-        rw [returned]
-        change expected m cfg.providers.scripts.pq.identity script c.active.state.view c.generation raw (.error why)
-        exact ⟨source.candidate,by rw [intended]⟩
+    have refused : Candidate m cfg.providers.scripts.pq.identity c.active.state.view c.generation raw (.error why) ∧
+        At (observedWorker cfg.providers (some check) before.installed.1.session attempts cfg.execution
+          (scope c.active.state.view c.generation raw)) s (fun r t => live remaining t ∧ r = .error why) := by
+      rcases supply with ⟨source,services⟩ | ⟨source,services⟩
+      · exact ⟨source.candidate,early_refuses profile source (localSource.effects remaining) services initial⟩
+      · exact ⟨.late source,late_refuses profile source (localSource.effects remaining) services initial⟩
+    exact refused.2.weaken fun _ _ ⟨alive,returned⟩ => by
+      refine ⟨alive,?_⟩
+      rw [returned]
+      change expected m cfg.providers.scripts.pq.identity script c.active.state.view c.generation raw (.error why)
+      exact ⟨refused.1,by rw [intended]⟩
   | spoolRefusal i =>
     rw [intended] at supply
     obtain ⟨source,work,spool,cleanup⟩ := supply
@@ -381,7 +388,7 @@ theorem LocalSources.deliver {cfg m check profile rules script deterministic pro
       refine ⟨alive,?_⟩
       rw [returned]
       change expected m cfg.providers.scripts.pq.identity script c.active.state.view c.generation raw
-        (.error (.operational "attempt spool"))
+        (.error (.operation .spool "attempt spool"))
       exact ⟨.spool (.valid source.domain source.allowed canonical),by rw [intended]⟩
 
 namespace TrioWire

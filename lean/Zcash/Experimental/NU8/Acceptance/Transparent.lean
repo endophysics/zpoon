@@ -35,8 +35,11 @@ inductive Failure where
 /-- Association errors and unavailable implementations are not consensus refusals. -/
 def policyFailure (e : Policy.Failure) : Failure :=
   match e with
-  | .authorization "association" => .providerPolicy e
-  | .authorization "unsupported" => .capability e
+  | .authorization .association
+  | .authorization (.legacyAssociation _)
+  | .authorization (.pqAssociation _)
+  | .resource .association | .resource .interval => .providerPolicy e
+  | .authorization .unsupported => .capability e
   | _ => .consensusPolicy e
 
 def oldFailure (e : OldScript.Error) : Failure :=
@@ -63,9 +66,10 @@ V7 refusal with its exact prefix, or complete V7 replay before PQ or charging.
 A policy association error already reports the same failure as bad readback
 and need not establish that any record was reached. -/
 def readbackLegacy : Failure → Bool
-  | .consensusPolicy (.authorization "legacyScript")
-  | .consensusPolicy (.authorization "pqScript")
-  | .capability (.authorization "unsupported")
+  | .consensusPolicy (.authorization (.legacyScript ..))
+  | .consensusPolicy (.authorization (.pqScript ..))
+  | .capability (.authorization .unsupported)
+  | .providerPolicy (.resource _)
   | .consensusPolicy (.resource _) => true
   | _ => false
 
@@ -79,11 +83,11 @@ def guardResult (profile : ScriptLocal.Profile) (answers : Policy.Answers) (old 
     else .error (.providerOld .association)
   | .error e =>
     if readbackLegacy e && !Legacy.scriptCheck profile answers.legacy.records then
-      .error (.providerPolicy (.authorization "association"))
+      .error (.providerPolicy (.authorization .association))
     else .error e
   | .ok r =>
     if scriptCheck profile answers old then .ok r
-    else .error (.providerPolicy (.authorization "association"))
+    else .error (.providerPolicy (.authorization .association))
 
 def checkLocal (profile : ScriptLocal.Profile) (p : Policy.Prepared) (build : PQ.Build)
     (answers : Policy.Answers) (old : OldScript.Transcript) : Except Failure Policy.PolicyChecked :=

@@ -2,6 +2,7 @@
 from hashlib import sha256
 from report_transport import (FRAME_BYTES, HEX, LEGACY_FRAME_BYTES, LEGACY_TOTAL_BYTES, PAYLOAD_BYTES,
                               UNBOUND_REQUEST, ProtocolError, Report, ReportFile, SpoolArray,
+                              cause_schema, check_cause,
                               array, canonical_sha, decode_frame, identical, iter_wire, logical_file, nat,
                               read_report, require, IncompleteReport as _IncompleteReport, WorkerExit as _WorkerExit)
 
@@ -248,6 +249,63 @@ def _ticket(body, selector):
     return key.copy(), cut, rank
 
 
+_MODERN_RULES = {
+    'Orchard restriction', 'RedJubjub signature', 'RedPallas signature', 'Sapling proof', 'activation',
+    'bip34', 'blockSize', 'branch', 'coinbase', 'coinbaseExpiry', 'commitment', 'commitment encoding',
+    'companion', 'description', 'difficulty', 'duplicate', 'duplicate nullifier', 'empty', 'equihash',
+    'equihash solution length', 'expiry', 'fdldfOpening', 'flags', 'format', 'header-context', 'header-time',
+    'header-version', 'height', 'history header commitment', 'history leaf metadata', 'invalid-note',
+    'ironwoodLimit', 'legacy script', 'legacyScript', 'local-action-binding', 'local-action-proof',
+    'local-action-randomized-key', 'local-action-source', 'local-action-spend', 'local-sapling-binding',
+    'local-sapling-output-proof', 'local-sapling-source', 'local-sapling-spend', 'local-sapling-spend-proof',
+    'map', 'merkle', 'metadata', 'nonfinal', 'orchard', 'orchardLimit', 'payload', 'payout', 'policy',
+    'pqOutput', 'pqScript', 'pqScriptSize', 'proof of work', 'proofLength', 'registry', 'resolution',
+    'sapling', 'saplingLimit', 'shape', 'sharedLimit', 'shielded aggregate proof', 'shielded anchor',
+    'shielded authorization', 'shielded input', 'sigops', 'target', 'tree capacity', 'tree construction',
+    'work',
+}
+_SELECTOR_STATUS = {
+    'announced', 'pending', 'checked', 'rejected', 'timeDeferred', 'blocked', 'unsupported',
+    'unknownParent', 'wrongContext', 'stale', 'duplicate', 'missingAnchor', 'outsideAnchor',
+    'pruned', 'horizon', 'empty', 'activeExcluded', 'mismatch', 'published',
+}
+_MODERN_FAILURE = {
+    'timeDeferred': ('deferred',), 'rejected': ('malformed', 'rejected'),
+    'unsupported': ('unsupported', 'context'), 'operational': ('operational', 'quota'),
+    'provider': ('operational',), 'stale': ('ownership',),
+}
+
+
+def _modern_cause(row, *, opening=False):
+    status = row.get('status')
+    require(type(status) is str, 'invalid NU8 cause status')
+    success = status == 'ok' or (opening and status in ('initialized', 'cancelled'))
+    cause = check_cause(row, not success, _MODERN_RULES)
+    if cause is not None:
+        require(cause['category'] in _MODERN_FAILURE.get(status, ()), 'conflicting NU8 cause status')
+        code = cause['code']
+        if code.startswith(('local-action-', 'local-sapling-')):
+            require('txIndex' in cause, 'missing local cause occurrence')
+        if code.startswith('local-action-'):
+            require('pool' in cause, 'missing Action cause pool')
+        if code in ('local-sapling-spend-proof', 'local-sapling-output-proof', 'local-sapling-spend',
+                    'local-action-spend', 'legacyScript', 'pqScript', 'legacy script', 'invalid-note'):
+            require('itemIndex' in cause, 'missing original cause site')
+    return cause
+
+
+def _attempt_cause(row, body, selector):
+    if 'causeSchema' not in body:
+        require('cause' not in row, 'unversioned NU8 cause')
+        return
+    if row.get('phase') == 'historical':
+        check_cause(row, row.get('status') != 'ok')
+    else:
+        cause = _modern_cause(row)
+        if not selector and cause is not None and row.get('diagnosticsOmitted') != 'spool':
+            require(identical(cause, body.get('cause')), 'foreign terminal NU8 cause')
+
+
 def _attempts(body, owner, prior, deployment, request):
     rows = body.get('attempts', [] if deployment is None else None)
     require(array(rows), 'NU8 attempt inventory')
@@ -256,6 +314,7 @@ def _attempts(body, owner, prior, deployment, request):
         for row in rows:
             require(isinstance(row, dict) and 'execution' not in row and 'signatureDeployment' not in row,
                     'unannounced NU8 selection')
+            _attempt_cause(row, body, len(owner) == 3)
         return None
 
     mode, sdk, profile, activation = deployment
@@ -342,6 +401,7 @@ def _attempts(body, owner, prior, deployment, request):
                 and row.get('raw') == raw and identical(row.get('receivedAt'), received)
                 and row.get('phase') == ('historical' if historical else 'modern'),
                 'NU8 attempt owner, source, parent, profile, height or phase mismatch')
+        _attempt_cause(row, body, selector)
         detail = row.get('diagnosticsOmitted')
         require(('diagnosticsOmitted' not in row or detail in ('limit', 'spool'))
                 and type(row.get('status')) is str and bool(row['status'])
@@ -379,6 +439,7 @@ class ReportReader:
         self.frame_bytes = frame_bytes
         self.invocation = 0
         self.session = None
+        self.cause_schema = None
         self.streamed = None
         self.deployment = None
         self.prior = None
@@ -453,7 +514,15 @@ class ReportReader:
                     require(self.invocation == 0, 'changed NU8 startup selection')
                     deployment = _opening(body, owner)
                 request = selector_request if len(owner) == 3 else acceptance_request
+                schema = cause_schema(body, self.cause_schema)
+                if schema and len(owner) == 2:
+                    _modern_cause(body, opening=True)
+                else:
+                    require('cause' not in body, 'unexpected NU8 terminal cause')
+                if schema and len(owner) == 3:
+                    require(status in _SELECTOR_STATUS, 'unknown selector status')
                 self.prior = _attempts(body, owner, self.prior, deployment, request)
+                self.cause_schema = schema
                 self.deployment = deployment
             except ProtocolError:
                 owned.close()

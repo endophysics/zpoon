@@ -60,9 +60,9 @@ def Output.project (r : Output) := r.note.project r.index
 
 def Refusal.failure : Refusal → Failure
   | .source _ => .operational "recovery source"
-  | .note _ stop =>
-    if stop.stage = .transcript then .operational "local recovery contract"
-    else .rejected "invalid-note"
+  | .note i stop =>
+    if stop.stage = .transcript then .operation .association "local recovery contract"
+    else .rejected (.recovery i (some stop.stage))
 
 def Run.replies (job : RecoveryJob) (r : Run) : Except Failure Replies :=
   match r.refused with

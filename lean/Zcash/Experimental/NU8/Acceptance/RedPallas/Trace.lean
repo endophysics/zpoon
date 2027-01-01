@@ -55,7 +55,7 @@ theorem local_negative {i j c op} (atCall : operation i j c = some op) (invalid 
     (cs : List Call) (r : Receipt) (rs : List Receipt) :
     checkCalls i j (c :: cs) (r :: rs) =
       ⟨if r.accepted then .error (.provider "RedPallas disagreement")
-        else .error (.rejected "RedPallas signature"), [⟨op,false,r.accepted⟩]⟩ := by
+        else .error (.rejected (.comparedRedPallas j.occurrence)), [⟨op,false,r.accepted⟩]⟩ := by
   cases hr : r.accepted <;> simp [checkCalls,atCall,op.reject_iff.mpr invalid,hr]
 
 def positive (op : Operation) : Observation := ⟨op,true,true⟩

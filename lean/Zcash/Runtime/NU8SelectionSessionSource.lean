@@ -2,6 +2,8 @@ module
 
 public import Zcash.Runtime.NU8CapacityCharged
 public import Zcash.Runtime.NU8HistoricalDelivery
+public import Zcash.Runtime.NU8LateSource
+public import Zcash.Runtime.NU8SelectionSessionHistoricalFailure
 import all Zcash.Runtime.NU8CapacityCharged
 import all Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8RouteCapacity
@@ -112,7 +114,7 @@ theorem SelectorEdgeSupply.run {e m recipes deterministic live host limit paid c
     exact At.pure ⟨initial,trivial⟩
   | budgetRefusal lane empty spent =>
     have noCheck : (e.validators limit).modern c.session (modernScope c x) s =
-        .ok (.error (.operational "attempt budget")) s := by
+        .ok (.error (attemptQuota (modernScope c x).input.job limit)) s := by
       change (NU8Selection.observedValidators e.historical e.providers e.action e.attempts id
         (fun _ => none) e.memo limit).modern c.session (modernScope c x) s = _
       have block : limit ≤ (modernScope c x).input.job := spent
@@ -223,15 +225,22 @@ theorem selectorEarlyWork_headerWorkspace {q host candidate} (admitted : Support
 diagnostic was appended in the same call that refused the candidate. -/
 inductive SelectorStopCause where
   | route (reason : Refusal)
-  | modernQuota
+  | modernQuota (job limit : Nat)
   | early (reason : Failure)
+  | late (reason : Failure)
+  | historicalAction (check : Zcash.Primitives.Ironwood.Input → Validation.Historical.Ironwood.LocalAuthorization.Verdict)
+      (scope : Validation.Historical.MixedBlockValidation.Prepared)
+      (negative : Zcash.Primitives.Historical.Job → Validation.Historical.Ironwood.LocalAuthorization.Error → Prop)
+      (reason : Validation.Historical.Ironwood.LocalAuthorization.Error)
   | historicalQuota
 
 def SelectorStopCause.reason : SelectorStopCause → Refusal
   | .route reason => reason
-  | .modernQuota => .modern (.operational "attempt budget")
+  | .modernQuota job limit => .modern (attemptQuota job limit)
   | .early reason => .modern reason
-  | .historicalQuota => .historical .resource
+  | .late reason => .modern reason
+  | .historicalAction _ _ _ reason => .historical (.localAction reason)
+  | .historicalQuota => .historical .attemptBudget
 
 inductive SelectorStopCause.Reached (e : Endpoint) (limit : Nat) (c : Controller) (x : Request)
     (s : World) : World → SelectorStopCause → Prop where
@@ -240,7 +249,7 @@ inductive SelectorStopCause.Reached (e : Endpoint) (limit : Nat) (c : Controller
   | modernQuota (lane : Zcash.Experimental.NU8.Selection.route c.active.image = .ok .activation ∨
       Zcash.Experimental.NU8.Selection.route c.active.image = .ok .modern)
       (short : limit ≤ c.generation) :
-      SelectorStopCause.Reached e limit c x s s .modernQuota
+      SelectorStopCause.Reached e limit c x s s (.modernQuota (modernScope c x).input.job limit)
   | early {why : Failure} (source :
       (¬ Supported (modernScope c x) ∧ why = domainFailure (modernScope c x)) ∨
       (Supported (modernScope c x) ∧ Economics.staged (Digest.send Digest.sha) (modernScope c x) = .error why) ∨
@@ -248,6 +257,15 @@ inductive SelectorStopCause.Reached (e : Endpoint) (limit : Nat) (c : Controller
         Economics.staged (Digest.send Digest.sha) (modernScope c x) = .ok candidate ∧
         Header.prepare (modernScope c x) candidate.prepared.block = .error why)) :
       SelectorStopCause.Reached e limit c x s t (.early why)
+  | late {why : Failure} (lane : Zcash.Experimental.NU8.Selection.route c.active.image = .ok .activation ∨
+      Zcash.Experimental.NU8.Selection.route c.active.image = .ok .modern)
+      (empty : x.block.receipts.isEmpty = true)
+      (source : NU8AcceptanceSession.LateRefusal (modernScope c x) why) :
+      SelectorStopCause.Reached e limit c x s t (.late why)
+  | historicalAction {m check scope negative why}
+      (lane : Zcash.Experimental.NU8.Selection.route c.active.image = .ok .historical)
+      (source : SourceHistorical.ActionRefusal m (historicalParent c) x.block check scope negative why) :
+      SelectorStopCause.Reached e limit c x s t (.historicalAction check scope negative why)
   | historicalQuota (lane : Zcash.Experimental.NU8.Selection.route c.active.image = .ok .historical)
       (short : limit ≤ c.generation)
       (row : HistoricalQuotaRecorded e.historical e.providers e.action e.attempts e.memo
@@ -277,6 +295,22 @@ theorem SelectorInterruption.stopped {e limit m recipes root paid c xs s t cause
     refine .next ok ran ?_
     have rest := ih (n+1)
     simpa only [install,Nat.add_assoc,Nat.add_comm 1] using rest
+
+/-- Recover the exact failed occurrence without exposing any private
+    accepted certificates beyond the reached source trace. -/
+theorem SelectorInterruption.terminal {e limit m recipes root paid c xs s t cause k}
+    (work : SelectorInterruption e limit m recipes root paid c xs s t cause k) :
+    ∃ (actual : Controller) (x : Request) (u : World), xs[k]? = some x ∧
+      actual.generation = c.generation + k ∧ actual.session = c.session ∧
+      checkM (e.validators limit) actual x u = .ok (.error cause.reason) t ∧ cause.Reached e limit actual x u t := by
+  induction work with
+  | here ran reached => exact ⟨_,_,_,rfl,rfl,rfl,ran,reached⟩
+  | next ok _ _ _ ih =>
+    obtain ⟨actual,x,u,index,issued,session,ran,reached⟩ := ih
+    refine ⟨actual,x,u,?_,?_,session,ran,reached⟩
+    · exact index
+    · simp only [install] at issued
+      omega
 
 /-- A receiving ordinal is checked only at its prior retained parent.
 Registry refusals are computed without any dispatch. On a real check, the
@@ -451,7 +485,10 @@ private theorem classify_ne_published (reason : Refusal) : classify reason ≠ .
   | historical why =>
     unfold classify Chain.Historical.Selection.classify
     repeat' first | decide | split
-  | modern why => cases why <;> simp [classify]
+  | modern why =>
+    cases why <;> simp [classify]
+    rename_i reason
+    cases reason <;> simp [classify]
   | context => decide
 
 theorem SelectorPublicationOutcome.winningTip {e m recipes root paid book key budget s t r}

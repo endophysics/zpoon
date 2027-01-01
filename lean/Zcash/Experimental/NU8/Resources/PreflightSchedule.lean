@@ -28,7 +28,7 @@ def entered (d : Policy.Deployment) (q : Block.Input) : Bool :=
     | .ok c =>
       if view.transactions.isEmpty then false else
       if view.transactions.length.nextPowerOfTwo > MixedBlockCommitments.maxPaddedLeaves then false else
-      match Policy.inspectAll (Policy.checkFormat c) view.transactions with
+      match Policy.inspectAll (Policy.inspectFormat c) view.transactions.zipIdx with
       | .error _ => false
       | .ok _ => true
 

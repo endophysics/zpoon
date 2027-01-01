@@ -149,7 +149,7 @@ theorem recordedSelectorVisit {old providers action attempts memo budget session
     {result : Except Failure (Ready q)} (entered : q.input.job < budget)
     (ran : (recordedSelectionChecks old providers action attempts memo budget).modern session q s = .ok result t) :
     ∃ visit : RecordedModernVisit providers action session q s,
-      result = visit.result ∨ result = .error (.operational "attempt spool") := by
+      result = visit.result ∨ result = .error (.operation .spool "attempt spool") := by
   unfold recordedSelectionChecks NU8Selection.observedValidators at ran
   dsimp only at ran
   simp only [Nat.not_le.mpr entered,↓reduceIte] at ran

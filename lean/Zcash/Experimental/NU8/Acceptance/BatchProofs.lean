@@ -153,15 +153,15 @@ inductive AuditRows (p : Parallel.Plan) :
   | next (checked : check i j (.individual e mark : Reply p) = .ok ())
       (tail : AuditRows p (i+1) js es result) :
       AuditRows p i (j :: js) (e :: es) (result.map (.individual e mark :: ·))
-  | negative (checked : check i j (.individual e mark : Reply p) = .error .invalid) :
-      AuditRows p i (j :: js) (e :: es) (.error .invalid)
+  | negative (checked : check i j (.individual e mark : Reply p) = .error (.invalid j.occurrence)) :
+      AuditRows p i (j :: js) (e :: es) (.error (.invalid j.occurrence))
   | residualNegative {g : Group p} {e : Residual} {spends : List Receipt}
       (slot : g.position = i) (eligible : eligible g = true)
       (associated : Residual.associated g e = true) (negative : e.accepted = false)
       (ordinary : MixedShielded.association (.modern g.modern)
         (.mk e.derived (e.proof :: (spends ++ [e.binding]))) = true) :
       AuditRows p i (.modern g.modern :: js) (.mk e.derived (e.proof :: (spends ++ [e.binding])) :: es)
-        (.error .invalid)
+        (.error (.invalid g.occurrence))
 
 private theorem ordinary_cons {p} (i j e mark js es) :
     (check i j (.individual e mark : Reply p)).bind (fun _ => MixedShielded.scan js es) =
@@ -187,7 +187,9 @@ theorem AuditRows.scan_eq {p i js es result} (matched : AuditRows p i js es resu
     have invalid : (e.proof :: (spends ++ [e.binding])).all Receipt.accepted = false := by
       cases h : e.proof.accepted <;> cases b : e.binding.accepted <;>
         simp_all [Residual.accepted]
-    simp only [Except.bind,MixedShielded.scan,ordinary,MixedShielded.Evidence.receipts,invalid,↓reduceIte,Bool.false_eq_true]
+    simp only [Except.bind, MixedShielded.scan, ordinary, MixedShielded.Evidence.receipts, invalid,
+      ↓reduceIte, Bool.false_eq_true, Group.occurrence, Parallel.Task.occurrence, g.modernAt,
+      MixedShielded.Job.occurrence]
 
 private theorem AuditRows.owners_eq {p : Parallel.Plan} {i js es result rows}
     (matched : AuditRows p i js es result) (ok : result = .ok rows) :
@@ -255,8 +257,8 @@ inductive AuditCollection (build : Authorization.PQ.Build) (p : Parallel.Plan) :
       (sessions : MixedShielded.ActionSessions p.owner.session es) :
       AuditCollection build p (.ok ⟨scripts,old,rows,recovery⟩) (.ok ⟨scripts,old,es,recovery⟩)
   | negative (transparent : Transparent.check p.owner.candidate.prepared build r.scripts r.old = .ok checked)
-      (matched : AuditRows p 0 p.shielded r.shielded (.error .invalid)) :
-      AuditCollection build p (.error (mixedError .invalid)) (.ok r)
+      (matched : AuditRows p 0 p.shielded r.shielded (.error (.invalid tx))) :
+      AuditCollection build p (.error (mixedError (.invalid tx))) (.ok r)
 
 /-- A negative primitive is a consensus refusal only after the actual row
 association has checked. The other receipts need not all be positive. -/
@@ -264,7 +266,7 @@ theorem AuditRows.negative_of_receipt {p : Parallel.Plan} {i j js e es}
     (associated : MixedShielded.association j e = true)
     (mark : Bool) {receipt : Receipt} (seen : receipt ∈ e.receipts)
     (negative : receipt.accepted = false) :
-    AuditRows p i (j :: js) (e :: es) (.error .invalid) := by
+    AuditRows p i (j :: js) (e :: es) (.error (.invalid j.occurrence)) := by
   apply AuditRows.negative (mark := mark)
   have notAll : e.receipts.all Receipt.accepted ≠ true := by
     intro all
@@ -291,10 +293,10 @@ theorem AuditCollection.authorize_eq {build c w session realization limits stric
     simp only [Except.bind] at shielded
     rw [owner,actionOwner,MixedShielded.actionOwners_session_eq sessions,shielded,locals,actions]
     rfl
-  | @negative checked r passed rows =>
+  | @negative checked tx r passed rows =>
     have shielded := rows.scan_eq
-    have rejected : MixedShielded.finish w.plan r.shielded = .error .invalid := by
-      have scan : MixedShielded.scan (MixedShielded.jobs w.plan) r.shielded = .error .invalid := shielded.symm
+    have rejected : MixedShielded.finish w.plan r.shielded = .error (.invalid tx) := by
+      have scan : MixedShielded.scan (MixedShielded.jobs w.plan) r.shielded = .error (.invalid tx) := shielded.symm
       simp [MixedShielded.finish,scan,bind,Except.bind]
     simp only [Except.bind,authorize,authorizeWith,rejected]
     change Transparent.check c.prepared build r.scripts r.old = .ok checked at passed

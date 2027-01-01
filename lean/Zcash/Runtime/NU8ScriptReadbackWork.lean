@@ -133,10 +133,10 @@ or charging refusal reaches only the V7 checks. -/
   | .error e =>
     if Transparent.readbackLegacy e then
       record (checkedRecords profile Legacy.Record.events a.legacy.records) (.error e)
-        (.error (.providerPolicy (.authorization "association")))
+        (.error (.providerPolicy (.authorization .association)))
     else (.error e,0)
   | .ok r =>
-    record (checkedBoth profile a old) (.ok r) (.error (.providerPolicy (.authorization "association")))
+    record (checkedBoth profile a old) (.ok r) (.error (.providerPolicy (.authorization .association)))
 
 theorem measured_exact (profile : ScriptLocal.Profile) (a : Answers) (result : Result) :
     (measured profile a.scripts a.old result).1 = Transparent.guardResult profile a.scripts a.old result ∧

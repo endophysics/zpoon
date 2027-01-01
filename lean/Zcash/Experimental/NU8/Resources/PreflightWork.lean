@@ -206,22 +206,22 @@ theorem payload_eq (d : Policy.Deployment) (q : Block.Input) :
           Zcash.Validation.Historical.MixedBlockCommitments.maxPaddedLeaves
       · simp [empty,many,joinBytes]
       simp only [empty,many,↓reduceIte]
-      obtain ⟨fmt,format⟩ := show ∃ r, Policy.inspectAll (Policy.checkFormat c) view.transactions = r from ⟨_,rfl⟩
+      obtain ⟨fmt,format⟩ := show ∃ r, Policy.inspectAll (Policy.inspectFormat c) view.transactions.zipIdx = r from ⟨_,rfl⟩
       cases fmt with
       | error => simp [format,joinBytes]
       | ok =>
         simp only [format,Bool.not_true,Bool.false_eq_true,↓reduceIte]
-        obtain ⟨items,prep⟩ := show ∃ r, view.transactions.zipIdx.mapM (Block.prepare q.budget) = r from ⟨_,rfl⟩
+        obtain ⟨items,prep⟩ := show ∃ r, view.transactions.zipIdx.mapM (Policy.prepareTransaction q.budget) = r from ⟨_,rfl⟩
         cases items with
         | error => simp [prep,joinBytes]
         | ok items =>
           simp only [prep]
-          obtain ⟨txs,proj⟩ := show ∃ r, items.mapM Policy.project = r from ⟨_,rfl⟩
+          obtain ⟨txs,proj⟩ := show ∃ r, items.zipIdx.mapM Policy.projectTransaction = r from ⟨_,rfl⟩
           cases txs with
           | error => simp [proj,joinBytes]
           | ok xs =>
             simp only [proj]
-            cases Policy.inspectAll (Policy.inspectTx c) xs.zipIdx <;> cases Policy.checkLimits xs <;>
+            cases Policy.inspectAll (Policy.inspectTransaction c) xs.zipIdx <;> cases Policy.checkLimits xs <;>
               simp [joinBytes] <;> split <;> simp
 
 end Zcash.Experimental.NU8.Resources.PreflightWork

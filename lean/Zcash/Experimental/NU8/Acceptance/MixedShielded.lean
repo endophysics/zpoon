@@ -226,6 +226,10 @@ def jobs (p : Plan) : List Job := p.rows.flatMap fun row => match row with
   | .old r => r.pools.map (Job.old r)
   | .modern js => js.map Job.modern
 
+def Job.occurrence : Job → Nat
+  | .old r _ => r.ordinal
+  | .modern j => j.ordinal
+
 def Job.pool : Job → OldPool
   | .old _ pool => pool
   | .modern j => match j.bundle with

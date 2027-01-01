@@ -64,7 +64,10 @@ private def failureDetail (e : Branch.Failure) : Document :=
         | .invalid _ | .invalidSignature .. | .disagreement _ => "finish"
       (stage, Ironwood.branchCode error)
     | .provider => ("operational", "provider")
-    | .resource => ("operational", "resource")
+    | .resource | .attemptBudget => ("operational", "resource")
+    | .spool => ("report", "spool")
+    | .wire _ => ("receive", "wire")
+    | .localHeader _ => ("finish", "validation")
     | .stale | .unavailable => ("operational", "context")
     | .record => ("input", "record")
   let fields := match e with
@@ -72,7 +75,7 @@ private def failureDetail (e : Branch.Failure) : Document :=
     | .finish (.joinSplitInputs (.localSignatureDisagreement tx adapter input)) =>
       [("detail", json (JoinSplitSignatures.signatureDetail tx adapter input))]
     | .finish (.joinSplitInputs (.localGroth16Invalid tx js reason)) =>
-      [("detail", object [("txIndex", value tx), ("joinSplitIndex", value js), ("checkError", value reason)])]
+      [("detail", object [("txIndex", value tx), ("joinSplitIndex", value js), ("checkError", value (reprStr reason))])]
     | .finish (.joinSplitInputs (.localGroth16Disagreement tx js)) =>
       [("detail", object [("txIndex", value tx), ("joinSplitIndex", value js)])]
     | .localRecovery stop => ("ordinal", value (BranchDiagnostics.recoveryOrdinal stop)) ::
@@ -150,8 +153,9 @@ def operate (decode : Json → Except String Branch.Candidate) (checker : Nat �
     let .ok time := j.getObjValAs? Nat "receivedAt" | return malformed
     unless encoded.utf8ByteSize ≤ 2 * 2100000 && time < 2^64 do return malformed
     let .ok raw := LegacyIdentity.decodeHex source | return malformed
-    match receive s ⟨parent, ⟨raw, time⟩⟩ with
-    | .error reason => return refuse reason
+    match receiveExact s ⟨parent, ⟨raw, time⟩⟩ with
+    | .error .unknownParent => return refuse .unknownParent
+    | .error (.wire reason) => return {refuse .unsupported with failure := some (.wire reason)}
     | .ok (next, rank) =>
       let status := if s.revision == next.revision then Status.duplicate else .pending
       return ⟨keep next, status, some rank, 0, false, none⟩
@@ -184,7 +188,7 @@ def operate (decode : Json → Except String Branch.Candidate) (checker : Nat �
       return refuse .stale
     let result ← publish (c.generation + publishAllowance s key budget) s key
     return ⟨some ⟨result.book, none⟩, result.status, some key.rank, result.progress,
-      result.status == .published, none⟩
+      result.status == .published, result.failure⟩
   return malformed
 
 end Zcash.Runtime.Historical.SelectionProbe

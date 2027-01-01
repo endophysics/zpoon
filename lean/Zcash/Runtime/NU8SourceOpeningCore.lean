@@ -95,13 +95,18 @@ private theorem admitSelected {overlay p original deploy json activation cut}
     rename_i activations consensus
     change consensus.activations.nu8 = some activation at active
     simp only [pin] at selected
-    simp [NU8Prefix.admit,pin,unset,field,typed,active,selected,historical,bind,Except.bind,pure,Except.pure]
+    simp [NU8Prefix.admit,pin,unset,field,typed,active,selected,historical,bind,Except.bind,pure,Except.pure,Except.mapError]
+
+theorem DeploymentSource.admittedTyped {sdk profileBytes raw overlay cut}
+    (source : DeploymentSource sdk profileBytes raw overlay cut) :
+    admitReplayTyped profileBytes overlay cut = .ok source.admission := by
+  simp only [admitReplayTyped,source.document.decode,Except.mapError,bind,Except.bind,DeploymentSource.admission]
+  exact admitSelected source.selection source.scheduled source.enabled source.within source.historical
 
 theorem DeploymentSource.admitted {sdk profileBytes raw overlay cut}
     (source : DeploymentSource sdk profileBytes raw overlay cut) :
     admitReplay profileBytes overlay cut = .ok source.admission := by
-  simp only [admitReplay,source.document.decode,bind,Except.bind,DeploymentSource.admission]
-  exact admitSelected source.selection source.scheduled source.enabled source.within source.historical
+  simp [admitReplay,source.admittedTyped,Except.mapError]
 
 theorem DeploymentSource.supported {sdk profileBytes raw overlay cut}
     (source : DeploymentSource sdk profileBytes raw overlay cut) :

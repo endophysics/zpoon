@@ -131,6 +131,19 @@ experimental rules or the formal verifier to `import Zcash`.
   An unfunded strict group returns `.quota` before reservation. An invalid
   historical Sapling signature or proof is a rejection, not a provider outage.
 
+Use `Error.category` and `Error.code` for stable classification. Match the
+payload for the exact rule and original occurrence, not diagnostic text.
+
+| Observation | What it establishes |
+|---|---|
+| `malformed` | Inspect representation provenance: wire decoding, transport and a bad caller argument have different boundaries. |
+| `rejected` | Distinguish a historical branch error from a modern rule with `occurrence` and `site`. The tag alone is not a proof of source invalidity. |
+| `deferred`, `unsupported`, `context` | Distinguish a later clock observation, a different supported deployment and an unavailable or mismatched parent. |
+| `quota`, `operational` | Resource and available counts where known, versus a failed service, association or mandatory spool. Neither is a negative proof verdict. |
+| `ownership` | Stale or closed; a stale plan is not a retry capability. |
+| Checked, not installed | Retain the checked contender. Only a selected publication can replace the incumbent. |
+| `committed` and delivery | `notRequested`, `complete` and `incomplete` describe output separately. Observe the installed result before taking further action. |
+
 The facade and stream selector use the same recorded `Selection.completeM`
 and `Selection.publishM` calls. `NU8Worker.validate_return` and `install_return`
 connect the typed decisions to those calls; `install_delivered` covers output.
@@ -143,6 +156,20 @@ selected replacement. `InstalledSource.receiveRetained` continues from that
 publication. `InstalledSource.debits`, `deterministicMoney` and
 `conditionalMoney` keep the same returned book and owner; the last result
 requires the lifetime bad-event exclusion, not just valid-input progress.
+
+For the reached local failure relation, `Proofs.validate_late_refuses`
+returns the typed refusal and the next owner. `install_late_refuses`
+covers the exact private prefix of a nominated replacement, followed by
+a supported negative site. `RefusedSource` and `StoppedSource` retain
+occurrence, ancestry and debit facts; `staleRetry` rejects reuse of a
+spent generation. `UnchangedAncestry.receiveRetained` continues from
+the incumbent. These results need the stated source, selected deployment,
+prior history, capacity, lock, reference and spool effects. A negative
+aggregate alone is not a member rejection; conditional success requires
+the original lifetime qualifications for soundness. A rejected or private
+branch supplies no additional installed backing. The external
+`lateRefusalThenCheck` example checks a healthy submission under a fresh
+capability on the returned handle.
 See [source sessions](nu8-consumers.md#one-selection-from-genesis-through-activation)
 and [operating conditions](nu8-resources.md#capacity-on-the-streamed-workers).
 

@@ -43,6 +43,23 @@ def fromGenesisTwice (config : Config) (genesis : ByteArray) (first next : Zcash
       advanceAt h parent next : ExceptT Error IO Publication).run)
     return (published,some result) : ExceptT Error IO _).run
 
+/-- Keep the typed rejection and post-attempt owner snapshot. Retry from
+    the refreshed incumbent capability on the same handle. A failed sink
+    is reflected in delivery, not in the committed publication flag. -/
+def rejectThenContinue (h : Handle) (bad healthy : Zcash.Chain.Historical.Branch.Input)
+    (sink : Publication → IO Unit) : IO (Except Error (Option (Error × Observation × Publication))) :=
+  (do
+    let parent ← ExceptT.mk (current h)
+    match ← liftM (checkOriginal h parent bad) with
+    | .ok _ => return none
+    | .error cause@(.rejected (.modern _)) =>
+      let postAttempt ← ExceptT.mk (observe h)
+      let refreshed ← ExceptT.mk (retained h parent.rank)
+      let published ← advanceAt h refreshed healthy
+      let delivered ← liftM (published.deliver sink)
+      return some (cause,postAttempt,delivered)
+    | .error other => throw other : ExceptT Error IO _).run
+
 open Zcash.Validator.NU8.Proofs
 
 open Zcash.Experimental.NU8 Acceptance
@@ -139,6 +156,65 @@ theorem installThenReceive {h : Handle} {before : Zcash.Validator.NU8Core.Live} 
   obtain ⟨token,lookup,received⟩ := published.receiveRetained kept range access unlock receive
   exact ⟨p,after,token,middle,rfl,published,lookup,received.weaken fun _ _ ⟨_,next,x,ran,got,_⟩ =>
     ⟨next,x,ran,got⟩⟩
+
+/-- The actual refusal retires the submitted ordinal. The same handle can
+    then receive and check a healthy original using the returned source cut. -/
+theorem lateRefusalThenCheck {h : Handle} {before : Zcash.Validator.NU8Core.Live} {x : Submission} {parent : Tip}
+    {budget retryBudget spool s entry m recipes root paid live host healthy deterministic}
+    (profile : LocalSelectorProfile m (Zcash.Validator.NU8.Proofs.endpointFor before spool))
+    (effects : Effects before.modern live)
+    (own : Zcash.Validator.NU8Worker.SubmissionOwner x before)
+    (prior : SelectorHistory m recipes root paid before.session.book)
+    (entered : Zcash.Experimental.NU8.Selection.checkedAt before.session.book
+      (Zcash.Experimental.NU8.Selection.owner before.session.book) (request x) = .ok parent)
+    (bad : LocalSelectorLateRejection (Zcash.Validator.NU8.Proofs.endpointFor before spool) live
+      (before.session.book.current.generation + budget) (parentAt before.session.book parent)
+      (request x) entry (host .attemptSpoolBytes))
+    (funded : Covers host bad.need) (access : CheckAccess h before x spool s entry) (initial : live entry)
+    (release : RefusedExit h before spool entry live bad.why)
+    (known : findTip before.session.book parent.rank = some parent) (range : Receivable healthy)
+    (fresh : Zcash.Chain.Historical.Selection.first before.session.book.journal ⟨parent.rank,healthy⟩ = none)
+    (room : 0 < retryBudget)
+    (onReturn : ∀ after exit, RefusedSource h before x budget spool m recipes root paid entry exit bad.why after →
+      ∃ read middle finish, TurnAccess h after exit read ∧ TurnUnlock h read middle ∧
+        ReceiveAccess h after parent.rank healthy middle finish)
+    (onHealthy : ∀ after exit finish next y,
+      RefusedSource h before x budget spool m recipes root paid entry exit bad.why after →
+      Received h after next parent.rank healthy y →
+      ∃ (retrySpool : Report.Attempts) (retryEntry : World) (price : Vector)
+        (profile : LocalSelectorProfile m (Zcash.Validator.NU8.Proofs.endpointFor next retrySpool))
+        (effects : Effects next.modern live),
+        LocalSelectorCandidate (Zcash.Validator.NU8.Proofs.endpointFor next retrySpool) m recipes profile
+          deterministic effects host next.session.book retryBudget paid (parentAt next.session.book parent)
+          (request y) retryEntry price ∧
+        Covers host price ∧ CheckAccess h next y retrySpool finish retryEntry ∧ live retryEntry ∧
+        CheckExit h next y retryBudget retrySpool retryEntry live) :
+    At (validate h x budget []) s (fun result exit =>
+      result = .error (Zcash.Validator.NU8Core.modernError bad.why) ∧
+      ∃ after cap middle, RefusedSource h before x budget spool m recipes root paid entry exit bad.why after ∧
+        retained h parent.rank exit = .ok (.ok cap) middle ∧
+        At (checkOriginal h cap healthy retryBudget) middle (fun response t => live t ∧
+          ∃ next y retrySpool retryEntry accepted afterCheck, response = .ok accepted ∧ accepted.source = some healthy ∧
+            Received h after next parent.rank healthy y ∧
+            CheckedSource h next y retryBudget retrySpool m recipes root paid retryEntry t accepted afterCheck)) := by
+  apply (validate_late_refuses profile effects own prior entered bad funded access initial release).weaken
+  rintro _ _ ⟨_,classified,after,failed⟩
+  obtain ⟨read,middle,finish,access,unlock,recv⟩ := onReturn after _ failed
+  obtain ⟨cap,lookup,received⟩ := failed.ancestry.receiveRetained failed.history known range access unlock recv
+  refine ⟨classified,after,cap,middle,failed,lookup,?_⟩
+  have found : findTip after.session.book parent.rank = some parent := by
+    simpa only [findTip,failed.ancestry.tips] using known
+  have fresh' : Zcash.Chain.Historical.Selection.first after.session.book.journal ⟨parent.rank,healthy⟩ = none := by
+    rw [failed.cut]
+    exact fresh
+  unfold checkOriginal
+  apply received.bind
+  rintro _ receivedAt ⟨sameWorld,next,y,rfl,got,_⟩
+  subst receivedAt
+  obtain ⟨retrySpool,retryEntry,_,_,_,source,funded,access,alive,release⟩ := onHealthy after _ finish next y failed got
+  exact (validate_received_complete failed.history got found fresh' range source room funded access alive release).weaken
+    fun _ _ ⟨alive,accepted,afterCheck,ok,original,checked⟩ =>
+      ⟨alive,next,y,retrySpool,retryEntry,accepted,afterCheck,ok,original,got,checked⟩
 
 open Zcash.Runtime.NU8Capacity.AcceptanceWorker (InstallCell)
 

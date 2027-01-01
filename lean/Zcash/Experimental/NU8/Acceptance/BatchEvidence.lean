@@ -119,11 +119,11 @@ is being discharged even if two bundles have the same encoded payload. -/
 def check (i : Nat) (j : MixedShielded.Job) : Reply p → Except MixedShielded.Failure Unit
   | .individual e _ =>
     if association j e then
-      if e.receipts.all Receipt.accepted then .ok () else .error .invalid
+      if e.receipts.all Receipt.accepted then .ok () else .error (.invalid j.occurrence)
     else .error .association
   | .aggregate g e _ =>
     if g.position == i && eligible g && Residual.associated g e then
-      if e.accepted then .ok () else .error .invalid
+      if e.accepted then .ok () else .error (.invalid j.occurrence)
     else .error .association
   | .localAggregate g a _ =>
     if g.position == i && eligible g && Residual.associated g (localBatchView a) &&
@@ -188,7 +188,19 @@ def localOwnerReply (g : Group p) (a : LocalActionCheck.Residual)
               rw [actual.property]
               exact List.mem_map_of_mem atMember
             exact List.all_eq_true.mp accepted _ seen⟩) true)
-        else .error .invalid
+        else
+          let first := firstRejected actual.val
+          have reached : first.isSome = true := by
+            cases found : first with
+            | some _ => rfl
+            | none =>
+              have absent : firstRejected (serialReceipts Member.individual g.members) = none := by
+                simpa only [first, actual.property] using found
+              have all := (firstRejected_none Member.individual g.members).mp absent
+              exact (accepted (by
+                simpa only [actual.property, serialReceipts, List.all_map, Function.comp_def, Member.receipt]
+                  using all)).elim
+          .error (.invalidSpend g.occurrence (first.get reached))
       else .error .association
     else .error .association
 

@@ -200,7 +200,10 @@ private theorem classify_ne_checked (failure : Refusal) :
     change Zcash.Chain.Historical.Selection.classify e ≠ .checked
     unfold Zcash.Chain.Historical.Selection.classify
     split <;> first | decide | split <;> decide
-  | modern e => cases e <;> simp [classify]
+  | modern e =>
+    cases e <;> simp [classify]
+    rename_i reason
+    cases reason <;> simp [classify]
   | context => decide
 
 private theorem complete_ok {v : Validators IO} {ref limit book key request out s t}
@@ -517,7 +520,7 @@ theorem installTurn_return {check candidate quota capacity live s t after p}
       let run := withRecords fun spool reason =>
         publishRecorded check live (quota.getD saved.required) spool reason saved
       change EST.tryCatch (EST.bind run (fun result => finishInstall live result.1 result.2))
-        (fun e => refuseInstall live (.operational e.toString)) entry = _ at ran
+        (fun e => refuseInstall live (.operational .io e.toString)) entry = _ at ran
       cases phase : run entry with
       | error e w =>
         simp only [EST.tryCatch,EST.bind,phase] at ran

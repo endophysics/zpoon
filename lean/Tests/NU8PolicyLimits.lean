@@ -21,13 +21,13 @@ private def v5bytes : ByteArray :=
 private def v6bytes : ByteArray :=
   ⟨#[6,0,0,0x80,0x98,0xb6,0x84,0xd8,0x92,0x30,0xe1,0x42,0,0,0,0,0,0,0,0,0,0,0,0,0,0]⟩
 
-private def isOk : Except String Unit → Bool
+private def isOk : Except ε Unit → Bool
   | .ok _ => true
   | .error _ => false
 
-private def isError (code : String) : Except String Unit → Bool
+private def isError [DecidableEq ε] (code : ε) : Except ε Unit → Bool
   | .ok _ => false
-  | .error e => e == code
+  | .error e => decide (e = code)
 
 /-- Source projections are deliberately enlarged after decoding; 65536 descriptions
 cannot fit in a consensus-sized block. These controls are not wire-validity claims. -/
@@ -51,26 +51,26 @@ private def controls : Bool := Id.run do
     lockTime := UInt32.ofNat lock, expiryHeight := UInt32.ofNat expiry,
     inputs := [⟨⟨0,0⟩, ⟨0,0⟩, UInt32.ofNat seq⟩]})
   return isOk (timing 100 500000010 (timed 99 100 0)) &&
-    isError "nonfinal" (timing 100 500000010 (timed 100 100 0)) &&
+    isError .nonfinal (timing 100 500000010 (timed 100 100 0)) &&
     isOk (timing 100 500000010 (timed 100 100 0xffffffff)) &&
     isOk (timing 100 500000010 (timed 500000009 0 0)) &&
-    isError "nonfinal" (timing 100 500000010 (timed 500000010 0 0)) &&
-    isError "expiry" (timing 100 500000010 (timed 0 99 0)) &&
-    isError "expiry" (timing 100 500000010 (timed 0 500000000 0)) &&
+    isError .nonfinal (timing 100 500000010 (timed 500000010 0 0)) &&
+    isError .expiry (timing 100 500000010 (timed 0 99 0)) &&
+    isError .expiry (timing 100 500000010 (timed 0 500000000 0)) &&
     isOk (checkLimits [orchard]) &&
-    isError "orchardLimit" (checkLimits [make5 331 0 0]) &&
+    isError .orchard (checkLimits [make5 331 0 0]) &&
     isOk (checkLimits [ironwood]) &&
-    isError "ironwoodLimit" (checkLimits [make6 331]) &&
+    isError .ironwood (checkLimits [make6 331]) &&
     isOk (checkLimits [sapling]) &&
-    isError "saplingLimit" (checkLimits [make5 0 151 150]) &&
+    isError .sapling (checkLimits [make5 0 151 150]) &&
     isOk (checkLimits mixed) &&
-    isError "sharedLimit" (checkLimits [make5 81 50 50, make6 150]) &&
+    isError .shared (checkLimits [make5 81 50 50, make6 150]) &&
     decide (DescriptionBound (make5 65535 0 0)) &&
     !decide (DescriptionBound (make5 65536 0 0)) &&
     !decide (DescriptionBound (make5 0 65536 0)) &&
     !decide (DescriptionBound (make5 0 0 65536)) &&
     !decide (DescriptionBound (make6 65536)) &&
-    isError "description" (checkLimits [make5 65536 0 0])
+    isError .description (checkLimits [make5 65536 0 0])
 
 #guard controls
 

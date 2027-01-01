@@ -48,22 +48,22 @@ private theorem negatives {config : NU8BatchPublication.Configuration} {p h sess
    fun _ a b => (validateIO_strict_serial bounded scripts nativeSapling collector shared providers frame start a b).ordinary_rejected_not_success⟩
 
 -- Use the configured native collector, not an unconstrained equality of verdicts.
-example {config : NU8BatchPublication.Configuration} {p h session q past s o t u}
+example {config : NU8BatchPublication.Configuration} {p h session q past s o t u auditOrdinal}
     (bounded : p.workers = none) (scripts : p.localRedJubjub = false) (nativeSapling : p.localSapling = none)
     (shared : SharedIO (config.backend p session h).ordinary (config.backend p session h).ordinary q past)
     (providers : PreparedPrimitives config p h session .native config.log (config.backend p session h).ordinary q past s o)
     (frame : CollectorFrame (config.backend p session h) (OrdinaryMode.collect .native p session config.log) past)
     (start : past s o) :
     let b := config.backend p session h
-    (∀ out, validateBatchM b q s = .ok (.error (.rejected "shielded authorization")) t →
+    (∀ out, validateBatchM b q s = .ok (.error (.rejected (.shieldedAuthorization auditOrdinal))) t →
       validateM b.ordinary q o = .ok (.ok out) u → False) ∧
     (∀ out, validateBatchM b q s = .ok (.ok out) t →
-      validateM b.ordinary q o = .ok (.error (.rejected "shielded input")) u → False) :=
+      validateM b.ordinary q o = .ok (.error (.rejected .shieldedInput)) u → False) :=
   negatives bounded scripts nativeSapling (native_configured_collect bounded scripts nativeSapling) shared providers frame start
 
 -- The RedPallas gate can reject under its own diagnostic; that is not a
 -- provider disagreement and cannot be paired with strict success.
-example {config : NU8BatchPublication.Configuration} {p h session q past s o t u ref}
+example {config : NU8BatchPublication.Configuration} {p h session q past s o t u ref auditOrdinal serialOrdinal}
     (bounded : p.workers = none) (scripts : p.localRedJubjub = false) (nativeSapling : p.localSapling = none)
     (shared : SharedIO (config.backend p session h).ordinary
       (NU8RedPallas.observed ref (config.backend p session h).ordinary) q past)
@@ -74,15 +74,15 @@ example {config : NU8BatchPublication.Configuration} {p h session q past s o t u
     (start : past s o) :
     let b := config.backend p session h
     let serial := NU8RedPallas.observed ref b.ordinary
-    (∀ out, validateBatchM b q s = .ok (.error (.rejected "shielded authorization")) t →
+    (∀ out, validateBatchM b q s = .ok (.error (.rejected (.shieldedAuthorization auditOrdinal))) t →
       validateM serial q o = .ok (.ok out) u → False) ∧
     (∀ out, validateBatchM b q s = .ok (.ok out) t →
-      validateM serial q o = .ok (.error (.rejected "RedPallas signature")) u → False) :=
+      validateM serial q o = .ok (.error (.rejected (.comparedRedPallas serialOrdinal))) u → False) :=
   negatives bounded scripts nativeSapling (redpallas_configured_collect bounded scripts nativeSapling) shared providers frame start
 
 -- Selecting local Sinsemilla changes the tree engine, not the reached
 -- RedPallas authorization comparison or its semantic refusal boundary.
-example {config : NU8BatchPublication.Configuration} {p h session q past s o t u ref observe}
+example {config : NU8BatchPublication.Configuration} {p h session q past s o t u ref observe auditOrdinal serialOrdinal}
     (bounded : p.workers = none) (scripts : p.localRedJubjub = false) (nativeSapling : p.localSapling = none)
     (shared : SharedIO (config.backend p session h).ordinary
       (ProtocolSinsemilla.backend (config.backend p session h).ordinary observe (NU8RedPallas.observe ref)) q past)
@@ -93,10 +93,10 @@ example {config : NU8BatchPublication.Configuration} {p h session q past s o t u
     (start : past s o) :
     let b := config.backend p session h
     let serial := ProtocolSinsemilla.backend b.ordinary observe (NU8RedPallas.observe ref)
-    (∀ out, validateBatchM b q s = .ok (.error (.rejected "shielded authorization")) t →
+    (∀ out, validateBatchM b q s = .ok (.error (.rejected (.shieldedAuthorization auditOrdinal))) t →
       validateM serial q o = .ok (.ok out) u → False) ∧
     (∀ out, validateBatchM b q s = .ok (.ok out) t →
-      validateM serial q o = .ok (.error (.rejected "RedPallas signature")) u → False) :=
+      validateM serial q o = .ok (.error (.rejected (.comparedRedPallas serialOrdinal))) u → False) :=
   negatives bounded scripts nativeSapling (sinsemilla_configured_collect bounded scripts nativeSapling) shared providers frame start
 
 /-- The state consequence of actual worker success needs no bad-event
@@ -115,10 +115,10 @@ example {m p session traces h q out}
 
 -- The live local rejection and the wire's negative receipt are the same
 -- consensus verdict. Disagreement and sampling remain different errors.
-example : verdict (.rejected "RedPallas signature") = verdict (.rejected "shielded authorization") ∧
-    verdict (.provider "RedPallas disagreement") ≠ verdict (.rejected "shielded authorization") ∧
+example : verdict (.rejected (.comparedRedPallas 0)) = verdict (.rejected (.shieldedAuthorization 0)) ∧
+    verdict (.provider "RedPallas disagreement") ≠ verdict (.rejected (.shieldedAuthorization 0)) ∧
     verdict (.operational "SpendAuth batch coefficient screening") ≠
-      verdict (.operational "SpendAuth strict audit quota") := by decide
+      verdict (.quota ⟨.spendAuthStrictAudit, some 3, some 2, none⟩) := by decide
 
 #print axioms Zcash.Runtime.NU8BatchWire.wire_returned
 #print axioms Zcash.Runtime.NU8BatchOwner.run_strict_receipts

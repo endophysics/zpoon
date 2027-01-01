@@ -14,7 +14,7 @@ A deferred time is retryable; unsupported deployments are not invalid blocks.
 Provider and operational errors remain distinct at the acceptance boundary,
 but both are blocked at the selection boundary. -/
 example : classify (.modern .timeDeferred) = .timeDeferred := rfl
-example : classify (.modern (.rejected "rule")) = .rejected := rfl
+example (rule : Rule) : classify (.modern (.rejected rule)) = .rejected := rfl
 example : classify (.modern (.unsupported "domain")) = .unsupported := rfl
 example : classify (.modern (.provider "reply")) = .blocked := rfl
 example : classify (.modern (.operational "transport")) = .blocked := rfl

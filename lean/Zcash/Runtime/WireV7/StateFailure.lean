@@ -74,11 +74,12 @@ def wire (e : Block.Wire.Error) : Failure :=
   | .transaction i (.old (.v6 (.unsupported _))) =>
       { mk "unsupported" "unsupported" "block" with ordinal := some i }
   | .transaction i (.v7 e) =>
-      if e.reason == "resourceRefused" then
+      match e.cause with
+      | .field .resourceRefused =>
         { mk "limit" "resource" "block" with ordinal := some i, reason := some e.reason }
-      else if e.reason == "unsupported" then
+      | .unsupported =>
         { mk "unsupported" "unsupported" "block" with ordinal := some i, reason := some e.reason }
-      else { mk "block" "rule" "block" with ordinal := some i, reason := some e.reason }
+      | _ => { mk "block" "rule" "block" with ordinal := some i, reason := some e.reason }
   | .transaction i _ => { mk "block" "rule" "block" with ordinal := some i }
   | .malformed _ => mk "block" "rule" "block"
 

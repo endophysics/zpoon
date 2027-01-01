@@ -11,7 +11,7 @@ def protocol : String := "nu8-report-v1"
 
 private def summaryKeys : List String := [
   "session","generation","treeJob","parent","height","receivedAt","profile","raw","earlySource","scope",
-  "status","reason","charges","execution","signatureDeployment","phase","block",
+  "status","reason","cause","charges","execution","signatureDeployment","phase","block",
   "externalOperations","externalJobs","receiptKinds","receiptJobs"]
 
 private def attemptSummary (row : Json) (reason : String) : Json :=

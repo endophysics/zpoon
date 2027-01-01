@@ -79,7 +79,7 @@ private def visit (h : NU8BatchOwner.Handle) (live : NU8BatchOwner.Token p)
       match ← checkResidual r.position r.job e with
       | .error f => return .error f
       | .ok () =>
-        unless residual.accepted do return .error (mixedError .invalid)
+        unless residual.accepted do return .error (mixedError (.invalid r.job.occurrence))
         return (← NU8BatchOwner.run h live g).bind fun a => checkedReply r (ownerReply residual a)
 
 private def localVisit (gate : NU8LocalSapling.Gate) (r : Request p) :

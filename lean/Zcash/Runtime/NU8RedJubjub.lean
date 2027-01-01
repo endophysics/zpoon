@@ -62,8 +62,11 @@ def request (session : Nat) (p : MixedShielded.Plan) (limits : Limits) (i : Nat)
 
 private def code : Failure → String
   | .rejected _ => "invalid"
-  | .unsupported _ => "unsupported"
-  | .operational _ => "operational"
+  | .malformed _ => "malformed"
+  | .unsupported _ | .unsupportedCause .. | .deployment _ => "unsupported"
+  | .operational _ | .operation .. => "operational"
+  | .quota _ => "limit"
+  | .context _ => "association"
   | .provider e => e
   | .stale _ => "association"
   | .timeDeferred => "unexpected deferred shielded call"

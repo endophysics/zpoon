@@ -21,7 +21,7 @@ from nu8_acceptance_projection import _patch
 from nu8_reports import captured, iter_wire
 from nu8_parallel_batch_publication import (
     LOCK, Group, LANES, RECOVERY_CONTROL, RECOVERY_REFUSAL, ROOT, attempt, batch_report,
-    check_attempt, check_lane, check_publication_ticket, check_recovery_control, checked_inputs,
+    check_attempt, check_failure, check_lane, check_publication_ticket, check_recovery_control, checked_inputs,
     decode, equal, positive, read_report, recovery, seal, state_check, steps, wire,
 )
 
@@ -461,13 +461,15 @@ def run_worker_controls(args):
 
                 mode.write_text('')
                 strict = extend(current, 'invalid')
-                equal([strict['status'], strict['reason'], strict['height'], strict['observed'],
+                check_failure(strict, 'shielded authorization', 'shielded authorization', 'strict', tx=3)
+                equal([strict['status'], strict['height'], strict['observed'],
                        strict['batch']['attempts'], strict['batch']['rows'][0]['individual']],
-                      ['rejected', 'shielded authorization', 600, active, 1, [True, False]], 'strict reached negative')
+                      ['rejected', 600, active, 1, [True, False]], 'strict reached negative')
                 serial = extend(select(strict, 'individual'), 'invalid')
-                equal([serial['status'], serial['reason'], serial['height'], serial['observed'],
+                check_failure(serial, 'RedPallas signature', 'RedPallas signature', 'individual', tx=3)
+                equal([serial['status'], serial['height'], serial['observed'],
                        serial['batch']['rows']],
-                      ['rejected', 'RedPallas signature', 600, active, strict['batch']['rows']],
+                      ['rejected', 600, active, strict['batch']['rows']],
                       'same member rejected by the ordinary local verifier')
                 decisions = serial['attempts'][0]['redpallas']
                 equal([(r['index'], r['accepted'], r['native']) for r in decisions],

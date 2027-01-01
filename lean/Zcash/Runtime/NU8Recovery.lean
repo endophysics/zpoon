@@ -30,7 +30,7 @@ def decode (job : RecoveryJob) (reply : Json) : Except Acceptance.Failure Replie
   unless index < job.actions.length && reply == Json.mkObj [
       ("ok", .bool false), ("code", .str "invalid-note"), ("request", request job),
       ("actionIndex", toJson index)] do throw bad
-  throw (.rejected "invalid-note")
+  throw (.rejected (.recovery index none))
 
 /-- The refusal can echo the request. The successful native record has
 twelve trace calls per Action; each serializes at most 2 KiB of input and
@@ -157,8 +157,8 @@ def compare (j : RecoveryJob) (r : LocalRecovery.Run) (report : NativeReport) : 
   else match r.replies j, report, r.refused with
   | .ok localReply, .valid nativeReply, _ =>
     if localReply = nativeReply then .ok localReply else bad
-  | .error (.rejected "invalid-note"), .invalid _ i, some (.note index _) =>
-    if index = i then .error (.rejected "invalid-note") else bad
+  | .error f@(.rejected (.recovery index _)), .invalid _ i, _ =>
+    if index = i then .error f else bad
   | _, _, _ => bad
 
 /-- Selection occurs before the result is available to economics. Comparison
@@ -173,7 +173,7 @@ def selected (s : Selection) (binary : String) (j : RecoveryJob) (trace : IO.Ref
   trace.modify (row :: ·)
   if s.mode = .lean || j.actions.isEmpty then return result
   match result with
-  | .error (.operational _) => return result
+  | .error (.operational _) | .error (.operation ..) => return result
   | _ => pure ()
   let nativeTrace ← IO.mkRef []
   let native ← collect worker j nativeTrace
@@ -181,11 +181,7 @@ def selected (s : Selection) (binary : String) (j : RecoveryJob) (trace : IO.Ref
   unless observed.isEmpty do trace.modify fun rows => rows ++ observed
   let report ← match native with
     | .ok r => pure (.valid r)
-    | .error (.rejected "invalid-note") =>
-      let some i := observed.head?.bind (fun o =>
-        (o.getObjVal? "response" >>= (·.getObjValAs? Nat "actionIndex")).toOption)
-        | return .error (.provider "recovery comparison")
-      pure (.invalid j i)
+    | .error (.rejected (.recovery i _)) => pure (.invalid j i)
     | .error e => return .error e
   return compare j ran report
 

@@ -24,7 +24,7 @@ import nu8_local_sapling_fixtures as fixtures
 import nu8_local_sapling_supplement as crossing
 from nu8_local_sapling_provider import ACTION_AUTHORIZATION_KINDS, covered_historical, covered_shielded, original_action
 from nu8_parallel_batch_publication import (ACTOR_NAMES, CAP, Group, H601_ACTIONS, LOCK, Lane, STATE_SEALS,
-                                            batch_report, seal)
+                                            batch_report, check_failure, seal)
 import nu8_sapling_lifecycle_issue as lifecycle
 from nu8_sapling_lifecycle_read import PINS as LEGACY_PINS
 from nu8_sapling_lifecycle_reference import frame, header, need, original_rows, reverse, same, sha, wire
@@ -295,8 +295,10 @@ def action_rows(attempt, raw, mode):
 
 
 def scope(attempt, raw, height, owner, session, status, reason='', *, native_sapling=False):
-    same((attempt['generation'], attempt['height'], attempt['parent'], attempt['status'], attempt.get('reason', '')),
-         (owner, height, reverse(raw[4:36].hex()), status, reason), 'exact reached attempt')
+    same((attempt['generation'], attempt['height'], attempt['parent'], attempt['status']),
+         (owner, height, reverse(raw[4:36].hex()), status), 'exact reached attempt')
+    if 'cause' not in attempt:
+        same(attempt.get('reason', ''), reason, 'legacy attempt reason')
     original = attempt['scope']
     same((original['session'], original['generation'], original['block'], original['fingerprint']),
          (session, owner, sapling.tip(raw), sha(raw)), 'same live source')
@@ -356,9 +358,20 @@ def acceptance(legacy, controls, exchange):
         before = current
         current = exchange(dict(op='switch', session=session, generation=before['generation'],
                                 detach=before['issued'][:int(replace)], blocks=[frame(raw)]))
-        same((current['session'], current['status'], current['reason'], current['progress']),
-             (session, status, reason, int(status == 'ok')), 'worker response')
+        same((current['session'], current['status'], current['progress']),
+             (session, status, int(status == 'ok')), 'worker response')
         attempt, = current['attempts']
+        if status != 'ok':
+            if status == 'operational':
+                check_failure(attempt, reason, 'spend-auth-lifetime', 'batch cap')
+            elif role == 'proof':
+                check_failure(attempt, reason, 'local-action-proof', 'Action proof', tx=3)
+            else:
+                check_failure(attempt, reason, 'local-action-spend', 'SpendAuth', tx=3, item=0)
+        if 'causeSchema' in current:
+            same(current['cause'], attempt.get('cause'), 'selected attempt cause')
+        else:
+            same(current['reason'], reason, 'legacy verdict')
         scope(attempt, raw, height, before['generation'], session, status, reason)
         sapling.check_batch(current, before, attempt, (group,) if group is not None else (), batch_mode)
         if status != 'ok':

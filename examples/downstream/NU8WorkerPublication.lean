@@ -55,14 +55,16 @@ example {d m root b xs key start s t result vs} {session : OwnedSession cap} {pa
   · simp [published,ok]
   · exact wrong
 
--- Late funding failure after two speculative successes, then a healthy
+-- Late resolver rejection after two speculative successes, then a healthy
 -- two-switch retry from the returned controller. The first command makes
 -- no publication but its charges precede *both* retry commands' charges.
 example {d m root c xs u s vs a b k stopped t w next mid gapEnd last final}
     {session : OwnedSession cap} {path : session.Coordinates}
     (prior : Execution d m root (.acceptance c) xs u s vs) (closed : Closed d path)
     (log l₁ l₂ : IO.Ref (Array Lean.Json))
-    (ran : Retained.switchM (d.check log) c [] [a,b,k] s = .ok ⟨stopped,some (.rejected "funding"),2⟩ t)
+    (detail : String)
+    (ran : Retained.switchM (d.check log) c [] [a,b,k] s =
+      .ok ⟨stopped,some (.rejected (.policy (.resolver detail))),2⟩ t)
     (before : VisitFrames (switchVisits d log c [] [a,b,k] s))
     (gap : (d.lock.state t).Continues (d.lock.state w))
     (first : Retained.switchM (d.check l₁) stopped [] [a] w = .ok ⟨next,none,1⟩ mid)

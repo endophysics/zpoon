@@ -61,7 +61,7 @@ public def dispatch (p : MixedShielded.Plan) (r : Answers) : IO Unit := do
   let [.old s .sapling, .old o .orchard] := MixedShielded.jobs p
     | throw (IO.userError "V5 coverage prerequisite")
   unless s.ordinal == 1 && o.ordinal == 1 do throw (IO.userError "V5 ordinal")
-  let .error .invalid := MixedShielded.finish p r.shielded | throw (IO.userError "V5 must reject")
+  let .error (.invalid _) := MixedShielded.finish p r.shielded | throw (IO.userError "V5 must reject")
   let .ok () := MixedShielded.scan [.old s .sapling] (r.shielded.take 1)
     | throw (IO.userError "remaining Sapling job failed")
 

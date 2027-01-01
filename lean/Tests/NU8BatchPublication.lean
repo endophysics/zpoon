@@ -4,6 +4,7 @@ import all Init.System.IO
 import all Init.System.ST
 import all Zcash.Runtime.NU8Acceptance
 public import Zcash.Runtime.NU8PublicationExperiment
+import Zcash.Runtime.NU8LateCharges
 
 open Zcash.Experimental.NU8
 open Acceptance Selection Parallel.SpendBatch
@@ -73,6 +74,18 @@ example {m v root} (x : BatchPublication v)
     ∃ t, Greatest (roster x.before) t ∧ Certified m root x.after.current.active.image := by
   obtain ⟨t,maximum,_,_,_,state,_⟩ := x.sound registry current laws safe
   exact ⟨t,maximum,state⟩
+
+/-- Auditing a new child does not empty the experiment while its paid
+conditional ancestor or an eligible retained competitor still contributes. -/
+example {p session h} {parent : Selection.Image} {generation source out check}
+    {a : BatchReadback p session h (scope parent.phase.view generation source) out (some (check,.strict))}
+    (r : Reached a) {book : Book} {published : Result}
+    (image : published.book.current.active.image = Selection.extend parent generation source out)
+    (entry : OwnedEntry)
+    (prior : entry ∈ parent.batchEntries ∨ ∃ tip ∈ eligible book, entry ∈ tip.path.image.batchEntries) :
+    entry ∈ LiveBook.entries book published := by
+  rw [r.audit_keeps_publication_entries image]
+  exact List.mem_append.mpr (prior.imp id List.mem_flatMap.mpr)
 
 #print axioms Zcash.Runtime.NU8BatchPublication.batch_returned
 #print axioms Zcash.Runtime.NU8BatchPublication.BatchReadback.owner_claim

@@ -68,18 +68,20 @@ def Ready.batch (out : Ready q) := out.assurance.batch
 
 def transparentError : Transparent.Failure → Failure
   | .consensusPolicy e => Economics.classify e
-  | .consensusScript i j _ => .rejected s!"legacy script {i}:{j}"
-  | .providerPolicy _ => .provider "transparent association"
-  | .providerOld _ => .provider "old script association"
-  | .capability _ => .unsupported "transparent capability"
+  | .consensusScript i j cause => .rejected (.legacyScript i j cause)
+  | .providerPolicy cause => Economics.classify cause
+  | .providerOld _ => .operation .association "old script association"
+  | .capability _ => .unsupportedCause .mode "transparent capability"
 
 def mixedError : MixedShielded.Failure → Failure
   | .association => .provider "shielded association"
-  | .invalid => .rejected "shielded authorization"
+  | .invalid tx => .rejected (.shieldedAuthorization tx)
+  | .invalidSpend tx index => .rejected (.actionSpend tx .ironwood index)
 
 def constructionError : Trees.RunError → Failure
   | .construction e => treeFailure e
-  | .saplingProvider .requestLimit | .modernProvider .requestLimit => .operational "tree request"
+  | .saplingProvider .requestLimit | .modernProvider .requestLimit =>
+    .quota {resource := .checkerBudget}
   | .saplingProvider _ => .provider "Sapling compression"
   | .modernProvider _ => .provider "Action compression"
 

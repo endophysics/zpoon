@@ -56,11 +56,12 @@ theorem effects_progress {s : State} {p : Policy.Prepared} {fresh}
     h.saplingBound h.orchardBound h.ironwoodBound h.saplingResource h.modernResource
     h.saplingCanonical h.orchardCanonical h.ironwoodCanonical
   have checked := (Inventory.check_iff _ _ _).mpr h.inventory
-  have orchard : ∀ a ∈ p.proposal.rows, OrchardRule (events a) := by simpa using h.orchard
+  have orchard : (p.proposal.rows.map events).find? (fun row => !decide (OrchardRule row)) = none :=
+    List.find?_eq_none.mpr fun row mem => by simpa using h.orchard row mem
   refine ⟨inputs, ?_, built⟩
-  simp [effects, h.activeS, h.activeO, h.activeI, checked, built,
+  simp only [effects, h.activeS, h.activeO, h.activeI, Bool.and_self, Bool.not_true,
+    Bool.false_eq_true, ↓reduceIte, orchard, checked, built,
     bind, Except.bind, pure, Except.pure, Except.mapError]
-  exact orchard
 
 theorem effects_unique {s : State} {p : Policy.Prepared} {a b : ShieldedState.Prepared}
     (left : effects s p = .ok a) (right : effects s p = .ok b) : a = b :=

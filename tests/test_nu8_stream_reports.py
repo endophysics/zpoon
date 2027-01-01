@@ -104,6 +104,39 @@ class Reports(unittest.TestCase):
                          phase='modern', tip=new['block'], operation='publish', attempts=[old, new], attemptPlan=plan)
         return start, prior, installed, old, new
 
+    def test_typed_selector_refusal_preserves_reached_prefix(self):
+        start, prior, installed, old, new = self.selector_crossing()
+        bodies = [dict(body, causeSchema=1) for body in self.crossing_setup(start, prior, old, new)]
+        cause = dict(category='rejected', code='local-action-spend', pool='ironwood',
+                     revision='postNu63', txIndex=3, itemIndex=0)
+        refused = dict(new, status='rejected', reason='free text', cause=cause)
+        stopped = dict(installed, status='rejected', progress=1, height=598, phase='historical',
+                       tip=start['tip'], attempts=[old, refused], causeSchema=1)
+        self.verify_selected(*bodies, stopped)
+        self.verify_selected(*bodies, dict(stopped, attempts=[old, dict(refused, reason='attempt budget')]))
+        for bad in (None, dict(cause, code='unknown'), dict(cause, pool='sapling'),
+                    dict(cause, itemIndex=False), dict(cause, category='operational', code='provider'),
+                    {k: v for k, v in cause.items() if k != 'itemIndex'}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(IncompleteReport, 'cause'):
+                self.verify_selected(*bodies, dict(stopped, attempts=[old, dict(refused, cause=bad)]))
+        with self.assertRaisesRegex(IncompleteReport, 'schema'):
+            self.verify_selected(*bodies, installed)
+        with self.assertRaisesRegex(IncompleteReport, 'cause'):
+            self.verify_selected(*bodies, dict(installed, causeSchema=1, attempts=[old, dict(new, cause=cause)]))
+
+    def test_typed_preflight_distinguishes_quota_from_operating_failure(self):
+        start = self.selected_opening(599)
+        start.update(causeSchema=1, cause=None)
+        refused = dict(status='operational', progress=0, generation=0, session=start['session'],
+                       height=599, phase='historical', tip=start['tip'], attempts=[], causeSchema=1,
+                       reason='provider', cause=dict(category='quota', code='spend-auth-fallback',
+                                                   requested=2, available=1, reached=0))
+        self.verify_selected(start, refused)
+        with self.assertRaisesRegex(IncompleteReport, 'cause'):
+            self.verify_selected(start, dict(refused, cause=dict(refused['cause'], available=-1)))
+        with self.assertRaisesRegex(IncompleteReport, 'cause'):
+            self.verify_selected(start, dict(refused, cause=dict(category='quota', code='provider')))
+
     def test_framed_crossing_binds_owner_and_successful_prefix(self):
         start, prior, installed, old, new = self.selector_crossing()
         # The prior owner was reached by two private checks; keep every

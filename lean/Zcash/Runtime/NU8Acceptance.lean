@@ -12,6 +12,7 @@ public import Zcash.Runtime.NU8ParallelWire
 public import Zcash.Runtime.TypedCoinReport
 public import Zcash.Runtime.NU8BatchOwner
 import Zcash.Runtime.Historical.Frames
+public import Zcash.Runtime.Historical.AttemptCause
 public import Zcash.Runtime.Historical.AuthorizationMode
 public import Zcash.Experimental.NU8.Acceptance.LocalActionCheck
 import Zcash.Experimental.NU8.Acceptance.ActionLocalSelection
@@ -294,11 +295,34 @@ def releaseOperations (p : Providers) (action : Option ActionCheck) (fields : Fi
   if p.scripts.pq.mode.localHash then ("externalOperations",toJson (externalOperations p action)) :: fields
   else fields
 
+/-- Stable, machine-readable projection of the reached domain error. -/
+def modernCause (e : Failure) : Json :=
+  match e with
+  | .rejected r =>
+    let pool := r.actionPool.map fun p => match p with | .orchard => "orchard" | .ironwood => "ironwood"
+    causeJson e.category r.code r.occurrence r.site none pool
+  | .malformed (.v7Payload ordinal _) => causeJson e.category "wire" (some ordinal)
+  | .malformed (.block _) => causeJson e.category "wire"
+  | .timeDeferred => causeJson e.category "time"
+  | .context k => causeJson e.category k.code
+  | .quota q => causeJson e.category q.resource.code none none (some q)
+  | .unsupported _ | .deployment _ => causeJson e.category "deployment"
+  | .unsupportedCause k _ => causeJson e.category k.code
+  | .provider _ => causeJson e.category "provider"
+  | .operational _ => causeJson e.category "incomplete"
+  | .operation k _ => causeJson e.category k.code
+  | .stale _ => causeJson e.category "stale"
+
 private def failure : Failure → String × String
   | .timeDeferred => ("timeDeferred","local-future")
-  | .rejected e => ("rejected",e)
-  | .unsupported e => ("unsupported",e)
-  | .operational e => ("operational",e)
+  | .malformed (.block _) => ("rejected","wire")
+  | .malformed (.v7Payload ..) => ("rejected","payload")
+  | .rejected e => ("rejected",e.diagnostic)
+  | .unsupported e | .unsupportedCause _ e => ("unsupported",e)
+  | .deployment e => ("unsupported",e.code)
+  | .context e => ("unsupported",e.code)
+  | .quota q => ("operational",quotaDiagnostic q)
+  | .operational e | .operation _ e => ("operational",e)
   | .provider e => ("provider",e)
   | .stale e => ("stale",e)
 
@@ -780,7 +804,7 @@ private def attemptWithAction (p : Providers) (session : Nat) (traces : IO.Ref (
         ("charges",charges verified.charges)]
     | .error e => do
       close p
-      pure [("status",.str (failure e).1),("reason",.str (failure e).2)]
+      pure [("status",.str (failure e).1),("reason",.str (failure e).2),("cause",modernCause e)]
   let trace : Report.AttemptRecord := ⟨.mkObj (details ++ fields), ← log.documents.get⟩
   match record with
   | none =>
@@ -1066,6 +1090,7 @@ private def replyFields (basis : String) (r : NU8Prefix.Replay) (past : Zcash.Ch
     | .modern s => ("modern",s.height,s.tip.displayHex)
   let (kind,detail) := outcome.failure.elim (result.status,"") failure
   [("basis",value basis),("status",value kind),("reason",value detail),
+    ("causeSchema",value (1 : Nat)),("cause",value (outcome.failure.map modernCause)),
     ("session",value c.session),("generation",value c.generation),("phase",value mode),("height",value height),
     ("tip",value tip),
     ("issued",array fun emit => do for edge in c.active.records do emit (value edge.issued)),
@@ -1117,6 +1142,7 @@ private def fallbackAttempt (session : Nat) (q : Scope) (checked : Except Failur
     ("parent",toJson q.before.tip.displayHex),("receivedAt",toJson q.receivedAt),
     ("profile",toJson q.before.profile.profileSha256),("phase",toJson "modern"),
     ("raw",toJson raw),("earlySource",toJson raw),
+    ("cause",match checked with | .error e => modernCause e | .ok _ => .null),
     ("status",toJson (match checked with | .error e => (failure e).1 | .ok _ => "ok"))],[]⟩
 
 private def observedCheck (p : Providers) (action : Option ActionCheck) (session : Nat)
@@ -1130,7 +1156,7 @@ private def observedCheck (p : Providers) (action : Option ActionCheck) (session
     | none => fallbackAttempt session q checked
   if ← attempts.record (NU8Prefix.withAttemptFields execution row) then return checked
   close p
-  return .error (.operational "attempt spool")
+  return .error (.operation .spool "attempt spool")
 
 /-- Return the actual controller read from the installation cell at EOF. -/
 def serve (p : Providers) (action : Option ActionCheck) (exchange : ExchangeMap)
@@ -1179,7 +1205,7 @@ private def report (path : System.FilePath) (h : Nat) : IO Unit := do
   let (status,reason) := match Deployment.select profile h with
     | .ok .historical => ("historical","")
     | .ok (.modern _) => ("modern","")
-    | .error (.unsupported "parameters") => ("malformed","parameters")
+    | .error (.deployment .parameters) => ("malformed","parameters")
     | .error e => failure e
   IO.println (Json.mkObj [("status",.str status),("reason",.str reason),
     ("activation",toJson profile.consensus.activations.nu8),("stop",toJson profile.consensus.nu8Stop)]).compress

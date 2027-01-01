@@ -1,9 +1,13 @@
-import Zcash.Validator.NU8.Typed
+import Zcash.Validator.NU8.Refused
 import Zcash.Runtime.NU8AcceptanceSessionOriginal
 import Zcash.Runtime.NU8SelectionSessionConcrete
 import Zcash.Runtime.NU8SessionMoneyAcceptanceOwner
 import Zcash.Runtime.NU8SessionMoneySelected
 import Zcash.Runtime.NU8SessionMoneySelectedOwner
+import Zcash.Runtime.NU8LateCharges
+import Zcash.Runtime.NU8LateHost
+import Zcash.Runtime.NU8LateConditional
+import Zcash.Experimental.NU8.Acceptance.LateActionFormal
 import Zcash.Validation.Historical.ExperimentalReservation
 
 namespace Zcash.Validator.NU8.Proofs
@@ -53,13 +57,18 @@ theorem edge_complete {p residual parent generation raw i session live s determi
     ⟨work.observed profile (concreteMeaning.operations _ _),spool⟩ initial
 
 export NU8SourceSupply.ConcreteCandidate (ofSourceRows)
-export NU8AcceptanceSession (runWorker_original_complete)
+export NU8AcceptanceSession (runWorker_original_complete late_refuses_recorded
+  saplingSlotRefuses actionSlotRefuses ordinaryBundlesRefuse batchPayoutInputs batchCollectorOfLocalVisit)
 export Zcash.Runtime.NU8Capacity.Selection (selector_worker_original_source_session
   selector_worker_original_recorded_source_session selector_worker_concrete_source_session
   selector_worker_concrete_recorded_source_session)
 export NU8AcceptanceSession.RecordedSession (settledMoney)
 export Zcash.Runtime.NU8Capacity.Selection.SelectorSessionRun (individualMoney settlementFromCut)
-export Zcash.Validator.NU8Worker (validate_return install_return install_delivered)
+export Zcash.Validator.NU8Worker (validate_return install_return install_delivered deliver_return)
 export Zcash.Validator.NU8.Opening (openGenesis_complete receive_complete)
+export NU8BatchOwner.LocalOperations (fallback_then_stale)
+export NU8BatchPublication.Closed (checked_wire_debits)
+export NU8BatchPublication.Reached (audit_keeps_publication_entries)
+export Zcash.Runtime.NU8Capacity.Selection (deterministicModern_inherits)
 
 end Zcash.Validator.NU8.Proofs

@@ -24,27 +24,35 @@ theorem admitReplay_preserves_deployment {bytes cut a profile}
     (admitted : admitReplay bytes false cut = .ok a)
     (decoded : decodeProfile bytes = .ok profile) :
     a.deployment = profile := by
-  unfold admitReplay decodeProfile at *
+  unfold admitReplay admitReplayTyped decodeProfile at *
   cases doc : NU8Prefix.profileDocument bytes with
   | error e => simp [doc, Functor.map, Except.map] at decoded
   | ok pair =>
     obtain ⟨p, consensus⟩ := pair
     have same : p = profile := by simpa [doc, Functor.map, Except.map] using decoded
     subst profile
-    simp only [doc, bind, Except.bind] at admitted
+    simp only [doc, Except.mapError, bind, Except.bind] at admitted
     cases activation : p.consensus.activations.nu8 with
-    | none => simp [NU8Prefix.admit, activation, bind, Except.bind, pure, Except.pure, throw, MonadExcept.throw] at admitted
+    | none => simp [NU8Prefix.admit, activation, bind, Except.bind, pure, Except.pure, throw,
+        MonadExcept.throw, Except.mapError] at admitted
     | some h =>
       cases selected : Acceptance.Deployment.select p h with
       | error e =>
         cases e <;> simp [NU8Prefix.admit, activation, selected, bind, Except.bind, pure, Except.pure,
-          throw, MonadExcept.throw] at admitted
+          throw, MonadExcept.throw, Except.mapError] at admitted
       | ok chosen =>
-        cases chosen <;> simp [NU8Prefix.admit, activation, selected, bind, Except.bind, pure, Except.pure,
-          throw, MonadExcept.throw] at admitted
-        split at admitted
-        · exact congrArg Admission.deployment (Except.ok.inj admitted).symm
-        · contradiction
+        cases chosen with
+        | historical =>
+          simp [NU8Prefix.admit, activation, selected, bind, Except.bind, pure, Except.pure,
+            throw, throwThe, MonadExceptOf.throw, Except.mapError] at admitted
+        | modern _ =>
+          by_cases before : cut.getD (h - 1) < h
+          · have exactAdmission : (⟨consensus,p,cut.getD (h - 1)⟩ : Admission) = a := by
+              simpa [NU8Prefix.admit, activation, selected, before, bind, Except.bind, pure, Except.pure,
+                throw, throwThe, MonadExceptOf.throw, Except.mapError] using admitted
+            exact congrArg Admission.deployment exactAdmission.symm
+          · simp [NU8Prefix.admit, activation, selected, before, bind, Except.bind, pure, Except.pure,
+              throw, throwThe, MonadExceptOf.throw, Except.mapError] at admitted
 
 /-- Startup source is bound to the exact read buffers and to the one
 admission selected before the initializer, not to an initialization JSON. -/

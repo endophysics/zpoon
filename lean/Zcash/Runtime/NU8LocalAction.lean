@@ -18,14 +18,20 @@ def SpendAuth.name : SpendAuth → String
   | .audit => "audit"
   | .conditional => "conditional"
 
-def failure : LocalActionCheck.Error → Failure
-  | .association => .provider "local-action-association"
-  | .fields => .rejected "local-action-source"
-  | .variant => .unsupported "shielded signature variant"
-  | .invalidProof => .rejected "local-action-proof"
-  | .unsupported => .unsupported "local Action proof parameters"
-  | .spend _ => .rejected "local-action-spend"
-  | .binding => .rejected "local-action-binding"
+def failure (j : MixedShielded.Job) (error : LocalActionCheck.Error) : Failure :=
+  match j.pool with
+  | .sapling => .operation .association "local Action on a Sapling job"
+  | .orchard | .ironwood =>
+    let tx := j.occurrence
+    let pool : ActionPool := if j.pool == .ironwood then .ironwood else .orchard
+    match error with
+    | .association => .provider "local-action-association"
+    | .fields => .rejected (.actionSource tx pool)
+    | .variant => .unsupportedCause .mode "shielded signature variant"
+    | .invalidProof => .rejected (.actionProof tx pool)
+    | .unsupported => .unsupportedCause .deployment "local Action proof parameters"
+    | .spend i => .rejected (.actionSpend tx pool i)
+    | .binding => .rejected (.actionBinding tx pool)
 
 private def position (i : Nat) (j : MixedShielded.Job) : List (String × Json) :=
   let (tx,version) : Nat × Nat := match j with
@@ -46,7 +52,7 @@ private def refused : LocalActionCheck.Error → List (String × Json)
 private def reject (observe : Observer) (i : Nat) (j : MixedShielded.Job)
     (cause : LocalActionCheck.Error) : IO (Except Failure α) := do
   observe (.mkObj ([("accepted",.bool false)] ++ position i j ++ refused cause))
-  return .error (failure cause)
+  return .error (failure j cause)
 
 def ownerRefused (observe : Observer) (i : Nat) (j : MixedShielded.Job) : IO Unit :=
   observe (.mkObj ([("accepted",.bool false),("role",.str "spendAuthOwner")] ++ position i j))

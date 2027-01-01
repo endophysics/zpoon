@@ -110,6 +110,20 @@ private assignments or prove old PHGR knowledge. Parameters, checked source
 metadata, compiler/runtime, host resources and the existing extraction,
 initial-cut and deployment assumptions are not external verdict processes.
 
+The local session proofs also cover supported late stops. In
+`Zcash.Validator.NU8.Proofs`, use `validate_late_refuses` or
+`install_late_refuses` with a reached source site and the service facts
+for that prefix. `LateRefusal` separates Script/PQ, Sapling and Action
+proofs and signatures, required recovery, payout and inventory/tree/history
+rules. Original source, selected deployment, actual earlier work, reached
+collector and host effects are required; a final negative receipt is not a
+substitute for the rule. Historical rejection in the mixed line uses the
+full-local ordered Action case. `RefusedSource.debits` and
+`StoppedSource.debits` count the work actually issued. A stopped private
+suffix neither installs its hypothetical balances nor clears conditional
+ancestry. Individual fallback is a different case from a conditional
+positive; the latter needs the lifetime bad-event qualification for
+soundness. See the [outcome table](public-api.md#typed-experimental-validator).
 ## Streamed worker reports
 
 Use `tools/bonsai_session.py` for live commands and `nu8_reports.report_file`
@@ -120,6 +134,19 @@ contiguous `chunk` frames (byte offset and hexadecimal payload), then
 Chunks may split a field or a UTF-8 sequence. The envelope's owner applies
 to the entire invocation. `complete` is required even if a partial body parses.
 Standalone `--deployment` remains a one-response query.
+
+New logical bodies carry `causeSchema: 1`. A refused checker attempt has a
+`cause` object with stable `category` and `code`; `txIndex` and `itemIndex`
+identify the original site where available. Successful attempts have no
+cause (absent or null). The physical protocol, decision, owner and legacy
+status fields are unchanged. Readers also accept unmarked legacy sessions,
+but not a schema switch, unknown typed code or incomplete frame sequence.
+Do not treat an interpretation failure as consensus rejection.
+Acceptance also reports the top-level cause, including refusals before
+entering the checker. A selector preflight need not have an attempt. A
+local Action refusal identifies `pool` and `revision`; optional quota fields
+are `requested`, `available` and `reached`. The latter describes already
+issued work, not a promise that a failed operation refunded it.
 
 A checked candidate or progress on a private rebuild is not publication.
 Selection reports name `operation` on `publish` and `detach`. A successful
