@@ -155,6 +155,18 @@ structure WorkerOptions where private mk ::
   localBonsai : Bool := false
   legacyH600 : Bool := false
 
+/-- Both typed and positional callers select one complete local profile. -/
+def localWorkerOptions (startup : ExecutionConfig.Startup) (action : ActionCheck)
+    (workers : Option Nat) (frameBytes : Nat) (spendBatch : Option NU8BatchOwner.Options)
+    (legacyH600 : Bool) : WorkerOptions :=
+  {
+    startup := some startup, script := Zcash.Validation.Historical.ScriptLocal.combined,
+    workers, frameBytes, spendBatch,
+    authorization := ⟨none,some action,startup.config.authorization.sapling,
+      startup.config.authorization.sproutGroth16⟩,
+    localSinsemilla := true, localPedersen := true, header := .lean,
+    recovery := ⟨.lean,none⟩, legacyH600 }
+
 private def operationalOptions (args : List String) : Except String
     (Option Nat × Nat × Option NU8BatchOwner.Options × List String) := do
   let (workers,args) ← NU8ParallelPool.options args
@@ -176,13 +188,7 @@ def workerOptions (args : List String) (compare : Option LocalCheck)
       let (legacyH600,rest) := legacyOption rest
       unless rest.all (fun arg => !arg.isEmpty && !arg.startsWith "--") do
         throw "unexpected local worker option"
-      return ({
-        startup := some startup, script := Zcash.Validation.Historical.ScriptLocal.combined,
-        workers, frameBytes, spendBatch,
-        authorization := ⟨none,some action,startup.config.authorization.sapling,
-          startup.config.authorization.sproutGroth16⟩,
-        localSinsemilla := true, localPedersen := true, header := .lean,
-        recovery := ⟨.lean,none⟩, legacyH600 }, rest)
+      return (localWorkerOptions startup action workers frameBytes spendBatch legacyH600, rest)
   let some (args, signatures) := JoinSplitSignatures.options args
     | throw "expected JoinSplit signature deployment: legacy or modern"
   let (script,args) ← NU8ScriptBackend.options args
@@ -206,25 +212,33 @@ structure WorkerPaths where private mk ::
   lockSha : String := ""
   shielded : String := ""
 
+def localWorkerPaths (startup : ExecutionConfig.Startup) (advance : System.FilePath) : WorkerPaths :=
+  ⟨⟨startup.profile,startup.raw,advance,"","",""⟩,"","","",""⟩
+
 def workerPaths (options : WorkerOptions) (args : List String) : Except String WorkerPaths := do
   match options.startup with
   | some startup =>
     let [advance] := args | throw "expected advances after local worker options"
-    return ⟨⟨startup.profile,startup.raw,advance,"","",""⟩,"","","",""⟩
+    return localWorkerPaths startup advance
   | none =>
     let [profile,initPath,advance,sha,blake,native,pq,binarySha,lockSha,shielded] := args
       | throw "expected profile initialize advances sha blake historical-native bonsai binary-sha lock-sha shielded-native"
     return ⟨⟨profile,initPath,advance,sha,blake,native⟩,pq,binarySha,lockSha,shielded⟩
+
+def prepareSelectedReplay {execution : ExecutionConfig} (authorization : AuthorizationOptions)
+    (opening : NU8Prefix.LocalReplayOpening execution)
+    (supervision : Option NoteTree.Supervision) : IO NU8Prefix.ReplaySetup := do
+  let sprout ← JoinSplitProofs.initializeRoute authorization.sproutGroth16
+  let some keys ← authorization.saplingKeys | throw (IO.userError "local Sapling authorization unavailable")
+  let phgr ← JoinSplitProofs.initializePhgrRoute execution.authorization.sproutPhgr
+  NU8Prefix.prepareLocalReplay opening supervision keys sprout phgr
 
 def prepareWorkerReplay (options : WorkerOptions) (paths : WorkerPaths) (cut : Option Nat)
     (supervision : Option NoteTree.Supervision) : IO NU8Prefix.ReplaySetup := do
   match options.startup with
   | some startup =>
     let opening ← NU8Prefix.openLocalReplay startup.profile startup.raw options.legacyH600 cut startup.config
-    let sprout ← JoinSplitProofs.initializeRoute options.authorization.sproutGroth16
-    let some keys ← options.authorization.saplingKeys | throw (IO.userError "local Sapling authorization unavailable")
-    let phgr ← JoinSplitProofs.initializePhgrRoute startup.config.authorization.sproutPhgr
-    NU8Prefix.prepareLocalReplay opening supervision keys sprout phgr
+    prepareSelectedReplay options.authorization opening supervision
   | none =>
     let sprout ← JoinSplitProofs.initializeRoute options.authorization.sproutGroth16
     let sapling ← options.authorization.saplingKeys
@@ -831,14 +845,14 @@ private def batchMode (j : Json) : Except String (Option Parallel.SpendBatch.Mod
   | "conditional" => return some .conditional
   | _ => throw "unknown batch mode"
 
-private inductive SwitchPart where
+inductive SwitchPart where
   | begin
   | detach (handle : Nat)
   | block (input : Retained.Input)
   | finish
   | cancel
 
-private inductive Operation where
+inductive Operation where
   | change (handles : List Nat) (blocks : List Retained.Input)
   | prepare (block : Retained.Input)
   | resume (block : Retained.Input)
@@ -848,12 +862,12 @@ private inductive Operation where
   | cancelStaged
   | part (p : SwitchPart)
 
-private structure Command where
+structure Command where
   session : Nat
   generation : Nat
   op : Operation
 
-private def decode (line : String) : Except String Command := do
+def decode (line : String) : Except String Command := do
   let j ← Json.parse line
   unless j.compress == line do throw "expected canonical JSONL"
   let session ← j.getObjValAs? Nat "session"
@@ -887,7 +901,7 @@ private def decode (line : String) : Except String Command := do
     | _ => throw "unknown command"
   return ⟨session,g,op⟩
 
-private def Command.matches (x : Command) (c : Retained.Controller) : Bool :=
+def Command.matches (x : Command) (c : Retained.Controller) : Bool :=
   x.session == c.session && x.generation == c.generation
 
 private structure Assembly where
@@ -906,45 +920,58 @@ private def readCommand (reader : Frames.Reader) : IO (Except String (Option Com
   | .malformed reason bytes => return (.error reason, bytes)
   | .oversize bytes => return (.error "frame exceeds operational limit", bytes)
 
-/-- Each open switch owns one invocation. A refused switch drains its
-remaining parts, without retaining its rejected inputs or running a checker.
-A following non-part command is returned to the worker rather than consumed. -/
-private partial def assemble (reader : Frames.Reader) (c : Retained.Controller) (prev : Assembly) :
-    IO (Except Failure Operation × Nat × Option (Command × Nat)) := do
-  let (next,width) ← readCommand reader
+private def assemblyStep (c : Retained.Controller) (prev : Assembly) (next : Except String (Option Command))
+    (width : Nat) : Sum Assembly (Except Failure Operation × Nat × Option (Command × Nat)) :=
   let current := {prev with frameBytes := max prev.frameBytes width}
   let stop := fun reason => .error (current.failure.getD (.operational reason))
   match next with
-  | .error reason => assemble reader c (current.refuse (.operational reason))
-  | .ok none => return (stop "incomplete switch",current.frameBytes,none)
+  | .error reason => .inl (current.refuse (.operational reason))
+  | .ok none => .inr (stop "incomplete switch", current.frameBytes, none)
   | .ok (some x) =>
     match x.op with
     | .part .begin | .change .. | .prepare .. | .resume .. | .batchMode .. | .observe | .cancel | .cancelStaged =>
-      return (.error (prev.failure.getD (.operational "interrupted switch")),prev.frameBytes,some (x,width))
+      .inr (.error (prev.failure.getD (.operational "interrupted switch")), prev.frameBytes, some (x,width))
     | .part part =>
       let a := if x.matches c then current else current.refuse (.stale "session/generation")
       match part with
       | .finish =>
-        return (a.failure.elim (.ok (.change a.handles.reverse a.blocks.reverse)) .error,a.frameBytes,none)
-      | .cancel =>
-        return (a.failure.elim (.ok .cancelStaged) .error,a.frameBytes,none)
+        .inr (a.failure.elim (.ok (.change a.handles.reverse a.blocks.reverse)) .error, a.frameBytes, none)
+      | .cancel => .inr (a.failure.elim (.ok .cancelStaged) .error, a.frameBytes, none)
       | .detach id =>
-        let a := if a.failure.isSome then a else if a.blocks.isEmpty then {a with handles := id :: a.handles}
-          else a.refuse (.operational "detach after block")
-        assemble reader c a
-      | .block block =>
-        let a := if a.failure.isSome then a else {a with blocks := block :: a.blocks}
-        assemble reader c a
-      | .begin => return (stop "unexpected switch begin",current.frameBytes,none)
+        .inl (if a.failure.isSome then a else if a.blocks.isEmpty then {a with handles := id :: a.handles}
+          else a.refuse (.operational "detach after block"))
+      | .block block => .inl (if a.failure.isSome then a else {a with blocks := block :: a.blocks})
+      | .begin => .inr (stop "unexpected switch begin", current.frameBytes, none)
 
-private structure Result where
+/-- Each open switch owns one invocation. A refused switch drains its
+remaining parts, without retaining its rejected inputs or running a checker.
+A following non-part command is returned to the worker rather than consumed. -/
+private def assemble (reader : Frames.Reader) (c : Retained.Controller) (initial : Assembly) :
+    IO (Except Failure Operation × Nat × Option (Command × Nat)) := do
+  let mut prev := initial
+  repeat
+    let (next,width) ← readCommand reader
+    match assemblyStep c prev next width with
+    | .inl after => prev := after
+    | .inr done => return done
+
+structure Result where
   outcome : Retained.Outcome
   pending : Option Retained.Pending
   announced : Option Json := none
   committed : Bool := false
   status : String := "ok"
 
-private def operate (check : Retained.Checker IO) (c : Retained.Controller) (pending : Option Retained.Pending)
+/-- The same pure admission used before creating a suspended attempt. No
+provider or batch owner has run when this notice is returned. -/
+def prepareNotice (c : Retained.Controller) (x : Retained.Input) : Except Failure Json := do
+  let q := scope c.active.state.view c.generation x
+  unless Supported q do throw (domainFailure q)
+  let candidate ← Economics.staged (Digest.send Digest.sha) q
+  let _ ← Header.prepare q candidate.prepared.block
+  return headerWire (Header.request q candidate.prepared.block)
+
+def operate (check : Retained.Checker IO) (c : Retained.Controller) (pending : Option Retained.Pending)
     (batch : Option NU8BatchOwner.Handle) (command : Except Failure Operation) : IO Result := do
   let refuse (e : Failure) : Result := ⟨⟨c,some e,0⟩,pending,none,false,"ok"⟩
   let op ← match command with
@@ -971,13 +998,9 @@ private def operate (check : Retained.Checker IO) (c : Retained.Controller) (pen
   | .prepare x =>
     if let some previous := pending then
       if previous.generation == c.generation then return refuse (.stale "already issued")
-    let q := scope c.active.state.view c.generation x
-    if ¬ Supported q then return refuse (domainFailure q)
-    match Economics.staged (Digest.send Digest.sha) q with
+    match prepareNotice c x with
     | .error e => return refuse e
-    | .ok candidate =>
-      if let .error e := Header.prepare q candidate.prepared.block then return refuse e
-      let job := headerWire (Header.request q candidate.prepared.block)
+    | .ok job =>
       return {outcome := ⟨c,none,0⟩, pending := some (Retained.pending c x), announced := some job}
   | .resume x =>
     let some work := pending | return {(refuse (.stale "no outstanding job")) with pending := none}

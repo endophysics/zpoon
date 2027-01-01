@@ -25,6 +25,9 @@ fixed number of edges. This selection neither funds nor issues an attempt. -/
 def Session.capacityFor (s : Session) (ticket : Ticket) : Nat :=
   s.capacity.getD ticket.required
 
+abbrev Session.capacityRefused (s : Session) (ticket : Ticket) : Prop :=
+  ticket.owner = owner s.book ∧ ticket.withinCapacity (s.capacityFor ticket) = false
+
 private def cost (t : Ticket) (limit : Nat) : Json :=
   let required := t.required
   Json.mkObj [("capacity", toJson limit), ("required", toJson required),
@@ -320,7 +323,7 @@ def observedHistoricalPrepare (old : BranchProbe.Providers) (modern : NU8Accepta
         ("status",toJson (match result with | .ok _ => "ok" | .error e => BranchProbe.code e))]
   return (result,⟨row,[]⟩)
 
-private def observedValidators (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
+def observedValidators (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
     (action : Option NU8Acceptance.ActionCheck) (attempts : Report.Attempts)
     (exchange : NU8Acceptance.ExchangeMap) (tree : TreeControl)
     (memo : Option (IO.Ref Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla.Memo))
@@ -441,7 +444,7 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
     unless claimed = saved.owner do return refuse .stale
     -- A stale plan never authorizes preflight. The capacity gate does not
     -- enter a checker or consume the ticket. publishM still rechecks all fields.
-    if saved.owner = owner s ∧ saved.withinCapacity (session.capacityFor saved) = false then
+    if session.capacityRefused saved then
       return reply session .blocked (some saved.rank) 0 (cost saved (session.capacityFor saved))
     let result ← publishM v s saved
     return publishResponse session saved.rank full result (publicationPlan old.execution s saved budget result)
@@ -487,6 +490,13 @@ def serve (replay : NU8Prefix.Replay) (initial : Session) (old : BranchProbe.Pro
     invocation := next
   return ← installed.get
 
+def setupSelectionProviders (options : NU8Acceptance.WorkerOptions) (paths : NU8Acceptance.WorkerPaths)
+    (old : BranchProbe.Providers) (monitor : NoteTree.Supervision) (batch : Option NU8BatchOwner.Handle) :
+    IO NU8Acceptance.Providers :=
+  NU8Acceptance.setupProviders options paths old.localSapling (some monitor) batch
+    #["python3","-I","-S","-B","tools/nu8_header_provider.py"] 60000
+    NU8MixedShieldedWire.productionLimits NU8OldScript.maxTranscriptBytes
+
 /-- Production and the exchange controls share both the original replay
 and the actual selector. Local replacement keeps the exact historical
 backend used at startup. Native controls keep a fresh stream lifetime. -/
@@ -509,9 +519,7 @@ def runWorker (options : NU8Acceptance.WorkerOptions) (paths : NU8Acceptance.Wor
     let session := (← IO.getRandomBytes 8).toUInt64LE!.toNat
     let batch ← options.spendBatch.mapM (NU8BatchOwner.create session)
     let initial : Session := {book := start replay.controller session ⟨.missing,0,none⟩, batch}
-    let modern ← NU8Acceptance.setupProviders options paths old.localSapling (some monitor) batch
-      #["python3","-I","-S","-B","tools/nu8_header_provider.py"] 60000
-      NU8MixedShieldedWire.productionLimits NU8OldScript.maxTranscriptBytes
+    let modern ← setupSelectionProviders options paths old monitor batch
     let memo ← if options.startup.isNone && options.localSinsemilla then
       some <$> IO.mkRef .empty else pure none
     try
