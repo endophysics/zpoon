@@ -1,7 +1,7 @@
 module
 
 public import Zcash.Primitives.PHGR.Curve
-public import Zcash.Primitives.PHGR.Target
+public import Zcash.Primitives.PHGR.TargetField
 
 /-! Historical optimal ate, with the BN loop parameter and the two Frobenius
 correction lines from the pinned alt_bn128 implementation. -/
@@ -99,11 +99,26 @@ def miller : G1 → G2 → Fq12
 /-- Optimal-ate pairing with the standard reduction exponent. -/
 def pairing (p : G1) (s : G2) : Fq12 := (miller p s).pow finalExponent
 
+@[inline] private def testReduced (reduce : Fq12 → Fq12) (pairs : List (G1 × G2)) : Bool :=
+  let product := pairs.foldl (fun f (p, s) => f * miller p s) 1
+  decide (reduce product = 1)
+
+private def reduceReference (a : Fq12) : Fq12 := a.pow finalExponent
+
+private theorem reduce_eq : Fq12.finalPower = reduceReference := by
+  funext a
+  exact (Fq12.finalPower_eq a).trans (congrArg a.pow finalExponent_eq.symm)
+
+/-- Reference product check using binary exponentiation on the entire
+reduction exponent. -/
+@[no_expose] def pairingProductReference := testReduced reduceReference
+
 /-- Check the signed product with one final exponentiation. Supply a negated
 source point for each inverse pairing. Infinity contributes the identity. -/
-def pairingProductCheck (pairs : List (G1 × G2)) : Bool :=
-  let product := pairs.foldl (fun f (p, s) => f * miller p s) 1
-  decide (product.pow finalExponent = 1)
+@[no_expose] def pairingProductCheck := testReduced Fq12.finalPower
+
+theorem pairingProductCheck_eq_reference : pairingProductCheck = pairingProductReference :=
+  congrArg testReduced reduce_eq
 
 namespace Represented
 
@@ -147,7 +162,8 @@ def PairingProductOne (pairs : List (G1 × G2)) : Prop :=
 
 theorem pairingProductCheck_eq_true (pairs : List (G1 × G2)) :
     pairingProductCheck pairs = true ↔ PairingProductOne pairs := by
-  rw [pairingProductCheck, decide_eq_true_eq, PairingProductOne]
+  rw [pairingProductCheck_eq_reference, pairingProductReference, testReduced,
+    decide_eq_true_eq, reduceReference, PairingProductOne]
   simp only [miller_eq_optimalAteLines]
 
 end Zcash.Primitives.PHGR

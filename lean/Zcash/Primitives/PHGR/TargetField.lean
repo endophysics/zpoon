@@ -3,6 +3,7 @@ module
 public import Zcash.Primitives.PHGR.TargetLaws
 public import Mathlib.FieldTheory.Finite.Basic
 public import Mathlib.SetTheory.Cardinal.Finite
+public import Mathlib.Algebra.CharP.Algebra
 import Zcash.Primitives.EthLib.Cryptography.Proofs.PowMod
 
 /-! Norms show that both stages of the target tower are fields. The only
@@ -186,6 +187,25 @@ instance : Finite Fq2 := Finite.of_injective _ coefficients.symm.injective
 theorem card_eq : Nat.card Fq2 = q ^ 2 := by
   rw [← Nat.card_congr coefficients, Nat.card_prod, Nat.card_zmod, pow_two]
 
+def includeFq : Fq →+* Fq2 where
+  toFun := ofFq
+  map_zero' := rfl
+  map_one' := rfl
+  map_add' x y := by
+    apply EthLib.Cryptography.Fp2.ext
+    · rfl
+    · change (0 : Fq) = 0 + 0
+      simp
+  map_mul' x y := by
+    change mk (x*y) 0 = mk x 0 * mk y 0
+    rw [mul_components]
+    change mk (x*y) 0 = mk (x*y - 0*0) (x*0 + 0*y)
+    simp
+
+@[simp] theorem includeFq_apply (x : Fq) : includeFq x = mk x 0 := rfl
+
+instance : CharP Fq2 q := charP_of_injective_ringHom includeFq.injective q
+
 end Fq2
 
 namespace Fq6
@@ -217,6 +237,119 @@ instance : Finite Fq12 := Finite.of_injective _ coefficients.symm.injective
 theorem card_eq : Nat.card Fq12 = q ^ 12 := by
   rw [← Nat.card_congr coefficients]
   simp only [Nat.card_prod, Fq6.card_eq, ← pow_add]
+
+/-- The factor on `w` under the `q²`-power, since `w⁶ = ξ`. The
+five nonconstant basis factors are closed values, shared across calls. -/
+@[irreducible] private def frobeniusScale : Fq2 :=
+  EthLib.Cryptography.Fp2.powNat Fq2.xi ((q ^ 2 - 1) / 6)
+
+private def scale2 : Fq2 := frobeniusScale * frobeniusScale
+private def scale3 : Fq2 := scale2 * frobeniusScale
+private def scale4 : Fq2 := scale3 * frobeniusScale
+private def scale5 : Fq2 := scale4 * frobeniusScale
+
+/-- Frobenius squared fixes the quadratic coefficients; multiply each of
+the remaining basis coordinates by its fixed diagonal factor. -/
+private def frobeniusSquared (a : Fq12) : Fq12 :=
+  ⟨⟨a.c0.c0, a.c0.c1 * scale2, a.c0.c2 * scale4⟩,
+   ⟨a.c1.c0 * frobeniusScale, a.c1.c1 * scale3, a.c1.c2 * scale5⟩⟩
+
+private theorem basis (a : Fq12) :
+    a = ofFq2 a.c0.c0 + ofFq2 a.c1.c0 * w +
+      ofFq2 a.c0.c1 * w ^ 2 + ofFq2 a.c1.c1 * w ^ 3 +
+      ofFq2 a.c0.c2 * w ^ 4 + ofFq2 a.c1.c2 * w ^ 5 := by
+  apply Fq12.ext <;> apply Fq6.ext <;> simp [ofFq2, w, Fq6.v, pow_succ]
+
+private theorem frobeniusScale_eq : frobeniusScale = Fq2.xi ^ ((q ^ 2 - 1) / 6) := by
+  unfold frobeniusScale
+  exact EthLib.Cryptography.Fp2.powNat_eq_npow (inferInstance : Monoid Fq2) rfl (fun _ _ => rfl) _ _
+
+private theorem w_pow_q_sq : w ^ (q ^ 2) = w * ofFq2 frobeniusScale := by
+  conv_lhs => rw [show q ^ 2 = 1 + 6 * ((q ^ 2 - 1) / 6) by decide +kernel]
+  rw [pow_add, pow_one, pow_mul, w_pow_six, ← map_pow, ← frobeniusScale_eq]
+
+private theorem coefficient_pow_q_sq (c : Fq2) : c ^ (q ^ 2) = c := by
+  let _ : Fintype Fq2 := Fintype.ofFinite _
+  rw [← Fq2.card_eq, Nat.card_eq_fintype_card]
+  exact FiniteField.pow_card c
+
+private theorem characteristic : CharP Fq12 q := charP_of_injective_ringHom (f := ofFq2)
+  (fun _ _ h => congrArg (fun c : Fq12 => c.c0.c0) h) q
+
+private def frob2 : Fq12 →+* Fq12 :=
+  let _ := characteristic
+  iterateFrobenius Fq12 q 2
+
+private theorem frob2_coeff (c : Fq2) : frob2 (ofFq2 c) = ofFq2 c := by
+  change (ofFq2 c) ^ (q ^ 2) = ofFq2 c
+  rw [← map_pow, coefficient_pow_q_sq]
+
+private theorem map_term (f : Fq12 →+* Fq12) (s : Fq2) (hc : ∀ c : Fq2, f (ofFq2 c) = ofFq2 c)
+    (hw : f w = w * ofFq2 s) (c : Fq2) (i : Nat) :
+    f (ofFq2 c * w ^ i) = ofFq2 (c * s ^ i) * w ^ i := by
+  rw [map_mul, map_pow, hc, hw, mul_pow, ← map_pow, map_mul]
+  ac_rfl
+
+private theorem map_basis (f : Fq12 →+* Fq12) (s : Fq2) (hc : ∀ c : Fq2, f (ofFq2 c) = ofFq2 c)
+    (hw : f w = w * ofFq2 s) (a : Fq12) :
+    f a = ⟨⟨a.c0.c0, a.c0.c1 * s ^ 2, a.c0.c2 * s ^ 4⟩,
+      ⟨a.c1.c0 * s, a.c1.c1 * s ^ 3, a.c1.c2 * s ^ 5⟩⟩ := by
+  let b : Fq12 := ⟨⟨a.c0.c0, a.c0.c1 * s ^ 2, a.c0.c2 * s ^ 4⟩,
+    ⟨a.c1.c0 * s, a.c1.c1 * s ^ 3, a.c1.c2 * s ^ 5⟩⟩
+  change f a = b
+  conv_lhs => rw [basis a]
+  simp only [map_add]
+  have term := map_term f s hc hw
+  have first := term a.c1.c0 1
+  simp only [pow_one] at first
+  rw [first, term a.c0.c1 2, term a.c1.c1 3, term a.c0.c2 4, term a.c1.c2 5, hc]
+  exact (basis b).symm
+
+private theorem frobeniusSquared_eq (a : Fq12) : frobeniusSquared a = a ^ (q ^ 2) := by
+  change frobeniusSquared a = frob2 a
+  have two : frobeniusScale ^ 2 = scale2 := pow_two _
+  have three : frobeniusScale ^ 3 = scale3 :=
+    (pow_succ _ 2).trans (congrArg (· * frobeniusScale) two)
+  have four : frobeniusScale ^ 4 = scale4 :=
+    (pow_succ _ 3).trans (congrArg (· * frobeniusScale) three)
+  have five : frobeniusScale ^ 5 = scale5 :=
+    (pow_succ _ 4).trans (congrArg (· * frobeniusScale) four)
+  let b : Fq12 :=
+    ⟨⟨a.c0.c0, a.c0.c1 * frobeniusScale ^ 2, a.c0.c2 * frobeniusScale ^ 4⟩,
+     ⟨a.c1.c0 * frobeniusScale, a.c1.c1 * frobeniusScale ^ 3, a.c1.c2 * frobeniusScale ^ 5⟩⟩
+  have same : frobeniusSquared a = b :=
+    Fq12.ext (Fq6.ext rfl (congrArg (a.c0.c1 * ·) two.symm) (congrArg (a.c0.c2 * ·) four.symm))
+      (Fq6.ext rfl (congrArg (a.c1.c1 * ·) three.symm) (congrArg (a.c1.c2 * ·) five.symm))
+  exact same.trans (map_basis frob2 frobeniusScale frob2_coeff w_pow_q_sq a).symm
+
+private theorem easyFactors (a : Fq12) {m n h : Nat} (hm : m ≠ 0) (hh : h ≠ 0) :
+    let b := a ^ (m + 1) * a⁻¹
+    (b ^ n * b) ^ h = a ^ (m * (n + 1) * h) := by
+  dsimp only
+  by_cases zero : a = 0
+  · rw [zero, inv_zero, mul_zero, ← pow_succ, zero_pow (Nat.succ_ne_zero n),
+      zero_pow hh, zero_pow (mul_ne_zero (mul_ne_zero hm (Nat.succ_ne_zero n)) hh)]
+  · rw [pow_succ, mul_assoc, mul_inv_cancel₀ zero, mul_one, ← pow_succ, ← pow_mul, ← pow_mul,
+      Nat.mul_assoc]
+
+private def hardExponent : Nat := (q ^ 4 - q ^ 2 + 1) / r
+
+/-- Standard BN final exponentiation: remove the easy factors `q⁶ − 1`
+and `q² + 1` with field Frobenius and one inverse, then use the existing
+binary chain for the remaining exponent. Zero is mapped to zero too. -/
+@[no_expose] def finalPower (a : Fq12) : Fq12 :=
+  let easy := frobeniusSquared (frobeniusSquared (frobeniusSquared a)) * a.inverse
+  ((frobeniusSquared easy) * easy).pow hardExponent
+
+theorem finalPower_eq (a : Fq12) : a.finalPower = a.pow ((q ^ 12 - 1) / r) := by
+  have six : frobeniusSquared (frobeniusSquared (frobeniusSquared a)) = a ^ (q ^ 6 - 1 + 1) := by
+    simp only [frobeniusSquared_eq, ← pow_mul]
+    exact congrArg (a ^ ·) (show q ^ 2 * q ^ 2 * q ^ 2 = q ^ 6 - 1 + 1 by decide +kernel)
+  have factors : (q ^ 6 - 1) * (q ^ 2 + 1) * hardExponent = (q ^ 12 - 1) / r := by decide +kernel
+  rw [finalPower, six]
+  dsimp only
+  rw [frobeniusSquared_eq, pow_eq, pow_eq, ← factors]
+  exact easyFactors a (by decide +kernel) (by decide +kernel)
 
 end Fq12
 
