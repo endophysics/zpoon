@@ -118,6 +118,8 @@ inductive Error where
   | localSignatureInvalid (txIndex : Nat) (adapter : String) (input : SignatureInput)
   | localGroth16Invalid (txIndex joinSplitIndex : Nat) (reason : String)
   | localGroth16Disagreement (txIndex joinSplitIndex : Nat)
+  | localPhgrInvalid (txIndex joinSplitIndex : Nat) (reason : String)
+  | localPhgrDisagreement (txIndex joinSplitIndex : Nat)
   | proof (txIndex joinSplitIndex : Nat)
   deriving DecidableEq, Repr
 
