@@ -100,6 +100,7 @@ class BranchRows(Sequence):
                 self.offsets.append(stream.tell() - wire_bytes)
             reader.finish(stream)
         reader.exited(status)
+        self.deployment = reader.deployment
         self.indices = range(len(self.offsets))
 
     def __len__(self):
@@ -109,6 +110,7 @@ class BranchRows(Sequence):
         stream.seek(self.offsets[i])
         reader = HistoricalReader()
         reader.invocation, reader.generation = i, self.generations[i]
+        reader.deployment = self.deployment
         return reader.read(stream, None if i == 0 else UNBOUND_REQUEST)
 
     def report(self, index):
@@ -124,6 +126,7 @@ class BranchRows(Sequence):
         if isinstance(key, slice):
             view = object.__new__(type(self))
             view.path, view.offsets, view.generations = self.path, self.offsets, self.generations
+            view.deployment = self.deployment
             view.indices = self.indices[key]
             return view
         return self.report(key).body
