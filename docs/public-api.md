@@ -459,13 +459,19 @@ uses the resulting assignment for the selected old slot. See the
   all wires from `Statement.Holds p w`, with the same `p` and `w` on
   readback. `JoinSplit.represents_iff` fixes both before quantifying over
   auxiliary wires. There is no assumption of a wallet-generated assignment.
-* [SproutSetup](../examples/downstream/SproutSetup.lean) applies
-  `HistoricalSetup.certify_sound` to the complete parameter bytes, selected
-  key, ordered matrix, and original radix-21 and radix-1 bases. This is an
-  offline check. The [capture and full native check](../tools/sapling-setup/README.md#sprout-joinsplit)
-  are separate compiled observations, not kernel evaluation of those files.
+* [SproutSetup](../examples/downstream/SproutSetup.lean) consumes the
+  `CertifiedCircuit` returned by `CertifiedCircuit.ofFileCertificate` or
+  `CertifiedCircuit.load`. The [offline producer](../tools/sapling-setup/README.md#compiled-lean-sprout-certificate)
+  runs `HistoricalSetup.certifyFiles` on the original parameter bytes, ordered
+  matrix and radix-21/radix-1 bases, then recognizes that same matrix. Checker
+  soundness is a theorem about a successful return. A compiled run also trusts
+  file I/O, the compiler and named arithmetic primitives. Neither a Rust report
+  nor a digest constructs this object; execution is not kernel evaluation of
+  embedded historical files.
 * [SproutAssurance](../examples/downstream/SproutAssurance.lean) uses
-  `SproutProofAt.assignCertified` at an installed original proof span.
+  `loadInstalled` to obtain `SproutProofAt.assignCertified` at an original
+  installed proof span. `NU8FrozenSprout.loadFrozen` specializes the same
+  result to the returned winner, including the signed discrepancy.
   The physical verification key must be the one selected by the local
   verifier. `ProofCall.Knowledge` is the remaining implication from this
   certified association and this equation to a satisfying assignment.
@@ -963,6 +969,15 @@ python3 -B tools/public_consumer.py --git-url "file://$PWD" \
   --revision "$(git rev-parse HEAD)" --target V7Lifecycle
 python3 -B tools/nu8_v7_lifecycle.py read "$OBSERVATIONS"
 ```
+
+## Historical worker delivery
+
+The shared [branch controller](historical-validation.md#historical-branch-controller)
+stages ordered switches and returns `historical-report-v1` frames. The NU8
+acceptance and selection actors retain `nu8-report-v1` and their own
+attempt, publication and charge policies. `Zcash.Runtime.Report` and
+`ReportRefinementMeasured` price the exact chosen document through its final
+frame. Interrupted delivery does not reverse a successful publication.
 
 ## Historical monetary accounting
 

@@ -89,8 +89,19 @@ one command, so one refusal cannot leave a stray reply for `observe`.
 Selection plans default to the exact number of replacement edges. An explicit
 `capacity` remains an operational ceiling, separate from the attempt budget.
 
-For historical startup and retained V4 replay only, see
+For historical startup and retained replay only, see
 [Sprout proof ownership](historical-validation.md#historical-sprout-proof-ownership).
+Select `--local-sprout-groth16` or `--compare-sprout-groth16` in the shielded
+authorization slot. To select the independent signature adapter append
+`--local-joinsplit-signature legacy|modern` or
+`--compare-joinsplit-signature legacy|modern` **after** the positional
+arguments (including the selection root height). Legacy is pre-Canopy only.
+Default is native for each. Keep comparison rows and omit only standalone
+jobs, in the same order at startup and when admitting or rechecking a fork.
+The retained native-Sapling crossing is exercised by
+`tools/nu8_local_action_routes.py --role selection --native-comparison` with
+the funded activation and local-action inputs. This does not enable active
+Sprout after the freeze, change batch debits or select local state recovery.
 
 ## Local legacy Script
 

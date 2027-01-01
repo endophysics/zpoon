@@ -112,19 +112,30 @@ coinbase and block predicates, the ordered per-transaction UTXO and pool
 fold, and checked subsidy values. It constructs the canonical jobs on the
 same resolved contexts. A candidate UTXO table alone is not a source. The selected receipt fold, original VM evaluations, local proof equations,
 represented note trees and history, header and payout rules, and preflight
-limits establish the guarded reference finish. The default native Sprout
-and JoinSplit signature schedule retains the original rows. Non-default
-Sprout adapters still need their own pure normalization result. Local authorization evidence where configured, primitive delivery
-at the reached frontiers and exclusive ownership of the capture cells are
-separate requirements. The separate
-[NativeScriptCapacity client](../examples/downstream/NativeScriptCapacity.lean)
-uses the checked parent UTXO history and actual VM event to bound both the
-signing coordinate and the complete ordered input, including prior scripts.
-This covers Script signing, **not** an increased cap on an unrelated
-nonlocal Sapling authorization digest. That route still requires its own
-16 MiB per-message bound. The historical prefix is conditional on those
-independent gates; heap, finite identifiers, provider termination, spool
-space and output availability remain operational assumptions.
+limits establish the guarded reference finish.
+
+`HistoricalNormalizationSource.ofProjection` constructs the Sprout schedule
+from prepared occurrences and original wire rows, not a successful normalizer
+premise. Native keeps the selected rows. Standalone Groth16 or JoinSplit
+signatures omit only their own jobs; comparison keeps the native observations
+and needs the matching local equations. Signature deployment selects the era
+adapter. PHGR stays native. `HistoricalAuthorizeTurns.ofSource` uses that same
+inventory at capture and replay. The public `NU8Capacity` consumer fixes
+native Sapling, comparison Groth16 and modern signature comparison through
+returned publication and monetary readback.
+
+Sapling authorization and Script signing are distinct. Legacy SHA256d,
+ZIP 143/243 and hSig demands follow from the admitted transaction and exact
+occurrences. V5/V6 Sapling signing also accounts for resolved previous-output
+scripts, which can exceed one 16 MiB primitive input. The selected NU8 hash
+actor computes the staged exchange directly. In the native hash configuration
+a wide Sapling frontier uses ordered bounded batches and incremental BLAKE
+pieces, not a local fallback. `NativeScriptCapacity` separately uses the
+checked parent UTXO history and actual Script VM event. These are source and
+transport bounds, not guarantees of provider truth, termination, available
+heap, representable coordinates, exclusive capture ownership, spool space,
+output delivery or conditional-batch quota and bad-event assumptions.
+
 
 | Control | Effect on the live route |
 |---|---|
