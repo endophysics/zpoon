@@ -5,7 +5,7 @@ import Zcash.Runtime.NU8SourceSupplyConcrete
 
 namespace Zcash.Runtime.NU8AcceptanceSession
 
-open Zcash.Experimental.NU8 Acceptance NU8Acceptance
+open Zcash.Experimental.NU8 Acceptance NU8Acceptance Resources.RouteCapacity
 open Zcash.Primitives Zcash.Validation.Historical Zcash.Runtime.Historical
 open Zcash.Runtime.NU8Capacity (At)
 open Zcash.Runtime.NU8Capacity.SourceHistorical (OriginalPrefix)
@@ -25,9 +25,9 @@ theorem runWorker_original_complete {startup profileBytes genesis live paths m l
       OriginalPrefix setup lines sdk opening.keys.sapling opening.keys.phgr opening.keys.groth16)
     (history : PrefixHost opening (opening.originalSource concrete source) paths)
     (effects : LocalOpeningHost (opening.worker workers frameBytes spendBatch) spendBatch)
-    (script : Script) (deterministic : Retained.Controller → Prop)
+    (provisioned : Vector) (script : Script) (deterministic : Retained.Controller → Prop)
     (operating : LocalRuntime (opening.worker workers frameBytes spendBatch) paths m lines
-      headerCommand deadline limits oldLimit frames
+      headerCommand deadline limits oldLimit provisioned frames
       (ActionRules.concrete m) script deterministic)
     (initial : live s) :
     At (NU8Acceptance.runWorker (localWorkerOptions startup Ironwood.LocalDecision.check workers frameBytes spendBatch legacy)
@@ -35,6 +35,6 @@ theorem runWorker_original_complete {startup profileBytes genesis live paths m l
       (WorkerSession (opening.worker workers frameBytes spendBatch) m lines paths headerCommand deadline limits oldLimit frames
         (fun cfg => expected m cfg.providers.scripts.pq.identity script)) :=
   runWorker_local_complete (opening.worker workers frameBytes spendBatch) (history.prefix concrete) effects.effects
-    (ActionRules.concrete m) script deterministic operating initial
+    (ActionRules.concrete m) provisioned script deterministic operating initial
 
 end Zcash.Runtime.NU8AcceptanceSession

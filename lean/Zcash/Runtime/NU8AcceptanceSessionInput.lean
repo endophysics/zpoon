@@ -182,6 +182,9 @@ private def assemblyInitial (c : Retained.Controller) (x : Command) (bytes : Nat
   | none => resolvedInput c (nextDecoded remaining).1 (nextDecoded remaining).2 remaining.tail
   | some (x,width) => resolvedInput c (.ok (some x)) width remaining
 
+theorem nextInput.onEmpty (c : Retained.Controller) : nextInput c [] none = (none,[]) := by
+  simp only [nextInput,nextDecoded,resolvedInput,List.tail_nil]
+
 private theorem route_available {reader live c read bytes remaining s}
     (source : ReaderService reader live) (initial : live remaining s) :
     At (routeInput reader c read bytes) s (fun result t =>
@@ -202,23 +205,41 @@ private theorem route_available {reader live c read bytes remaining s}
         all_goals exact At.pure ⟨rfl,initial⟩
       all_goals exact At.pure ⟨rfl,initial⟩
 
+/-- The selected command starts with the actual measured frame, unless
+    an interrupted assembly already supplied the buffered command. In
+    either case `routeInput` follows that head at its actual return world. -/
+inductive InputHead (reader : Frames.Reader) (c : Retained.Controller)
+    (remaining : List Frame) (s : World) :
+    LookAhead → Option CommandInput → World → Prop where
+  | measured {input : Option CommandInput} (head : reader.readMeasured s = .ok (nextMeasured remaining) u)
+      (routed : routeInput reader c (nextDecoded remaining).1 (nextDecoded remaining).2 u = .ok input t) :
+      InputHead reader c remaining s none input t
+  | buffered {input : Option CommandInput} (routed : routeInput reader c (.ok (some x)) width s = .ok input t) :
+      InputHead reader c remaining s (some (x,width)) input t
+
+theorem readInput.reached {reader live c remaining look s}
+    (source : ReaderService reader live) (initial : live remaining s) :
+    At (readInput reader c look) s (fun result t =>
+      result = (nextInput c remaining look).1 ∧ live (nextInput c remaining look).2 t ∧
+        InputHead reader c remaining s look result t) := by
+  cases look with
+  | none =>
+    obtain ⟨_,u,measured,rfl,active⟩ := source remaining s initial
+    obtain ⟨r,t,routed,same,done⟩ :=
+      route_available (c := c) (read := (nextDecoded remaining).1)
+        (bytes := (nextDecoded remaining).2) source active
+    exact ⟨r,t,bind_run (readCommand_of measured) routed,same,done,.measured measured routed⟩
+  | some pair =>
+    obtain ⟨command,width⟩ := pair
+    obtain ⟨r,t,routed,same,done⟩ :=
+      route_available (c := c) (read := .ok (some command)) (bytes := width) source initial
+    exact ⟨r,t,routed,same,done,.buffered routed⟩
+
 theorem readInput.available {reader live c remaining look s}
     (source : ReaderService reader live) (initial : live remaining s) :
     At (readInput reader c look) s (fun result t =>
-      result = (nextInput c remaining look).1 ∧ live (nextInput c remaining look).2 t) := by
-  cases look with
-  | none =>
-    unfold readInput
-    apply (read_available source initial).bind
-    intro x u ⟨same,active⟩
-    subst x
-    change At (routeInput reader c (nextDecoded remaining).1 (nextDecoded remaining).2) u _
-    exact route_available source active
-  | some pair =>
-    obtain ⟨command,width⟩ := pair
-    unfold readInput
-    simp only [pure_bind_io]
-    exact route_available source (c := c) (read := .ok (some command)) (bytes := width) initial
+      result = (nextInput c remaining look).1 ∧ live (nextInput c remaining look).2 t) :=
+  (readInput.reached source initial).weaken fun _ _ h => ⟨h.1,h.2.1⟩
 
 private theorem resolvedInput.size {c read bytes remaining input rest}
     (resolved : resolvedInput c read bytes remaining = (some input,rest)) :

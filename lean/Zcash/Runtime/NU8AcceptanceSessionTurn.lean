@@ -148,6 +148,80 @@ inductive Demand (judge : Judgment) (check : Retained.Checker IO) (c : Retained.
       (reached : VisitPrefix judge check ⟨base,c.generation,c.session⟩ entry [source] work (raw :: rest) s) :
       Demand judge check c pending entry (.ok (.resume source)) work raw s
 
+private theorem VisitPrefix.remaining_le {judge check base start original c rest s}
+    (prior : VisitPrefix judge check base start original c rest s) :
+    rest.length ≤ original.length := by
+  induction prior with
+  | start => exact Nat.le_refl _
+  | advance _ _ _ ih => exact (Nat.le_succ _).trans ih
+
+private theorem select_empty (c : Retained.Controller) : Retained.selectHandles c [] = .ok [] := by
+  cases h : c.active.records <;> simp [Retained.selectHandles,Retained.selectHandles.go,h]
+
+/-- A direct single-candidate extension makes exactly one demand, at the
+    installed controller and the actual spool entry. -/
+theorem Demand.appendOne {judge check c pending entry work source raw s}
+    (demand : Demand judge check c pending entry (.ok (.change [] [source])) work raw s) :
+    work = c ∧ raw = source ∧ s = entry := by
+  cases demand with
+  | change handles cut prior =>
+    have keys := select_empty c
+    rw [keys] at handles
+    cases handles
+    have rewound : Retained.rewind c [] = .ok c.active := rfl
+    rw [rewound] at cut
+    cases cut
+    cases prior with
+    | start => exact ⟨by cases c; rfl,rfl,rfl⟩
+    | advance prev _ _ =>
+      have room := prev.remaining_le
+      simp only [List.length_cons,List.length_nil] at room
+      omega
+
+private theorem SourceReplay.emptyResult {judge check c progress s result t visits}
+    (trace : SourceReplay judge check c progress [] s result t visits) :
+    result = .ok c ∧ visits = [] := by
+  cases trace
+  exact ⟨rfl,rfl⟩
+
+private theorem SourceReplay.appendOne {judge check c progress raw s result t visits}
+    (trace : SourceReplay judge check c progress [raw] s result t visits)
+    (valid : ∀ outcome, judge c.active.state.view c.generation raw outcome → outcome.isOk = true) :
+    ∃ checked : Ready (scope c.active.state.view c.generation raw),
+      result = .ok (RetainedCore.install checked) ∧ Verdict judge c raw (.ok checked) ∧ visits.length = 1 := by
+  cases trace with
+  | refuse failed verdict =>
+    have impossible := valid _ verdict
+    rw [failed] at impossible
+    cases impossible
+  | advance checked verdict tail =>
+    obtain ⟨success,rfl⟩ := tail.emptyResult
+    exact ⟨_,success,checked ▸ verdict,rfl⟩
+
+/-- A decoded single-candidate extension described by a success-only
+    source judgment really installs that candidate, with one visit. -/
+theorem SourceTurn.appendOne {judge check batch c pending s raw result t visits}
+    (turn : SourceTurn judge check batch c pending s (.ok (.change [] [raw])) result t visits)
+    (valid : ∀ outcome, judge c.active.state.view c.generation raw outcome → outcome.isOk = true) :
+    ∃ checked : Ready (scope c.active.state.view c.generation raw),
+      result = switched [] [raw] pending ⟨RetainedCore.install checked,none,1⟩ ∧
+      Verdict judge c raw (.ok checked) ∧ visits.length = 1 := by
+  have handles := select_empty c
+  have cut : Retained.rewind c [] = .ok c.active := rfl
+  cases turn with
+  | handles failed => rw [handles] at failed; cases failed
+  | change chosen selected =>
+    rw [handles] at chosen
+    cases chosen
+    cases selected with
+    | stale failed => rw [cut] at failed; cases failed
+    | rebuilt rewound trace =>
+      rw [cut] at rewound
+      cases rewound
+      obtain ⟨checked,same,source,one⟩ := trace.appendOne valid
+      rw [same]
+      exact ⟨checked,rfl,source,one⟩
+
 /-- Derive the command step by opening only its reached source occurrences and
     the one actual owner-mode transition. In particular staleness has no delivery
     obligation and a refused private suffix cannot inspect its remaining input. -/

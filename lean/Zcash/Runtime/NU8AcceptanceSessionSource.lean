@@ -37,6 +37,33 @@ inductive Candidate (m : Meaning) (build : Authorization.PQ.Build) (parent : Sta
 
 abbrev Judgment := State → Nat → Retained.Input → Except Failure State → Prop
 
+/-- Which source candidate the session intends to submit at this occurrence.
+    A success cannot be discharged by proving a different valid source recipe;
+    refusal of a spool append does not relabel the valid source as invalid. -/
+inductive Intent where
+  | accept (source : SourceHistory.Input)
+  | reject (reason : Failure)
+  | spoolRefusal (source : SourceHistory.Input)
+
+abbrev Script := State → Nat → Retained.Input → Intent
+
+def expected (m : Meaning) (build : Authorization.PQ.Build) (script : Script) : Judgment :=
+  fun parent generation raw result =>
+    Candidate m build parent generation raw result ∧
+      match script parent generation raw with
+      | .accept i => ∃ trees mmr, SourceHistory.Canonical m parent generation raw i trees mmr ∧
+          result = .ok ((i.fill trees mmr).after parent)
+      | .reject why => result = .error why
+      | .spoolRefusal _ => result = .error (.operational "attempt spool")
+
+theorem expected_success {m build script parent generation raw result i}
+    (judged : expected m build script parent generation raw result)
+    (planned : script parent generation raw = .accept i) :
+    ∃ trees mmr, SourceHistory.Canonical m parent generation raw i trees mmr ∧
+      result = .ok ((i.fill trees mmr).after parent) := by
+  have actual := judged.2
+  rwa [planned] at actual
+
 /-- `Ready` is only used to read the actual issued representation, never in the
     source judgment. -/
 def Verdict (judge : Judgment) (c : Retained.Controller) (raw : Retained.Input)

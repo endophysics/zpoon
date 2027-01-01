@@ -145,12 +145,38 @@ structure Host (cfg : Context) (live : Position) where
     (cell.get : IO _) s = .ok value u → readInput cfg.reader value.1 look u = .ok none v →
     live [] v → CellRead live [] cell value v
 
-/-- The proof-internal interface between one-edge delivery and the finite
-    interpreter. A selected-source specialization discharges it from local
-    primitive equations, capacity and narrow operating services. -/
-abbrev EdgeDelivery (cfg : Context) (judge : Judgment) (live : Position) :=
-  ∀ remaining (before : Cursor) (input : CommandInput) attempts entry readAt,
-    AttemptSpoolOpened attempts readAt entry →
+/-- The installation cell is the one allocated by this invocation, initialized
+    with its actual cut. -/
+structure SessionStarted (cfg : Context) (first : Cursor) (origin : World)
+    (cell : InstallCell) (entered : World) : Prop where
+  allocated : ∃ atReport,
+    startupReport cfg.providers cfg.label cfg.replay cfg.past first.installed.1 cfg.execution origin =
+      .ok () atReport ∧
+    (IO.mkRef first.installed : IO InstallCell) atReport = .ok cell entered
+
+/-- Evidence available at dispatch, before doing any work in this command.
+    It cannot be made from an arbitrary controller and a spool: the prior
+    turns must lead from the startup cell to the live read, and the measured
+    input (or carried lookahead) must route to this very command. -/
+structure TurnEntry (cfg : Context) (judge : Judgment) (first : Cursor) (origin : World)
+    (before : Cursor) (input : CommandInput) (remaining : List Frame)
+    (attempts : Report.Attempts) (entry : World) : Prop where
+  reached : ∃ (cell : InstallCell) (entered s inputAt readAt : World),
+    SessionStarted cfg first origin cell entered ∧
+    RecordedPrefix cfg judge cell first entered before s ∧
+    (cell.get : IO _) s = .ok before.installed inputAt ∧
+    nextInput before.installed.1 before.remaining before.lookAhead = (some input,remaining) ∧
+    InputHead cfg.reader before.installed.1 before.remaining inputAt before.lookAhead (some input) readAt ∧
+    readInput cfg.reader before.installed.1 before.lookAhead inputAt = .ok (some input) readAt ∧
+    AttemptSpoolOpened attempts readAt entry
+
+/-- Delivery is scoped both to a reached command of this invocation and to
+    its checked private prefix. No pre-checked current turn or future
+    command outcome is required. -/
+abbrev EdgeDelivery (cfg : Context) (judge : Judgment) (live : Position)
+    (first : Cursor) (origin : World) :=
+  ∀ remaining (before : Cursor) (input : CommandInput) attempts entry,
+    TurnEntry cfg judge first origin before input remaining attempts entry →
     ∀ c raw s, Demand judge (observedWorker cfg.providers cfg.action before.installed.1.session attempts cfg.execution)
       before.installed.1 before.installed.2 entry input.1 c raw s → live remaining s →
     At (observedWorker cfg.providers cfg.action before.installed.1.session attempts cfg.execution
@@ -240,11 +266,14 @@ theorem processTurn.reportFailure {cfg judge cell before input attempts readAt e
   change EST.bind (instMonadFinallyEIO._aux_1 processing (fun _ => discardSpool attempts)) _ a = _
   simp only [EST.bind,instMonadFinallyEIO._aux_1,completed,clean]
 
-private theorem recordTurn {cfg judge live cell before s inputAt input remaining readAt}
-    (host : Host cfg live) (edges : EdgeDelivery cfg judge live)
+private theorem recordTurn {cfg judge live first origin cell entered before s inputAt input remaining readAt}
+    (host : Host cfg live) (edges : EdgeDelivery cfg judge live first origin)
+    (startup : SessionStarted cfg first origin cell entered)
+    (prior : RecordedPrefix cfg judge cell first entered before s)
     (owned : (host.refs remaining).owns cell)
     (stored : (cell.get : IO _) s = .ok before.installed inputAt)
     (chosen : nextInput before.installed.1 before.remaining before.lookAhead = (some input,remaining))
+    (head : InputHead cfg.reader before.installed.1 before.remaining inputAt before.lookAhead (some input) readAt)
     (read : readInput cfg.reader before.installed.1 before.lookAhead inputAt = .ok (some input) readAt)
     (initial : live remaining readAt) :
     ∃ after t, Nonempty (RecordedTurn cfg judge cell before after s t) ∧
@@ -255,9 +284,11 @@ private theorem recordTurn {cfg judge live cell before s inputAt input remaining
   obtain ⟨stats,entry,allocStats,he⟩ := refs.alloc ({} : Report.AttemptStats) a ha
   let attempts : Report.Attempts := ⟨file,stats,16 * 1024 * 1024⟩
   have opened : AttemptSpoolOpened attempts readAt entry := ⟨file,stats,a,allocFile,allocStats,rfl⟩
+  have reached : TurnEntry cfg judge first origin before input remaining attempts entry :=
+    ⟨cell,entered,s,inputAt,readAt,startup,prior,stored,chosen,head,read,opened⟩
   obtain ⟨result,worked,visits,turn,hw⟩ := SourceTurn.complete (command := input.1)
     (c := before.installed.1) (pending := before.installed.2)
-    (edges remaining before input attempts entry readAt opened) (host.mode remaining entry) he
+    (edges remaining before input attempts entry reached) (host.mode remaining entry) he
   obtain ⟨⟨⟩,installedAt,wrote,hi⟩ := refs.write cell (result.outcome.published,result.pending) owned worked hw
   obtain ⟨⟨⟩,reportedAt,replied,hr⟩ := host.report before input remaining attempts result installedAt hi
   obtain ⟨⟨⟩,exit,disposed,hx⟩ := host.cleanup remaining attempts reportedAt hr
@@ -280,24 +311,25 @@ private def loop (cfg : Context) (cell : InstallCell) (invocation : Nat) (look :
   let _ ← Lean.Loop.forIn ({} : Lean.Loop) (invocation,look) (loopBody cfg cell)
   return (← cell.get).1
 
-private theorem loop.run {cfg judge live cell first origin before s}
-    (host : Host cfg live) (edges : EdgeDelivery cfg judge live)
+private theorem loop.run {cfg judge live cell first origin entered before s}
+    (host : Host cfg live) (edges : EdgeDelivery cfg judge live first origin)
+    (startup : SessionStarted cfg first origin cell entered)
     (owned : ∀ remaining, (host.refs remaining).owns cell)
-    (prior : RecordedPrefix cfg judge cell first origin before s)
+    (prior : RecordedPrefix cfg judge cell first entered before s)
     (stored : CellRead live before.remaining cell before.installed s) :
     At (loop cfg cell before.invocation before.lookAhead) s (fun returned z => live [] z ∧
-      ∃ last entry readAt eofAt, RecordedPrefix cfg judge cell first origin last entry ∧ last.remaining = [] ∧
+      ∃ last entry readAt eofAt, RecordedPrefix cfg judge cell first entered last entry ∧ last.remaining = [] ∧
         (cell.get : IO _) entry = .ok last.installed readAt ∧
         readInput cfg.reader last.installed.1 last.lookAhead readAt = .ok none eofAt ∧
         (cell.get : IO _) eofAt = .ok last.installed z ∧ returned = last.installed.1) := by
   induction sizeEq : inputSize before.remaining before.lookAhead using Nat.strongRecOn generalizing before s with
   | ind size ih =>
     obtain ⟨_,u,got,rfl,alive⟩ := stored
-    obtain ⟨_,v,read,rfl,ready⟩ :=
-      readInput.available (c := before.installed.1) (look := before.lookAhead) host.input alive
+    obtain ⟨_,v,read,rfl,ready,head⟩ :=
+      readInput.reached (c := before.installed.1) (look := before.lookAhead) host.input alive
     cases h : nextInput before.installed.1 before.remaining before.lookAhead with
     | mk command remaining =>
-      rw [h] at read ready
+      rw [h] at read ready head
       cases command with
       | none =>
         change readInput cfg.reader before.installed.1 before.lookAhead u = .ok none v at read
@@ -318,7 +350,7 @@ private theorem loop.run {cfg judge live cell first origin before s}
       | some input =>
         change readInput cfg.reader before.installed.1 before.lookAhead u = .ok (some input) v at read
         change live remaining v at ready
-        obtain ⟨after,t,⟨turn⟩,_,next⟩ := recordTurn host edges (owned remaining) got h read ready
+        obtain ⟨after,t,⟨turn⟩,_,next⟩ := recordTurn host edges startup prior (owned remaining) got h head read ready
         have decreased : inputSize after.remaining after.lookAhead < size := by
           rw [turn.advanced, ← sizeEq]
           exact nextInput.decreases turn.chosen
@@ -358,7 +390,7 @@ local macro "close_turn" : tactic =>
 /-- Every finite measured input sequence reaches the actual previous return
     before continuing, and the final controller is read at normal EOF. -/
 theorem serve_complete {cfg judge live frames initial s}
-    (host : Host cfg live) (edges : EdgeDelivery cfg judge live)
+    (host : Host cfg live) (edges : EdgeDelivery cfg judge live ⟨(initial,none),1,none,frames⟩ s)
     (owned : ∀ (cell : InstallCell) value frames s t,
       (IO.mkRef value : IO InstallCell) s = .ok cell t → (host.refs frames).owns cell)
     (ready : live frames s) :
@@ -367,9 +399,8 @@ theorem serve_complete {cfg judge live frames initial s}
   obtain ⟨_,u,printed,hu⟩ := host.initialized frames initial s ready
   obtain ⟨cell,v,allocated,hv⟩ := (host.refs frames).alloc ((initial,none) : Retained.Controller × Option Retained.Pending) u hu
   obtain ⟨r,z,ran,done,last,entry,readAt,eofAt,prior,empty,got,eof,final,returned⟩ :=
-    loop.run host edges (fun remaining => owned cell _ remaining u v allocated)
-      (first := ⟨(initial,none),1,none,frames⟩) (origin := v) (before := ⟨(initial,none),1,none,frames⟩)
-      .start (host.opened frames _ u cell v allocated hv)
+    loop.run host edges ⟨u,printed,allocated⟩ (fun remaining => owned cell _ remaining u v allocated)
+      (before := ⟨(initial,none),1,none,frames⟩) .start (host.opened frames _ u cell v allocated hv)
   refine ⟨r,z,?_,done,⟨cell,last,u,v,entry,eofAt,printed,allocated,prior,empty,readAt,got,eof,final,returned⟩⟩
   unfold serve
   apply bind_run printed

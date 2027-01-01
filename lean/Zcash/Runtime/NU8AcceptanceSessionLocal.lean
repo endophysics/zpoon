@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Runtime.NU8AcceptanceSessionWorker
+public import Zcash.Runtime.NU8AcceptanceSessionTrio
 public import Zcash.Runtime.NU8SourceOperating
 public import Zcash.Runtime.NU8SourceOperatingModes
 public import Zcash.Runtime.NU8SourceSupplyStartup
@@ -206,33 +207,6 @@ theorem early_refuses {p check q session attempts execution live s why}
   exact source.worker profile effects services.profile (services.reached record trace w cells alive)
     services.milestone services.close output alive
 
-/-- Which source candidate the session intends to submit at this occurrence.
-    A success cannot be discharged by proving a different valid source recipe;
-    refusal of a spool append does not relabel the valid source as invalid. -/
-inductive Intent where
-  | accept (source : SourceHistory.Input)
-  | reject (reason : Failure)
-  | spoolRefusal (source : SourceHistory.Input)
-
-abbrev Script := State → Nat → Retained.Input → Intent
-
-def expected (m : Meaning) (build : Authorization.PQ.Build) (script : Script) : Judgment :=
-  fun parent generation raw result =>
-    Candidate m build parent generation raw result ∧
-      match script parent generation raw with
-      | .accept i => ∃ trees mmr, SourceHistory.Canonical m parent generation raw i trees mmr ∧
-          result = .ok ((i.fill trees mmr).after parent)
-      | .reject why => result = .error why
-      | .spoolRefusal _ => result = .error (.operational "attempt spool")
-
-theorem expected_success {m build script parent generation raw result i}
-    (judged : expected m build script parent generation raw result)
-    (planned : script parent generation raw = .accept i) :
-    ∃ trees mmr, SourceHistory.Canonical m parent generation raw i trees mmr ∧
-      result = .ok ((i.fill trees mmr).after parent) := by
-  have actual := judged.2
-  rwa [planned] at actual
-
 private theorem EarlyRefusal.candidate {m build parent generation raw why}
     (source : EarlyRefusal (scope parent generation raw) why) :
     Candidate m build parent generation raw (.error why) := by
@@ -308,7 +282,10 @@ inductive ModeHost (deterministic : Prop) {live : World → Prop} (refs : Refere
       (room : LocalBatchRoom live p h mode lock check session q x plan r s job extra) :
       ModeHost deterministic refs p check m q x session job plan r s extra
 
+/-- The host vector is fixed before the source and mode are selected. The
+    selected mode may derive a reserve, but cannot provide its own capacity. -/
 structure WorkHost (m : Meaning) (p : Providers) (check : ActionCheck) (deterministic : Prop)
+    (provisioned : Vector)
     {live : World → Prop} (refs : References live) (parent : State) (generation : Nat)
     (raw : Retained.Input) (i : SourceHistory.Input) (session : Nat) (s : World) : Prop where
   sessionWidth : session < 2 ^ 64
@@ -318,21 +295,21 @@ structure WorkHost (m : Meaning) (p : Providers) (check : ActionCheck) (determin
     NU8SelectedEvidence.Selected m p.localSapling (some check) session (scope parent generation raw)
       (i.fill trees mmr) plan p.scripts.pq.identity original r →
     ∀ cell trace world, ObservedCells s cell trace world → live world →
-    ∃ job host extra,
-      Covers host (serial (workerBaseNeed m parent generation raw i p (some check) session job plan r) extra) ∧
+    ∃ job extra,
+      Covers provisioned (serial (workerBaseNeed m parent generation raw i p (some check) session job plan r) extra) ∧
       ModeHost deterministic refs p check m (scope parent generation raw) (i.fill trees mmr)
         session job plan r world extra
 
-theorem WorkHost.observed {m p check deterministic live refs parent generation raw i session s}
-    (host : WorkHost m p check deterministic (live := live) refs parent generation raw i session s)
+theorem WorkHost.observed {m p check deterministic provisioned live refs parent generation raw i session s}
+    (host : WorkHost m p check deterministic provisioned (live := live) refs parent generation raw i session s)
     (profile : LocalProfile p check) (concrete : ConcreteMeanings m) :
     ObservedWork m p check deterministic refs parent generation raw i session s := by
   refine ⟨host.sessionWidth,host.pedersenProfile,?_⟩
   intro trees mmr plan original r canon realized selected cell trace world cells alive
-  obtain ⟨job,available,extra,covered,mode⟩ := host.mode trees mmr plan original r canon selected cell trace world cells alive
+  obtain ⟨job,extra,covered,mode⟩ := host.mode trees mmr plan original r canon selected cell trace world cells alive
   cases mode with
-  | individual io => exact ⟨job,available,_,covered,io.mode profile concrete selected⟩
-  | batch lock io strict room => exact ⟨job,available,_,covered,io.mode profile concrete selected realized strict room⟩
+  | individual io => exact ⟨job,provisioned,_,covered,io.mode profile concrete selected⟩
+  | batch lock io strict room => exact ⟨job,provisioned,_,covered,io.mode profile concrete selected realized strict room⟩
 
 /-- Prefix- and occurrence-indexed source stipulations and causal operating
     conditions. Only reached scopes ask for evidence; a stale command or
@@ -340,12 +317,12 @@ theorem WorkHost.observed {m p check deterministic live refs parent generation r
 structure LocalSources (cfg : Context) (m : Meaning) (check : ActionCheck)
     (profile : LocalProfile cfg.providers check) (rules : ActionRules m check)
     (script : Script) (deterministic : Retained.Controller → Prop)
-    (live : Position) where
+    (provisioned : Vector) (live : Position) (first : Cursor) (origin : World) where
   chosen : cfg.action = some check
   concrete : ConcreteMeanings m
   effects : ∀ remaining, Effects cfg.providers (live remaining)
-  supply : ∀ remaining (before : Cursor) (input : CommandInput) attempts entry readAt,
-    AttemptSpoolOpened attempts readAt entry →
+  supply : ∀ remaining (before : Cursor) (input : CommandInput) attempts entry,
+    TurnEntry cfg (expected m cfg.providers.scripts.pq.identity script) first origin before input remaining attempts entry →
     ∀ c raw s, Demand (expected m cfg.providers.scripts.pq.identity script)
       (observedWorker cfg.providers cfg.action before.installed.1.session attempts cfg.execution)
       before.installed.1 before.installed.2 entry input.1 c raw s →
@@ -356,21 +333,21 @@ structure LocalSources (cfg : Context) (m : Meaning) (check : ActionCheck)
     let q := scope parent generation raw
     match script parent generation raw with
     | .accept i => SourceCandidate m profile rules parent generation raw i ∧
-        WorkHost m cfg.providers check (deterministic c) (effects remaining).refs parent generation raw i session s ∧
+        WorkHost m cfg.providers check (deterministic c) provisioned (effects remaining).refs parent generation raw i session s ∧
         (∀ row t, ObservedAt cfg.providers (some check) session q s row t cfg.execution → live remaining t →
           At (attempts.record row) t (fun accepted u => accepted = true ∧ live remaining u))
     | .reject why => EarlyRefusal q why ∧ EarlyServices cfg.providers check q session attempts cfg.execution s (live remaining)
     | .spoolRefusal i => SourceCandidate m profile rules parent generation raw i ∧
-        WorkHost m cfg.providers check (deterministic c) (effects remaining).refs parent generation raw i session s ∧
+        WorkHost m cfg.providers check (deterministic c) provisioned (effects remaining).refs parent generation raw i session s ∧
         (∀ row t, ObservedAt cfg.providers (some check) session q s row t cfg.execution → live remaining t →
           At (attempts.record row) t (fun accepted u => accepted = false ∧ live remaining u)) ∧
         Live (live remaining) (closeRefused cfg.providers)
 
-theorem LocalSources.deliver {cfg m check profile rules script deterministic live}
-    (localSource : LocalSources cfg m check profile rules script deterministic live) :
-    EdgeDelivery cfg (expected m cfg.providers.scripts.pq.identity script) live := by
-  intro remaining before input attempts entry readAt opened c raw s demand initial
-  have supply := localSource.supply remaining before input attempts entry readAt opened c raw s demand initial
+theorem LocalSources.deliver {cfg m check profile rules script deterministic provisioned live first origin}
+    (localSource : LocalSources cfg m check profile rules script deterministic provisioned live first origin) :
+    EdgeDelivery cfg (expected m cfg.providers.scripts.pq.identity script) live first origin := by
+  intro remaining before input attempts entry reached c raw s demand initial
+  have supply := localSource.supply remaining before input attempts entry reached c raw s demand initial
   rw [localSource.chosen]
   dsimp only at supply
   cases intended : script c.active.state.view c.generation raw with
@@ -407,10 +384,82 @@ theorem LocalSources.deliver {cfg m check profile rules script deterministic liv
         (.error (.operational "attempt spool"))
       exact ⟨.spool (.valid source.domain source.allowed canonical),by rw [intended]⟩
 
+namespace TrioWire
+
+/-- A positive occurrence's host facts, scoped to the current spool and
+    worker entry. Source validity is supplied separately. -/
+structure Operating (cfg : Context) (check : ActionCheck) (m : Meaning)
+    (deterministic : Retained.Controller → Prop) (provisioned : Vector)
+    {live : World → Prop} (effects : Effects cfg.providers live)
+    (c : Retained.Controller) (raw : Retained.Input) (recipe : SourceHistory.Input)
+    (attempts : Report.Attempts) (s : World) : Prop where
+  work : WorkHost m cfg.providers check (deterministic c) provisioned effects.refs
+    c.active.state.view c.generation raw recipe c.session s
+  append : ∀ row t,
+    ObservedAt cfg.providers (some check) c.session (scope c.active.state.view c.generation raw)
+      s row t cfg.execution → live t → At (attempts.record row) t (fun saved u => saved = true ∧ live u)
+
+/-- Assemble the source callback from the two original candidates and just
+    their reached host operations. The stale line has no worker premise.
+    The second candidate starts at a canonical successor of the first. -/
+def sources {cfg m check profile rules deterministic provisioned live initial a b x y origin}
+    (wire : TrioWire initial a b) (chosen : cfg.action = some check) (concrete : ConcreteMeanings m)
+    (effects : ∀ remaining, Effects cfg.providers (live remaining))
+    (firstSource : SourceCandidate m profile rules initial.active.state.view initial.generation a x)
+    (lastSource : ∀ trees mmr,
+      SourceHistory.Canonical m initial.active.state.view initial.generation a x trees mmr →
+      SourceCandidate m profile rules ((x.fill trees mmr).after initial.active.state.view) (initial.generation+1) b y)
+    (firstOperating : ∀ attempts entry,
+      TurnEntry cfg (expected m cfg.providers.scripts.pq.identity (script initial x y)) wire.start origin
+        wire.start (.ok (.change [] [a]),wire.firstBytes,none) wire.frames.tail attempts entry →
+      live wire.frames.tail entry →
+      Operating cfg check m deterministic provisioned (effects wire.frames.tail) initial a x attempts entry)
+    (lastOperating : ∀ (ok : FirstReady initial a) attempts entry,
+      TurnEntry cfg (expected m cfg.providers.scripts.pq.identity (script initial x y)) wire.start origin
+        (wire.continued ok) (.ok (.change [] [b]),wire.lastBytes,none) [] attempts entry →
+      live [] entry → Operating cfg check m deterministic provisioned (effects []) (RetainedCore.install ok) b y attempts entry) :
+    LocalSources cfg m check profile rules (script initial x y) deterministic provisioned live wire.start origin := by
+  refine ⟨chosen,concrete,effects,?_⟩
+  intro remaining before input attempts entry reached c raw s demand alive
+  obtain ⟨_,_,_,_,_,_,history,_,selected,_,_,_⟩ := reached.reached
+  have stage := classify (wire := wire) history
+  cases stage with
+  | start =>
+    have eq := wire.selectsFirst.symm.trans selected
+    cases eq
+    obtain ⟨parentEq,rawEq,worldEq⟩ := demand.appendOne
+    subst c raw s
+    have operating := firstOperating attempts entry reached alive
+    simp only [start,firstScript]
+    exact ⟨firstSource,operating.work,operating.append⟩
+  | first _ _ _ _ =>
+    let ok : FirstReady initial a := by assumption
+    have eq := (wire.selectsStale ok).symm.trans selected
+    cases eq
+    cases demand
+  | skip _ _ _ _ firstChecked =>
+    let ok : FirstReady initial a := by assumption
+    have eq := (wire.selectsLast ok).symm.trans selected
+    cases eq
+    obtain ⟨parentEq,rawEq,worldEq⟩ := demand.appendOne
+    subst c raw s
+    obtain ⟨trees,mmr,canonical,after⟩ := expected_success firstChecked firstScript
+    have operating := lastOperating ok attempts entry reached alive
+    simp only [continued,script,RetainedCore.install,Nat.add_one,Nat.succ_ne_self,ite_false]
+    have valid := lastSource trees mmr canonical
+    have view : (RetainedCore.install ok).active.state.view = (x.fill trees mmr).after initial.active.state.view :=
+      Except.ok.inj after
+    exact ⟨view.symm ▸ valid,operating.work,operating.append⟩
+  | last =>
+    simp only [finished,nextInput.onEmpty] at selected
+    cases selected
+
+end TrioWire
+
 /-- Ordinary acceptance from a finite original stream and reached, selected
     source supplies. No successful worker or command is supplied separately. -/
-theorem serve_local_complete {cfg m check profile rules script deterministic live initial frames s}
-    (localSource : LocalSources cfg m check profile rules script deterministic live)
+theorem serve_local_complete {cfg m check profile rules script deterministic provisioned live initial frames s}
+    (localSource : LocalSources cfg m check profile rules script deterministic provisioned live ⟨(initial,none),1,none,frames⟩ s)
     (host : Host cfg live)
     (owned : ∀ (cell : InstallCell) value frames s t,
       (IO.mkRef value : IO InstallCell) s = .ok cell t → (host.refs frames).owns cell)
@@ -523,7 +572,7 @@ abbrev LocalRuntime {startup profileBytes genesis live check workers frameBytes 
     (opening : WorkerOpening (localWorkerOptions startup check workers frameBytes spendBatch legacy)
       startup profileBytes genesis none live)
     (paths : WorkerPaths) (m : Meaning) (lines : Nat → String) (headerCommand : Array String) (deadline : Nat)
-    (limits : NU8MixedShieldedWire.Limits) (oldLimit : Nat) (frames : List Frame)
+    (limits : NU8MixedShieldedWire.Limits) (oldLimit : Nat) (provisioned : Vector) (frames : List Frame)
     (rules : ActionRules m check) (script : Script) (deterministic : Retained.Controller → Prop) :=
   let options := localWorkerOptions startup check workers frameBytes spendBatch legacy
   ∀ setup replay p reader session start, opening.Replayed m lines setup replay →
@@ -531,7 +580,8 @@ abbrev LocalRuntime {startup profileBytes genesis live check workers frameBytes 
       live start → ∀ profile : LocalProfile p check, profile.keys = opening.keys →
       let cfg := runtimeContext options setup replay p reader
       ∃ positioned : Position, ∃ host : Host cfg positioned,
-        positioned frames start ∧ Nonempty (LocalSources cfg m check profile rules script deterministic positioned) ∧
+        positioned frames start ∧ Nonempty (LocalSources cfg m check profile rules script deterministic
+          provisioned positioned (firstCursor cfg session frames) start) ∧
         (∀ (cell : InstallCell) value frames s t,
           (IO.mkRef value : IO InstallCell) s = .ok cell t → (host.refs frames).owns cell) ∧
         (∀ w, positioned [] w → At (closeRefused p) w (fun _ _ => True))
@@ -544,8 +594,8 @@ theorem runWorker_local_complete {startup profileBytes genesis live paths m line
       startup profileBytes genesis none live)
     (history : opening.Prefix m lines paths)
     (effects : OpeningEffects opening paths headerCommand deadline limits oldLimit)
-    (rules : ActionRules m check) (script : Script) (deterministic : Retained.Controller → Prop)
-    (operating : LocalRuntime opening paths m lines headerCommand deadline limits oldLimit frames rules script deterministic)
+    (rules : ActionRules m check) (provisioned : Vector) (script : Script) (deterministic : Retained.Controller → Prop)
+    (operating : LocalRuntime opening paths m lines headerCommand deadline limits oldLimit provisioned frames rules script deterministic)
     (initial : live s) :
     At (NU8Acceptance.runWorker (localWorkerOptions startup check workers frameBytes spendBatch legacy)
       paths id .historical headerCommand deadline limits oldLimit) s

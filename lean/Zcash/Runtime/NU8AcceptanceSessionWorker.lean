@@ -91,7 +91,7 @@ theorem runWorker_complete {options startup profileBytes genesis live paths m li
       live start →
       let cfg := runtimeContext options setup replay p reader
       ∃ positioned : Position, ∃ host : Host cfg positioned,
-        positioned frames start ∧ EdgeDelivery cfg (judge cfg) positioned ∧
+        positioned frames start ∧ EdgeDelivery cfg (judge cfg) positioned (firstCursor cfg session frames) start ∧
         (∀ (cell : InstallCell) value frames s t,
           (IO.mkRef value : IO InstallCell) s = .ok cell t → (host.refs frames).owns cell) ∧
         (∀ w, positioned [] w → At (closeRefused p) w (fun _ _ => True)))
