@@ -6,6 +6,8 @@ import all Zcash.Runtime.Historical.RedJubjub.Gate
 import all Zcash.Runtime.Historical.MixedBlockProbe
 public import Zcash.Runtime.Historical.AuthorizationMode
 public import Zcash.Runtime.Historical.LocalStateWire
+import all Zcash.Runtime.Historical.LocalStateWire
+import all Zcash.Validation.Historical.JoinSplitPlan.Groth16Schedule
 public import Zcash.Runtime.Historical.StateOperations
 public import Zcash.Validation.Historical.LocalHeaderGenesisProofs
 public import Zcash.Validation.Historical.LocalOrchardInstallation
@@ -87,33 +89,212 @@ theorem historicalCovered_wire {frame : HistoricalFrame} {scope : MixedBlockVali
   obtain ⟨header, scripts, commitment⟩ := LocalState.Plan.wire_no_verdicts (p := plan) rfl residual
   exact ⟨header, scripts, commitment, LocalState.Plan.wire_no_orchardRecovery (p := plan) rfl residual⟩
 
-private theorem checkedResidual_sublist {jobs : List Job} {rows : List Receipt}
-    (checked : checkResidualJobs jobs rows = .ok ()) : (rows.map Receipt.job).Sublist jobs := by
+private theorem positive_cons {row : Receipt} {rest : List Receipt} :
+    (row :: rest).all Receipt.ok = true ↔ row.ok = true ∧ rest.all Receipt.ok = true := by
+  simp only [List.all_cons, Bool.and_eq_true]
+
+-- The wire guard accepts terminal refusals as prefixes. Only a wholly
+-- positive input establishes that it reached every scheduled position.
+private theorem checkedResidual_exact {jobs : List Job} {rows : List Receipt}
+    (checked : checkResidualJobs jobs rows = .ok ()) (positive : rows.all Receipt.ok = true) :
+    rows.map Receipt.job = jobs := by
   induction jobs generalizing rows with
-  | nil =>
-    cases rows with
-    | nil => exact List.Sublist.slnil
-    | cons => cases checked
+  | nil => cases rows <;> cases checked; rfl
   | cons job jobs ih =>
     cases rows with
     | nil => cases checked
     | cons row rest =>
+      have ⟨ok, later⟩ := positive_cons.mp positive
       by_cases same : job = row.job
       · subst job
-        by_cases ok : row.ok = true
-        · exact .cons₂ _ (ih (by simpa [checkResidualJobs, ok] using checked))
-        · cases rest with
-          | nil => exact .cons₂ _ (List.nil_sublist _)
-          | cons => simp [checkResidualJobs, ok] at checked
+        exact congrArg (row.job :: ·) (ih (by simpa [checkResidualJobs, ok] using checked) later)
       · simp [checkResidualJobs, same] at checked
+
+open JoinSplitPlan in
+private theorem proofBinding_positive {prepared compare jobs calls supplied bound}
+    (binding : bindGroth16 prepared compare jobs calls supplied = .ok bound)
+    (positive : ∀ step ∈ bound, step.continues = true) : supplied.all Receipt.ok = true := by
+  induction jobs generalizing calls supplied bound with
+  | nil => cases calls <;> cases supplied <;> cases binding; rfl
+  | cons job jobs ih =>
+    by_cases covered : job.kind = .sproutGroth16
+    · cases calls with
+      | nil => simp [bindGroth16, covered] at binding
+      | cons call calls =>
+        by_cases same : call.job = job
+        · cases compare with
+          | false =>
+            simp only [bindGroth16, ite_eq_left covered, ite_eq_right (not_not_intro same),
+              ite_eq_right Bool.false_ne_true] at binding
+            obtain ⟨tail, done, rfl⟩ := mapped_cons binding
+            exact ih done (fun step atTail => positive step (List.mem_cons_of_mem _ atTail))
+          | true =>
+            cases supplied with
+            | nil => simp [bindGroth16, covered, same] at binding
+            | cons row rest =>
+              simp only [bindGroth16, ite_eq_left covered, ite_eq_right (not_not_intro same), ite_true] at binding
+              split at binding
+              · rename_i accepted
+                obtain ⟨tail, done, rfl⟩ := mapped_cons binding
+                exact positive_cons.mpr ⟨accepted ▸ rfl,
+                  ih done (fun step atTail => positive step (List.mem_cons_of_mem _ atTail))⟩
+              · split at binding
+                · cases Except.ok.inj binding
+                  have impossible := positive (.local call (some false)) (List.mem_cons_self ..)
+                  simp [Groth16Step.continues] at impossible
+                · cases binding
+        · simp [bindGroth16, covered, same] at binding
+    · cases supplied with
+      | nil => simp [bindGroth16, covered] at binding
+      | cons row rest =>
+        simp only [bindGroth16, covered, ↓reduceIte] at binding
+        split at binding
+        · obtain ⟨tail, done, rfl⟩ := mapped_cons binding
+          exact positive_cons.mpr ⟨positive (.external row) (List.mem_cons_self ..),
+            ih done (fun step atTail => positive step (List.mem_cons_of_mem _ atTail))⟩
+        · split at binding
+          · rename_i stopped
+            cases stopped.1
+            cases Except.ok.inj binding
+            exact positive_cons.mpr ⟨positive (.external row) (List.mem_cons_self ..), rfl⟩
+          · cases binding
+
+open JoinSplitPlan in
+private theorem proofNormalization_positive {route : Groth16Route} {scope jobs supplied normalized}
+    (checked : route.normalize scope jobs supplied = .ok normalized) (positive : normalized.all Receipt.ok = true) :
+    supplied.all Receipt.ok = true := by
+  cases route with
+  | native => exact (Except.ok.inj checked).symm ▸ positive
+  | standalone key | compare key =>
+    cases planned : plan Sha256.hash Blake2b256.hash scope.prepared scope.commitments.projection with
+    | error err => simp [Groth16Route.normalize, Groth16Route.key, planned, bind, Except.bind] at checked
+    | ok inventory =>
+      simp only [Groth16Route.normalize, Groth16Route.key, planned, bind, Except.bind] at checked
+      unfold normalizeGroth16Calls at checked
+      simp only [bind, Except.bind] at checked
+      split at checked
+      · cases checked
+      · rename_i bound binding
+        exact proofBinding_positive binding ((checkRows checked).1 positive).1
+
+-- Comparison may place an internal positive at a signature slot only if
+-- verification also agrees with the supplied verdict at that occurrence.
+open JoinSplitPlan in
+private theorem signatureComparison_positive {prepared deployment jobs calls supplied bound}
+    (binding : bindReceipts prepared (.compare deployment) jobs calls supplied = .ok bound)
+    (positive : ∀ row ∈ bound, row.receipt.ok = true)
+    (verified : ∀ row ∈ bound, row.signatureError Ed25519Adapter.verify deployment prepared.era = none) :
+    supplied.all Receipt.ok = true := by
+  induction jobs generalizing calls supplied bound with
+  | nil => cases calls <;> cases supplied <;> cases binding; rfl
+  | cons job jobs ih =>
+    by_cases signed : job.kind = .joinSplitSignature
+    · cases calls with
+      | nil => simp [bindReceipts, signed, throw, throwThe] at binding
+      | cons call calls =>
+        cases supplied with
+        | nil =>
+          simp [bindReceipts, signed, bind, Except.bind, throw, throwThe] at binding
+          split at binding <;> simp_all
+        | cons row rest =>
+          by_cases same : call.job = job
+          · by_cases revision : call.input.revision = signatureRevision prepared.era
+            · by_cases associated : row = call.receipt row.ok
+              · cases ok : row.ok with
+                | true =>
+                  have attached := associated.trans (congrArg call.receipt ok)
+                  cases tail : bindReceipts prepared (.compare deployment) jobs calls rest with
+                  | error err => simp [bindReceipts, signed, same, revision, ite_eq_left attached, ok, tail,
+                      bind, Except.bind, Except.map] at binding
+                  | ok slots =>
+                    simp [bindReceipts, signed, same, revision, ite_eq_left attached, ok, tail,
+                      bind, Except.bind, Except.map] at binding
+                    subst bound
+                    exact positive_cons.mpr ⟨ok, ih tail
+                      (fun r mem => positive r (List.mem_cons_of_mem _ mem))
+                      (fun r mem => verified r (List.mem_cons_of_mem _ mem))⟩
+                | false =>
+                  have attached := associated.trans (congrArg call.receipt ok)
+                  cases rest with
+                  | nil =>
+                    simp [bindReceipts, signed, same, revision, ite_eq_left attached, ok,
+                      bind, Except.bind, pure, Except.pure] at binding
+                    subst bound
+                    have accepted := verified (.signature call (some false) revision) (List.mem_cons_self ..)
+                    cases supported : deployment.supports prepared.era <;>
+                      cases good : Ed25519Adapter.verify (deployment.adapter prepared.era) call.input <;>
+                        simp [BoundReceipt.signatureError, supported, good] at accepted
+                  | cons => simp [bindReceipts, signed, same, revision, ite_eq_left attached, ok,
+                      bind, Except.bind, throw, throwThe] at binding
+              · simp [bindReceipts, signed, same, revision, associated, bind, Except.bind, throw, throwThe] at binding
+            · simp [bindReceipts, signed, same, revision, throw, throwThe] at binding
+          · simp [bindReceipts, signed, same, bind, Except.bind, throw, throwThe] at binding
+    · cases supplied with
+      | nil => simp [bindReceipts, signed, throw, throwThe] at binding
+      | cons row rest =>
+        simp only [bindReceipts, signed, ↓reduceIte] at binding
+        split at binding
+        · rename_i unsigned
+          split at binding
+          · cases tail : bindReceipts prepared (.compare deployment) jobs calls rest with
+            | error err => simp [tail, Except.map] at binding
+            | ok slots =>
+              simp [tail, Except.map] at binding
+              subst bound
+              exact positive_cons.mpr ⟨positive (.other row unsigned) (List.mem_cons_self ..), ih tail
+                (fun r mem => positive r (List.mem_cons_of_mem _ mem))
+                (fun r mem => verified r (List.mem_cons_of_mem _ mem))⟩
+          · split at binding
+            · rename_i stopped
+              simp only [Bool.and_eq_true] at stopped
+              have empty := List.isEmpty_iff.mp stopped.1
+              subst rest
+              have same : [.other row unsigned] = bound := Except.ok.inj binding
+              subst bound
+              exact positive_cons.mpr ⟨positive (.other row unsigned) (List.mem_cons_self ..), rfl⟩
+            · cases binding
+        · cases binding
+
+open JoinSplitPlan in
+private theorem historyNormalization_positive {p : LocalState.Plan} {wire : HistoryWire} {supplied normalized}
+    (checked : wire.rows p.scope p.residualJobs supplied = .ok normalized)
+    (positive : normalized.all Receipt.ok = true) : supplied.all Receipt.ok = true := by
+  unfold HistoryWire.rows at checked
+  cases proof : wire.sproutGroth16.normalize p.scope
+      (Zcash.Runtime.Historical.JoinSplitSignatures.wireJobs wire.joinSplitSignatures p.residualJobs) supplied with
+  | error err => simp [proof, bind, Except.bind, Except.mapError] at checked
+  | ok intermediate =>
+    apply proofNormalization_positive proof
+    simp only [proof, bind, Except.bind, Except.mapError] at checked
+    cases signature : wire.joinSplitSignatures with
+    | none => exact (Except.ok.inj (signature ▸ checked)).symm ▸ positive
+    | some mode =>
+      simp only [signature] at checked
+      have normalizedSignature : MixedBlockValidation.localSignatureReceipts mode p.scope intermediate p.residualJobs =
+          .ok normalized := by
+        cases h : MixedBlockValidation.localSignatureReceipts mode p.scope intermediate p.residualJobs with
+        | error err => simp [h] at checked
+        | ok rows =>
+          simp only [h] at checked
+          exact congrArg Except.ok (Except.ok.inj checked)
+      cases mode with
+      | standalone deployment =>
+        rw [← LocalState.Plan.standaloneWireRows normalizedSignature]
+        exact List.all_eq_true.mpr (fun row mem =>
+          List.all_eq_true.mp positive row (List.mem_filter.mp mem).1)
+      | compare deployment =>
+        obtain ⟨_, bound, _, binding, verified, rfl⟩ := LocalState.normalization_steps normalizedSignature
+        exact signatureComparison_positive binding
+          (fun row member => List.all_eq_true.mp positive row.receipt (List.mem_map_of_mem member))
+          (List.findSome?_eq_none_iff.mp verified)
 
 private theorem coveredAdmission_packet {check f keys entry}
     (ready : coveredAdmission check f keys = .ok entry) :
     f.preparation = .ok entry.admitted.1 ∧
     ∃ (wire residual : List Receipt) (packet : LocalState.Materialized ⟨coveredMode, coveredReceipts, entry.admitted.1⟩),
       Zcash.Runtime.Historical.JoinSplitSignatures.decodeJson f.wire.joinSplitSignatures f.wire.finalize = .ok wire ∧
-      (wire.map Receipt.job).Sublist (f.wire.jobs
-        (⟨coveredMode, coveredReceipts, entry.admitted.1⟩ : LocalState.Plan).residualJobs) ∧
+      checkResidualJobs (f.wire.jobs
+        (⟨coveredMode, coveredReceipts, entry.admitted.1⟩ : LocalState.Plan).residualJobs) wire = .ok () ∧
       f.wire.rows entry.admitted.1
         (⟨coveredMode, coveredReceipts, entry.admitted.1⟩ : LocalState.Plan).residualJobs wire = .ok residual ∧
       StateOperations.collect ⟨coveredMode, coveredReceipts, entry.admitted.1⟩ residual = .ok packet ∧
@@ -145,12 +326,11 @@ private theorem coveredAdmission_packet {check f keys entry}
               residual = .error err from collected] at ready
           | ok packet =>
             simp only [normalized, show StateOperations.collect ⟨coveredMode, historyReceiptMode (coveredRoute check f keys), scope⟩
-              residual = .ok packet from collected, show coveredMode.trees = true from rfl, ↓reduceIte,
-              pure, Except.pure] at ready
+              residual = .ok packet from collected, pure, Except.pure] at ready
             cases Except.ok.inj ready
             refine ⟨prep, wire, residual, packet, rfl, ?_, schedule ▸ normalized, collected, rfl, rfl⟩
             rw [← schedule]
-            exact checkedResidual_sublist (by simpa only [matchesJobs])
+            simp only [matchesJobs]
 
 private abbrev coveredHash := Blake2b256.hash
 private abbrev coveredNote := Zcash.Primitives.Sinsemilla.tree
@@ -205,7 +385,7 @@ theorem historicalCovered_published {check keys before frame step out sha raw}
       ∃ (scope : MixedBlockValidation.Prepared),
         let plan := historicalCoveredPlan scope
         ∃ (wire residual : List Receipt) (packet : LocalState.Materialized plan),
-          frame.coveredWireRows wire ∧ (wire.map Receipt.job).Sublist (frame.coveredReceiptJobs scope) ∧
+          frame.coveredWireRows wire ∧ wire.map Receipt.job = frame.coveredReceiptJobs scope ∧
           frame.coveredNormalizedRows scope wire residual ∧
           StateOperations.collect plan residual = .ok packet ∧ LocalState.Installed plan packet out.result := by
   let f : LiveFrame := frame
@@ -230,7 +410,7 @@ theorem historicalCovered_published {check keys before frame step out sha raw}
     rw [original] at source
     refine ⟨published, ⟨direct, replayEq, (replay_returned replayRan).1⟩,
       Ironwood.finishLocalProofs_completed source bound done,
-      entry.admitted.1, originalRows, residual, packet, decoded, wireJobs, normalized, collected, ?_⟩
+      entry.admitted.1, originalRows, residual, packet, decoded, ?_⟩
     let plan : LocalState.Plan := ⟨coveredMode, coveredReceipts, entry.admitted.1⟩
     change StateOperations.collect plan residual = .ok packet at collected
     have made : plan.produce = .ok packet.produced := by
@@ -243,9 +423,22 @@ theorem historicalCovered_published {check keys before frame step out sha raw}
         exact congrArg Except.ok (LocalState.Plan.materialize_source woven).1.symm
     have woven : plan.materialize packet.produced residual = .ok packet := by
       simpa only [StateOperations.collect, made, bind, Except.bind] using collected
-    exact LocalState.install_of_finish made woven (fun t found => by
-      rw [sprout, LocalState.Produced.sprout, found]; rfl)
-      (rows ▸ (Ironwood.finishLocalProofs_success done).1)
+    have installed : LocalState.Installed plan packet out.result :=
+      LocalState.install_of_finish made woven (fun t found => by
+        rw [sprout, LocalState.Produced.sprout, found]; rfl)
+        (rows ▸ (Ironwood.finishLocalProofs_success done).1)
+    have positive {jobs rs} (shape : ExactNativeReceiptShapes plan.scope.prepared jobs rs) :
+        rs.all Receipt.ok = true := by
+      induction jobs generalizing rs with
+      | nil => cases rs <;> first | exact rfl | cases shape
+      | cons _ jobs ih =>
+        cases rs with
+        | nil => cases shape
+        | cons row rest => exact positive_cons.mpr ⟨shape.1.1.2.1, ih shape.2⟩
+    have residualEq := (LocalState.Plan.materialize_source woven).2.1
+    have suppliedPositive := historyNormalization_positive (p := plan) normalized
+      (residualEq ▸ positive installed.residual)
+    exact ⟨checkedResidual_exact wireJobs suppliedPositive, normalized, collected, installed⟩
 
 /-- The locally recovered V2 note is the witness used by the actual
 installed funding and amount checks, not a separately recovered note. -/

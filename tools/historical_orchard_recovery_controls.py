@@ -4,7 +4,7 @@
 The component cases are not a new block corpus. The altered candidates only
 exercise preparation/recovery: Orchard ciphertext is signed, so neither
 changing it nor transplanting an Action preserves block authorization.
-Both real worker runs stop at H110 and use the unaltered H108–110 originals.
+The recovery runs stop at H110; the standalone residual control stops at H4.
 """
 
 import argparse
@@ -485,11 +485,14 @@ def run(archive, work, evidence, actor_path, sha, timeout):
     return exercise(archive, evidence, command, timeout=timeout)
 
 
-def checked_history(archive, work, evidence, actor_path, sha, timeout):
+def checked_history(archive, work, evidence, actor_path, sha, timeout, *, residual=False):
     init = load_init(archive)
     configuration, genesis = staged_inputs(init, work)
     command = [actor_path, sha, configuration / 'no-blake', '--local-validator', genesis, configuration,
-               '--note-tree', configuration / 'no-native', '--local-joinsplit-signature', 'modern']
+               '--note-tree', configuration / 'no-native']
+    if not residual:
+        command.extend(['--local-joinsplit-signature', 'modern'])
+    last = 4 if residual else LAST
 
     def ownership(reply):
         same([reply[k] for k in ('verdicts', 'orchardRecovery')], ['local', 'local'], 'checked-history ownership')
@@ -515,11 +518,20 @@ def checked_history(archive, work, evidence, actor_path, sha, timeout):
             same(reply['receiptJobs'], expected_jobs, 'exact residual schedule without covered verdicts or recovery')
             return reply
 
-        for height, frame in enumerate(originals(archive, LAST), 1):
-            wire = local_validator_candidate(frame, standalone_signatures=True)
+        for height, frame in enumerate(originals(archive, last), 1):
+            wire = local_validator_candidate(frame, standalone_signatures=not residual)
             residual_jobs = [r['job'] for r in receipts(wire)]
             header = one(receipts(frame), 0)['job']
             same(header['parentHash'], installed['tip'], f'H{height}: checked original linkage')
+            if residual and height == last:
+                signature = one(receipts(frame), 2, tx=1)['job']
+                same(residual_jobs, [signature], 'H4: original JoinSplit signature is the sole residual')
+                missing = submit(with_receipts(wire, []), residual_jobs)
+                same([missing[k] for k in ('status', 'kind', 'code', 'retained', 'ordinal', 'detail')],
+                     ['refused', 'association', 'local-state-residual', True, signature['txIndex'],
+                      dict(expectedJob=signature, receivedJob=None)], 'H4: missing signature refusal')
+                same([missing[k] for k in ('installed', 'modern')], [installed, modern],
+                     'H4: missing signature changed the incumbent')
             if height == ACTIVATION:
                 recovery = one(receipts(frame), RECOVERY)
                 poisoned = submit(with_receipts(wire, receipts(wire) + [recovery]), residual_jobs)
@@ -579,7 +591,10 @@ def checked_history(archive, work, evidence, actor_path, sha, timeout):
                 same([pool[k] for k in ('active', 'valueBalance', 'root', 'frontier')],
                      [True, orchard['value'], tree['orchardRoot'], tree['orchardFrontier']],
                      'H108: installed Orchard root, frontier and recovered value')
-    return dict(height=LAST, tip=installed['tip'], profileSha256=init['profileSha256'], orchard=orchard)
+    result = dict(height=last, tip=installed['tip'], profileSha256=init['profileSha256'])
+    if residual:
+        return result | dict(signatureTx=signature['txIndex'])
+    return result | dict(orchard=orchard)
 
 
 def main():
@@ -588,12 +603,13 @@ def main():
     stage = sub.add_parser('stage', help='extract existing inputs and frame the recovery-only variants')
     actor = sub.add_parser('run', help='exercise the genuine retained H108–110 route')
     checked = sub.add_parser('checked-history', help='exercise the genuine original-byte checked-history worker')
+    residual = sub.add_parser('checked-residual', help='omit then restore the genuine H4 JoinSplit signature')
     readback = sub.add_parser('readback', help='check a completed original actor transcript without validation replay')
-    for cmd in (stage, actor, checked, readback):
+    for cmd in (stage, actor, checked, residual, readback):
         cmd.add_argument('archive', type=Path, help='v7-local/inputs/legacy directory')
-    for cmd in (stage, actor, checked):
+    for cmd in (stage, actor, checked, residual):
         cmd.add_argument('work', type=Path)
-    for cmd in (actor, checked):
+    for cmd in (actor, checked, residual):
         cmd.add_argument('evidence', type=Path, help='new transcript directory')
         cmd.add_argument('--actor', type=Path, required=True)
         cmd.add_argument('--sha', type=Path, required=True)
@@ -605,9 +621,12 @@ def main():
     elif args.operation == 'readback':
         result = exercise(args.archive.resolve(), args.evidence.resolve())
     else:
-        exercise_route = checked_history if args.operation == 'checked-history' else run
-        result = exercise_route(args.archive.resolve(), args.work.resolve(), args.evidence.resolve(),
-                                args.actor.resolve(), args.sha.resolve(), args.timeout)
+        inputs = (args.archive.resolve(), args.work.resolve(), args.evidence.resolve(),
+                  args.actor.resolve(), args.sha.resolve(), args.timeout)
+        if args.operation == 'run':
+            result = run(*inputs)
+        else:
+            result = checked_history(*inputs, residual=args.operation == 'checked-residual')
     print(encode(result).decode(), end='')
 
 
