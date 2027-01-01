@@ -95,5 +95,22 @@ pub unsafe extern "C" fn zpoon_setup_pair_eq_bytes(packed: *const u8, length: us
     u8::from(checked_eq(bytes) == Some(true))
 }
 
+/// Full SHA-256 or unpersonalized BLAKE2b-512 of one immutable Lean byte array.
+/// `out` has room for 32 or 64 bytes respectively; input and output do not alias.
+#[no_mangle]
+pub unsafe extern "C" fn zpoon_setup_sha256(input: *const u8, len: usize, out: *mut u8) {
+    use sha2::{Digest, Sha256};
+    let bytes = unsafe { std::slice::from_raw_parts(input, len) };
+    let digest = Sha256::digest(bytes);
+    unsafe { std::ptr::copy_nonoverlapping(digest.as_ptr(), out, 32) };
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn zpoon_setup_blake2b512(input: *const u8, len: usize, out: *mut u8) {
+    let bytes = unsafe { std::slice::from_raw_parts(input, len) };
+    let digest = blake2b_simd::blake2b(bytes);
+    unsafe { std::ptr::copy_nonoverlapping(digest.as_bytes().as_ptr(), out, 64) };
+}
+
 #[cfg(test)]
 mod abi_tests;

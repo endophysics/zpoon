@@ -28,16 +28,16 @@ structure Admitted (f : Final) (raw : ByteArray) (counts : ParameterWire.Counts)
     (ParameterWire.layout f.key.ic.length counts).l.pointBytes raw i = KeyWire.encodeG1 (f.l i)
 
 def checkOrdered1 (q : ParameterWire.Query) (raw : ByteArray) (xs : Array G1) : Bool :=
-  xs.size == q.count && (List.range q.count).all fun i =>
+  xs.size == q.count && allSlots q.count fun i =>
     q.pointBytes raw i == KeyWire.encodeG1 (at1 xs i)
 
 def checkOrdered2 (q : ParameterWire.Query) (raw : ByteArray) (xs : Array G2) : Bool :=
-  xs.size == q.count && (List.range q.count).all fun i =>
+  xs.size == q.count && allSlots q.count fun i =>
     q.pointBytes raw i == KeyWire.encodeG2 (at2 xs i)
 
 private theorem ordered1_sound {q : ParameterWire.Query} {raw : ByteArray} {xs : Array G1}
     (h : checkOrdered1 q raw xs = true) : q.Binds raw (xs.toList.map KeyWire.encodeG1) := by
-  simp only [checkOrdered1, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range] at h
+  simp only [checkOrdered1, Bool.and_eq_true, beq_iff_eq, allSlots_eq_true] at h
   refine ⟨by simpa using h.1, fun i hi => ?_⟩
   have hi' : i < xs.size := by simpa using hi
   simpa only [at1, List.getElem_map, Array.getElem_toList, Array.getElem?_eq_getElem hi', Option.getD_some] using
@@ -45,7 +45,7 @@ private theorem ordered1_sound {q : ParameterWire.Query} {raw : ByteArray} {xs :
 
 private theorem ordered2_sound {q : ParameterWire.Query} {raw : ByteArray} {xs : Array G2}
     (h : checkOrdered2 q raw xs = true) : q.Binds raw (xs.toList.map KeyWire.encodeG2) := by
-  simp only [checkOrdered2, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range] at h
+  simp only [checkOrdered2, Bool.and_eq_true, beq_iff_eq, allSlots_eq_true] at h
   refine ⟨by simpa using h.1, fun i hi => ?_⟩
   have hi' : i < xs.size := by simpa using hi
   simpa only [at2, List.getElem_map, Array.getElem_toList, Array.getElem?_eq_getElem hi', Option.getD_some] using

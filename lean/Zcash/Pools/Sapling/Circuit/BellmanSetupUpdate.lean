@@ -55,7 +55,7 @@ theorem checkTransition_sound {prev after s sDelta : G1} {r rDelta : G2} {δ : F
 /-- For every ordered H or L slot, `e(final, δG2) = e(initial, g2)`.
     No weighted aggregate takes the place of any individual equation. -/
 def checkScaling (n : Nat) (initial final : Nat → G1) (delta : G2) (eval : Evaluator := .lean) : Bool :=
-  (List.range n).all fun i => eval.run (final i) delta (initial i) G2.generator
+  allSlots n fun i => eval.run (final i) delta (initial i) G2.generator
 
 theorem checkScaling_sound {n : Nat} {initial final : Nat → G1} {delta : G2}
     {δ : Fr} {f : Nat → Fr} {eval : Evaluator} (d : Rep2 delta δ) (dn : δ ≠ 0)
@@ -63,7 +63,7 @@ theorem checkScaling_sound {n : Nat} {initial final : Nat → G1} {delta : G2}
     (stop : ∀ i < n, G1.Valid (final i) ∧ (final i).inSubgroup = true)
     (checks : checkScaling n initial final delta eval = true) :
     ∀ i < n, Rep1 (final i) (f i / δ) := by
-  simp only [checkScaling, List.all_eq_true, List.mem_range, eval.exactCompare] at checks
+  simp only [checkScaling, allSlots_eq_true, eval.exactCompare] at checks
   intro i hi
   obtain ⟨v, hv⟩ := rep1_exists (stop i hi)
   have h := (compare_iff hv d (start i hi) gen2).mp (checks i hi)

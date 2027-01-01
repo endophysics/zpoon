@@ -100,11 +100,12 @@ end
 private structure Ops (P : Type) where
   zero : P
   add : P → P → P
+  neg : P → P
   mul : P → Nat → P
   infinity : P → Bool
 
-private def ops1 : Ops G1 := ⟨G1.zero, G1.add, G1.mulNat, G1.isInfinity⟩
-private def ops2 : Ops G2 := ⟨G1.zero, G1.add, G1.mulNat, G1.isInfinity⟩
+private def ops1 : Ops G1 := ⟨G1.zero, G1.add, G1.neg, G1.mulNat, G1.isInfinity⟩
+private def ops2 : Ops G2 := ⟨G1.zero, G1.add, G1.neg, G1.mulNat, G1.isInfinity⟩
 
 private structure Law {P : Type} (o : Ops P) (H : Type) [AddCommGroup H] where
   valid : P → Prop
@@ -115,6 +116,8 @@ private structure Law {P : Type} (o : Ops P) (H : Type) [AddCommGroup H] where
   zero_point : point o.zero = 0
   add_valid : ∀ {p q}, valid p → valid q → valid (o.add p q)
   add_point : ∀ {p q}, valid p → valid q → point (o.add p q) = point p + point q
+  neg_valid : ∀ {p}, valid p → valid (o.neg p)
+  neg_point : ∀ {p}, valid p → point (o.neg p) = -point p
   mul_valid : ∀ {p}, valid p → ∀ k, valid (o.mul p k)
   mul_point : ∀ {p}, valid p → ∀ k, point (o.mul p k) = k • point p
   infinity_iff : ∀ {p}, valid p → (o.infinity p = true ↔ point p = 0)
@@ -128,6 +131,8 @@ private noncomputable def law1 : Law ops1 G1.curve.toAffine.Point where
   zero_point := G1.toPoint_zero
   add_valid := G1.valid_add
   add_point := G1.toPoint_add
+  neg_valid := G1.valid_neg
+  neg_point := G1.toPoint_neg
   mul_valid := G1.valid_mulNat
   mul_point := G1.toPoint_mulNat
   infinity_iff := G1.isInfinity_eq_true_iff_toPoint_eq_zero
@@ -141,6 +146,8 @@ private noncomputable def law2 : Law ops2 G2.curve.toAffine.Point where
   zero_point := G2.toPoint_zero
   add_valid := G2.valid_add
   add_point := G2.toPoint_add
+  neg_valid := G2.valid_neg
+  neg_point := G2.toPoint_neg
   mul_valid := G2.valid_mulNat
   mul_point := G2.toPoint_mulNat
   infinity_iff := G2.isInfinity_eq_true_iff_toPoint_eq_zero
@@ -222,10 +229,35 @@ private theorem Dense.modify_get {system : System} {xs : Dense P} {g : Law o H} 
     simp [Dense.modify, Dense.get, Array.getElem?_modify] <;>
     split <;> simp_all [Var.InBounds]
 
+/-- Bellman's field coefficients may encode small negative integers near the
+modulus. Use the shorter representative with a group negation. -/
+private def scale (o : Ops P) (p : P) (c : Fr) : P :=
+  if c = 1 then p else
+  if c = -1 then o.neg p else
+  if c.val ≤ Statement.jubjubQ / 2 then o.mul p c.val
+  else o.neg (o.mul p (-c).val)
+
+private theorem scale_rep {g : Law o H} {b : Fr} {p : P}
+    (hp : g.valid p ∧ g.point p = g.commit b) (c : Fr) :
+    g.valid (scale o p c) ∧ g.point (scale o p c) = g.commit (c * b) := by
+  have pos (d : Fr) : g.valid (o.mul p d.val) ∧
+      g.point (o.mul p d.val) = g.commit (d * b) :=
+    ⟨g.mul_valid hp.1 _, (g.mul_point hp.1 _).trans (by rw [hp.2, g.commit_mul])⟩
+  have neg {q : P} {d : Fr} (h : g.valid q ∧ g.point q = g.commit (d * b)) :
+      g.valid (o.neg q) ∧ g.point (o.neg q) = g.commit (-d * b) :=
+    ⟨g.neg_valid h.1, by rw [g.neg_point h.1, h.2, neg_mul, map_neg]⟩
+  unfold scale
+  split
+  · simpa only [*, one_mul] using hp
+  · split
+    · simpa only [*, one_mul] using neg (d := 1) (by rwa [one_mul])
+    · split
+      · exact pos c
+      · simpa only [neg_neg] using neg (pos (-c))
+
 private def Dense.addTerm (xs : Dense P) (o : Ops P) (p : P) (t : Term) : Dense P :=
   if t.coeff = 0 then xs else
-    let v := if t.coeff = 1 then p else o.mul p t.coeff.val
-    xs.modify (fun a => o.add a v) t.var
+    xs.modify (fun a => o.add a (scale o p t.coeff)) t.var
 
 private theorem Dense.addTerm_rep {xs : Dense P} {g : Law o H} {system : System}
     {a : Var → Fr} {b : Fr} {p : P} (h : xs.Rep g system a)
@@ -234,11 +266,7 @@ private theorem Dense.addTerm_rep {xs : Dense P} {g : Law o H} {system : System}
   unfold Dense.addTerm
   split
   · simp only [*, zero_mul, ite_self, add_zero]
-  · have hm : g.valid (if t.coeff = 1 then p else o.mul p t.coeff.val) ∧
-        g.point (if t.coeff = 1 then p else o.mul p t.coeff.val) = g.commit (t.coeff * b) := by
-      split
-      · simpa only [*, one_mul] using hp
-      · exact ⟨g.mul_valid hp.1 _, (g.mul_point hp.1 _).trans (by rw [hp.2, g.commit_mul])⟩
+  · have hm := scale_rep hp t.coeff
     refine ⟨?_, ?_, ?_⟩
     · cases t.var <;> simp [Dense.modify, h.1]
     · cases t.var <;> simp [Dense.modify, h.2.1]
@@ -335,13 +363,18 @@ public def compute (system : System) (l1 : Array G1) (l2 : Array G2) (alpha1 bet
   let rows := system.rows.toArray
   let count := rows.size + system.primaryCount
   let row := indexedRow rows system.primaryCount
-  let a := accumulate ops1 count row Constraint.a l1 (Dense.zero ops1 system)
-  let b1 := accumulate ops1 count row Constraint.b l1 (Dense.zero ops1 system)
-  let b2 := accumulate ops2 count row Constraint.b l2 (Dense.zero ops2 system)
-  let betaA := accumulate ops1 count row Constraint.a beta1 (Dense.zero ops1 system)
-  let betaAAlphaB := accumulate ops1 count row Constraint.b alpha1 betaA
-  let ext := accumulate ops1 count row Constraint.c l1 betaAAlphaB
-  ⟨ext.primary, ext.aux, a.sparse ops1, b1.sparse ops1, b2.sparse ops2⟩
+  let a := Task.spawn fun _ =>
+    (accumulate ops1 count row Constraint.a l1 (Dense.zero ops1 system)).sparse ops1
+  let b1 := Task.spawn fun _ =>
+    (accumulate ops1 count row Constraint.b l1 (Dense.zero ops1 system)).sparse ops1
+  let b2 := Task.spawn fun _ =>
+    (accumulate ops2 count row Constraint.b l2 (Dense.zero ops2 system)).sparse ops2
+  let ext := Task.spawn fun _ =>
+    let betaA := accumulate ops1 count row Constraint.a beta1 (Dense.zero ops1 system)
+    let betaAAlphaB := accumulate ops1 count row Constraint.b alpha1 betaA
+    accumulate ops1 count row Constraint.c l1 betaAAlphaB
+  let dense := ext.get
+  ⟨dense.primary, dense.aux, a.get, b1.get, b2.get⟩
 
 private theorem array_rep (g : Law o H) (xs : Array P) (n : Nat) (f : Nat → Fr)
     (hs : xs.size = n) (h : ∀ i < n, g.valid (xs[i]?.getD o.zero) ∧
@@ -456,7 +489,7 @@ public theorem compute_eq_commitments {system : System} {s : Scalars} {l1 : Arra
   have ic_eq : icScalar system s = (fun i => combined system s (.primary i) / s.gamma) := rfl
   have a_eq : aValue system s = (fun v => (BellmanQAP.column system Constraint.a v).eval s.tau) := rfl
   have b_eq : bValue system s = (fun v => (BellmanQAP.column system Constraint.b v).eval s.tau) := rfl
-  unfold compute
+  dsimp only [compute, Task.spawn]
   refine ⟨⟨hic.1, hl.1, ha.1, hb1.1, hb2.1⟩, ?_, ?_, ?_, ?_, ?_⟩
   · simpa only [point1, commit1, icScalars, ic_eq, hγ, div_one, combined, BellmanQAP.columns,
       Function.comp_def, zero_add, one_mul] using hic.2

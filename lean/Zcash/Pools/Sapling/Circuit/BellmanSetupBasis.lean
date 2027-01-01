@@ -67,7 +67,7 @@ structure Consistent (p : Points) (sys : System) (tau alpha beta : Fr) : Prop wh
     would traverse every R1CS row once per basis slot. -/
 @[noinline] def checkSlots (p : Points) (eval : Evaluator) (n : Nat)
     (rootScaled : G1) (root : Fr) : Bool :=
-  (List.range n).all (fun i =>
+  allSlots n (fun i =>
     let u := at1 p.l1 i
     let v := at2 p.l2 i
     let w := root ^ i
@@ -88,7 +88,7 @@ def check (p : Points) (sys : System) (eval : Evaluator := .lean) : Bool :=
     eval.run p.betaG1 G2.generator G1.generator p.betaG2 &&
     (p.l1.foldl G1.add G1.zero).projectiveEq G1.generator &&
     checkSlots p eval n rootScaled (BellmanQAP.omega sys) &&
-    (List.range (n - 2)).all (fun i =>
+    allSlots (n - 2) (fun i =>
       eval.run (at1 p.h i) p.tau (at1 p.h (i + 1)) G2.generator)
 
 private theorem foldl_rep (xs : List G1) (vs : List Fr) (len : xs.length = vs.length)
@@ -204,7 +204,7 @@ theorem check_sound {p : Points} {sys : System} {eval : Evaluator} (hs : Bellman
     (hp : Admitted p) (hc : check p sys eval = true) :
     ∃ tau alpha beta, Consistent p sys tau alpha beta := by
   simp only [check, checkSlots, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Bool.not_eq_true',
-    List.all_eq_true, List.mem_range, eval.exactCompare] at hc
+    allSlots_eq_true, eval.exactCompare] at hc
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hn, l1⟩, l2⟩, a1⟩, b1⟩, hh⟩, af⟩, bf⟩, tf⟩, zf⟩, bc⟩, norm⟩, slots⟩, powers⟩ := hc
   obtain ⟨tau, ht⟩ := rep2_exists hp.tau
   obtain ⟨alpha, ha⟩ := rep1_exists hp.alpha

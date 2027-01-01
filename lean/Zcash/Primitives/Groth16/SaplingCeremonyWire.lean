@@ -140,11 +140,16 @@ structure Phase1 (raw : ByteArray) (exp : Nat) where
       let alpha ← readG1 raw 0
       let betaG1 ← readG1 raw 96
       let betaG2 ← readG2 raw 192
-      let l1 ← readG1Points raw 384 m
-      let l2 ← readG2Points raw (384 + 96 * m) m
-      let alpha1 ← readG1Points raw (384 + 288 * m) m
-      let beta1 ← readG1Points raw (384 + 384 * m) m
-      let h ← readG1Points raw (384 + 480 * m) (m - 1)
+      let t1 := Task.spawn fun _ => readG1Points raw 384 m
+      let t2 := Task.spawn fun _ => readG2Points raw (384 + 96 * m) m
+      let ta := Task.spawn fun _ => readG1Points raw (384 + 288 * m) m
+      let tb := Task.spawn fun _ => readG1Points raw (384 + 384 * m) m
+      let th := Task.spawn fun _ => readG1Points raw (384 + 480 * m) (m - 1)
+      let l1 ← t1.get
+      let l2 ← t2.get
+      let alpha1 ← ta.get
+      let beta1 ← tb.get
+      let h ← th.get
       return ⟨supported, fullSize, alpha, betaG1, betaG2, l1, l2, alpha1, beta1, h⟩
     else throw (.length (phase1Size exp) raw.size)
   else throw .exponent
@@ -274,11 +279,16 @@ def Phase2.csHash {raw : ByteArray} {icCount : Nat} {counts : Counts} (_ : Phase
         | .ok key =>
           if finite : FiniteKey key then
             have fits := KeyWire.read_iff.mp decoded
-            let h ← readG1Points raw (layout.h.start + 4) counts.h
-            let l ← readG1Points raw (layout.l.start + 4) counts.l
-            let a ← readG1Points raw (layout.a.start + 4) counts.a
-            let bG1 ← readG1Points raw (layout.bG1.start + 4) counts.bG1
-            let bG2 ← readG2Points raw (layout.bG2.start + 4) counts.bG2
+            let th := Task.spawn fun _ => readG1Points raw (layout.h.start + 4) counts.h
+            let tl := Task.spawn fun _ => readG1Points raw (layout.l.start + 4) counts.l
+            let ta := Task.spawn fun _ => readG1Points raw (layout.a.start + 4) counts.a
+            let tb1 := Task.spawn fun _ => readG1Points raw (layout.bG1.start + 4) counts.bG1
+            let tb2 := Task.spawn fun _ => readG2Points raw (layout.bG2.start + 4) counts.bG2
+            let h ← th.get
+            let l ← tl.get
+            let a ← ta.get
+            let bG1 ← tb1.get
+            let bG2 ← tb2.get
             let cs ← readContributions raw start n (Nat.le_of_eq fullSize.symm)
             return ⟨key, fits.1, finite, fits.2.1, fits.2.2,
               ParameterWire.Layout.checkHeaders_eq_true.mp headers, h, l, a, bG1, bG2,

@@ -104,10 +104,35 @@ The successful observation has `format: zpoon-sprout-setup-origin-v1` and `check
 * The reconstructed initial Bellman serialization is hashed and checked against the exact original transcript root. Each contribution uses the archived BLAKE2b-512 prefix and pairing `0.14.2`/rand `0.4.2` challenge map. Both its response ratio and its cumulative delta transition are checked. Intermediate proving keys are not in the original suffix; final H/L are checked independently at **every** slot against the initial one and final delta, not the upstream random linear combination.
 * Standalone Rust execution relies on the selected compiler, SDK BLS12-381 implementation and portable `blst` pairing equality; historical circuit capture relies on the archived compiler interface and recorder. The native JSON is an observation about the chosen bytes, not a Lean proof term, not execution of the logical Lean checker, and not a kernel-checked ground historical certificate. Neither execution establishes general recorder/compiler correctness, ceremony honesty/erasure, or knowledge extraction.
 
+### Compiled Lean Sprout certificate
+
+From the repository root, on Linux with the pinned Lean and Cargo caches,
+use the **same** directory `P` containing `sprout.r1cs`,
+`sprout-groth16.params`, `phase1radix2m21` and `phase1radix2m1`:
+
+```sh
+python3 -B tools/sapling-setup/build-sprout-certificate "$OUT/lean-sprout"
+"$OUT/lean-sprout/sprout_setup_certificate" --controls
+"$OUT/lean-sprout/sprout_setup_certificate" "$P"
+```
+
+This opt-in link is separate from transaction validation. Lean executes
+`HistoricalSetup.certifyFiles` and passes the returned dependent file
+certificate directly to `CertifiedCircuit.ofFileCertificate`, including
+recognition of the ordered JoinSplit circuit. The type-level soundness
+results describe the logical checker. The run additionally trusts the
+selected file bytes, compiler/runtime, native representation conversions,
+accelerated group, field, hash and pairing operations and their agreement
+with those definitions. See the exact link symbols in
+`build-sprout-certificate` and `lean_sprout.c`. The controls check the ABI
+and small equations only. Do not treat them, the challenge transcript,
+the separate Rust scan or a printed success line as a reusable proof term.
+The full run is expensive. It is not a kernel proof over embedded bytes,
+ceremony honesty or an extractor for historical private witnesses.
+
 ### Optional compiled Lean pairing comparison
 
 The integrated source includes `lean_pairing.c` and `libsapling_setup.a` for the **offline** Lean checker only. Build the archive and shim explicitly; the portable logical checker and kernel proof do not depend on these C symbols. The compiled caller substituting the extern trusts the numeric equality of the two pairing evaluations after canonical Jacobian conversion. The primitive consumes exactly 864 bytes of big-endian `G1, G2, G1, G2` coordinates in XYZ order, Fp2 c1 before c0, and recognizes zero Z as identity. The caller admits the subgroup points; the primitive is not a wire admission interface. The shim uses a borrowed byte array and ignores the borrowed logical fallback.
-
 ```sh
 cargo +1.91.0 rustc --manifest-path "$T/Cargo.toml" --offline --locked --release --jobs 2 \
   --lib -- --print native-static-libs
