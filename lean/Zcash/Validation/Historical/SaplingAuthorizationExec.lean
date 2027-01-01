@@ -14,7 +14,7 @@ open Zcash.Types Zcash.Pools.Sapling Zcash.Pools.Sapling.Statement Zcash.Primiti
 open Zcash.Primitives.Blake2b256 (Interpretation Digest)
 open Zcash.Primitives.Blake2b256.Batch (Request Reply)
 open Zcash.Transaction.Digest.V5 (Node)
-open Zcash.Transaction.Digest.V5.Staged (Scope runM)
+open Zcash.Transaction.Digest.V5.Staged (Scope runSelectedM)
 
 /-- A mismatch against a purportedly successful native call is a provider
 failure. It is not a new negative consensus verdict. -/
@@ -151,7 +151,7 @@ def checkOneM [Monad m] (exchange : List Request → m (List Reply)) (job : Nat)
       match signingTree source with
       | .error e => pure (.error e)
       | .ok tree => do
-        match ← runM exchange (signingScope job source) tree with
+        match ← runSelectedM exchange (signingScope job source) tree with
         | .error e => pure (.error (.schedule e))
         | .ok message => pure (compareBatch source fields.val message batch)
   | _, _ => pure (.error .association)

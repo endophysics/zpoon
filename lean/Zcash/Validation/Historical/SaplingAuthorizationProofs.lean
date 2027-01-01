@@ -55,7 +55,7 @@ theorem checkOneM_constructible (hash : Interpretation) (exchange : List Batch.R
       buildPlan Coordinates.group hash source ((p.batch source).spends.map (·.inputs))
         ((p.batch source).outputs.map (·.inputs)) = .ok p ∧
       ∀ r : Receipt, r.job = source.job → r.saplingAuthorization = some (p.batch source) →
-        Budget projection r → checkOneM (m := Id) exchange job projection r = .ok () := by
+        checkOneM (m := Id) exchange job projection r = .ok () := by
   obtain ⟨ss, os, p, built, derived⟩ := buildPlan_complete Coordinates.group hash o.wire domain
   have exactInputs : buildPlan Coordinates.group hash source ((p.batch source).spends.map (·.inputs))
       ((p.batch source).outputs.map (·.inputs)) = .ok p := by
@@ -79,8 +79,8 @@ theorem checkOneM_constructible (hash : Interpretation) (exchange : List Batch.R
         subst p
         exact buildPlan_exact f.property ht
   refine ⟨p, derived, exactInputs, ?_⟩
-  intro r associated observed budget
-  apply checkOneM_complete hash exchange truth job projection r budget
+  intro r associated observed
+  apply checkOneM_complete hash exchange truth job projection r
   simp [checkOne, associated, o.selected, observed, exactInputs, bind, Except.bind, compareBatch]
 
 theorem AcceptedUse.operations {hash result raw source receipt plan native}
