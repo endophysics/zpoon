@@ -23,11 +23,11 @@ theorem edge_supply_allowance {recipes e budget m deterministic live refs disk c
   let parent := c.active.image.phase.view
   let raw := x.block.source
   have producer : Covers (workerNeed m parent c.generation raw i e.providers e.action c.session job plan r rows)
-      (producerNeed (need m parent c.generation raw i (Transport.edgeWire rows r))
+      (producerNeed (need m parent c.generation raw i (workerWire e.providers e.action rows r))
         (selectedRows e.providers e.action c.session plan r).vector) := by
     unfold workerNeed
     exact schedule_member (by simp)
-  have source : Covers (need m parent c.generation raw i (Transport.edgeWire rows r))
+  have source : Covers (need m parent c.generation raw i (workerWire e.providers e.action rows r))
       (attempt m (modernScope c x) (some ((i.retained parent).view (modernScope c x)))) := by
     unfold need
     exact schedule_member (by simp [modernScope,parent,raw])

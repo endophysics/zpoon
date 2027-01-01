@@ -16,14 +16,14 @@ open Zcash.Chain.Historical Zcash.Runtime.Historical Zcash.Runtime.NU8Prefix
 abbrev HistoricalAttemptPrefixSupply (m : Acceptance.Meaning) (live : Nat → World → Prop) :
     HistoricalPrefixSupply :=
   fun p use actions c x s =>
-    HistoricalAttemptService m p use actions c x s (live (c.generation + 1)) (fun _ => True)
+    SelectedHistoricalAttemptService m p c x s (live (c.generation + 1)) (fun _ => True) use actions
 
 /-- The selected historical producer discharges delivery for the concrete
 receipt schedule, without asking the file contract to assume check success. -/
 theorem historical_attempt_prefix_delivery (m : Acceptance.Meaning) (live : Nat → World → Prop) :
     HistoricalPrefixDelivery m historicalReceiptMode live (HistoricalAttemptPrefixSupply m live) := by
   intro p limit use actions c x s service budget hs
-  exact (historical_attempt_complete service budget hs).weaken (fun _ _ ⟨ht,ok,eq,_,step⟩ =>
+  exact (service.run budget hs).weaken (fun _ _ ⟨ht,ok,eq,_,step,_,_⟩ =>
     ⟨ht,ok,eq,step⟩)
 
 /-- The service admitted on the original next line supplies a preparation
@@ -36,16 +36,14 @@ theorem HistoricalPrefixFile.admitted_vacancy {m setup file use actions lines li
     (room : c.generation < setup.last) (before : live c.generation s)
     (after : live (c.generation + 1) t)
     (read : file.getLine s = .ok (lines (c.generation + 1)) t) :
-    ∃ x scope, decodeAdvance (c.generation + 1) c.generation (lines (c.generation + 1))
-      setup.providers.joinSplitSignatures = .ok x ∧
+    ∃ x scope, decodeReplayAdvance setup.providers (c.generation + 1) c.generation (lines (c.generation + 1)) = .ok x ∧
       MixedBlockValidation.prepare m.sha Blake2b256.Model.hash c.active.state
         ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt = .ok scope ∧
       SourceVacantTransactions c.active.state.utxos scope.commitments.projection.block.transactions := by
   obtain ⟨x,decoded,service⟩ := files.admit c s t reached room before after read
-  obtain ⟨backend,w,ran,hw⟩ := (service.backend after).run (historicalProofMode actions)
-  obtain ⟨scope,prepared,_⟩ := service.prepare backend w ran hw
-  exact ⟨x,scope,decoded,prepared.source,prepareBlock_success_vacant _ _ _ _
-    (MixedBlockValidation.prepare_success_preparation _ _ _ _ _ _ prepared.source)⟩
+  obtain ⟨_,_,_,_,ok,_,_,_,prepared,_⟩ := service.run (Nat.lt_succ_self _) after
+  exact ⟨x,ok.result.checked.scope,decoded,prepared,prepareBlock_success_vacant _ _ _ _
+    (MixedBlockValidation.prepare_success_preparation _ _ _ _ _ _ prepared)⟩
 
 /-- Apply the selected services to a file whose already-open session starts
 at this world. No file or provider is picked again during the range loop. -/

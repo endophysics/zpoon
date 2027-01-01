@@ -438,8 +438,8 @@ theorem modern_entered {old p traces memo book budget session q ok}
   by_cases cap : q.input.job ≥ book.current.generation + budget
   · simp only [cap,↓reduceIte] at ran; cases ran
   · simp only [cap,↓reduceIte] at ran
-    obtain ⟨_,_,ran⟩ := NU8RedJubjub.default_tree ran
-    exact attempt_entered (p := {p with sapling := p.sapling}) localMode ran
+    obtain ⟨_,worker⟩ := NU8RedJubjub.default_modern_at ran
+    exact attempt_entered (p := p) localMode worker
 
 open Zcash.Chain.Historical
 

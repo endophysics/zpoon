@@ -3,6 +3,8 @@ module
 import all Init.System.IO
 import all Init.System.ST
 import all Zcash.Validation.Historical.MixedBlockValidationExec
+import all Zcash.Validation.Historical.NoteTreeStaged
+import all Zcash.Validation.Historical.SaplingTreeStaged
 public import Zcash.Runtime.NU8HistoricalDigestTurns
 public import Zcash.Validation.Historical.ConcreteBlakeProofs
 public import Zcash.Runtime.NU8HistoricalFinishModel
@@ -315,6 +317,159 @@ private theorem finishBound {live p m calls mode job scope s capture} {cells : H
       apply pureStage (p := installed.mapError MixedBlockValidation.historyFailure) passed
       intro after _ done
       exact done ▸ HistoricalAt.pure alive _
+
+private theorem localBind (a : α) (next : α → BranchProbe.Transport β) :
+    (pure a >>= next) = next a := rfl
+
+private theorem modelBind (a : Id α) (next : α → Id β) :
+    (a >>= next) = next a := rfl
+
+private theorem localRound {ε q r α : Type} (request : Except ε q)
+    (send : q → Except ε (List r)) (check : q → List r → Except ε α) :
+    checkedTreeTurn request (fun q => (pure (send q) : BranchProbe.Transport _)) check =
+      pure (checkedTreeTurn (m := Id) request send check) := by
+  cases request <;> rfl
+
+private theorem localTreeRun {α ρ β ε : Type} {d : Nat} (limit : ε)
+    (resolve : Nat → Zcash.Pools.Orchard.NoteTree.Call α ρ d → Except ε α)
+    (fuel round : Nat) (program : Zcash.Pools.Orchard.NoteTree.Plan α ρ d β) :
+    TreeRounds.run limit (fun i call => (pure (resolve i call) : BranchProbe.Transport _)) fuel round program =
+      pure (TreeRounds.run (m := Id) limit resolve fuel round program) := by
+  induction fuel generalizing round program with
+  | zero => cases program <;> rfl
+  | succ fuel ih =>
+    cases program with
+    | done => rfl
+    | call call next =>
+      simp only [TreeRounds.run, localBind, modelBind]
+      split
+      · rfl
+      · exact ih _ _
+
+private theorem saplingLocal {α} (m : Meaning) (ctx : SaplingTreeStaged.Context)
+    (p : SaplingTreeStaged.Program α) :
+    SaplingTreeStaged.run (fun q => (pure (SaplingTreeStaged.idealExchange m.pedersen q) :
+      BranchProbe.Transport _)) ctx p =
+      pure (SaplingTreeStaged.run (m := Id) (SaplingTreeStaged.idealExchange m.pedersen) ctx p) := by
+  unfold SaplingTreeStaged.run
+  have same {M : Type → Type} [Monad M] (send : SaplingTreeStaged.Request → M _) :
+      SaplingTreeStaged.resolve send ctx = fun i c =>
+        checkedTreeTurn (SaplingTreeStaged.checkRequest ctx i c) send SaplingTreeStaged.checkReply := by
+    funext i c
+    unfold SaplingTreeStaged.resolve checkedTreeTurn
+    cases SaplingTreeStaged.checkRequest ctx i c <;> rfl
+  simp only [same, localRound, localTreeRun]
+
+private theorem noteLocal {α} (m : Meaning) (ctx : NoteTreeStaged.Context) (p : NoteTreeStaged.Program α) :
+    NoteTreeStaged.run (fun q => (pure (NoteTreeStaged.idealExchange m.sinsemilla q) :
+      BranchProbe.Transport _)) ctx p =
+      pure (NoteTreeStaged.run (m := Id) (NoteTreeStaged.idealExchange m.sinsemilla) ctx p) := by
+  unfold NoteTreeStaged.run
+  have same {M : Type → Type} [Monad M] (send : NoteTreeStaged.Request → M _) :
+      NoteTreeStaged.resolve send ctx = fun i c =>
+        checkedTreeTurn (NoteTreeStaged.checkRequest ctx i c) send NoteTreeStaged.checkReply := by
+    funext i c
+    unfold NoteTreeStaged.resolve checkedTreeTurn
+    cases NoteTreeStaged.checkRequest ctx i c <;> rfl
+  simp only [same, localRound, localTreeRun]
+
+private theorem historyLocal (job : Nat) (phase : HistoryStaged.Phase) (plan : Plan α) :
+    HistoryStaged.run (fun call req => (pure (ConcreteBlake.historyExchange call req) :
+      BranchProbe.Transport _)) job phase plan =
+      pure (HistoryStaged.run (m := Id) ConcreteBlake.historyExchange job phase plan) := by
+  unfold HistoryStaged.run
+  induction HistoryStaged.maxRounds generalizing plan with
+  | zero => cases plan <;> rfl
+  | succ rounds ih =>
+    cases plan with
+    | done | fail => rfl
+    | hash call next =>
+      simp only [HistoryStaged.runLoop]
+      split
+      · rfl
+      · rename_i req _
+        simp only [localBind, modelBind]
+        split
+        · rfl
+        · exact ih _
+
+private theorem headerLocal (job : Nat) (scope : MixedBlockValidation.Prepared) :
+    MixedBlockValidation.checkHeaderM (fun request => (pure (ConcreteBlake.exchange request) :
+      BranchProbe.Transport _)) job scope =
+      pure (MixedBlockValidation.checkHeaderM (m := Id) ConcreteBlake.exchange job scope) := by
+  unfold MixedBlockValidation.checkHeaderM
+  split
+  · split
+    · rfl
+    · rename_i parent _
+      have direct :
+          Zcash.Commitments.HistoryAuthorization.combineM
+            (fun request => (pure (ConcreteBlake.exchange request) : BranchProbe.Transport _)) job parent.root
+              scope.commitments.authorizationRoot =
+          pure (Zcash.Commitments.HistoryAuthorization.combineM (m := Id) ConcreteBlake.exchange job parent.root
+            scope.commitments.authorizationRoot) := by
+        simp only [Zcash.Commitments.HistoryAuthorization.combineM, localBind, modelBind]
+        split <;> rfl
+      simp only [direct, localBind, modelBind]
+      split
+      · rfl
+      · split <;> rfl
+  · rfl
+
+/-- Each completion stage runs the selected in-process implementation.
+There are no captured replies, tree turns, or residual provider worlds. -/
+private theorem finishBound_local {live : World → Prop} {s : World} (hs : live s)
+    (m : Meaning) (calls : Zcash.Chain.Historical.Branch.Exchanges BranchProbe.Transport)
+    (blake : calls.blake = fun q => pure (ConcreteBlake.exchange q))
+    (history : calls.history = fun c q => pure (ConcreteBlake.historyExchange c q))
+    (note : calls.note = fun q => pure (NoteTreeStaged.idealExchange m.sinsemilla q))
+    (sapling : calls.sapling = fun q => pure (SaplingTreeStaged.idealExchange m.pedersen q))
+    {mode job scope sprout} {out : MixedBlockValidation.BoundAccepted scope}
+    (success : MixedBlockValidation.finishBoundM (m := Id) mode ConcreteBlake.exchange ConcreteBlake.historyExchange
+        (NoteTreeStaged.idealExchange m.sinsemilla) (SaplingTreeStaged.idealExchange m.pedersen)
+        job calls.noteJob scope calls.receipts sprout = .ok out) :
+    HistoricalAt live s
+      (MixedBlockValidation.finishBoundM mode calls.blake calls.history calls.note calls.sapling
+        job calls.noteJob scope calls.receipts sprout) (.ok out) := by
+  let send (q : List Request) : BranchProbe.Transport (List Reply) := pure (ConcreteBlake.exchange q)
+  have actor : HistoricalDigest.ConcreteActor send := fun _ _ => rfl
+  unfold MixedBlockValidation.finishBoundM at success ⊢
+  rw [blake, history, note, sapling]
+  apply bindStage ((headerLocal job scope).symm ▸ HistoricalAt.pure hs _) success
+  intro checked w _ _ hw passed
+  apply mapStage _ ((saplingLocal m _ _).symm ▸ HistoricalAt.pure hw _) passed
+  intro tree t _ _ ht passed
+  apply pureStage (p := tree.mapError MixedBlockValidation.Error.saplingTree) passed
+  intro computed _ passed
+  apply pureStage (p := MixedBlockValidation.planNotesFor mode scope calls.receipts) passed
+  intro notes _ passed
+  apply mapStage _ (modernTurns actor mode job scope calls.receipts ht) passed
+  intro _ u _ _ hu passed
+  apply mapStage _ ((script_check_local job scope.commitments.projection scope.prepared calls.receipts).symm ▸
+    HistoricalAt.pure hu _) passed
+  intro _ v _ _ hv passed
+  apply mapStage _ (v4Turns actor mode job scope calls.receipts hv) passed
+  intro _ w _ _ hw passed
+  have joined := HistoricalDigest.joinSplits_direct send actor job scope.prepared scope.commitments.projection calls.receipts
+  apply mapStage _ (joined.symm ▸ HistoricalAt.pure hw _) passed
+  intro _ t _ _ ht passed
+  apply mapStage _ ((noteLocal m _ _).symm ▸ HistoricalAt.pure ht _) passed
+  intro built u _ _ hu passed
+  apply pureStage (p := built.mapError MixedBlockValidation.Error.noteTree) passed
+  intro modern _ passed
+  apply pureStage (p := MixedBlockValidation.compareSapling modern computed) passed
+  intro compared _ passed
+  apply pureStage (p := MixedBlockValidation.selectSprout sprout compared) passed
+  intro completed _ passed
+  apply pureStage (p := MixedBlockValidation.planHistory checked notes completed) passed
+  intro parent _ passed
+  apply mapStage _ ((historyLocal job .parent parent).symm ▸ HistoricalAt.pure hu _) passed
+  intro next v _ _ hv passed
+  apply mapStage _ ((historyLocal job .next next).symm ▸ HistoricalAt.pure hv _) passed
+  intro installed w _ _ hw passed
+  apply pureStage (p := installed.mapError MixedBlockValidation.historyFailure) passed
+  intro _ _ done
+  exact done ▸ HistoricalAt.pure hw _
 
 end HistoricalFinish
 end Zcash.Runtime.NU8Capacity

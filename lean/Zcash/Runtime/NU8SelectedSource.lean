@@ -83,8 +83,10 @@ def EdgeSupply (recipes : SourcePlan) (e : Endpoint) (limit : Nat) (m : Meaning)
       ∀ r, NU8SelectedEvidence.Selected m p.localSapling e.action c.session q
         (i.fill trees mmr) plan p.scripts.pq.identity original r →
       ∃ rows job cut width extra,
-        (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows ∧
-        Transport.OldCoordinates plan raw.raw.size ∧ NU8AttemptCapacity.Profile p q ∧ c.session < 2 ^ 64 ∧
+        (wholeLocal p e.action = false →
+          (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows) ∧
+        (wholeLocal p e.action = false → Transport.OldCoordinates plan raw.raw.size) ∧
+        NU8AttemptCapacity.Profile p q ∧ c.session < 2 ^ 64 ∧
         price = serial (workerNeed m parent c.generation raw i p e.action c.session job plan r rows)
           (serial (spoolRowNeed cut width) extra) ∧
         after = (fun child => child = (i.fill trees mmr).after parent ∧ Source m q child) ∧
@@ -121,7 +123,7 @@ From there the original occurrences, actual issued worlds and budget
 determine the historical and activation/modern calls. The result is the
 CLI's actual commit readout and the selected source and charge evidence used
 by monetary consumers. -/
-theorem publish_recorded_source {m recipes receiptMode root paid tip ss line budget full s live supervisor demand} {host : Vector}
+theorem publish_recorded_source {m recipes receiptMode root paid tip ss line budget full s live demand} {host : Vector}
     {deterministic : Prop}
     (e : Endpoint) (replay : NU8Prefix.Replay)
     (command : PublishCommand ss line (ticket ss.book tip) budget full)
@@ -130,13 +132,13 @@ theorem publish_recorded_source {m recipes receiptMode root paid tip ss line bud
     (operatorRoom : ss.capacity = none ∨ ∃ n, ss.capacity = some n ∧ host .replayEdges ≤ n)
     (budgetRoom : (replacement ss.book.current.active tip.path).length ≤ budget)
     (cover : Covers host (publicationNeed line ss.book tip demand))
-    (ready : e.providers.sapling.supervision = some supervisor)
+    (ready : ModernReady e.providers)
     (noConflict : (e.providers.localRedJubjub && e.providers.localSapling.isSome) = false)
     (actionMode : NU8AttemptCapacity.ActionMode e.providers e.action)
     (effects : NU8AttemptCapacity.Effects e.providers live)
     (historical : HistoricalEdgeSupply)
     (historicalDelivery : HistoricalDelivery receiptMode m (e.validators (ss.book.current.generation + budget))
-      (ss.book.current.generation + budget) historical live host)
+      (ss.book.current.generation + budget) historical live host e.historical.execution.isSome)
     (pastPrice : ∀ c x w price after, route c.active.image = .ok .historical →
       historical c x w price after → EdgeAllowance m c x price)
     (modernPrice : ∀ c x w price after,
@@ -147,7 +149,8 @@ theorem publish_recorded_source {m recipes receiptMode root paid tip ss line bud
     (registered : RegisteredInputs ss.book 0 (Zcash.Experimental.NU8.Selection.sequence ss.book.current.active))
     (sources : ∀ base, rewind ss.book.current.session ss.book.current.generation ss.book.current.active
         (handles ss.book.current.active tip.path) = .ok base →
-      Itinerary (e.validators (ss.book.current.generation + budget)) (RankedHistory recipes receiptMode historical)
+      Itinerary (e.validators (ss.book.current.generation + budget))
+        (RankedHistory recipes receiptMode historical e.historical.execution.isSome)
         (EdgeSupply recipes e (ss.book.current.generation + budget) m deterministic effects.refs (host .attemptSpoolBytes))
         ⟨base,ss.book.current.generation,ss.book.current.session⟩
         (replacement ss.book.current.active tip.path) s demand)

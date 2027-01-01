@@ -71,6 +71,7 @@ NU8_IRONWOOD_LEGACY = frozenset({
     'Zcash.Runtime.NU8MonetaryHistorical',
     'Zcash.Runtime.NU8MonetaryCharges',
     'Zcash.Runtime.NU8CapacityMoney',
+    'Zcash.Runtime.NU8ReturnedSelection',
     'Zcash.Experimental.NU8.Acceptance.Ironwood',
 })
 LEGACY_PROOF_CLIENTS = {
@@ -79,7 +80,7 @@ LEGACY_PROOF_CLIENTS = {
     'HistoricalPoseidon': 'Zcash.Chain.Historical.Ironwood.Poseidon',
     'MonetaryPublication': 'Zcash.Runtime.Historical.MonetaryPublication',
     'NU8MonetaryPublication': 'Zcash.Runtime.NU8CapacityMoney',
-    'NU8Capacity': 'Zcash.Runtime.NU8CapacityMoney',
+    'NU8Capacity': 'Zcash.Runtime.NU8ReturnedSelection',
     'V7Lifecycle': 'Zcash.Runtime.NU8LocalActionLifecycle',
 }
 

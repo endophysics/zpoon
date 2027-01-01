@@ -77,6 +77,7 @@ are required in addition to delivery of the reached historical turn. -/
 theorem prepared_historical {old : BranchProbe.Providers} {p : NU8Acceptance.Providers} {action}
     {memo : Option (IO.Ref ProtocolSinsemilla.Memo)} {budget session c x s supervisor live}
     {post : Except Branch.Failure (Branch.Checked c x) → Prop}
+    (compatibility : old.execution = none)
     (ready : old.sapling.supervision = some supervisor) (refs : NU8AttemptCapacity.References live)
     (confirm : HistoricalConfirmation live s supervisor)
     (deliver : ∀ a b u, HistoricalStart s memo.isSome p.localPedersen a b u → live u →
@@ -87,7 +88,8 @@ theorem prepared_historical {old : BranchProbe.Providers} {p : NU8Acceptance.Pro
   apply (capture (refs.allocOwned (#[] : Array Json) s initial)).bind
   intro log t ⟨first,owns,ht⟩
   refine At.bind (p := fun r u => live u ∧ post r) ?_ ?_
-  · simp only [NU8Selection.authorizedValidators, NU8Selection.validators, NU8Selection.withTree, ready]
+  · simp only [NU8Selection.authorizedValidators, NU8Selection.validators, compatibility,
+      NU8Selection.withTree, ready]
     refine At.bind (p := fun r u => post r ∧ At supervisor.confirm u (fun _ v => live v)) ?_ ?_
     · have firstTrace := capture (allocateTrace_live refs memo.isSome t ht)
       by_cases ha : memo.isSome <;> simp only [allocateTrace,ha,↓reduceIte] at firstTrace ⊢
@@ -104,7 +106,7 @@ theorem prepared_historical {old : BranchProbe.Providers} {p : NU8Acceptance.Pro
             by simpa only [allocateTrace,hb,↓reduceIte] using allocB⟩
         have checked := deliver a b w start hw
         simp only [HistoricalAttempt, NU8LocalAction.historicalTrees, NU8PedersenHistorical.selectedTrees,
-          hb, ↓reduceIte] at checked
+          hb, compatibility, ↓reduceIte] at checked
         apply checked.bind
         intro result y ⟨hy,valid⟩
         cases a <;> cases b
@@ -119,6 +121,29 @@ theorem prepared_historical {old : BranchProbe.Providers} {p : NU8Acceptance.Pro
         exact fun _ _ h => At.pure ⟨valid,h.2⟩
     · intro result u ⟨valid,confirmed⟩
       exact confirmed.bind fun _ _ h => At.pure ⟨h,valid⟩
+  · intro result u ⟨hu,valid⟩
+    exact (refs.read log u hu).bind fun _ _ h => At.pure ⟨h,valid⟩
+
+/-- The selected historical recorder owns only its diagnostic cell. It
+does not open a native stream, confirm a supervisor, or allocate the
+compatibility tree captures. -/
+theorem prepared_local_historical {old : BranchProbe.Providers} {p : NU8Acceptance.Providers} {action config}
+    {memo : Option (IO.Ref ProtocolSinsemilla.Memo)} {budget session c x s live}
+    {post : Except Branch.Failure (Branch.Checked c x) → Prop}
+    (selected : old.execution = some config) (refs : NU8AttemptCapacity.References live)
+    (deliver : ∀ t, (∃ rows, (IO.mkRef (#[] : Array Json) : IO (IO.Ref (Array Json))) s = .ok rows t) →
+      live t → At (BranchProbe.attemptWith old budget id true (action.map NU8Acceptance.historicalAction) c x) t
+        (fun r u => live u ∧ post r))
+    (initial : live s) :
+    At (historicalPreparation old p action memo budget session c x) s (fun pair t => live t ∧ post pair.1) := by
+  unfold historicalPreparation NU8Selection.observedHistoricalPrepare
+  apply (capture (refs.allocOwned (#[] : Array Json) s initial)).bind
+  intro log t ⟨ran,owner,ht⟩
+  apply At.bind (p := fun r u => live u ∧ post r)
+  · simp only [NU8Selection.authorizedValidators, NU8Selection.validators, selected, NU8Selection.historicalLocal]
+    apply (deliver t ⟨log,ran⟩ ht).bind
+    intro result u ⟨hu,valid⟩
+    exact (refs.modify log _ owner u hu).bind fun _ _ h => At.pure ⟨h,valid⟩
   · intro result u ⟨hu,valid⟩
     exact (refs.read log u hu).bind fun _ _ h => At.pure ⟨h,valid⟩
 

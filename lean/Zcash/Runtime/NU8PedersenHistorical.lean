@@ -34,6 +34,7 @@ realizations. Only the original external SHA batch operation needs a
 primitive assumption for this observation (not historical authorization). -/
 structure Providers (sha : Sha256.Interpretation) (old : BranchProbe.Providers) : Prop where
   localHash : old.localHash = true
+  external : old.execution = none
   sha : ∀ trace req reply, Returned (LegacyIdentity.exchange old.sha trace req).run (.ok reply) →
     Sha256.Batch.Truthful sha req reply
   /-- The source resource predicate applies to the actual preflight plan,
@@ -174,6 +175,7 @@ private theorem backend {old sha b} (p : Providers sha old) (ran : Returned (Bra
   refine ⟨?_, blake.checked, ?_⟩
   · intro req reply r
     obtain ⟨s,t,r⟩ := r
+    simp only [p.external, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, HashBackend.shaExchange] at r
     obtain ⟨value,u,observed,result⟩ := returned_bind r
     cases value with
     | ok value =>
@@ -181,6 +183,7 @@ private theorem backend {old sha b} (p : Providers sha old) (ran : Returned (Bra
       exact truthfulSHA (p.sha _ _ _ ⟨s,u,observed⟩)
     | error e => cases e <;> cases result
   · intro scope rows e ran
+    simp only [p.external, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at ran
     obtain ⟨_,_,ran⟩ := transportBind ran
     cases gate : old.joinSplitSignatures <;> simp only [gate] at ran
     all_goals
@@ -306,12 +309,13 @@ private theorem branchReturned {b c x ok} {script : ScriptLocal.Profile}
       cases pureReturn ran
       exact ⟨scope,e,prepared,auth,finished⟩
 
-private theorem attemptReturned {old cap use c x ok}
-    (ran : Returned (BranchProbe.attemptWith old cap use (localSprout := false) (actions := none) c x) (.ok ok)) :
+private theorem attemptReturned {old cap use sprout c x ok}
+    (ran : Returned (BranchProbe.attemptWith old cap use sprout none c x) (.ok ok)) :
     ∃ b, Returned (BranchProbe.backend old) b ∧
       Returns ((match old.localSapling with
-        | some keys => Branch.validateLocalM keys (use b) old.script false
-        | none => if old.script.enabled then Branch.validateScriptsM (use b) old.script
+        | some keys => Branch.validateLocalM keys (use b) old.script sprout
+        | none => if sprout then Branch.validateSproutM (use b) old.script
+          else if old.script.enabled then Branch.validateScriptsM (use b) old.script
           else Branch.validateM (use b)) c x) (.ok ok) := by
   obtain ⟨s,t,ran⟩ := ran
   unfold BranchProbe.attemptWith at ran
@@ -380,34 +384,83 @@ private theorem sourceResources {sha j before cursor time scope}
           subst plan
           exact ⟨plan',rfl,count,within⟩
 
-private def selectedTrees (memo : Option (IO.Ref ProtocolSinsemilla.Memo)) (pedersen : Bool)
+def selectedTrees (memo : Option (IO.Ref ProtocolSinsemilla.Memo)) (pedersen : Bool)
     (action sapling : Option (IO.Ref (Array Json))) : Branch.Backend Transport → Branch.Backend Transport :=
   let notes := (memo.map fun ref => NU8ProtocolSinsemilla.historical ref action).getD id
   if pedersen then NU8ProtocolPedersen.historical sapling ∘ notes else notes
 
+/-- The issued historical attempt, indexed by the selected backend and the
+exact returned child, after excluding output-only observations. -/
+inductive HistoricalReturn (old : BranchProbe.Providers) (p : NU8Acceptance.Providers)
+    (memo : Option (IO.Ref ProtocolSinsemilla.Memo)) (limit : Nat) (actions : Option BranchProbe.ActionPolicy)
+    {c x} (ok : Branch.Checked c x) : Prop where
+  | compatibility (mode : old.execution = none) (action sapling : Option (IO.Ref (Array Lean.Json)))
+      (ran : Returned (BranchProbe.attemptWith {old with localSapling := p.localSapling} limit
+        (selectedTrees memo p.localPedersen action sapling) false actions c x) (.ok ok))
+  | selected {config} (mode : old.execution = some config)
+      (ran : Returned (BranchProbe.attemptWith old limit id true actions c x) (.ok ok))
+
+set_option maxHeartbeats 1000000 in
+private theorem historical_returned {old p traces memo limit check actions session c x ok}
+    (ran : Returned ((NU8Selection.validators old p traces id (fun _ => none) memo limit
+      check actions).historical session c x) (.ok ok)) :
+    HistoricalReturn old p memo limit actions ok := by
+  obtain ⟨s,t,ran⟩ := ran
+  unfold NU8Selection.validators at ran
+  dsimp only at ran
+  cases route : old.execution with
+  | none =>
+    simp only [route,Option.isSome_none,Bool.false_eq_true,↓reduceIte] at ran
+    obtain ⟨_,_,ran⟩ := Zcash.Runtime.NU8RedJubjub.default_tree ran
+    cases hm : p.localPedersen <;> cases memo <;>
+      simp only [hm, Bool.false_eq_true, Option.isSome_none, Option.isSome_some, ↓reduceIte] at ran
+    all_goals
+      obtain ⟨action,_,_,ran⟩ := returned_bind ran
+      obtain ⟨sapling,_,_,ran⟩ := returned_bind ran
+      obtain ⟨out,_,entered,ran⟩ := returned_bind ran
+      have same : out = .ok ok := by
+        cases action <;> cases sapling
+        all_goals
+          repeat (obtain ⟨_,_,_,ran⟩ := returned_bind ran)
+          exact (EST.Out.ok.inj ran).1
+      subst out
+      exact .compatibility route action sapling ⟨_,_,by
+        simpa only [selectedTrees, hm, route, Bool.false_eq_true, ↓reduceIte] using entered⟩
+  | some config =>
+    simp only [route,Option.isSome_some,↓reduceIte,NU8Selection.historicalLocal] at ran
+    obtain ⟨out,u,entered,after⟩ := returned_bind ran
+    obtain ⟨⟨⟩,_,_,ret⟩ := returned_bind after
+    exact .selected route ⟨s,u,(EST.Out.ok.inj ret).1 ▸ entered⟩
+
+private theorem recorded_historical_returned {old p action attempts memo limit session c x ok}
+    (ran : Returned ((NU8Selection.observedValidators old p action attempts id (fun _ => none) memo
+      limit).historical session c x) (.ok ok)) :
+    HistoricalReturn old p memo limit (action.map NU8Acceptance.historicalAction) ok := by
+  obtain ⟨s,t,ran⟩ := ran
+  unfold NU8Selection.observedValidators at ran
+  dsimp only at ran
+  obtain ⟨pair,_,prepared,ran⟩ := returned_bind ran
+  unfold NU8Selection.observedHistoricalPrepare at prepared
+  obtain ⟨traces,u,_,prepared⟩ := returned_bind prepared
+  obtain ⟨result,v,entered,prepared⟩ := returned_bind prepared
+  obtain ⟨_,_,_,prepared⟩ := returned_bind prepared
+  have paired := (EST.Out.ok.inj prepared).1
+  subst pair
+  obtain ⟨saved,_,_,ran⟩ := returned_bind ran
+  cases saved <;> cases ran
+  exact historical_returned
+    (check := fun p session log exchange => NU8Acceptance.attemptAuthorized p action session log exchange)
+    (actions := action.map NU8Acceptance.historicalAction) (traces := traces) ⟨u,v,entered⟩
+
 private theorem selectedAttempt {old p traces memo book budget session c x ok}
+    (compatibility : old.execution = none)
     (ran : Returned ((productionValidators old p traces memo book budget).historical session c x) (.ok ok)) :
-    ∃ a s : Option (IO.Ref (Array Json)),
+    ∃ a s : Option (IO.Ref (Array Lean.Json)),
       Returned (BranchProbe.attemptWith {old with localSapling := p.localSapling}
         (book.current.generation + budget) (selectedTrees memo p.localPedersen a s) false none c x) (.ok ok) := by
-  obtain ⟨s,t,ran⟩ := ran
-  unfold productionValidators NU8Selection.validators at ran
-  dsimp only at ran
-  obtain ⟨u,v,ran⟩ := Zcash.Runtime.NU8RedJubjub.default_tree ran
-  cases hm : p.localPedersen <;> cases memo <;>
-    simp only [hm, Bool.false_eq_true, Option.isSome_none, Option.isSome_some, ↓reduceIte] at ran
-  all_goals
-    obtain ⟨action,_,_,ran⟩ := returned_bind ran
-    obtain ⟨sapling,_,_,ran⟩ := returned_bind ran
-    obtain ⟨out,_,entered,ran⟩ := returned_bind ran
-    -- These are the output-only trace reads and final row for that invocation.
-    have same : out = .ok ok := by
-      cases action <;> cases sapling
-      all_goals
-        repeat (obtain ⟨_,_,_,ran⟩ := returned_bind ran)
-        exact (EST.Out.ok.inj ran).1
-    subst out
-    exact ⟨action,sapling,_,_,entered⟩
+  cases historical_returned (check := NU8Acceptance.attempt) (actions := none) ran with
+  | compatibility _ action sapling entered => exact ⟨action,sapling,entered⟩
+  | selected mode _ => cases compatibility.symm.trans mode
 private theorem localReturned {b c x ok keys} {script : ScriptLocal.Profile}
     (ran : Returns (Branch.validateLocalM keys b script false c x) (.ok ok)) :
     ∃ scope e accepted, Returns (Branch.prepareM b c x.source) (.ok scope) ∧
@@ -529,11 +582,11 @@ theorem observedSelectedChecks {sha old p traces memo book budget session c x ok
       Zcash.Primitives.Pedersen.Protocol.tree⟩ keys (Branch.recorded ok) ∧
     MixedBlockValidation.InstalledChecks Blake2b256.Model.hash Zcash.Primitives.Sinsemilla.tree
       Zcash.Primitives.Pedersen.Protocol.tree ok.result := by
-  obtain ⟨a,s,attempt⟩ := selectedAttempt ran
+  obtain ⟨a,s,attempt⟩ := selectedAttempt providers.external ran
   rw [selected] at attempt
   obtain ⟨b,ran,returned⟩ := attemptReturned attempt
   have residual : Providers sha {old with localSapling := some keys} :=
-    ⟨providers.localHash,providers.sha,providers.resources⟩
+    ⟨providers.localHash,providers.external,providers.sha,providers.resources⟩
   obtain ⟨hs,hb,auth⟩ := backend residual ran
   obtain ⟨scope,e,accepted,start,middle,done,same⟩ := localReturned (keys := keys) (script := old.script)
     (b := selectedTrees memo p.localPedersen a s b) returned
@@ -597,11 +650,11 @@ theorem observed {sha old p traces memo book budget session c x ok}
   cases memo with
   | none => cases localAction
   | some memo =>
-    obtain ⟨a,s,attempt⟩ := selectedAttempt ran
+    obtain ⟨a,s,attempt⟩ := selectedAttempt providers.external ran
     rw [comparison, localSapling] at attempt
     obtain ⟨b,ran,returned⟩ := attemptReturned attempt
     have native : Providers sha {old with localSapling := none} :=
-      ⟨providers.localHash, providers.sha, providers.resources⟩
+      ⟨providers.localHash, providers.external, providers.sha, providers.resources⟩
     obtain ⟨hs,hb,auth⟩ := backend native ran
     obtain ⟨scope,e,start,middle,done⟩ := branchReturned returned
     obtain ⟨eb,ei,en,es⟩ := wrapper (auth _ _) middle

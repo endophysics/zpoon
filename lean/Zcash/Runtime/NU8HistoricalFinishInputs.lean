@@ -28,16 +28,17 @@ fold is over exactly the selected mode and is not an authorization verdict.
 Note preflights supply the inclusive tree geometry and bounded counts.
 No staged success, provider delivery or Script capture replay is assumed. -/
 structure Inputs (m : Meaning) (mode : ReceiptMode) (job noteJob : Nat)
-    (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) (result : Accepted) : Prop where
+    (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) (result : Accepted)
+    (folded : Completion := result.completion) : Prop where
   scope_eq : result.checked.scope = scope
   receipts_eq : result.receipts = receipts
   header : HeaderSource Blake2b256.Model.hash result.checked
-  fold : SourceReceiptCompletion scope.prepared (mode.jobs scope) receipts 0 result.completion
+  fold : SourceReceiptCompletion scope.prepared (mode.jobs scope) receipts 0 folded
   sigops : SigopsSource scope receipts
-  ironwoodRecovery : Ironwood.Source m.recovery scope receipts result.completion.ironwoodRecovered
-  saplingRecovery : Sapling.Source scope receipts result.completion.recovered
-  orchard : NoteSource m scope.prepared scope.commitments.projection result.completion
-  sapling : SaplingSource m scope.prepared scope.commitments.projection result.completion
+  ironwoodRecovery : Ironwood.Source m.recovery scope receipts folded.ironwoodRecovered
+  saplingRecovery : Sapling.Source scope receipts folded.recovered
+  orchard : NoteSource m scope.prepared scope.commitments.projection folded
+  sapling : SaplingSource m scope.prepared scope.commitments.projection folded
   authorization : AuthorizationSource mode scope receipts
   joinSplit : JoinSplitSource m scope receipts
   history : HistorySource scope result
@@ -57,20 +58,38 @@ private theorem headerChecked {checked : HeaderChecked}
 
 private theorem mapId (f : α → β) (value : Id α) : f <$> value = f value := rfl
 
+/-- The compatibility fold has the exact selected writer form. Restore the
+local frontier and trace, leaving every other completion field unchanged. -/
+inductive SproutSource (scope : MixedBlockValidation.Prepared) :
+    Option (SproutReady scope) → Completion → Completion → Prop where
+  | compatibility (c) : SproutSource scope none c c
+  | selected {ready folded}
+      (writer : sproutNativeCurrent ready.result = some folded.sprout)
+      (trace : folded.trace = ready.result.nativeTrace) :
+      SproutSource scope (some ready) folded
+        {folded with sprout := ready.result.current, trace := ready.result.trace}
+
+theorem SproutSource.complete {scope sprout folded result} (source : SproutSource scope sprout folded result) :
+    selectSprout sprout folded = .ok result := by
+  cases source with
+  | compatibility => rfl
+  | selected writer trace => simp [selectSprout, compareSprout, writer, trace]
+
 set_option maxHeartbeats 1500000 in
-/-- The selected guarded finish returns the original accepted occurrence
-when its independent source checks and bounded plans hold. -/
-theorem Inputs.selected (h : Inputs m mode job noteJob scope receipts result)
+/-- The guarded finish returns the original accepted occurrence from its
+independent source checks, including the selected Sprout writer binding. -/
+theorem Inputs.selectedWithSprout (h : Inputs m mode job noteJob scope receipts result folded)
+    (sprout : SproutSource scope picked folded result.completion)
     (blockSize : scope.commitments.projection.block.rawSize ≤ Zcash.Types.maxBlockBytes)
     (script : ScriptExecution.checkM (m := Id) ConcreteBlake.exchange job scope.commitments.projection
       scope.prepared receipts = .ok ()) :
-    model m mode job noteJob scope receipts = .ok result := by
+    model m mode job noteJob scope receipts picked = .ok result := by
   obtain ⟨windows, parent, next, windowsEq, historyPlan, parentEval, nextEval, parentFit, nextFit⟩ := h.history.plans
   obtain ⟨noteInputs, notePreflight, noteEval⟩ := h.orchard.complete
   obtain ⟨saplingInput, saplingPreflight, saplingEval⟩ := h.sapling.complete
   obtain ⟨inventory, joinSplit⟩ := h.joinSplit.checked
   have ⟨foldEq, notFailed⟩ := h.fold.finishFacts
-  let notes : NoteFinalization := ⟨windows, noteInputs, result.completion⟩
+  let notes : NoteFinalization := ⟨windows, noteInputs, folded⟩
   have notesEq : planNotesFor mode scope receipts = .ok notes := by
     cases last : receipts.getLast? <;>
       simp [planNotesFor, windowsEq, notePreflight, NoteTreeValidation.failedAppendFor, notFailed,
@@ -83,7 +102,7 @@ theorem Inputs.selected (h : Inputs m mode job noteJob scope receipts result)
     h.treeJob scope.prepared scope.commitments.projection saplingInput saplingPreflight
   rw [saplingEval] at saplingRun
   have noteRun := NoteTreeValidation.prepare_run_ideal m.sinsemilla (noteContext noteJob scope)
-    h.treeJob scope.prepared scope.commitments.projection noteInputs result.completion notePreflight
+    h.treeJob scope.prepared scope.commitments.projection noteInputs folded notePreflight
   rw [noteEval] at noteRun
   have modern : checkModernForM (m := Id) mode ConcreteBlake.exchange job scope receipts = .ok () := by
     cases localMode : mode.localSapling with
@@ -109,10 +128,10 @@ theorem Inputs.selected (h : Inputs m mode job noteJob scope receipts result)
   have nextRun := HistoryStaged.run_concrete h.historyJob nextFit
   rw [parentEval] at parentRun
   rw [nextEval] at nextRun
-  have compare : compareSapling result.completion result.completion.sapling = .ok result.completion := by
-    cases result; simp [compareSapling]
+  have compare : compareSapling folded folded.sapling = .ok folded := by
+    cases folded; simp [compareSapling]
   have noteRun' : NoteTreeStaged.run (m := Id) (NoteTreeStaged.idealExchange m.sinsemilla)
-      (noteContext noteJob scope) (NoteTreeValidation.plan notes.inputs notes.native) = .ok (.ok result.completion) :=
+      (noteContext noteJob scope) (NoteTreeValidation.plan notes.inputs notes.native) = .ok (.ok folded) :=
     noteRun
   have accepted : (⟨⟨scope, result.checked.combined⟩, receipts, result.completion, result.after⟩ : Accepted) = result := by
     obtain ⟨⟨resultScope, combined⟩, resultReceipts, completion, after⟩ := result
@@ -121,6 +140,14 @@ theorem Inputs.selected (h : Inputs m mode job noteJob scope receipts result)
     rfl
   simp [model, finishForM, finishBoundM, bind, ExceptT.bind, ExceptT.mk, ExceptT.run, ExceptT.bindCont,
     ExceptT.pure, pure, mapId, header, saplingRun, notesEq, modern, script, v4, joined, noteRun', compare,
-    planned, parentRun, nextRun, Except.mapError, Except.map, accepted]
+    sprout.complete, planned, parentRun, nextRun, Except.mapError, Except.map, accepted]
+
+/-- Compatibility schedules use the original fold without a local override. -/
+theorem Inputs.selected (h : Inputs m mode job noteJob scope receipts result)
+    (blockSize : scope.commitments.projection.block.rawSize ≤ Zcash.Types.maxBlockBytes)
+    (script : ScriptExecution.checkM (m := Id) ConcreteBlake.exchange job scope.commitments.projection
+      scope.prepared receipts = .ok ()) :
+    model m mode job noteJob scope receipts = .ok result :=
+  h.selectedWithSprout (.compatibility _) blockSize script
 
 end Zcash.Runtime.NU8Capacity.HistoricalFinish

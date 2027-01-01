@@ -59,7 +59,7 @@ inductive PublicationSafety (deterministic : Prop) (v : Validators IO) (book : B
 resulting book and deliver its full report. The same return gives both the
 economic source spine and the selected monetary replay; each eligible
 contender is accounted for at its own retained image. -/
-theorem publish_recorded_money {m recipes params root paid tip ss line budget s live supervisor demand} {host : Vector}
+theorem publish_recorded_money {m recipes params root paid tip ss line budget s live demand} {host : Vector}
     {deterministic : Prop} {boundary : Boundary m params} (e : Endpoint) (replay : NU8Prefix.Replay)
     (command : PublishCommand ss line (ticket ss.book tip) budget true)
     (domain : SupportedBook m recipes root paid ss.book tip)
@@ -67,7 +67,7 @@ theorem publish_recorded_money {m recipes params root paid tip ss line budget s 
     (operatorRoom : ss.capacity = none ∨ ∃ n, ss.capacity = some n ∧ host .replayEdges ≤ n)
     (budgetRoom : (replacement ss.book.current.active tip.path).length ≤ budget)
     (cover : Covers host (publicationNeed line ss.book tip demand))
-    (ready : e.providers.sapling.supervision = some supervisor)
+    (ready : ModernReady e.providers)
     (noConflict : (e.providers.localRedJubjub && e.providers.localSapling.isSome) = false)
     (actionMode : NU8AttemptCapacity.ActionMode e.providers e.action)
     (effects : NU8AttemptCapacity.Effects e.providers live)
@@ -75,7 +75,7 @@ theorem publish_recorded_money {m recipes params root paid tip ss line budget s 
     (sources : ∀ base, rewind ss.book.current.session ss.book.current.generation ss.book.current.active
         (handles ss.book.current.active tip.path) = .ok base →
       Itinerary (e.validators (ss.book.current.generation + budget)) (RankedHistory recipes e.receiptMode
-          (HistoricalEdges e (ss.book.current.generation + budget) m live (host .attemptSpoolBytes)))
+          (HistoricalEdges e (ss.book.current.generation + budget) m live (host .attemptSpoolBytes)) e.localSprout)
         (EdgeSupply recipes e (ss.book.current.generation + budget) m deterministic effects.refs (host .attemptSpoolBytes))
         ⟨base,ss.book.current.generation,ss.book.current.session⟩
         (replacement ss.book.current.active tip.path) s demand)
@@ -208,6 +208,36 @@ private theorem append_debits {d i check attempts book key origin s t result bef
   have joint := prefixDebits.append debits
   exact ⟨cs,fresh,prefixTrace,observed,joint,fun c mem => closed.charged remaining (joint.issued c mem).2⟩
 
+/-- Preserve the owner chronology and paid winner/contender paths through a
+served selected publication. The payment proof needs no native historical
+reading, and does not imply the separate conditional bad-event exclusion. -/
+theorem served_action_charges {e d replay installed ss line invocation key budget s check origin before log}
+    {post : Result → World → Prop}
+    {owner : OwnedSession cap} {path : owner.Coordinates}
+    (served : ServedSelection e replay installed ss line invocation key budget s post)
+    (providers : e.providers = d.providers) (chosen : e.action = some check)
+    (prior : RewindPaid d ss.book.current.active)
+    (eligiblePaid : ∀ tip ∈ eligible ss.book, RewindPaid d tip.path)
+    (priorDebits : ∃ spent, before spent ∧ (d.lock.state origin).Charges (d.lock.state s) spent)
+    (closed : Closed d path)
+    (frame : RecordedTraceFrame d (e.invocation log budget) (some check) e.attempts ss.book key s)
+    (retirement : ∀ t call a w (hit : PublishCall (recordedSelector d (e.invocation log budget) (some check)
+      e.attempts ss.book) ss.book key s t call a w),
+      ActionCallRetirement d (e.invocation log budget) check e.attempts ss.book call a w hit.returns)
+    (remaining : ∀ result t, publishM (e.validators (ss.book.current.generation + budget)) ss.book key s = .ok result t →
+      OwnerContinues d t d.last) :
+    ServedSelection e replay installed ss line invocation key budget s (fun result t =>
+      post result t ∧ RewindPaid d result.book.current.active ∧
+      (∀ entry ∈ LiveBook.entries ss.book result, d.Paid entry) ∧
+      CumulativeDebits d (e.invocation log budget) (some check) e.attempts ss.book key origin s t path before) := by
+  obtain ⟨spent,earlier,debited⟩ := priorDebits
+  apply served.weaken
+  rintro next _ ⟨result,t,ran,installed,published,kept⟩
+  have reached := endpoint_recorded_selector (log := log) providers chosen ▸ ran
+  obtain ⟨retained,paid⟩ := action_recorded_paid prior eligiblePaid reached (retirement t) published
+  exact ⟨result,t,ran,installed,published,kept,retained,paid,
+    append_debits closed earlier debited frame reached (remaining result t ran)⟩
+
 /-- Take the same `publishM` result and world exported by `publish_recorded_money`.
    No successful pre-existing settlement, terminal payment, or qualified
    authorization for that result is supplied by the caller. -/
@@ -240,8 +270,8 @@ theorem native_served_charged {e d replay installed ss line invocation key budge
   have exactRun := endpoint_recorded_selector (log := log) providers mode ▸ ran
   obtain ⟨retained,valid⟩ := native_recorded_retention priorSound.1 exactRun modern
     (fun seen => by
-      obtain ⟨a,b,reached⟩ := native_recorded_historical_entered seen
-      exact Historical.BranchProbe.attemptWith_native_observed (historical a b) reached)
+      obtain ⟨a,b,reached⟩ := native_recorded_historical_entered historical.compatibility seen
+      exact Historical.BranchProbe.attemptWith_native_observed (historical.entered a b) reached)
     (retirement t)
   exact ⟨result,t,ran,installed,published,kept,report,session,priorSound.2,retained,valid published,
     append_debits closed observed debited frame exactRun (remaining result t ran)⟩

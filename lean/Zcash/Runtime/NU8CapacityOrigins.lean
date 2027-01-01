@@ -24,19 +24,21 @@ open Zcash.Primitives.Historical (Receipt)
 
 /-- The selected schedule matters: local Sapling and Action checks consume
 only the residual jobs. A native observation is not substituted for them. -/
-inductive HistoricalSource (mode : ReceiptMode) (m : Meaning) (edge : Branch.Edge) : Prop where
-  | selected {job noteJob}
+inductive HistoricalSource (mode : ReceiptMode) (m : Meaning) (edge : Branch.Edge)
+    (localSprout : Bool := false) : Prop where
+  | selected {job noteJob sprout}
       (source : Zcash.Validation.Historical.MixedBlockValidation.SourceWith mode m.sha
         Zcash.Primitives.Blake2b256.Model.hash edge.before ⟨edge.source.raw,0,edge.source.raw.size⟩
         edge.source.receivedAt edge.result)
-      (computed : HistoricalFinish.model m mode job noteJob edge.result.checked.scope edge.result.receipts =
+      (picked : HistoricalFinish.sproutFor localSprout edge.result.checked.scope = .ok sprout)
+      (computed : HistoricalFinish.model m mode job noteJob edge.result.checked.scope edge.result.receipts sprout =
         .ok edge.result)
 
 /-- Coordinates that must be held fixed on reissuance, not an expected
 child or the response to a validator. In particular historical append
 receipts are not determined by the block's bytes or timestamp. -/
 inductive Recipe where
-  | historical (mode : ReceiptMode) (scope : Prepared) (rows : List Receipt)
+  | historical (mode : ReceiptMode) (scope : Prepared) (rows : List Receipt) (localSprout : Bool := false)
   | modern (input : ModernSource)
 
 abbrev SourcePlan := Nat → Recipe
@@ -44,8 +46,9 @@ abbrev SourcePlan := Nat → Recipe
 /-- A rank designates the original source coordinates, not an issue number.
 The operational source supplies the same coordinates on each fresh attempt. -/
 inductive SourceStep (m : Meaning) : Recipe → RetainedCore.Phase → Nat → Branch.Input → RetainedCore.Phase → Prop where
-  | historical {parent g x result mode} (source : HistoricalSource mode m ⟨g+1,x,parent,result⟩) :
-      SourceStep m (.historical mode result.checked.scope result.receipts)
+  | historical {parent g x result mode localSprout}
+      (source : HistoricalSource mode m ⟨g+1,x,parent,result⟩ localSprout) :
+      SourceStep m (.historical mode result.checked.scope result.receipts localSprout)
         (.historical parent) g x (.historical result.after)
   | modern {parent g x i trees mmr}
       (source : SourceHistory.Facts m parent.view g x i)
@@ -54,11 +57,13 @@ inductive SourceStep (m : Meaning) : Recipe → RetainedCore.Phase → Nat → B
       SourceStep m (.modern (coordinates i)) parent g x (.modern ((i.fill trees mmr).after parent.view))
 
 open Zcash.Validation.Historical Zcash.Primitives in
-theorem HistoricalSource.finish {mode m edge} (source : HistoricalSource mode m edge) :
-    MixedBlockValidation.finishFor mode Blake2b256.Model.hash m.sinsemilla m.pedersen
-      edge.result.checked.scope edge.result.receipts none = .ok edge.result := by
+theorem HistoricalSource.finishSteps {mode m edge localSprout}
+    (source : HistoricalSource mode m edge localSprout) :
+    ∃ sprout, HistoricalFinish.sproutFor localSprout edge.result.checked.scope = .ok sprout ∧
+      MixedBlockValidation.finishFor mode Blake2b256.Model.hash m.sinsemilla m.pedersen
+        edge.result.checked.scope edge.result.receipts sprout = .ok edge.result := by
   cases source with
-  | selected source computed =>
+  | selected source picked computed =>
     have note : NoteTreeStaged.Truthful m.sinsemilla (NoteTreeStaged.idealExchange m.sinsemilla) := by
       intro request replies same row mem echo
       cases Except.ok.inj same
@@ -71,9 +76,18 @@ theorem HistoricalSource.finish {mode m edge} (source : HistoricalSource mode m 
       simp only [List.mem_singleton] at mem
       cases mem
       rfl
-    exact MixedBlockValidation.finishForM_success_truthful mode Blake2b256.Model.hash
+    exact ⟨_, picked, MixedBlockValidation.finishForM_success_truthful mode Blake2b256.Model.hash
       ConcreteBlake.exchange ConcreteBlake.exchange_truth ConcreteBlake.historyExchange ConcreteBlake.history_truth
-      _ note _ sapling _ _ _ _ _ computed
+      _ note _ sapling _ _ _ _ _ computed⟩
+
+open Zcash.Validation.Historical Zcash.Primitives in
+theorem HistoricalSource.finish {mode m edge localSprout}
+    (source : HistoricalSource mode m edge localSprout) :
+    (HistoricalFinish.sproutFor localSprout edge.result.checked.scope >>= fun sprout =>
+      MixedBlockValidation.finishFor mode Blake2b256.Model.hash m.sinsemilla m.pedersen
+        edge.result.checked.scope edge.result.receipts sprout) = .ok edge.result := by
+  obtain ⟨sprout, picked, done⟩ := source.finishSteps
+  simpa only [picked, bind, Except.bind] using done
 
 /-- Fresh transport jobs need not agree. The rank fixes the actual ordered
 receipt vector in the old phase. In the new phase, the prescription is
@@ -82,10 +96,10 @@ theorem SourceStep.determined {m parent g h x a b left right}
     (first : SourceStep m left parent g x a) (second : SourceStep m right parent h x b)
     (same : left = right) : a = b := by
   cases first with
-  | @historical _ _ _ result mode old =>
+  | @historical _ _ _ result mode localSprout old =>
     cases second with
     | historical other =>
-      obtain ⟨rfl,scopeEq,rows⟩ := Recipe.historical.inj same
+      obtain ⟨rfl,scopeEq,rows,rfl⟩ := Recipe.historical.inj same
       have check := old.finish
       dsimp only at scopeEq rows check
       rw [scopeEq,rows] at check
@@ -107,7 +121,7 @@ theorem Recipe.frontier_separates {mode mode' scope scope'} {rows rows' : List R
     Recipe.historical mode scope rows ≠ .historical mode' scope' rows' := by
   intro eq
   exact different (congrArg (fun rs : List Receipt => rs[i]?.bind (·.sproutFrontier))
-    (Recipe.historical.inj eq).2.2)
+    (Recipe.historical.inj eq).2.2.1)
 
 /-- Source annotations on the retained stack, not a replay or an authorization
 certificate. Each frame links the input and the actual before-image. -/
@@ -145,11 +159,11 @@ theorem SourceSpine.latestLedger {m recipes root path child} (spine : SourceSpin
 
 /-- A historical frame's source action follows from the observation for the
 actual indexed check, with the old phase preserved by historical dispatch. -/
-theorem SourceSpine.historical {m recipes root c x mode}
+theorem SourceSpine.historical {m recipes root c x mode localSprout}
     (prior : SourceSpine m recipes root c.active) (lane : route c.active.image = .ok .historical)
     (ok : Branch.Checked (historicalParent c) x.block)
-    (seen : HistoricalSource mode m (Branch.recorded ok))
-    (indexed : recipes x.rank = .historical mode ok.result.checked.scope ok.result.receipts) :
+    (seen : HistoricalSource mode m (Branch.recorded ok) localSprout)
+    (indexed : recipes x.rank = .historical mode ok.result.checked.scope ok.result.receipts localSprout) :
     SourceSpine m recipes root ⟨⟨(Branch.install ok).active,[]⟩,before c x :: c.active.frames⟩ := by
   apply SourceSpine.next prior rfl
   change SourceStep m (recipes x.rank) c.active.image.phase c.generation x.block.source (.historical ok.result.after)
@@ -206,11 +220,11 @@ native full job list nor any future replay is required of prior local tips. -/
 inductive RetainedPath (m : Meaning) (recipes : SourcePlan) (root : Branch.Path) (paid : OwnedEntry → Prop)
     (session : Nat) : Path → Prop where
   | start : RetainedPath m recipes root paid session ⟨⟨root,[]⟩,[]⟩
-  | historical {p g x mode} (prior : RetainedPath m recipes root paid session p)
+  | historical {p g x mode localSprout} (prior : RetainedPath m recipes root paid session p)
       (ok : Checked ⟨p,g,session⟩ x) (old : Branch.Checked (historicalParent ⟨p,g,session⟩) x.block)
       (lane : route p.image = .ok .historical) (image : ok.image = ⟨(Branch.install old).active,[]⟩)
-      (seen : HistoricalSource mode m (Branch.recorded old))
-      (indexed : recipes x.rank = .historical mode old.result.checked.scope old.result.receipts) :
+      (seen : HistoricalSource mode m (Branch.recorded old) localSprout)
+      (indexed : recipes x.rank = .historical mode old.result.checked.scope old.result.receipts localSprout) :
       RetainedPath m recipes root paid session (install ok).active
   | modern {p g x} (prior : RetainedPath m recipes root paid session p)
       (ok : Checked ⟨p,g,session⟩ x) (next : Ready (modernScope ⟨p,g,session⟩ x))

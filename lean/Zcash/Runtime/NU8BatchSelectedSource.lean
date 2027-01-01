@@ -73,7 +73,7 @@ structure ModernBatchEdge (live : World → Prop) (atWorld : World) (m : Meaning
     (h : NU8BatchOwner.Handle) (mode : Parallel.SpendBatch.Mode) (lock : NU8BatchOwner.LockModel h) : Prop where
   run : ∀ u, ModernStart atWorld u → live u → BatchSelection p h mode live u ∧
     (∀ entry, NU8BatchOwner.mode h u = .ok (some mode) entry → Nonempty (RoundSetup p live entry job))
-  coordinates : Transport.OldCoordinates plan raw.raw.size
+  coordinates : wholeLocal p action = false → Transport.OldCoordinates plan raw.raw.size
   cover : Covers host (workerNeed m s g raw i p action session job plan r rows)
   spool : ModernSpool live attempts (modernPreparation old p action memo budget session (scope s g raw)) atWorld host
   primitives : CoveredWorker host p action m (scope s g raw) i.block session job plan r →
@@ -91,12 +91,13 @@ structure ModernBatchEdge (live : World → Prop) (atWorld : World) (m : Meaning
 its one-shot live claim and retirement, with the original prescribed
 source successor and conditional observations in the same owner's ledger. -/
 theorem reached_batch_source_at {m s g raw i trees mmr plan r rows live p action session old attempts memo budget
-    supervisor atWorld job host h mode lock}
+    atWorld job host h mode lock}
     (domain : SupportedSource m s g raw i)
     (valid : SourceAllowed m s g raw i p.scripts.pq.identity)
     (source : Admitted m (scope s g raw) (i.fill trees mmr) plan p.scripts.pq.identity r)
-    (projected : (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows)
-    (room : g < budget) (ready : p.sapling.supervision = some supervisor)
+    (projected : wholeLocal p action = false →
+      (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows)
+    (room : g < budget) (ready : ModernReady p)
     (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (actionMode : ActionMode p action)
     (profile : Profile p (scope s g raw)) (effects : Effects p live)
     (edge : ModernBatchEdge live atWorld m s g raw i (i.fill trees mmr) p old action attempts memo budget session job
@@ -107,7 +108,8 @@ theorem reached_batch_source_at {m s g raw i trees mmr plan r rows live p action
         ∃ out, result = .ok out ∧ out.after = (i.fill trees mmr).after s ∧ Source m (scope s g raw) out.after ∧
           (mode = .strict → out.assurance.entries = []) ∧
           ∃ retiredAt, ∀ e ∈ out.assurance.entries, (lock.state retiredAt).HasEntry e) := by
-  have native := domain.native_of_coordinates source.obligations.schedule edge.coordinates projected
+  have native := fun compat => domain.native_of_coordinates source.obligations.schedule
+    (edge.coordinates compat) (projected compat)
   have covered := worker_covered domain source.obligations.schedule.prepared projected native edge.cover
   have successor := (source.successor domain.faithful domain.initialS domain.initialM valid.time).2
   apply reached_modern room _ edge.spool
@@ -116,7 +118,7 @@ theorem reached_batch_source_at {m s g raw i trees mmr plan r rows live p action
       ∃ out, result = .ok out ∧ out.after = (i.fill trees mmr).after s ∧ Source m (scope s g raw) out.after ∧
         (mode = .strict → out.assurance.entries = []) ∧
           ∃ retiredAt, ∀ e ∈ out.assurance.entries, (lock.state retiredAt).HasEntry e)
-    room ready effects.refs (edge.confirm supervisor ready) ?_ ?_ initial
+    room ready effects.refs edge.confirm ?_ ?_ initial
   · intro result ⟨_,accepted,_⟩
     rw [accepted]
     rfl
@@ -135,13 +137,14 @@ theorem reached_batch_source_at {m s g raw i trees mmr plan r rows live p action
 before using the enabled recorded path. A conditional row is still
 provided by the actual batched wire, not by the local evidence conversion. -/
 theorem reached_local_batch_source_at {m s g raw i trees mmr plan r rows live p action session old attempts memo budget
-    supervisor atWorld job host h mode lock}
+    atWorld job host h mode lock}
     (domain : SupportedSource m s g raw i)
     (valid : SourceAllowed m s g raw i p.scripts.pq.identity)
     (source : Admitted m (scope s g raw) (i.fill trees mmr) plan p.scripts.pq.identity r)
     (localSource : NU8SelectedEvidence.Realization m p.localSapling action plan)
-    (projected : (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows)
-    (room : g < budget) (ready : p.sapling.supervision = some supervisor)
+    (projected : wholeLocal p action = false →
+      (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows)
+    (room : g < budget) (ready : ModernReady p)
     (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (actionMode : ActionMode p action)
     (profile : Profile p (scope s g raw)) (effects : Effects p live)
     (edge : ∀ selected, NU8SelectedEvidence.Selected m p.localSapling action session (scope s g raw)

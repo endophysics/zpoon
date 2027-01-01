@@ -4,6 +4,7 @@ import all Init.System.IO
 import all Init.System.ST
 import all Zcash.Chain.Historical.BranchExec
 import all Zcash.Chain.Historical.ScriptLocalExec
+import all Zcash.Chain.Historical.SproutExec
 import all Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8PedersenHistorical
 import all Zcash.Runtime.NU8HistoricalStagedIO
@@ -39,12 +40,12 @@ private theorem bound_receipts {mode blake history note sapling j n scope rows s
   exact (congrArg (fun a : MixedBlockValidation.BoundAccepted scope => a.val.receipts)
     (Except.ok.inj (pure_returns h))).symm
 
-private theorem finished_receipts {blake history note sapling j n scope rows result}
-    (h : Returns (MixedBlockValidation.finishM blake history note sapling j n scope rows) (.ok result)) :
+private theorem finished_receipts {blake history note sapling j n scope rows sprout result}
+    (h : Returns (MixedBlockValidation.finishM blake history note sapling j n scope rows sprout) (.ok result)) :
     result.receipts = rows := by
   unfold MixedBlockValidation.finishM MixedBlockValidation.finishForM at h
   obtain ⟨bound, finished, projected⟩ := transport_bind
-    (x := MixedBlockValidation.finishBoundM .native blake history note sapling j n scope rows none) h
+    (x := MixedBlockValidation.finishBoundM .native blake history note sapling j n scope rows sprout) h
   cases bound with
   | error => cases pure_returns projected
   | ok bound =>
@@ -89,8 +90,36 @@ private theorem validated_receipts {b c x ok profile}
     · simp only [gate] at h
       cases pure_returns h
 
-private theorem validated_local_receipts {keys b c x ok profile}
-    (h : Returns (Branch.validateLocalM keys b profile false c x) (.ok ok)) :
+private theorem validated_sprout_receipts {b c x ok profile}
+    (h : Returns (Branch.validateSproutM b profile c x) (.ok ok)) :
+    profile.check ok.result.receipts = true := by
+  unfold Branch.validateSproutM at h
+  obtain ⟨entry,_,h⟩ := transport_bind h
+  cases entry with
+  | error => cases pure_returns h
+  | ok scope =>
+    cases ready : MixedBlockValidation.prepareSprout scope with
+    | error => simp only [ready] at h; cases pure_returns h
+    | ok prepared =>
+      simp only [ready] at h
+      obtain ⟨calls,_,h⟩ := transport_bind h
+      by_cases gate : profile.check calls.receipts = true
+      · simp only [gate,↓reduceIte] at h
+        obtain ⟨result,finish,h⟩ := transport_bind h
+        obtain ⟨⟨⟩,_,h⟩ := transport_bind h
+        cases result with
+        | error => cases pure_returns h
+        | ok result =>
+          have same := congrArg Branch.Checked.result (Except.ok.inj (pure_returns h))
+          unfold MixedBlockValidation.finishSproutM at finish
+          split at finish
+          case h_1 => cases pure_returns finish
+          case h_2 => rwa [← same, finished_receipts finish]
+      · simp only [gate] at h
+        cases pure_returns h
+
+private theorem validated_local_receipts {keys b c x ok profile sprout}
+    (h : Returns (Branch.validateLocalM keys b profile sprout c x) (.ok ok)) :
     profile.check ok.result.receipts = true := by
   unfold Branch.validateLocalM at h
   obtain ⟨entry,_,h⟩ := transport_bind h
@@ -98,6 +127,8 @@ private theorem validated_local_receipts {keys b c x ok profile}
   | error => cases pure_returns h
   | ok scope =>
     dsimp only at h
+    split at h
+    case' h_1 => cases pure_returns h
     obtain ⟨calls,_,h⟩ := transport_bind h
     by_cases gate : profile.check calls.receipts = true
     · simp only [gate,↓reduceIte] at h
@@ -121,13 +152,17 @@ private theorem validated_local_receipts {keys b c x ok profile}
 /-- The selected preactivation runtime uses the historical Script guard,
 including its raw/effective transaction-format dispatch. This theorem only
 extracts the actual guard; ordinary historical provider obligations remain. -/
-theorem historical_attempt_checked {old bound realize c x ok}
+theorem historical_attempt_checked {old bound realize sprout c x ok}
     (enabled : old.script.enabled = true)
-    (ran : Returned (BranchProbe.attemptWith old bound realize (localSprout := false) (actions := none) c x) (.ok ok)) :
+    (ran : Returned (BranchProbe.attemptWith old bound realize sprout none c x) (.ok ok)) :
     old.script.check ok.result.receipts = true := by
   obtain ⟨b,_,validated⟩ := NU8PedersenHistorical.attemptReturned ran
   cases mode : old.localSapling with
-  | none => exact validated_receipts (b := realize b) (by simpa only [mode, enabled, ↓reduceIte] using validated)
+  | none =>
+    cases sprout
+    · exact validated_receipts (b := realize b)
+        (by simpa only [mode, enabled, Bool.false_eq_true, ↓reduceIte] using validated)
+    · exact validated_sprout_receipts (b := realize b) (by simpa only [mode, ↓reduceIte] using validated)
   | some keys => exact validated_local_receipts (b := realize b) (by simpa only [mode] using validated)
 
 /-- Actual historical edge of the mixed production selector: neither the
@@ -136,24 +171,11 @@ theorem historical_publication_checked {old p traces memo book budget session c 
     (enabled : old.script.enabled = true)
     (ran : Returned ((productionValidators old p traces memo book budget).historical session c x) (.ok ok)) :
     old.script.check ok.result.receipts = true := by
-  obtain ⟨s,t,ran⟩ := ran
-  unfold productionValidators NU8Selection.validators at ran
-  dsimp only at ran
-  obtain ⟨_,_,ran⟩ := NU8RedJubjub.default_tree ran
-  cases hm : p.localPedersen <;> cases memo <;>
-    simp only [hm,Bool.false_eq_true,Option.isSome_none,Option.isSome_some,↓reduceIte] at ran
-  all_goals
-    obtain ⟨action,_,_,ran⟩ := returned_bind ran
-    obtain ⟨sapling,_,_,ran⟩ := returned_bind ran
-    obtain ⟨out,_,entered,ran⟩ := returned_bind ran
-    have same : out = .ok ok := by
-      cases action <;> cases sapling
-      all_goals
-        repeat (obtain ⟨_,_,_,ran⟩ := returned_bind ran)
-        exact (EST.Out.ok.inj ran).1
-    subst out
-    exact historical_attempt_checked (old := {old with sapling := old.sapling, localSapling := p.localSapling})
-      enabled ⟨_,_,entered⟩
+  cases NU8PedersenHistorical.historical_returned (old := old) (p := p) (traces := traces) (memo := memo)
+      (limit := book.current.generation + budget) (check := NU8Acceptance.attempt) (actions := none) ran with
+  | compatibility _ _ _ entered =>
+    exact historical_attempt_checked (old := {old with localSapling := p.localSapling}) enabled entered
+  | selected _ entered => exact historical_attempt_checked (old := old) enabled entered
 
 /-- In a combined route preactivation rows have no Script truth premise
 for reached events either. The historical projection and signing mode are

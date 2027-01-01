@@ -152,10 +152,7 @@ structure OrdinaryJointExchanges (providers : NU8Acceptance.Providers) (check : 
     ActionLocal.IOContext m r.run.backend q ∧
       NU8LocalAction.ResidualExchanges providers.localSapling m r.run.backend.build
         (MixedShielded.jobs r.run.work.plan) r.run.answers
-  historical : ∀ action sapling, Historical.BranchProbe.LocalIOExchanges
-    (Selection.primitives (NU8LocalAction.selectedMeaning providers check m))
-    {i.old with localSapling := providers.localSapling}
-    (NU8LocalAction.historicalTrees i.memo providers.localPedersen action sapling) .fullLocal
+  historical : NU8LocalAction.HistoricalPublicationLaws i.old providers check m i.memo
 
 theorem OrdinaryJointExchanges.publication {providers check m i}
     (laws : OrdinaryJointExchanges providers check m i) (unowned : providers.batch = none) :
@@ -205,6 +202,38 @@ theorem jointSelection {providers check m p book key result s t}
     SelectedMonetary (jointSelectionValidators i providers check book) book key result current := by
   obtain ⟨_,selected,eligible⟩ :=
     selectedPublication (actionSelectionLaws laws history openings) current contenders ran success safe
+  exact ⟨selected,eligible⟩
+
+/-- Monetary publication through the streamed command. Historical and
+modern openings use the checked replies of the same installed replay; the
+existing batch exclusion still ranges over the winner and all contenders. -/
+theorem recordedActionSelection {providers check m p book key result s t attempts keys}
+    {boundary : Boundary (NU8LocalAction.selectedMeaning providers check m) p}
+    (i : Invocation)
+    (ran : Selection.publishM (recordedSelectionValidators i providers (some check) attempts book)
+      book key s = .ok result t)
+    (laws : NU8LocalAction.PublicationLaws i.old providers check m i.memo)
+    (pedersen : m.pedersen = Zcash.Primitives.Pedersen.Protocol.tree)
+    (checker : check = Zcash.Validation.Historical.Ironwood.LocalDecision.check)
+    (configured : providers.localSapling = some keys)
+    (domain : HistoricalDomain boundary (recordedSelectionValidators i providers (some check) attempts book)
+      (publicationInputs book))
+    (extract : JointHistoricalExtraction keys p
+      (recordedSelectionValidators i providers (some check) attempts book) (publicationInputs book))
+    (historical : HistoricalOfferLaws boundary (recordedSelectionValidators i providers (some check) attempts book)
+      domain (recordedJointHistoricalReader laws.historical checker configured extract))
+    (openings : SelectedOpeningLaws boundary (recordedSelectionValidators i providers (some check) attempts book)
+      (publicationInputs book) (recordedActionSelectedReader laws.modern))
+    (current : SelectedSpine boundary book.current.session book.current.active)
+    (contenders : ∀ tip ∈ Selection.eligible book, Nonempty (SelectedSpine boundary book.current.session tip.path))
+    (success : result.status = .published)
+    (safe : ¬ TranscriptBad ((Selection.LiveBook.entries book result).map OwnedEntry.observation)) :
+    SelectedMonetary (recordedSelectionValidators i providers (some check) attempts book) book key result current := by
+  have reached : SelectionLaws boundary (recordedSelectionValidators i providers (some check) attempts book)
+      (publicationInputs book) := ⟨pedersen, historical.historical, by
+    intro c x edges initial recent live member past prior out seen safe
+    exact OpenedReturn.ofReached prior.selected _ safe (openings member past prior out seen)⟩
+  obtain ⟨_,selected,eligible⟩ := selectedPublication reached current contenders ran success safe
   exact ⟨selected,eligible⟩
 
 abbrev NativeMonetaryCallFrame (i : Invocation) (d : Deployment) (m : Meaning) (book : Selection.Book)

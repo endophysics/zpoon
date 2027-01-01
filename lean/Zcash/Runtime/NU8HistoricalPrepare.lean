@@ -2,6 +2,9 @@ module
 
 public import Zcash.Runtime.NU8HistoricalAttemptTrees
 public import Zcash.Runtime.NU8HistoricalPrepareInputs
+public import Zcash.Runtime.Historical.BranchIO
+public import Zcash.Validation.Historical.ConcreteBlakeProofs
+import all Zcash.Runtime.Historical.BranchRuntime
 public import Zcash.Experimental.NU8.Acceptance.SourceHistory
 public import Zcash.Chain.Historical.BranchProofs
 public import Zcash.Validation.Historical.MixedBlockCommitmentsStagedProofs
@@ -38,61 +41,96 @@ def sha (req : List Sha256.Batch.Request) := turn (b.sha req) (Sha256.Batch.idea
 def blake (req : List Blake2b256.Batch.Request) :=
   turn (b.blake req) (Blake2b256.Batch.ideal Blake2b256.Model.hash req)
 
-/-- Logical relation for the real, demand and pure interpreters. -/
-def Tracks (act : BranchProbe.Transport α) (p : Schedule α) (expected : Id α) : Prop :=
-  p.value = expected ∧ ∀ s post, p.needs s post → HistoricalAt post s act expected
+/-- A concrete prepare callback consumes neither an external turn nor a
+serialized frame. The statement covers every batch, including duplicates. -/
+structure Direct : Prop where
+  sha : ∀ req, b.sha req = pure (Sha256.Batch.ideal m.sha req)
+  blake : ∀ req, b.blake req = pure (Blake2b256.Batch.ideal Blake2b256.Model.hash req)
 
-theorem Tracks.pure (a : α) : Tracks (pure a) (pure a) (pure a) :=
-  ⟨rfl,fun _ _ h => HistoricalAt.pure h a⟩
+theorem Direct.ofBackend {m : Meaning} {b} {p : BranchProbe.Providers} {mode start allocated}
+    (sha : m.sha = Sha256.Model.hash) (selected : p.execution.isSome = true)
+    (concrete : p.localHash = true) (host : BranchProbe.backend p mode start = .ok b allocated) :
+    Direct m b := by
+  unfold BranchProbe.backend at host
+  obtain ⟨_,_,_,host⟩ := BranchProbe.returned_bind host
+  obtain ⟨_,_,_,done⟩ := BranchProbe.returned_bind host
+  cases (EST.Out.ok.inj done).1
+  constructor
+  · intro req
+    rw [sha, (Sha256.Batch.localExchange_iff req _).mpr (Sha256.Batch.ideal_truthful _ _)]
+    simp only [selected, ↓reduceIte, HashBackend.shaExchange]
+  · intro req
+    rw [← ConcreteBlake.hash_model]
+    exact BranchProbe.blakeExchange_concrete concrete
 
-theorem Tracks.turn (act : BranchProbe.Transport α) (expected : α) :
-    Tracks act (HistoricalPrepare.turn act expected) expected := ⟨rfl,fun _ _ h => h⟩
+/-- Logical relation for the real, demand and pure interpreters. A local
+implementation discharges the whole demand tree by composition, rather than
+assuming delivery for the decoder's reached batches. -/
+structure Tracks (act : BranchProbe.Transport α) (p : Schedule α) (expected : Id α)
+    (ready : Prop := False) : Prop where
+  value : p.value = expected
+  run : ∀ s post, p.needs s post → HistoricalAt post s act expected
+  direct : ready → ∀ s (post : World → Prop), post s → p.needs s post
 
-theorem Tracks.bind {act : BranchProbe.Transport α} {plan : Schedule α} {value : Id α}
+theorem Tracks.pure {ready : Prop} (a : α) : Tracks (pure a) (pure a) (pure a) ready :=
+  ⟨rfl,fun _ _ h => HistoricalAt.pure h a,fun _ _ _ h => h⟩
+
+theorem Tracks.turn {ready : Prop} (act : BranchProbe.Transport α) (expected : α)
+    (available : ready → act = Pure.pure expected) :
+    Tracks act (HistoricalPrepare.turn act expected) expected ready :=
+  ⟨rfl,fun _ _ h => h,fun direct _ _ h => by
+    change HistoricalAt _ _ act expected
+    rw [available direct]
+    exact HistoricalAt.pure h _⟩
+
+theorem Tracks.bind {ready : Prop} {act : BranchProbe.Transport α} {plan : Schedule α} {value : Id α}
     {f : α → BranchProbe.Transport β} {g : α → Schedule β} {k : α → Id β}
-    (first : Tracks act plan value) (rest : ∀ a, Tracks (f a) (g a) (k a)) :
-    Tracks (act >>= f) (plan >>= g) (value >>= k) := by
-  obtain ⟨rfl,delivery⟩ := first
-  refine ⟨(rest plan.value).1,?_⟩
-  intro s post needs
-  obtain ⟨_,u,run,rfl,tail⟩ := delivery s (fun u => (g plan.value).needs u post) needs
-  obtain ⟨_,t,result,final⟩ := (rest plan.value).2 u post tail
-  exact ⟨_,t,bind_run run result,final⟩
+    (first : Tracks act plan value ready) (rest : ∀ a, Tracks (f a) (g a) (k a) ready) :
+    Tracks (act >>= f) (plan >>= g) (value >>= k) ready := by
+  obtain ⟨rfl,delivery,direct⟩ := first
+  refine ⟨(rest plan.value).value,?_,?_⟩
+  · intro s post needs
+    obtain ⟨_,u,run,rfl,tail⟩ := delivery s (fun u => (g plan.value).needs u post) needs
+    obtain ⟨_,t,result,final⟩ := (rest plan.value).run u post tail
+    exact ⟨_,t,bind_run run result,final⟩
+  · intro h s post hs
+    exact direct h s (fun u => (g plan.value).needs u post) ((rest plan.value).direct h s post hs)
 
-private theorem sha_turn (r) : Tracks (b.sha r) (sha m b r) (Sha256.Batch.ideal m.sha r) :=
-  Tracks.turn _ _
+private theorem sha_turn (r) : Tracks (b.sha r) (sha m b r) (Sha256.Batch.ideal m.sha r) (Direct m b) :=
+  Tracks.turn _ _ (fun h => h.sha r)
 
 private theorem blake_turn (r) : Tracks (b.blake r) (blake b r)
-    (Blake2b256.Batch.ideal Blake2b256.Model.hash r) := Tracks.turn _ _
+    (Blake2b256.Batch.ideal Blake2b256.Model.hash r) (Direct m b) :=
+  Tracks.turn _ _ (fun h => h.blake r)
 
 private theorem fingerprint (job plan) :
     Tracks (fingerprintM b.sha job plan) (fingerprintM (sha m b) job plan)
-      (fingerprintM (m := Id) (Sha256.Batch.ideal m.sha) job plan) := by
+      (fingerprintM (m := Id) (Sha256.Batch.ideal m.sha) job plan) (Direct m b) := by
   unfold fingerprintM Sha256.Batch.runSingleDigestM
   repeat' first | exact Tracks.pure _ | exact sha_turn m b _ | apply Tracks.bind | (intro a) | split
 
 private theorem header (job plan) :
     Tracks (headerM b.sha job plan) (headerM (sha m b) job plan)
-      (headerM (m := Id) (Sha256.Batch.ideal m.sha) job plan) := by
+      (headerM (m := Id) (Sha256.Batch.ideal m.sha) job plan) (Direct m b) := by
   unfold headerM Sha256.Batch.runDoubleAtM
   repeat' first | exact Tracks.pure _ | exact sha_turn m b _ | apply Tracks.bind | (intro a) | split
 
 private theorem identities (job domain inputs) :
     Tracks (Sha256.Batch.runDoubleIndexedM b.sha job domain inputs) (Sha256.Batch.runDoubleIndexedM (sha m b) job domain inputs)
-      (Sha256.Batch.runDoubleIndexedM (m := Id) (Sha256.Batch.ideal m.sha) job domain inputs) := by
+      (Sha256.Batch.runDoubleIndexedM (m := Id) (Sha256.Batch.ideal m.sha) job domain inputs) (Direct m b) := by
   unfold Sha256.Batch.runDoubleIndexedM
   repeat' first | exact Tracks.pure _ | exact sha_turn m b _ | apply Tracks.bind | (intro a) | split | dsimp only
 
 private theorem parents (job domain inputs) :
     Tracks (Sha256.Batch.runDoubleM b.sha job domain inputs) (Sha256.Batch.runDoubleM (sha m b) job domain inputs)
-      (Sha256.Batch.runDoubleM (m := Id) (Sha256.Batch.ideal m.sha) job domain inputs) := by
+      (Sha256.Batch.runDoubleM (m := Id) (Sha256.Batch.ideal m.sha) job domain inputs) (Direct m b) := by
   unfold Sha256.Batch.runDoubleM
   repeat' first | exact Tracks.pure _ | exact sha_turn m b _ | apply Tracks.bind | (intro a) | split
 
 private theorem tree (job fuel level mutated nodes) :
     Tracks (TransactionMerkle.reduceBatchesM b.sha job fuel level mutated nodes)
       (TransactionMerkle.reduceBatchesM (sha m b) job fuel level mutated nodes)
-      (TransactionMerkle.reduceBatchesM (m := Id) (Sha256.Batch.ideal m.sha) job fuel level mutated nodes) := by
+      (TransactionMerkle.reduceBatchesM (m := Id) (Sha256.Batch.ideal m.sha) job fuel level mutated nodes) (Direct m b) := by
   induction fuel generalizing level mutated nodes with
   | zero => cases nodes with
     | nil => exact Tracks.pure _
@@ -110,7 +148,8 @@ private theorem tree (job fuel level mutated nodes) :
 private theorem padded (job fuel level nodes) :
     Tracks (AuthorizationMerkle.reducePaddedM b.blake job fuel level nodes)
       (AuthorizationMerkle.reducePaddedM (blake b) job fuel level nodes)
-      (AuthorizationMerkle.reducePaddedM (m := Id) (Blake2b256.Batch.ideal Blake2b256.Model.hash) job fuel level nodes) := by
+      (AuthorizationMerkle.reducePaddedM (m := Id) (Blake2b256.Batch.ideal Blake2b256.Model.hash) job fuel level nodes)
+      (Direct m b) := by
   induction fuel generalizing level nodes with
   | zero => cases nodes with
     | nil => exact Tracks.pure _
@@ -120,7 +159,7 @@ private theorem padded (job fuel level nodes) :
     · exact Tracks.pure _
     · exact Tracks.pure _
     simp only [AuthorizationMerkle.reducePaddedM]
-    apply Tracks.bind (blake_turn b _)
+    apply Tracks.bind (blake_turn m b _)
     intro rs
     split
     · exact Tracks.pure _
@@ -129,15 +168,17 @@ private theorem padded (job fuel level nodes) :
 private theorem authorization (job leaves n) :
     Tracks (AuthorizationMerkle.reduceM b.blake job leaves n)
       (AuthorizationMerkle.reduceM (blake b) job leaves n)
-      (AuthorizationMerkle.reduceM (m := Id) (Blake2b256.Batch.ideal Blake2b256.Model.hash) job leaves n) := by
+      (AuthorizationMerkle.reduceM (m := Id) (Blake2b256.Batch.ideal Blake2b256.Model.hash) job leaves n)
+      (Direct m b) := by
   unfold AuthorizationMerkle.reduceM
-  repeat' first | exact Tracks.pure _ | exact padded b _ _ _ _ | split
+  repeat' first | exact Tracks.pure _ | exact padded m b _ _ _ _ | split
 
 theorem frontier (send : List Blake2b256.Batch.Request → BranchProbe.Transport (List Blake2b256.Batch.Reply))
-    (ideal : List Blake2b256.Batch.Request → List Blake2b256.Batch.Reply) (scope limit fuel work) :
+    (ideal : List Blake2b256.Batch.Request → List Blake2b256.Batch.Reply)
+    {ready : Prop} (available : ready → ∀ r, send r = pure (ideal r)) (scope limit fuel work) :
     Tracks (Staged.runWorkM send scope limit fuel work)
       (Staged.runWorkM (fun r => turn (send r) (ideal r)) scope limit fuel work)
-      (Staged.runWorkM (m := Id) ideal scope limit fuel work) := by
+      (Staged.runWorkM (m := Id) ideal scope limit fuel work) ready := by
   induction fuel generalizing work with
   | zero => cases work <;> exact Tracks.pure _
   | succ fuel ih =>
@@ -145,11 +186,17 @@ theorem frontier (send : List Blake2b256.Batch.Request → BranchProbe.Transport
     | done => exact Tracks.pure _
     | hash =>
       simp only [Staged.runWorkM]
-      repeat' first | exact Tracks.pure _ | exact Tracks.turn _ _ | exact ih _ | apply Tracks.bind | (intro a) | split
+      repeat' first
+        | exact Tracks.pure _
+        | exact Tracks.turn _ _ (fun h => available h _)
+        | exact ih _
+        | apply Tracks.bind
+        | intro a
+        | split
 
 private theorem transactions (job i txs ids) :
     Tracks (projectTransactionsM b.blake job i txs ids) (projectTransactionsM (blake b) job i txs ids)
-      (projectTransactionsM (m := Id) (Blake2b256.Batch.ideal Blake2b256.Model.hash) job i txs ids) := by
+      (projectTransactionsM (m := Id) (Blake2b256.Batch.ideal Blake2b256.Model.hash) job i txs ids) (Direct m b) := by
   induction txs generalizing i ids with
   | nil => cases ids <;> exact Tracks.pure _
   | cons tx rest ih =>
@@ -163,13 +210,18 @@ private theorem transactions (job i txs ids) :
         rintro (_|_) <;> exact Tracks.pure _
     | v5 | v6 =>
       simp only [projectTransactionsM, Staged.runM]
-      repeat' first | exact Tracks.pure _ | exact ih _ _ | exact frontier b.blake (Blake2b256.Batch.ideal Blake2b256.Model.hash) _ _ _ _ |
-        apply Tracks.bind | (intro a) | split
+      repeat' first
+        | exact Tracks.pure _
+        | exact ih _ _
+        | exact frontier b.blake (Blake2b256.Batch.ideal Blake2b256.Model.hash) (Direct.blake (m := m)) _ _ _ _
+        | apply Tracks.bind
+        | intro a
+        | split
 
 private theorem decode (cursor) :
     Tracks (decodeExactM b.sha b.blake b.job cursor) (decodeExactM (sha m b) (blake b) b.job cursor)
       (decodeExactM (m := Id) (Sha256.Batch.ideal m.sha) (Blake2b256.Batch.ideal Blake2b256.Model.hash)
-        b.job cursor) := by
+        b.job cursor) (Direct m b) := by
   unfold decodeExactM
   split
   · exact Tracks.pure _
@@ -182,13 +234,13 @@ private theorem decode (cursor) :
   apply Tracks.bind (identities m b _ _ _)
   rintro (_|_)
   · exact Tracks.pure _
-  apply Tracks.bind (transactions b _ _ _ _)
+  apply Tracks.bind (transactions m b _ _ _ _)
   rintro (_|_)
   · exact Tracks.pure _
   apply Tracks.bind (tree m b _ _ _ _ _)
   rintro (_|_)
   · exact Tracks.pure _
-  apply Tracks.bind (authorization b _ _ _)
+  apply Tracks.bind (authorization m b _ _ _)
   rintro (_|_) <;> exact Tracks.pure _
 
 end HistoricalPrepare
@@ -203,6 +255,14 @@ structure HistoricalPrepareService (m : Meaning) (b : Branch.Backend BranchProbe
     ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt scope
   bounds : ∀ plan, MixedBlockProjection.planExact ⟨x.source.raw,0,x.source.raw.size⟩ = .ok plan → ResourceBound plan
   turns : live s → (decodeExactM (sha m b) (blake b) b.job ⟨x.source.raw,0,x.source.raw.size⟩).needs s live
+
+theorem HistoricalPrepareService.ofLocal {m : Meaning} {b} {c : Branch.Controller}
+    {x : Branch.Candidate} {s live scope}
+    (source : HistoricalPrepare.Inputs m.sha c.active.state
+      ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt scope)
+    (bounds : ∀ plan, MixedBlockProjection.planExact ⟨x.source.raw,0,x.source.raw.size⟩ = .ok plan → ResourceBound plan)
+    (direct : Direct m b) : HistoricalPrepareService m b c x s live scope :=
+  ⟨source, bounds, (HistoricalPrepare.decode m b _).direct direct s live⟩
 
 theorem HistoricalPrepareService.source {m b c x s live scope}
     (h : HistoricalPrepareService m b c x s live scope) :

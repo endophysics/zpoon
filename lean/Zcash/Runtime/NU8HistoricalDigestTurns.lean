@@ -34,7 +34,7 @@ theorem request_external (capture : ScriptTrace.Capture) (other : List Request �
   exact ⟨And.right, fun h => ⟨unretained, h⟩⟩
 
 private theorem batch (r) : Tracks (send r) (request send r) (ConcreteBlake.exchange r) :=
-  ⟨rfl, fun _ _ h => h.2⟩
+  ⟨rfl, fun _ _ h => h.2, False.elim⟩
 
 /-- The selected concrete actor is pure at the fallback sites. A retained
 Script signing request belongs to a different owner. -/

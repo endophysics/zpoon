@@ -174,7 +174,7 @@ theorem individual_worker_complete {m s g raw i live check session} {p : NU8Acce
       (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows ∧
       ∀ job host traces record atWorld, live atWorld →
       NU8AttemptCapacity.Individual p live atWorld → WorkerRounds p live atWorld job →
-      Transport.OldCoordinates plan raw.raw.size →
+      (wholeLocal p check = false → Transport.OldCoordinates plan raw.raw.size) →
       Covers host (workerNeed m s g raw i p check session job plan r rows) →
       NU8AttemptCapacity.RecordOutput live traces record →
       (CoveredWorker host p check m (scope s g raw) i.block session job plan r →
@@ -190,8 +190,8 @@ theorem individual_worker_complete {m s g raw i live check session} {p : NU8Acce
   obtain ⟨rows,shape⟩ := NU8ResourceTransport.projected plan.prepared source.obligations.shielded
   refine ⟨trees,mmr,plan,r,rows,canonical,source.obligations,shape,?_⟩
   intro job host traces record atWorld liveAt individual rounds coordinates cover output primitives available
-  have native := domain.native_of_coordinates source.obligations.schedule coordinates shape
-  have funded := worker_covered domain source.obligations.schedule.prepared shape native cover
+  have native := fun compatibility => domain.native_of_coordinates source.obligations.schedule (coordinates compatibility) shape
+  have funded := worker_covered domain source.obligations.schedule.prepared (fun _ => shape) native cover
   have delivered := WorkerInputs.delivered selected sessionWidth domain.generationABI (available funded)
   have run := NU8AttemptCapacity.individual_complete (traces := traces) noConflict actionMode profile effects individual rounds
     source domain.faithful domain.initialS domain.initialM valid.time (primitives funded)

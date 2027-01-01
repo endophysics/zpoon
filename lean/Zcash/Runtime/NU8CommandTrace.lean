@@ -5,6 +5,7 @@ import all Init.System.ST
 import all Zcash.Experimental.NU8.Selection.Path
 import all Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8OrdinaryReadback
+import all Zcash.Runtime.NU8RedJubjubPublication
 public import Zcash.Runtime.NU8WorkerLedger
 import all Zcash.Runtime.NU8LocalActionSelected
 public import Zcash.Runtime.NU8LocalActionSelected
@@ -52,12 +53,13 @@ theorem Timeline.append {d u v w worker} {xs ys : List (Visit d worker)} (first 
 
 /-- Only the selector's actual non-owning effects need a frame. The historical
 arm includes its own provider clock, optional local tree memo and diagnostics;
-its runtime adapter does not invoke the modern selected worker. The modern
-arm's trailing confirmation reads the configured Sapling supervisor only. -/
+its runtime adapter does not invoke the modern selected worker. Only the
+supervised modern arm runs a trailing Sapling confirmation. -/
 structure Invocation.TraceFrame (d : Deployment) (i : Invocation) (b : Selection.Book) : Prop where
   historical : ∀ {session c x s t result},
     (i.validators d b).historical session c x s = .ok result t → OwnerContinues d s t
   confirmation : ∀ {monitor : NoteTree.Supervision} {s t},
+    d.providers.scripts.pq.mode.localHash = false →
     d.providers.sapling.supervision = some monitor → monitor.confirm s = .ok () t →
     OwnerContinues d s t
 
@@ -90,7 +92,45 @@ private theorem worker_timeline {d : Deployment} {worker : Worker} {session log 
   rw [worker_visits ran]
   exact .cons .same (.nil gap)
 
-private abbrev selectedVisits (d : Deployment) := workerVisits d (selectedAttempt d.providers)
+private def routedVisits (d : Deployment) (worker : Worker)
+    (session budget : Nat) (log : IO.Ref (Array Json)) (q : Scope) (s : World) : List (Visit d worker) :=
+  if q.input.job ≥ budget then []
+  else if d.providers.scripts.pq.mode.localHash then workerVisits d worker session log q s
+  else match d.providers.sapling.supervision with
+    | none => []
+    | some _ => workerVisits d worker session log q s
+
+private theorem routed_timeline {d session budget log q s t result} {worker : NoteTree.Backend → Worker}
+    (confirm : ∀ {monitor : NoteTree.Supervision} {s t},
+      d.providers.scripts.pq.mode.localHash = false →
+      d.providers.sapling.supervision = some monitor → monitor.confirm s = .ok () t → OwnerContinues d s t)
+    (ran : ((do
+      if q.input.job ≥ budget then return .error (.operational "attempt budget")
+      if d.providers.scripts.pq.mode.localHash then return ← worker d.providers.sapling session log q
+      NU8Selection.withTree d.providers.sapling (fun _ => none) q.input.job log
+        (fun b => worker b session log q)) : IO (Except Failure (Ready q))) s = .ok result t) :
+    Timeline d s t (routedVisits d (worker d.providers.sapling) session budget log q s) := by
+  by_cases cap : q.input.job ≥ budget
+  · simp only [cap,↓reduceIte] at ran
+    cases ran
+    simp only [routedVisits,cap,↓reduceIte]
+    exact .nil .same
+  · simp only [cap,↓reduceIte] at ran
+    cases localMode : d.providers.scripts.pq.mode.localHash
+    · simp only [localMode,Bool.false_eq_true,↓reduceIte] at ran
+      unfold NU8Selection.withTree at ran
+      cases configured : d.providers.sapling.supervision with
+      | none => simp only [configured] at ran; cases ran
+      | some monitor =>
+        simp only [configured] at ran
+        obtain ⟨_,u,entered,after⟩ := returned_bind ran
+        obtain ⟨⟨⟩,_,confirmed,ret⟩ := returned_bind after
+        cases ret
+        simp only [routedVisits,cap,localMode,Bool.false_eq_true,↓reduceIte,configured]
+        exact worker_timeline entered (confirm localMode configured confirmed)
+    · simp only [localMode,↓reduceIte] at ran
+      simp only [routedVisits,cap,localMode,↓reduceIte]
+      exact worker_timeline ran .same
 
 /-- Observe each invocation of the installed checker before branching on its
 result. In particular the terminal refusal has already been observed. -/
@@ -218,35 +258,14 @@ theorem resume_timeline (d : Deployment) {log c p session generation input s t o
       .ok out t) :
     Timeline d s t (resumeVisits d log c p session generation input s) := worker_resume_timeline d ran
 
-private def modernVisits (d : Deployment) (i : Invocation) (b : Selection.Book)
-    (session : Nat) (q : Scope) (s : World) : List (Visit d) :=
-  if q.input.job ≥ b.current.generation + i.budget then [] else
-    match d.providers.sapling.supervision with
-    | none => []
-    | some _ => selectedVisits d session i.log q s
+private abbrev modernVisits (d : Deployment) (i : Invocation) (b : Selection.Book) (session : Nat) :=
+  routedVisits d (selectedAttempt d.providers) session (b.current.generation + i.budget) i.log
 
 private theorem modern_timeline {d : Deployment} {i b session q s t result}
     (frame : Invocation.TraceFrame d i b)
     (ran : (i.validators d b).modern session q s = .ok result t) :
-    Timeline d s t (modernVisits d i b session q s) := by
-  unfold Invocation.validators selectedValidators NU8Selection.validators at ran
-  dsimp only at ran
-  by_cases cap : q.input.job ≥ b.current.generation + i.budget
-  · simp only [cap,↓reduceIte] at ran
-    cases ran
-    simp only [modernVisits,cap,↓reduceIte]
-    exact .nil .same
-  · simp only [cap,↓reduceIte] at ran
-    unfold NU8Selection.withTree at ran
-    cases configured : d.providers.sapling.supervision with
-    | none => simp only [configured] at ran; cases ran
-    | some monitor =>
-      simp only [configured] at ran
-      obtain ⟨_,u,entered,after⟩ := returned_bind ran
-      obtain ⟨⟨⟩,_,confirmed,ret⟩ := returned_bind after
-      cases ret
-      simp only [modernVisits,cap,↓reduceIte,configured]
-      exact worker_timeline entered (frame.confirmation configured confirmed)
+    Timeline d s t (modernVisits d i b session q s) :=
+  routed_timeline (worker := fun sapling => selectedAttempt {d.providers with sapling}) frame.confirmation ran
 
 private def selectionVisit {d : Deployment} {worker : Worker}
     (modern : Nat → Scope → World → List (Visit d worker))
@@ -413,39 +432,20 @@ structure Invocation.ActionTraceFrame (d : Deployment) (i : Invocation) (check :
   historical : ∀ {session c x s t result},
     (i.actionValidators d check b).historical session c x s = .ok result t → OwnerContinues d s t
   confirmation : ∀ {monitor : NoteTree.Supervision} {s t},
+    d.providers.scripts.pq.mode.localHash = false →
     d.providers.sapling.supervision = some monitor → monitor.confirm s = .ok () t → OwnerContinues d s t
 
--- The two selector adapters have identical attempt-budget and supervision gates.
-private def actionModernVisits (d : Deployment) (i : Invocation) (check : NU8Acceptance.ActionCheck)
-    (b : Selection.Book) (session : Nat) (q : Scope) (s : World) : List (ActionVisit d check) :=
-  if q.input.job ≥ b.current.generation + i.budget then [] else
-    match d.providers.sapling.supervision with
-    | none => []
-    | some _ => workerVisits d (NU8LocalAction.selectedActionAttempt d.providers check) session i.log q s
+private abbrev actionModernVisits (d : Deployment) (i : Invocation) (check : NU8Acceptance.ActionCheck)
+    (b : Selection.Book) (session : Nat) :=
+  routedVisits d (NU8LocalAction.selectedActionAttempt d.providers check) session
+    (b.current.generation + i.budget) i.log
 
 private theorem action_modern_timeline {d : Deployment} {i check b session q s t result}
     (frame : Invocation.ActionTraceFrame d i check b)
     (ran : (i.actionValidators d check b).modern session q s = .ok result t) :
-    Timeline d s t (actionModernVisits d i check b session q s) := by
-  unfold Invocation.actionValidators NU8LocalAction.validators NU8Selection.authorizedValidators NU8Selection.validators at ran
-  dsimp only at ran
-  by_cases cap : q.input.job ≥ b.current.generation + i.budget
-  · simp only [cap,↓reduceIte] at ran
-    cases ran
-    simp only [actionModernVisits,cap,↓reduceIte]
-    exact .nil .same
-  · simp only [cap,↓reduceIte] at ran
-    unfold NU8Selection.withTree at ran
-    cases configured : d.providers.sapling.supervision with
-    | none => simp only [configured] at ran; cases ran
-    | some monitor =>
-      simp only [configured] at ran
-      obtain ⟨_,u,entered,after⟩ := returned_bind ran
-      obtain ⟨⟨⟩,_,confirmed,ret⟩ := returned_bind after
-      cases ret
-      simp only [actionModernVisits,cap,↓reduceIte,configured]
-      exact worker_timeline (by simpa only [NU8LocalAction.selectedActionAttempt] using entered)
-        (frame.confirmation configured confirmed)
+    Timeline d s t (actionModernVisits d i check b session q s) :=
+  routed_timeline (worker := fun sapling => NU8LocalAction.selectedActionAttempt {d.providers with sapling} check)
+    frame.confirmation ran
 
 def actionCompleteVisits (d : Deployment) (i : Invocation) (check : NU8Acceptance.ActionCheck) (b : Selection.Book) :=
   projectedComplete (actionModernVisits d i check b) b
@@ -476,15 +476,7 @@ theorem Invocation.action_modern_returned {d : Deployment} {i : Invocation} {che
   · simp only [cap,↓reduceIte] at ran
     cases ran
   · simp only [cap,↓reduceIte] at ran
-    unfold NU8Selection.withTree at ran
-    cases configured : d.providers.sapling.supervision with
-    | none => simp only [configured] at ran; cases ran
-    | some monitor =>
-      simp only [configured] at ran
-      obtain ⟨_,u,entered,after⟩ := returned_bind ran
-      obtain ⟨⟨⟩,_,_,ret⟩ := returned_bind after
-      cases ret
-      exact ⟨u,by simpa only [NU8LocalAction.selectedActionAttempt] using entered⟩
+    exact NU8RedJubjub.default_modern_at ran
 
 end
 end Zcash.Runtime.NU8BatchPublication

@@ -9,6 +9,7 @@ import all Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8Acceptance
 import all Zcash.Runtime.NU8CommandTrace
 import all Zcash.Runtime.NU8MonetaryPublication
+import all Zcash.Runtime.NU8PedersenHistorical
 import all Zcash.Runtime.NU8FailedCharges
 import all Zcash.Runtime.NU8LocalActionExperiment
 import all Zcash.Runtime.NU8LocalActionSelected
@@ -76,6 +77,7 @@ structure RecordedTraceFrame (d : Deployment) (i : Invocation) (action : Option 
   traceAlloc : ∀ s, PassiveAt d (IO.mkRef #[] : IO (IO.Ref (Array Json))) s
   documentsAlloc : ∀ s, PassiveAt d (IO.mkRef [] : IO (IO.Ref (List (String × Report.Document)))) s
   confirmation : ∀ {monitor : NoteTree.Supervision} {s},
+    d.providers.scripts.pq.mode.localHash = false →
     d.providers.sapling.supervision = some monitor → PassiveAt d monitor.confirm s
   fields : ∀ (log : IO.Ref (Array Json)) s, PassiveAt d (log.get : IO _) s
   documents : ∀ (log : IO.Ref (List (String × Report.Document))) s, PassiveAt d (log.get : IO _) s
@@ -94,6 +96,7 @@ structure RecordedSelectorFrame (d : Deployment) (i : Invocation) (action : Opti
   traceAlloc : ∀ s, PassiveAt d (IO.mkRef #[] : IO (IO.Ref (Array Json))) s
   documentsAlloc : ∀ s, PassiveAt d (IO.mkRef [] : IO (IO.Ref (List (String × Report.Document)))) s
   confirmation : ∀ {monitor : NoteTree.Supervision} {s},
+    d.providers.scripts.pq.mode.localHash = false →
     d.providers.sapling.supervision = some monitor → PassiveAt d monitor.confirm s
   fields : ∀ (log : IO.Ref (Array Json)) s, PassiveAt d (log.get : IO _) s
   documents : ∀ (log : IO.Ref (List (String × Report.Document))) s, PassiveAt d (log.get : IO _) s
@@ -155,26 +158,34 @@ private theorem recorded_wrapper {d i action attempts book session q s t result}
   unfold NU8Selection.validators at entered
   dsimp only at entered
   simp only [Nat.not_le.mpr within,↓reduceIte] at entered
-  unfold NU8Selection.withTree at entered
-  cases configured : d.providers.sapling.supervision with
-  | none => simp only [configured] at entered; cases entered
-  | some monitor =>
-    simp only [configured] at entered
-    obtain ⟨_,workerExit,worker,afterWorker⟩ := returned_bind entered
-    obtain ⟨⟨⟩,_,confirmed,ret⟩ := returned_bind afterWorker
-    have workerEq := (EST.Out.ok.inj (visit.returned.symm.trans worker)).2
-    subst workerExit
+  have confirmed : OwnerContinues d visit.finish w := by
+    cases localHash : d.providers.scripts.pq.mode.localHash with
+    | true =>
+      simp only [localHash, ↓reduceIte] at entered
+      cases (EST.Out.ok.inj (visit.returned.symm.trans entered)).2
+      exact .same
+    | false =>
+      simp only [localHash, Bool.false_eq_true, ↓reduceIte] at entered
+      unfold NU8Selection.withTree at entered
+      cases configured : d.providers.sapling.supervision with
+      | none => simp only [configured] at entered; cases entered
+      | some monitor =>
+        simp only [configured] at entered
+        obtain ⟨_,workerExit,worker,afterWorker⟩ := returned_bind entered
+        obtain ⟨⟨⟩,_,confirmed,ret⟩ := returned_bind afterWorker
+        have workerEq := (EST.Out.ok.inj (visit.returned.symm.trans worker)).2
+        subst workerExit
+        cases ret
+        exact (frame.confirmation localHash configured).at_return confirmed
+  obtain ⟨saved,_,recorded,after⟩ := returned_bind after
+  have tail := confirmed.trans (((frame.fields _ _).at_return fields).trans
+    (((frame.documents _ _).at_return documentsRead).trans ((frame.spool _ _).at_return recorded)))
+  cases saved
+  · obtain ⟨⟨⟩,_,closed,ret⟩ := returned_bind after
     cases ret
-    obtain ⟨saved,_,recorded,after⟩ := returned_bind after
-    have tail := ((frame.confirmation configured).at_return confirmed).trans
-      (((frame.fields _ _).at_return fields).trans (((frame.documents _ _).at_return documentsRead).trans
-        ((frame.spool _ _).at_return recorded)))
-    cases saved
-    · obtain ⟨⟨⟩,_,closed,ret⟩ := returned_bind after
-      cases ret
-      exact tail.trans ((frame.close _).at_return (show recordedClose d.providers _ = .ok () _ from closed))
-    · cases after
-      exact tail
+    exact tail.trans ((frame.close _).at_return (show recordedClose d.providers _ = .ok () _ from closed))
+  · cases after
+    exact tail
 
 private theorem recorded_preflight {d i action attempts book session q s t result log}
     (budget : book.current.generation + i.budget ≤ q.input.job)
@@ -263,24 +274,20 @@ private theorem native_modern_fact {d m session logs emit q out s t}
     obtain ⟨wire⟩ := r.wire
     exact ⟨(retirement mode a entered log finish sink r wire).paid, r.step (truth.charged d.handle d.selected a r)⟩
 
+theorem recorded_historical_entered {d i attempts book session c x ok}
+    (ran : Returned ((recordedSelector d i none attempts book).historical session c x) (.ok ok)) :
+    NU8PedersenHistorical.HistoricalReturn i.old d.providers i.memo (book.current.generation + i.budget) none ok :=
+  NU8PedersenHistorical.recorded_historical_returned (action := none) ran
+
 theorem native_recorded_historical_entered {d i attempts book session c x ok}
+    (compatibility : i.old.execution = none)
     (ran : Returned ((recordedSelector d i none attempts book).historical session c x) (.ok ok)) :
     ∃ action sapling, Returned (BranchProbe.attemptWith {i.old with localSapling := d.providers.localSapling}
       (book.current.generation + i.budget)
       (NU8LocalAction.historicalTrees i.memo d.providers.localPedersen action sapling) false none c x) (.ok ok) := by
-  obtain ⟨s,t,ran⟩ := ran
-  unfold recordedSelector recordedSelectionChecks NU8Selection.observedValidators at ran
-  dsimp only at ran
-  obtain ⟨pair,_,prepared,ran⟩ := returned_bind ran
-  unfold NU8Selection.observedHistoricalPrepare at prepared
-  obtain ⟨logs,u,_,prepared⟩ := returned_bind prepared
-  obtain ⟨result,v,entered,prepared⟩ := returned_bind prepared
-  obtain ⟨_,_,_,prepared⟩ := returned_bind prepared
-  have paired := (EST.Out.ok.inj prepared).1
-  subst pair
-  obtain ⟨saved,_,_,ran⟩ := returned_bind ran
-  cases saved <;> cases ran
-  exact nativeHistoricalEntered (providers := d.providers) (i := {i with log := logs}) (book := book) ⟨u,v,entered⟩
+  cases recorded_historical_entered ran with
+  | compatibility _ a b entered => exact ⟨a,b,entered⟩
+  | selected mode _ => cases compatibility.symm.trans mode
 
 /-- For a successful outer return the winning row must originate in the
    actual private worker. A refused splice cannot supply an accepted row. -/
@@ -301,9 +308,7 @@ abbrev NativeRecordedCallEvidence (d : Deployment) (i : Invocation) (attempts : 
     (ran : call.Returns (recordedSelector d i none attempts book) a w) : Prop :=
   match call, ran with
   | .historical session c x ok, _ =>
-    ∀ tree sapling, Returned (BranchProbe.attemptWith {i.old with localSapling := d.providers.localSapling}
-      (book.current.generation + i.budget)
-      (NU8LocalAction.historicalTrees i.memo d.providers.localPedersen tree sapling) false none c x) (.ok ok) →
+    NU8PedersenHistorical.HistoricalReturn i.old d.providers i.memo (book.current.generation + i.budget) none ok →
       (Call.historical session c x ok).Facts m d.Paid
   | .modern session q out, ran =>
     WorkerExchanges d.providers m ∧ NativeCallRetirement d i attempts book (.modern session q out) a w ran
@@ -324,9 +329,8 @@ private theorem native_recorded_fact {d i attempts book m call a w}
     (evidence : NativeRecordedCallEvidence d i attempts book m call a w ran) : call.Facts m d.Paid := by
   cases call with
   | historical session c x ok =>
-    obtain ⟨tree,sapling,entered⟩ := native_recorded_historical_entered
-      (d := d) (i := i) (attempts := attempts) (book := book) (session := session) ⟨a,w,ran⟩
-    exact evidence tree sapling entered
+    exact evidence (recorded_historical_entered (d := d) (i := i) (attempts := attempts) (book := book)
+      (session := session) ⟨a,w,ran⟩)
   | modern => exact native_recorded_modern_fact ran evidence.1 evidence.2
 
 theorem native_recorded_completion {d i attempts m root book key x s t result}
@@ -552,6 +556,43 @@ theorem action_recorded_completion {d i check attempts m root book key x s t res
         · exact .next ok (prior.paidTips parent mem) rows
         · exact prior.paidTips tip earlier
 
+/-- Payment is independent of historical primitive authority. A historical
+visit spends no modern ticket; each modern visit supplies its own actual
+retirement and the rewind restores only the validated prior prefix. -/
+theorem action_recorded_paid {d i check attempts book key s t result}
+    (prior : RewindPaid d book.current.active)
+    (eligiblePaid : ∀ tip ∈ eligible book, RewindPaid d tip.path)
+    (ran : publishM (recordedSelector d i (some check) attempts book) book key s = .ok result t)
+    (retirement : ∀ call a w (hit : PublishCall (recordedSelector d i (some check) attempts book) book key s t call a w),
+      ActionCallRetirement d i check attempts book call a w hit.returns)
+    (success : result.status = .published) :
+    RewindPaid d result.book.current.active ∧ ∀ e ∈ LiveBook.entries book result, d.Paid e := by
+  unfold publishM at ran
+  cases picked : nominate book with
+  | error err => simp only [picked] at ran; cases ran; cases success
+  | ok selected =>
+    by_cases own : key = ticket book selected
+    · simp only [picked,own,↓reduceIte] at ran
+      obtain ⟨out,u,switched,after⟩ := returned_bind ran
+      cases after
+      obtain ⟨failure,_,bookEq⟩ := Atomic.finish_success success
+      obtain ⟨base,next,calls,cut,replayed,installed⟩ := LiveBook.switchCalls switched failure
+      have retainedPaid := pay_replayed replayed (prior.rewind cut)
+        (fun hit mem => action_paid_call
+          (retirement hit.call hit.start hit.finish ⟨selected,base,next,calls,picked,own,cut,replayed,mem⟩))
+      have activeEq : (finish book selected out).book.current.active = next.active := by
+        rw [congrArg Book.current bookEq,installed]; split <;> rfl
+      have paid := activeEq ▸ retainedPaid
+      refine ⟨paid,?_⟩
+      intro e mem
+      rcases List.mem_append.mp mem with winner | contender
+      · exact paid.current e winner
+      · obtain ⟨tip,member,seen⟩ := List.mem_flatMap.mp contender
+        exact (eligiblePaid tip member).current e seen
+    · simp only [picked,own,↓reduceIte] at ran
+      cases ran
+      cases success
+
 /-- Restore the paid and qualified local Action conclusions on the actual
    recorded worker, using its mode-aware retained observations rather than
    requiring native historical receipts. -/
@@ -569,6 +610,8 @@ theorem action_recorded_retention {d i check attempts m root book key s t result
     NU8LocalAction.recorded_publication laws prior.rootHistory prior.current
       (fun tip mem => prior.tips tip (Registry.eligible_iff.mp mem).1) ⟨s,t,ran⟩ success
   obtain ⟨tip,base,next,_,_,cut,observed,installed,_,_⟩ := Zcash.Experimental.NU8.Selection.publishIO ran success
+  obtain ⟨currentPaid,retainedPaid⟩ := action_recorded_paid prior.paidCurrent
+    (fun tip member => prior.paidTips tip (Registry.eligible_iff.mp member).1) ran retirement success
   have actual := NU8LocalAction.Issued.replayed_recorded observed (prior.current.rewind cut)
   have current : NU8LocalAction.Issued i.old d.providers check i.memo root book.current.session
       result.book.current.active := by rw [installed]; split <;> exact actual
@@ -581,24 +624,13 @@ theorem action_recorded_retention {d i check attempts m root book key s t result
       obtain ⟨out,u,switched,after⟩ := returned_bind ran
       cases after
       obtain ⟨failure,_,bookEq⟩ := Atomic.finish_success success
-      obtain ⟨base,next,calls,cut,replayed,installed⟩ := LiveBook.switchCalls switched failure
-      have retainedPaid := pay_replayed replayed (prior.paidCurrent.rewind cut)
-        (fun hit mem => action_paid_call
-          (retirement hit.call hit.start hit.finish ⟨selected,base,next,calls,picked,own,cut,replayed,mem⟩))
-      have activeEq : (finish book selected out).book.current.active = next.active := by
-        rw [congrArg Book.current bookEq,installed]; split <;> rfl
+      obtain ⟨_,_,_,_,replayed,installed⟩ := LiveBook.switchCalls switched failure
       have sessionEq : (finish book selected out).book.current.session = book.current.session := by
         rw [congrArg Book.current bookEq,installed]; split <;> exact replayed.session
       have tipsEq := congrArg Book.tips bookEq
-      have paid := activeEq ▸ retainedPaid
-      refine ⟨⟨prior.rootHistory,sessionEq.symm ▸ current,?_,paid,?_⟩,?_,qualified⟩
+      refine ⟨⟨prior.rootHistory,sessionEq.symm ▸ current,?_,currentPaid,?_⟩,retainedPaid,qualified⟩
       · simpa only [tipsEq,sessionEq] using prior.tips
       · simpa only [tipsEq] using prior.paidTips
-      · intro e mem
-        rcases List.mem_append.mp mem with winner | contender
-        · exact paid.current e winner
-        · obtain ⟨tip,eligible,seen⟩ := List.mem_flatMap.mp contender
-          exact (prior.paidTips tip (Registry.eligible_iff.mp eligible).1).current e seen
     · simp only [picked,own,↓reduceIte] at ran
       cases ran
       cases success

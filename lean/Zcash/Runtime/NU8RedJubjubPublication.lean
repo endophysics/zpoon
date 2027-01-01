@@ -56,9 +56,9 @@ def productionValidators (old : BranchProbe.Providers) (p : NU8Acceptance.Provid
     (book : Zcash.Experimental.NU8.Selection.Book) (budget : Nat) : Validators IO :=
   NU8Selection.validators old p traces id (fun _ => none) memo (book.current.generation + budget)
 
-private theorem default_tree {b : NoteTree.Backend} {traces act s t r g}
+private theorem default_tree_at {b : NoteTree.Backend} {traces act s t r g}
     (ran : NU8Selection.withTree (α := α) b (fun _ => none) g traces act s = .ok r t) :
-    Returned (act b) r := by
+    ∃ u, act b s = .ok r u := by
   unfold NU8Selection.withTree at ran
   cases configured : b.supervision with
   | none => simp only [configured] at ran; cases ran
@@ -66,7 +66,23 @@ private theorem default_tree {b : NoteTree.Backend} {traces act s t r g}
     simp only [configured] at ran
     obtain ⟨_,u,entered,after⟩ := returned_bind ran
     obtain ⟨⟨⟩,_,_,ret⟩ := returned_bind after
-    exact ⟨s,u,(EST.Out.ok.inj ret).1 ▸ entered⟩
+    exact ⟨u,(EST.Out.ok.inj ret).1 ▸ entered⟩
+
+private theorem default_tree {b : NoteTree.Backend} {traces act s t r g}
+    (ran : NU8Selection.withTree (α := α) b (fun _ => none) g traces act s = .ok r t) :
+    Returned (act b) r :=
+  let ⟨u, entered⟩ := default_tree_at ran
+  ⟨s,u,entered⟩
+
+/-- After budget admission, the local route returns the worker's own
+result directly; the supervised route confirms after that same result. -/
+private theorem default_modern_at {localHash : Bool} {b : NoteTree.Backend} {traces act s t r g}
+    (ran : (if localHash then act b else NU8Selection.withTree (α := α) b (fun _ => none) g traces act) s =
+      .ok r t) :
+    ∃ u, act b s = .ok r u := by
+  cases localHash
+  · exact default_tree_at (g := g) (traces := traces) ran
+  · exact ⟨t,ran⟩
 
 private theorem modern_checked {old p traces memo book budget session q ok}
     (enabled : p.localRedJubjub = true)
@@ -78,10 +94,8 @@ private theorem modern_checked {old p traces memo book budget session q ok}
   by_cases cap : q.input.job ≥ book.current.generation + budget
   · simp only [cap,↓reduceIte] at ran; cases ran
   · simp only [cap,↓reduceIte] at ran
-    obtain ⟨_,_,ran⟩ := default_tree ran
-    apply attempt_checked (p := {p with sapling := p.sapling}) (session := session) (traces := traces) enabled
-    unfold productionAttempt
-    exact ran
+    obtain ⟨_,worker⟩ := default_modern_at ran
+    exact attempt_checked (p := p) (session := session) (traces := traces) enabled worker
 
 /-- A readback of a fresh published edge: historical work remains distinct;
 a modern edge retains both the actual scoped `Ready` and the checked collector

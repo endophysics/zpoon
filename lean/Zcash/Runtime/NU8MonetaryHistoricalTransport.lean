@@ -43,22 +43,21 @@ theorem jointSelectionValidators_authorized (i : Invocation) (providers : NU8Acc
 comparison only in its modern arm. Recover the actual historical setup. -/
 theorem nativeHistoricalEntered {providers : NU8Acceptance.Providers} {i : Invocation} {book : Selection.Book}
     {session c x} {ok : Checked c x}
+    (compatibility : i.old.execution = none)
     (seen : Returned ((nativeSelectionValidators i providers book).historical session c x) (.ok ok)) :
     ∃ action sapling, Returned (BranchProbe.attemptWith {i.old with localSapling := providers.localSapling}
       (book.current.generation + i.budget)
       (NU8LocalAction.historicalTrees i.memo providers.localPedersen action sapling) false none c x) (.ok ok) :=
   NU8PedersenHistorical.selectedAttempt (old := i.old) (p := providers) (memo := i.memo)
-    (traces := i.log) (book := book) (budget := i.budget) seen
+    (traces := i.log) (book := book) (budget := i.budget) compatibility seen
 
 /-- The joint worker's historical attempt uses precisely its configured
 Action checker, local keys, and tree realization. -/
 theorem jointHistoricalEntered {providers : NU8Acceptance.Providers} {check : NU8Acceptance.ActionCheck}
     {i : Invocation} {book : Selection.Book} {session c x} {ok : Checked c x}
     (seen : Returned ((jointSelectionValidators i providers check book).historical session c x) (.ok ok)) :
-    ∃ action sapling, Returned (BranchProbe.attemptWith {i.old with localSapling := providers.localSapling}
-      (book.current.generation + i.budget)
-      (NU8LocalAction.historicalTrees i.memo providers.localPedersen action sapling) false
-      (some ⟨.fullLocal,check⟩) c x) (.ok ok) :=
+    NU8PedersenHistorical.HistoricalReturn i.old providers i.memo (book.current.generation + i.budget)
+      (some ⟨.fullLocal,check⟩) ok :=
   NU8LocalAction.historical_returned (old := i.old) (p := providers) (memo := i.memo)
     (traces := i.log) (limit := book.current.generation + i.budget) seen
 

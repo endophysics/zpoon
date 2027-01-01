@@ -901,6 +901,7 @@ private def finishAttempt (p : NU8Acceptance.Providers) (localSinsemilla : Bool)
   let fields := if p.localPedersen then ("saplingTreeMode",.str "local-pedersen") :: fields else fields
   let script := p.scripts.legacy.script
   let fields := if script.enabled then ("scriptMode",.str script.name) :: fields else fields
+  let fields := NU8Acceptance.releaseOperations p check fields
   let details ← match result with
     | .ok verified => pure [("status",.str "ok"),("charges",NU8Acceptance.charges verified.charges)]
     | .error e => do
@@ -1306,8 +1307,8 @@ theorem individual_round_mismatch {p : NU8Acceptance.Providers} {check : Action}
 
 /-- Production acceptance with the configured attempt spool. -/
 def observedWorker (p : NU8Acceptance.Providers) (check : Action) (session : Nat)
-    (attempts : Report.Attempts) : Retained.Checker IO :=
-  NU8Acceptance.observedCheck p check session id attempts
+    (attempts : Report.Attempts) (execution : Option ExecutionConfig := none) : Retained.Checker IO :=
+  NU8Acceptance.observedCheck p check session id attempts execution
 
 private def attemptedRow (session : Nat) (q : Scope) (checked : Except Failure (Ready q))
     (record : Option Report.AttemptRecord) : Report.AttemptRecord :=
@@ -1331,27 +1332,27 @@ def ObservedCells (s : World) (cell : IO.Ref (Option Report.AttemptRecord))
 after its real callback and record read. A refused attempt without a
 callback has the worker's own fallback row, not a proof-chosen diagnostic. -/
 def ObservedAt (p : NU8Acceptance.Providers) (check : Action) (session : Nat) (q : Scope)
-    (s : World) (row : Report.AttemptRecord) (t : World) : Prop :=
+    (s : World) (row : Report.AttemptRecord) (t : World) (execution : Option ExecutionConfig := none) : Prop :=
   ∃ (cell : IO.Ref (Option Report.AttemptRecord)) (trace : IO.Ref (Array Json)) (v w : World)
       (checked : Except Failure (Ready q)) (seen : Option Report.AttemptRecord),
     ObservedCells s cell trace v ∧
     selectedWorker p check session trace (some (cell.set ∘ some)) q v = .ok checked w ∧
-    (cell.get : IO _) w = .ok seen t ∧ row = attemptedRow session q checked seen
+    (cell.get : IO _) w = .ok seen t ∧ row = NU8Prefix.withAttemptFields execution (attemptedRow session q checked seen)
 
 /-- The live acceptance adapter preserves the prescribed worker result
 when the actual attempt spool has capacity. Its callback writes only the
 allocated record; a record is not a second invocation. -/
 theorem observedCheck_records {live : World → Prop} {p : NU8Acceptance.Providers} {check : Action}
-    {session attempts q s} {P : Except Failure (Ready q) → Prop}
+    {session attempts q s execution} {P : Except Failure (Ready q) → Prop}
     (refs : References live)
     (attempt : ∀ (record : IO.Ref (Option Report.AttemptRecord)) trace u, ObservedCells s record trace u → live u →
       RecordOutput live trace (some (record.set ∘ some)) →
       At (selectedWorker p check session trace (some (record.set ∘ some)) q) u
         (fun result t => live t ∧ P result))
-    (spool : ∀ row t, ObservedAt p check session q s row t → live t →
+    (spool : ∀ row t, ObservedAt p check session q s row t execution → live t →
       At (attempts.record row) t (fun accepted u => accepted = true ∧ live u))
     (initial : live s) :
-    At (observedWorker p check session attempts q) s (fun r t => live t ∧ P r) := by
+    At (observedWorker p check session attempts execution q) s (fun r t => live t ∧ P r) := by
   unfold observedWorker NU8Acceptance.observedCheck
   apply (At.capture (refs.allocOwned (none : Option Report.AttemptRecord) s initial)).bind
   intro record u ⟨created,owned,hu⟩
@@ -1364,7 +1365,8 @@ theorem observedCheck_records {live : World → Prop} {p : NU8Acceptance.Provide
   intro result w ⟨ran,hl,hr⟩
   apply (At.capture (refs.read record w hl)).bind
   intro seen t ⟨read,ht⟩
-  have reached : ObservedAt p check session q s (attemptedRow session q result seen) t :=
+  have reached : ObservedAt p check session q s
+      (NU8Prefix.withAttemptFields execution (attemptedRow session q result seen)) t execution :=
     ⟨record,trace,v,w,result,seen,allocated,ran,read,rfl⟩
   apply (spool _ t reached ht).bind
   intro written _ ⟨done,available⟩

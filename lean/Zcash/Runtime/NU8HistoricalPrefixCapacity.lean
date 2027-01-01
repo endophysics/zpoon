@@ -2,8 +2,10 @@ module
 
 public import Zcash.Runtime.NU8CapacityIO
 public import Zcash.Runtime.NU8Prefix
+public import Zcash.Runtime.Historical.BranchIO
 public import Zcash.Experimental.NU8.Acceptance.Source
 public import Zcash.Chain.Historical.BranchProofs
+public import Zcash.Validation.Historical.LocalHeaderGenesisProofs
 import all Zcash.Runtime.NU8Prefix
 import all Init.System.IO
 import all Init.System.ST
@@ -15,6 +17,98 @@ namespace Zcash.Runtime.NU8Capacity
 open Zcash.Chain.Historical Zcash.Experimental.NU8 Zcash.Primitives
 open Zcash.Runtime.Historical Zcash.Validation.Historical
 open NU8Prefix
+
+/-- Ordinary admission preserves the complete profile, including its NU8
+activation. The fixture overlay is only in the explicitly selected branch. -/
+theorem admitReplay_preserves_deployment {bytes cut a profile}
+    (admitted : admitReplay bytes false cut = .ok a)
+    (decoded : decodeProfile bytes = .ok profile) :
+    a.deployment = profile := by
+  unfold admitReplay decodeProfile at *
+  cases doc : NU8Prefix.profileDocument bytes with
+  | error e => simp [doc, Functor.map, Except.map] at decoded
+  | ok pair =>
+    obtain ⟨p, consensus⟩ := pair
+    have same : p = profile := by simpa [doc, Functor.map, Except.map] using decoded
+    subst profile
+    simp only [doc, bind, Except.bind] at admitted
+    cases activation : p.consensus.activations.nu8 with
+    | none => simp [NU8Prefix.admit, activation, bind, Except.bind, pure, Except.pure, throw, MonadExcept.throw] at admitted
+    | some h =>
+      cases selected : Acceptance.Deployment.select p h with
+      | error e =>
+        cases e <;> simp [NU8Prefix.admit, activation, selected, bind, Except.bind, pure, Except.pure,
+          throw, MonadExcept.throw] at admitted
+      | ok chosen =>
+        cases chosen <;> simp [NU8Prefix.admit, activation, selected, bind, Except.bind, pure, Except.pure,
+          throw, MonadExcept.throw] at admitted
+        split at admitted
+        · exact congrArg Admission.deployment (Except.ok.inj admitted).symm
+        · contradiction
+
+/-- Startup source is bound to the exact read buffers and to the one
+admission selected before the initializer, not to an initialization JSON. -/
+structure RawGenesisSetup (profileBytes raw : ByteArray) (overlay : Bool) (cut : Option Nat)
+    (setup : ReplaySetup) : Prop where
+  admission : ∃ a, admitReplay profileBytes overlay cut = .ok a ∧
+    setup.deployment = a.deployment ∧ setup.consensus = a.consensus ∧ setup.last = a.last
+  initialized : LocalHeader.initializeGenesis setup.deployment raw = .ok setup.initial
+  genesis : LocalHeader.GenesisSource setup.deployment raw setup.initial
+
+theorem RawGenesisSetup.coordinates {profileBytes raw overlay cut setup}
+    (source : RawGenesisSetup profileBytes raw overlay cut setup) :
+    setup.initial.height = 0 ∧ setup.initial.profile = setup.deployment := by
+  obtain ⟨_,_,_,_,_,origin,_⟩ := source.genesis.original
+  exact ⟨origin.2.1, origin.1⟩
+
+open Lean in
+/-- The selected startup computes the founding state from the admitted
+profile and raw genesis. Only the two reads and the exact allocation call
+are operational obligations; no successful initializer is supplied. -/
+theorem prepareLocalReplay_complete {input rawGenesis overlay cut supervision keys sprout phgr execution
+    profileBytes raw a s} {live : World → Prop}
+    (profile : At (IO.FS.readBinFile input.profile) s (fun bytes t => bytes = profileBytes ∧ live t))
+    (admitted : admitReplay profileBytes overlay cut = .ok a)
+    (selected : execution.checkProfile a.deployment = .ok ())
+    (genesis : LocalHeader.GenesisInput a.deployment raw)
+    (readRaw : ∀ t, live t → At (IO.FS.withFile rawGenesis .read fun file =>
+      file.read (USize.ofNat (Zcash.Types.maxBlockBytes + 1))) t (fun bytes u => bytes = raw ∧ live u))
+    (allocate : ∀ t, live t → At (allocateLocalReplayProviders supervision keys sprout phgr execution) t
+      (fun _ u => live u)) :
+    At (prepareLocalReplay input rawGenesis overlay cut supervision keys sprout phgr execution) s
+      (fun setup t => live t ∧ setup.providers.execution = some execution ∧
+        setup.providers.localSapling = some keys ∧ RawGenesisSetup profileBytes raw overlay cut setup) := by
+  obtain ⟨state, initialized, source⟩ := LocalHeader.initializeGenesis_complete genesis
+  obtain ⟨_,_,_,_,_,origin,_⟩ := source.original
+  unfold prepareLocalReplay
+  apply profile.bind
+  intro bytes t ⟨rfl, ht⟩
+  rw [admitted]
+  change At ((pure a : IO Admission) >>= _) t _
+  apply (At.pure (post := fun a' t' => a' = a ∧ live t') ⟨rfl,ht⟩).bind
+  rintro admittedProfile u ⟨same,hu⟩
+  subst admittedProfile
+  rw [selected]
+  apply (readRaw u hu).bind
+  intro genesisBytes u ⟨sameBytes, hu⟩
+  subst genesisBytes
+  change localGenesis a raw = .ok state at initialized
+  rw [initialized]
+  refine At.bind (p := fun st v => st = state ∧ live v) (At.pure ⟨rfl,hu⟩) ?_
+  rintro st w ⟨sameState,hw⟩
+  subst st
+  simp only [origin.1, decide_true, ↓reduceIte]
+  obtain ⟨p,v,ran,hv⟩ := allocate w hw
+  refine At.bind (p := fun returned z => returned = p ∧ z = v) ⟨p,v,ran,rfl,rfl⟩ ?_
+  rintro returned z ⟨sameProvider,sameWorld⟩
+  subst returned z
+  unfold allocateLocalReplayProviders at ran
+  obtain ⟨_,_,_,tail⟩ := BranchProbe.returned_bind ran
+  obtain ⟨_,_,_,tail⟩ := BranchProbe.returned_bind tail
+  obtain ⟨_,_,_,tail⟩ := BranchProbe.returned_bind tail
+  obtain ⟨_,_,_,tail⟩ := BranchProbe.returned_bind tail
+  obtain ⟨rfl,_⟩ := EST.Out.ok.inj tail
+  exact At.pure ⟨hv, rfl, rfl, ⟨⟨a,admitted,rfl,rfl,rfl⟩,initialized,source⟩⟩
 
 abbrev HistoricalPrefixSupply := BranchProbe.Providers → HistoricalUse →
   Option BranchProbe.ActionPolicy → Branch.Controller → Branch.Candidate → World → Prop
@@ -33,7 +127,7 @@ The line position stays fixed while that candidate is checked. -/
 def HistoricalPrefixDelivery (m : Acceptance.Meaning) (mode : HistoricalReceiptSchedule)
     (live : Nat → World → Prop) (supply : HistoricalPrefixSupply) : Prop :=
   ∀ p limit use actions c x s, supply p use actions c x s → c.generation < limit → live (c.generation + 1) s →
-    At (BranchProbe.attemptWith p limit use false actions c x) s (fun r t =>
+    At (BranchProbe.attemptWith p limit use p.execution.isSome actions c x) s (fun r t =>
       live (c.generation + 1) t ∧ ∃ ok, r = .ok ok ∧ HistoricalPrefixEdge m (mode p actions) (Branch.recorded ok))
 
 /-- The historical startup spine is the chronological suffix from the checked
@@ -46,7 +140,7 @@ structure HistoricalPrefix (m : Acceptance.Meaning) (mode : MixedBlockValidation
   profile : c.active.state.profile = setup.deployment
   suffix : Branch.Suffix ⟨setup.initial, []⟩ c.active.records.reverse c.active
   source : ∀ edge ∈ c.active.records, HistoricalPrefixEdge m mode edge ∧
-    ∃ x, decodeAdvance edge.issued (edge.issued - 1) (lines edge.issued) setup.providers.joinSplitSignatures =
+    ∃ x, decodeReplayAdvance setup.providers edge.issued (edge.issued - 1) (lines edge.issued) =
       .ok x ∧ edge.source = x.source
 
 def historicalPrefixInitial (setup : ReplaySetup) : Branch.Controller := ⟨⟨setup.initial, []⟩, 0⟩
@@ -63,9 +157,9 @@ inductive HistoricalPrefixReached (setup : ReplaySetup) (file : IO.FS.Handle) (u
       HistoricalPrefixReached setup file use actions lines start c s →
       c.generation < setup.last →
       file.getLine s = .ok (lines (c.generation + 1)) t →
-      decodeAdvance (c.generation + 1) c.generation (lines (c.generation + 1)) setup.providers.joinSplitSignatures =
-        .ok x →
-      BranchProbe.attemptWith setup.providers (c.generation + 1) use false actions c x t = .ok (.ok ok) u →
+      decodeReplayAdvance setup.providers (c.generation + 1) c.generation (lines (c.generation + 1)) = .ok x →
+      BranchProbe.attemptWith setup.providers (c.generation + 1) use setup.providers.execution.isSome actions c x t =
+        .ok (.ok ok) u →
       HistoricalPrefixReached setup file use actions lines start (Branch.install ok) u
 
 /-- Fixing the generation fixes both the full parent and its world in this
@@ -116,8 +210,7 @@ structure HistoricalPrefixFile (setup : ReplaySetup) (file : IO.FS.Handle) (use 
   admit : ∀ c s t, HistoricalPrefixReached setup file use actions lines start c s →
     c.generation < setup.last → live c.generation s → live (c.generation + 1) t →
     file.getLine s = .ok (lines (c.generation + 1)) t →
-    ∃ x, decodeAdvance (c.generation + 1) c.generation (lines (c.generation + 1)) setup.providers.joinSplitSignatures =
-        .ok x ∧
+    ∃ x, decodeReplayAdvance setup.providers (c.generation + 1) c.generation (lines (c.generation + 1)) = .ok x ∧
       supply setup.providers use actions c x t
   eof : ∀ c s, HistoricalPrefixReached setup file use actions lines start c s →
     c.generation = setup.last → live setup.last s →
@@ -128,13 +221,13 @@ line's service at its actual post-read world. The second service is required
 only after the first attempt actually returns its checked edge. -/
 theorem HistoricalPrefixFile.ofTwoLines {m mode setup file use actions lines live supply start x₁ x₂}
     (cut : setup.last = 2)
-    (decode₁ : decodeAdvance 1 0 (lines 1) setup.providers.joinSplitSignatures = .ok x₁)
-    (decode₂ : decodeAdvance 2 1 (lines 2) setup.providers.joinSplitSignatures = .ok x₂)
+    (decode₁ : decodeReplayAdvance setup.providers 1 0 (lines 1) = .ok x₁)
+    (decode₂ : decodeReplayAdvance setup.providers 2 1 (lines 2) = .ok x₂)
     (first : At file.getLine start (fun row t =>
       row = lines 1 ∧ live 1 t ∧ supply setup.providers use actions (historicalPrefixInitial setup) x₁ t))
     (second : ∀ (ok : Branch.Checked (historicalPrefixInitial setup) x₁) t u,
       file.getLine start = .ok (lines 1) t →
-      BranchProbe.attemptWith setup.providers 1 use false actions (historicalPrefixInitial setup) x₁ t =
+      BranchProbe.attemptWith setup.providers 1 use setup.providers.execution.isSome actions (historicalPrefixInitial setup) x₁ t =
         .ok (.ok ok) u →
       live 1 u → At file.getLine u (fun row v =>
         row = lines 2 ∧ live 2 v ∧ supply setup.providers use actions (Branch.install ok) x₂ v))
@@ -180,8 +273,7 @@ structure HistoricalReplay (m : Acceptance.Meaning) (mode : MixedBlockValidation
 
 private theorem install_source {m mode setup lines c x} {ok : Branch.Checked c x}
     (prior : HistoricalPrefix m mode setup lines c)
-    (decoded : decodeAdvance (c.generation + 1) c.generation (lines (c.generation + 1))
-      setup.providers.joinSplitSignatures = .ok x)
+    (decoded : decodeReplayAdvance setup.providers (c.generation + 1) c.generation (lines (c.generation + 1)) = .ok x)
     (source : HistoricalPrefixEdge m mode (Branch.recorded ok)) :
     HistoricalPrefix m mode setup lines (Branch.install ok) := by
   have parent := source.1.binding.1
@@ -241,10 +333,12 @@ private theorem replay_step_complete {m mode setup file use actions lines live s
   obtain ⟨_,v,attempted,liveOut,ok,rfl,source⟩ := deliver setup.providers (c.generation + 1) use actions c x t
     service (Nat.lt_succ_self _) ht
   have switched := historical_switch_one (post := fun ok u =>
-    BranchProbe.attemptWith setup.providers (c.generation + 1) use false actions c x t = .ok (.ok ok) u ∧
+    BranchProbe.attemptWith setup.providers (c.generation + 1) use setup.providers.execution.isSome actions c x t =
+      .ok (.ok ok) u ∧
       live (c.generation + 1) u ∧ HistoricalPrefixEdge m (mode setup.providers actions) (Branch.recorded ok))
     ⟨.ok ok,v,attempted,ok,rfl,attempted,liveOut,source⟩
-  change At (Branch.switchM (BranchProbe.attemptWith setup.providers (c.generation + 1) use false actions) c [] [x] >>= _) t _
+  change At (Branch.switchM (BranchProbe.attemptWith setup.providers (c.generation + 1) use
+    setup.providers.execution.isSome actions) c [] [x] >>= _) t _
   apply switched.bind
   intro result u h
   obtain ⟨ok, rfl, attemptRun, out, checkedSource⟩ := h
@@ -286,15 +380,16 @@ private theorem replay_range_complete {m mode setup file use actions lines live 
         (by rw [gen]) nextHistory child (by omega) ht
       exact tail.weaken (fun _ _ ⟨l, g, p, a⟩ => ⟨l, by omega, p, a⟩)
 
-/-- Complete the same range loop, using the exact post-world of each file
-read and singleton install. The real EOF, final height and deployment
-checks are still executed. -/
-theorem replayFile_complete {m mode setup file use actions lines live supply s}
+/-- Complete the actual file loop, exposing the position just before EOF.
+The reached spine certifies the controller returned after the final checks. -/
+theorem replayFile_reached_complete {m mode setup file use actions lines live supply s}
     (height : setup.initial.height = 0) (profile : setup.initial.profile = setup.deployment)
     (files : HistoricalPrefixFile setup file use actions lines live supply s)
     (deliver : HistoricalPrefixDelivery m mode live supply) (hs : live 0 s) :
     At (replayFile setup file use actions) s (fun r t => live setup.last t ∧
-      HistoricalReplay m (mode setup.providers actions) setup lines r) := by
+      HistoricalReplay m (mode setup.providers actions) setup lines r ∧
+      ∃ beforeEOF, HistoricalPrefixReached setup file use actions lines s r.controller beforeEOF ∧
+        live setup.last beforeEOF) := by
   let init := historicalPrefixInitial setup
   have start : HistoricalPrefix m (mode setup.providers actions) setup lines init :=
     ⟨height, profile, .here, by simp [init, historicalPrefixInitial]⟩
@@ -310,7 +405,19 @@ theorem replayFile_complete {m mode setup file use actions lines live supply s}
   have right : c.active.state.height = setup.last := prior.height.trans atCut
   simp only [empty, ↓reduceIte, right, prior.profile, beq_self_eq_true,
     decide_true, Bool.and_self]
-  exact At.pure ⟨hu, rfl, rfl, atCut, prior⟩
+  exact At.pure ⟨hu, ⟨rfl, rfl, atCut, prior⟩, t, reached, atCut ▸ ht⟩
+
+/-- Complete the same range loop, using the exact post-world of each file
+read and singleton install. The real EOF, final height and deployment
+checks are still executed. -/
+theorem replayFile_complete {m mode setup file use actions lines live supply s}
+    (height : setup.initial.height = 0) (profile : setup.initial.profile = setup.deployment)
+    (files : HistoricalPrefixFile setup file use actions lines live supply s)
+    (deliver : HistoricalPrefixDelivery m mode live supply) (hs : live 0 s) :
+    At (replayFile setup file use actions) s (fun r t => live setup.last t ∧
+      HistoricalReplay m (mode setup.providers actions) setup lines r) :=
+  (replayFile_reached_complete height profile files deliver hs).weaken
+    (fun _ _ result => ⟨result.1, result.2.1⟩)
 
 private theorem at_finally {α β : Type} {act : IO α} {clean : IO β} {s : World}
     {p q : α → World → Prop} (run : At act s p)

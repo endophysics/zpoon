@@ -107,9 +107,8 @@ private theorem modern_checked {mode old p traces memo book budget session q ok}
   by_cases cap : q.input.job ≥ book.current.generation + budget
   · simp only [cap,↓reduceIte] at ran; cases ran
   · simp only [cap,↓reduceIte] at ran
-    have entered := NU8RedJubjub.default_tree ran
-    exact attempt_checked (p := {p with sapling := p.sapling}) (session := session) (traces := traces)
-      production profile entered
+    obtain ⟨u,worker⟩ := NU8RedJubjub.default_modern_at ran
+    exact attempt_checked (p := p) (session := session) (traces := traces) production profile ⟨s,u,worker⟩
 
 /-- Preactivation and NU8 have separate owners. For a modern edge the
 observed validation and selected readback are attached to precisely the

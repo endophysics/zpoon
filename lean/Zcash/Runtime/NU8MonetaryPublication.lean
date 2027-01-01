@@ -7,6 +7,7 @@ import all Zcash.Experimental.NU8.Acceptance.Ready
 import all Zcash.Experimental.NU8.Acceptance.RetainedCore
 import all Zcash.Runtime.NU8BatchPublication
 import all Zcash.Runtime.NU8LocalActionPublication
+import all Zcash.Runtime.NU8RedJubjubPublication
 import all Zcash.Runtime.NU8Selection
 public import Zcash.Experimental.NU8.Monetary
 public import Zcash.Runtime.NU8LocalActionPublication
@@ -164,20 +165,13 @@ theorem recordedSelectorVisit {old providers action attempts memo budget session
   unfold NU8Selection.validators at called
   dsimp only at called
   simp only [Nat.not_le.mpr entered,↓reduceIte] at called
-  unfold NU8Selection.withTree at called
-  cases configured : providers.sapling.supervision with
-  | none => simp only [configured] at called; cases called
-  | some monitor =>
-    simp only [configured] at called
-    obtain ⟨worker,z,run,after⟩ := returned_bind called
-    obtain ⟨_,_,_,ret⟩ := returned_bind after
-    have same := (EST.Out.ok.inj ret).1
-    refine ⟨⟨traces,extra,checked,u,v,z,traceAllocated,documentsAllocated,same ▸ run⟩,?_⟩
-    obtain ⟨spooled,_,_,ran⟩ := returned_bind ran
-    cases spooled
-    · obtain ⟨_,_,_,done⟩ := returned_bind ran
-      exact Or.inr (EST.Out.ok.inj done).1.symm
-    · exact Or.inl (EST.Out.ok.inj ran).1.symm
+  obtain ⟨z,run⟩ := NU8RedJubjub.default_modern_at called
+  refine ⟨⟨traces,extra,checked,u,v,z,traceAllocated,documentsAllocated,run⟩,?_⟩
+  obtain ⟨spooled,_,_,ran⟩ := returned_bind ran
+  cases spooled
+  · obtain ⟨_,_,_,done⟩ := returned_bind ran
+    exact Or.inr (EST.Out.ok.inj done).1.symm
+  · exact Or.inl (EST.Out.ok.inj ran).1.symm
 
 /-- A published output can come only from the actual successful inner
 attempt, never from a refusal to retain its observations. -/

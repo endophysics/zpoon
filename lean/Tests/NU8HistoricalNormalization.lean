@@ -1,6 +1,6 @@
 module
 
-import Zcash.Validation.Historical.JoinSplitPlan.Groth16Schedule
+import Zcash.Validation.Historical.JoinSplitPlan.ProofSchedule
 import Zcash.Validation.Historical.LocalJoinSplit
 
 namespace Tests.NU8HistoricalNormalization
@@ -35,11 +35,12 @@ example (prepared : Prepared) (first second : AuthorizationCall)
 
 -- Hybrid ownership removes just the Groth16 slot while retaining the
 -- comparison signature and the PHGR native row in their original order.
-example (signature phgr groth : Receipt) (s : signature.job.kind = .joinSplitSignature)
+example (key : Zcash.Primitives.Groth16.SelectedSproutKey)
+    (signature phgr groth : Receipt) (s : signature.job.kind = .joinSplitSignature)
     (p : phgr.job.kind = .phgr) (g : groth.job.kind = .sproutGroth16) :
-    Groth16Mode.standalone.wireReceipts ((LocalSignatureMode.compare .modern).wireReceipts
-      [signature,phgr,groth]) = [signature,phgr] := by
-  simp only [LocalSignatureMode.wireReceipts, Groth16Mode.wireReceipts, List.filter_cons, s, p, g]
-  rfl
+    (⟨.standalone key, .native⟩ : ProofRoute).wireReceipts
+      ((LocalSignatureMode.compare .modern).wireReceipts [signature,phgr,groth]) = [signature,phgr] := by
+  simp [LocalSignatureMode.wireReceipts, ProofRoute.wireReceipts_exact, ProofRoute.external,
+    ProofRoute.owner, Groth16Route.mode, PhgrRoute.mode, s, p, g]
 
 end Tests.NU8HistoricalNormalization

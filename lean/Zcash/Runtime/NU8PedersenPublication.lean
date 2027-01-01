@@ -141,9 +141,8 @@ private theorem modern_checked {old p traces memo book budget session q ok}
   by_cases cap : q.input.job ≥ book.current.generation + budget
   · simp only [cap,↓reduceIte] at ran; cases ran
   · simp only [cap,↓reduceIte] at ran
-    obtain ⟨_,_,ran⟩ := NU8RedJubjub.default_tree ran
-    exact attempt_checked (p := {p with sapling := p.sapling}) (session := session) (traces := traces)
-      sapling action jubjub ran
+    obtain ⟨_,worker⟩ := NU8RedJubjub.default_modern_at ran
+    exact attempt_checked (p := p) (session := session) (traces := traces) sapling action jubjub worker
 
 /-- Fresh historical edges are still checked against their historical route;
 new modern edges carry an execution certificate from the selected mode. -/

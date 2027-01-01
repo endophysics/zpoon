@@ -8,6 +8,7 @@ import all Zcash.Experimental.NU8.Acceptance.ReadyProofs
 import all Zcash.Runtime.NU8Acceptance
 import all Zcash.Runtime.NU8RedJubjubAttempt
 import all Zcash.Runtime.NU8RedJubjubCollector
+import all Zcash.Runtime.NU8RedJubjubPublication
 import all Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8BatchPublication
 public import Zcash.Runtime.NU8LocalActionCollector
@@ -492,13 +493,6 @@ theorem selected_modern {old p traces memo book budget session q out s t}
   by_cases cap : q.input.job ≥ book.current.generation + budget
   · simp only [cap,↓reduceIte] at ran; cases ran
   · simp only [cap,↓reduceIte] at ran
-    unfold NU8Selection.withTree at ran
-    cases configured : p.sapling.supervision with
-    | none => simp only [configured] at ran; cases ran
-    | some monitor =>
-      simp only [configured] at ran
-      obtain ⟨_,u,entered,after⟩ := returned_bind ran
-      obtain ⟨⟨⟩,_,_,ret⟩ := returned_bind after
-      exact ⟨u,(EST.Out.ok.inj ret).1 ▸ entered⟩
+    exact NU8RedJubjub.default_modern_at ran
 
 end Zcash.Runtime.NU8BatchPublication

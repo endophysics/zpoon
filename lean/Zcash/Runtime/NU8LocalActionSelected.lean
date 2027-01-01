@@ -7,6 +7,7 @@ import all Zcash.Runtime.NU8RedJubjubAttempt
 import all Zcash.Runtime.NU8RedJubjubPublication
 import all Zcash.Experimental.NU8.Selection.BatchPublication
 import all Zcash.Runtime.NU8PedersenHistorical
+public import Zcash.Runtime.NU8PedersenHistorical
 import all Zcash.Experimental.NU8.Selection.Path
 import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.LocalWork
 import all Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.LocalReplay
@@ -14,6 +15,8 @@ import all Zcash.Runtime.NU8LocalActionPublication
 public import Zcash.Runtime.NU8LocalActionPublication
 public import Zcash.Runtime.NU8HistoricalStagedIO
 public import Zcash.Runtime.Historical.LocalActionIO
+import Zcash.Runtime.Historical.SelectedExchanges
+import Zcash.Primitives.Blake2b256.Proofs
 public import Zcash.Experimental.NU8.Acceptance.Lifecycle.Path
 public import Zcash.Experimental.NU8.Selection.LiveBook
 
@@ -50,34 +53,15 @@ private theorem modern_returned {old p check memo traces limit session q out}
   · simp only [cap,↓reduceIte] at ran
     cases ran
   · simp only [cap,↓reduceIte] at ran
-    simpa only [selectedActionAttempt] using NU8RedJubjub.default_tree ran
+    obtain ⟨u,worker⟩ := NU8RedJubjub.default_modern_at ran
+    exact ⟨s,u,worker⟩
 
-set_option maxHeartbeats 1000000 in
 private theorem historical_returned {old p check memo traces limit session c x ok}
     (ran : Returned ((validators old p check memo traces limit).historical session c x) (.ok ok)) :
-    ∃ a s : Option (IO.Ref (Array Json)),
-      Returned (BranchProbe.attemptWith {old with localSapling := p.localSapling} limit
-        (historicalTrees memo p.localPedersen a s) false
-        (some ⟨.fullLocal,check⟩) c x) (.ok ok) := by
-  obtain ⟨s,t,ran⟩ := ran
-  unfold validators NU8Selection.authorizedValidators NU8Selection.validators at ran
-  dsimp only at ran
-  obtain ⟨u,v,ran⟩ := NU8RedJubjub.default_tree ran
-  cases hm : p.localPedersen <;> cases memo <;>
-    simp only [hm,Bool.false_eq_true,Option.isSome_none,Option.isSome_some,↓reduceIte] at ran
-  all_goals
-    obtain ⟨action,_,_,ran⟩ := returned_bind ran
-    obtain ⟨sapling,_,_,ran⟩ := returned_bind ran
-    obtain ⟨out,_,entered,ran⟩ := returned_bind ran
-    have same : out = .ok ok := by
-      cases action <;> cases sapling
-      all_goals
-        repeat (obtain ⟨_,_,_,ran⟩ := returned_bind ran)
-        exact (EST.Out.ok.inj ran).1
-    subst out
-    exact ⟨action,sapling,_,_,by
-      simpa only [historicalTrees,NU8PedersenHistorical.selectedTrees,NU8Acceptance.historicalAction,
-        Option.map_some,hm,Bool.false_eq_true,↓reduceIte] using entered⟩
+    NU8PedersenHistorical.HistoricalReturn old p memo limit (some ⟨.fullLocal,check⟩) ok :=
+  NU8PedersenHistorical.historical_returned
+    (check := fun p session log exchange => NU8Acceptance.attemptAuthorized p (some check) session log exchange)
+    (actions := some ⟨.fullLocal,check⟩) ran
 
 /-- The selector used by the live command: attempt records are streamed to the
 command's spool, without constructing legacy attempt JSON documents. -/
@@ -86,25 +70,10 @@ def recordedValidators (old : BranchProbe.Providers) (p : NU8Acceptance.Provider
     (attempts : Report.Attempts) (limit : Nat) : Validators IO :=
   NU8Selection.observedValidators old p (some check) attempts id (fun _ => none) memo limit
 
-private theorem recorded_historical {old p check memo attempts limit session c x ok}
+theorem recorded_historical_returned {old p check memo attempts limit session c x ok}
     (ran : Returned ((recordedValidators old p check memo attempts limit).historical session c x) (.ok ok)) :
-    ∃ a s : Option (IO.Ref (Array Json)),
-      Returned (BranchProbe.attemptWith {old with localSapling := p.localSapling} limit
-        (historicalTrees memo p.localPedersen a s) false
-        (some ⟨.fullLocal,check⟩) c x) (.ok ok) := by
-  obtain ⟨s,t,ran⟩ := ran
-  unfold recordedValidators NU8Selection.observedValidators at ran
-  dsimp only at ran
-  obtain ⟨pair,_,prepared,ran⟩ := returned_bind ran
-  unfold NU8Selection.observedHistoricalPrepare at prepared
-  obtain ⟨traces,u,_,prepared⟩ := returned_bind prepared
-  obtain ⟨result,v,entered,prepared⟩ := returned_bind prepared
-  obtain ⟨_,_,_,prepared⟩ := returned_bind prepared
-  have paired := (EST.Out.ok.inj prepared).1
-  subst pair
-  obtain ⟨saved,_,_,ran⟩ := returned_bind ran
-  cases saved <;> cases ran
-  exact historical_returned (session := session) (traces := traces) ⟨u,v,entered⟩
+    NU8PedersenHistorical.HistoricalReturn old p memo limit (some ⟨.fullLocal,check⟩) ok :=
+  NU8PedersenHistorical.recorded_historical_returned (action := some check) ran
 /-- A successful report splice returns the same result as its one entered
 worker. Recover the selected authorization mode from that worker, not from
 the spool, and do not replay the owner call. -/
@@ -136,19 +105,57 @@ theorem recorded_modern_readback {old p check memo attempts limit session q out}
     unfold NU8Selection.validators at entered
     dsimp only at entered
     simp only [withinBudget,↓reduceIte] at entered
+    obtain ⟨_,worker⟩ := NU8RedJubjub.default_modern_at entered
     exact selected_record_readback (traces := traces) (emit := fun record => do
       extra.set record.extra
-      traces.modify (·.push record.fields)) (NU8RedJubjub.default_tree entered)
+      traces.modify (·.push record.fields)) ⟨_,_,worker⟩
 
-/-- The historical environment interprets only the entered primitive
-exchanges; the actual `.fullLocal` completion is recovered by the staged
-readback. Tree selection is independent of Action authorization. -/
+/-- Interpret the reached historical exchanges for the configured route.
+The selected state producer does not acquire the compatibility backends. -/
+structure HistoricalPublicationLaws (old : BranchProbe.Providers) (p : NU8Acceptance.Providers)
+    (check : NU8Acceptance.ActionCheck) (m : Meaning) (memo : Option (IO.Ref ProtocolSinsemilla.Memo)) : Prop where
+  compatibility : old.execution = none → ∀ action sapling,
+    BranchProbe.LocalIOExchanges (Selection.primitives (selectedMeaning p check m))
+      {old with localSapling := p.localSapling} (historicalTrees memo p.localPedersen action sapling) .fullLocal
+  selected : ∀ {config}, old.execution = some config →
+    BranchProbe.LocalIOExchanges (Selection.primitives (selectedMeaning p check m)) old id .fullLocal
+  keys : old.execution.isSome = true → old.localSapling = p.localSapling
+
+/-- The selected historical producer interprets its own SHA, BLAKE, and tree
+replies. No native exchange or compatibility monitor is needed. -/
+theorem HistoricalPublicationLaws.localExecution {old p check m memo config}
+    (mode : old.execution = some config) (concrete : old.localHash = true)
+    (keys : old.localSapling = p.localSapling) (sha : m.sha = Zcash.Primitives.Sha256.hash)
+    (note : m.sinsemilla = Zcash.Primitives.Sinsemilla.tree)
+    (sapling : m.pedersen = Zcash.Primitives.Pedersen.Protocol.tree) :
+    HistoricalPublicationLaws old p check m memo := by
+  refine ⟨fun absent => ?_, fun chosen => ?_, fun _ => keys⟩
+  · cases absent.symm.trans mode
+  · exact BranchProbe.selectedExchanges chosen concrete sha
+      (by funext person bytes; exact (Zcash.Primitives.Blake2b256.hash_eq_model person bytes).symm) note sapling
+
 structure PublicationLaws (old : BranchProbe.Providers) (p : NU8Acceptance.Providers)
     (check : NU8Acceptance.ActionCheck) (m : Meaning) (memo : Option (IO.Ref ProtocolSinsemilla.Memo)) : Prop where
   modern : Exchanges p check m
-  historical : ∀ action sapling, BranchProbe.LocalIOExchanges (Selection.primitives (selectedMeaning p check m))
-    {old with localSapling := p.localSapling}
-    (historicalTrees memo p.localPedersen action sapling) .fullLocal
+  historical : HistoricalPublicationLaws old p check m memo
+
+theorem HistoricalPublicationLaws.completed {old p check memo m limit c x} {ok : Branch.Checked c x}
+    (laws : HistoricalPublicationLaws old p check m memo)
+    (seen : NU8PedersenHistorical.HistoricalReturn old p memo limit (some ⟨.fullLocal,check⟩) ok) :
+    ∃ (out : Ironwood.Finished check) (same : out.result = ok.result),
+      ok.localAuthorization = same ▸ out.sapling ∧ ok.localAction = same ▸ out.action.map (⟨check, ·⟩) ∧
+        out.Completed .fullLocal p.localSapling m.sha (Selection.primitives m).blake m.sinsemilla m.pedersen
+          c.active.state ⟨x.source.raw, 0, x.source.raw.size⟩ x.source.receivedAt := by
+  cases seen with
+  | compatibility mode a s ran =>
+    obtain ⟨out,same,sapling,action,done,_⟩ :=
+      BranchProbe.attemptWithLocalAction_completed (laws.compatibility mode a s) ran
+    exact ⟨out,same,sapling,action,done⟩
+  | selected mode ran =>
+    obtain ⟨out,same,sapling,action,done,_⟩ :=
+      BranchProbe.attemptWithLocalAction_completed (laws.selected mode) ran
+    rw [laws.keys (by simp [mode])] at done
+    exact ⟨out,same,sapling,action,done⟩
 
 /-- Retained prior edges have their original provenance. A historical root
 can contain an earlier native prefix; it is not labelled as full-local. -/
@@ -278,9 +285,7 @@ theorem ImageFacts.edge {p check m session i n edge} (h : ImageFacts p check m s
 private theorem ImageFacts.advance {old p check memo m path session x} {v : Validators IO} {limit : Nat}
     (laws : PublicationLaws old p check m memo)
     (historical : ∀ {session c x ok}, Returned (v.historical session c x) (.ok ok) →
-      ∃ a s : Option (IO.Ref (Array Json)),
-        Returned (BranchProbe.attemptWith {old with localSapling := p.localSapling} limit
-          (historicalTrees memo p.localPedersen a s) false (some ⟨.fullLocal,check⟩) c x) (.ok ok))
+      NU8PedersenHistorical.HistoricalReturn old p memo limit (some ⟨.fullLocal,check⟩) ok)
     (modern : ∀ {session q out}, Returned (v.modern session q) (.ok out) → SelectedReturn p check session q out)
     {generation} {ok : Selection.Checked ⟨path,generation,session⟩ x}
     (edge : ObservedEdge v ⟨path,generation,session⟩ x ok.image)
@@ -292,9 +297,7 @@ private theorem ImageFacts.advance {old p check memo m path session x} {v : Vali
   generalize ok.image = after at edge safe ⊢
   cases edge with
   | historical out _ returned =>
-    obtain ⟨a,s,entered⟩ := historical returned
-    have observed := BranchProbe.attemptWithLocalAction_observed (laws.historical a s) entered
-    obtain ⟨accepted,same,done⟩ := observed
+    obtain ⟨accepted,same,_,_,done⟩ := laws.historical.completed (historical returned)
     have history : Branch.RetainedProofs (Selection.primitives (selectedMeaning p check m)) check
         .fullLocal p.localSapling (Branch.install out).active :=
       .step prior.past.history ⟨accepted,same,done⟩
@@ -330,7 +333,7 @@ theorem Issued.inventory {old p check memo root session path m}
     exact ImageFacts.advance laws historical_returned (fun ran => selected_readback (modern_returned ran))
       edge ih safe
   | @recorded path g x attempts limit _ ok edge ih =>
-    exact ImageFacts.advance laws recorded_historical recorded_modern_readback edge ih safe
+    exact ImageFacts.advance laws recorded_historical_returned recorded_modern_readback edge ih safe
 
 private theorem publication_inventory {old p check m memo root v book key result}
     (laws : PublicationLaws old p check m memo) (initial : HistoryRoot p check m root)

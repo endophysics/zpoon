@@ -157,6 +157,37 @@ private theorem eraseLaws : RecordLaws Erases where
     change (g (b initial).1 (b initial).2).1 = f a
     rw [next, same]
 
+private def RunsLocally (act : BranchProbe.Transport α) (model : StateM ReplyStream α) : Prop :=
+  ∀ prior, act = pure (model prior).1
+
+private theorem localLaws : RecordLaws RunsLocally where
+  pure := fun _ _ => rfl
+  bind := by
+    intro α β act model next tail first later prior
+    rw [first prior]
+    exact later _ (model prior).2
+
+/-- In the local Script route every reached signing batch is recomputed.
+The capture proof's schedule erases to the same staged check, without
+requiring a trace reference, cursor, or delivered reply. -/
+theorem script_check_local (job : Nat) (projection : MixedBlockProjection.Projection) (prepared : Prepared)
+    (rows : List Receipt) :
+    ScriptExecution.checkM (fun request => (pure (ConcreteBlake.exchange request) : BranchProbe.Transport _))
+        job projection prepared rows =
+      pure (ScriptExecution.checkM (m := Id) ConcreteBlake.exchange job projection prepared rows) := by
+  have messages (work : List ScriptExecution.Work) :
+      ScriptExecution.messagesM (fun request => (pure (ConcreteBlake.exchange request) : BranchProbe.Transport _))
+          job work = pure (ScriptExecution.messagesM (m := Id) ConcreteBlake.exchange job work) :=
+    (checkMessages localLaws (fun _ _ _ => rfl) job work #[]).trans
+      (congrArg pure (checkMessages eraseLaws (fun _ _ _ => rfl) job work #[]))
+  unfold ScriptExecution.checkM
+  split
+  · rw [messages]
+    cases ScriptExecution.messagesM (m := Id) ConcreteBlake.exchange job
+      (ScriptExecution.failedPrefix projection prepared rows) <;> rfl
+  · rfl
+  · exact messages _
+
 private theorem recordedMessage (job txIndex input ordinal : Nat) (tx : ScriptDigest.TxView)
     (previous : List Output) (trial : VM.Trial) (prior : ReplyStream) :
     (ScriptDigest.messageM recordBlake job txIndex tx previous input ordinal trial prior).1 =

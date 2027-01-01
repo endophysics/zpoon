@@ -205,16 +205,16 @@ abbrev HistoricalEdgeSupply :=
 of an occurrence. Neither the child state nor its match to a proposed tip
 appears in this preflight. -/
 def RankedHistory (recipes : SourcePlan) (mode : Zcash.Validation.Historical.MixedBlockValidation.ReceiptMode)
-    (past : HistoricalEdgeSupply) : HistoricalEdgeSupply := fun c x s price after =>
+    (past : HistoricalEdgeSupply) (localSprout : Bool := false) : HistoricalEdgeSupply := fun c x s price after =>
   past c x s price fun path => after path ∧ ∀ edge rest, path.records = edge :: rest →
-    recipes x.rank = .historical mode edge.result.checked.scope edge.result.receipts
+    recipes x.rank = .historical mode edge.result.checked.scope edge.result.receipts localSprout
 
 def HistoricalDelivery (mode : Zcash.Validation.Historical.MixedBlockValidation.ReceiptMode) (m : Meaning) (v : Validators IO) (budget : Nat)
-    (supply : HistoricalEdgeSupply) (live : World → Prop) (host : Vector) : Prop :=
+    (supply : HistoricalEdgeSupply) (live : World → Prop) (host : Vector) (localSprout : Bool := false) : Prop :=
   ∀ c x s price after, supply c x s price after → live s → c.generation < budget → Covers host price →
     At (v.historical c.session (historicalParent c) x.block) s (fun r t => live t ∧
       ∃ ok, r = .ok ok ∧ after (Zcash.Chain.Historical.Branch.install ok).active ∧
-        HistoricalSource mode m (Zcash.Chain.Historical.Branch.recorded ok))
+        HistoricalSource mode m (Zcash.Chain.Historical.Branch.recorded ok) localSprout)
 
 /-- The selected replacement may start before activation. A continuation
 uses only the checked child and returned world of the reached occurrence,
@@ -254,15 +254,16 @@ theorem Itinerary.single {v past supply c x s price after}
     cases peak : axis.peak <;> simp [serial,zero,peak]
   exact cost ▸ one
 
-theorem Itinerary.rebuild {m recipes mode root v past supply c xs s demand} {host : Vector} {live : World → Prop}
-    {n budget : Nat} {deterministic : Prop} (path : Itinerary v (RankedHistory recipes mode past) supply c xs s demand)
+theorem Itinerary.rebuild {m recipes mode root v past supply c xs s demand localSprout}
+    {host : Vector} {live : World → Prop} {n budget : Nat} {deterministic : Prop}
+    (path : Itinerary v (RankedHistory recipes mode past localSprout) supply c xs s demand)
     (cover : Covers host demand) (room : c.generation + xs.length ≤ budget)
     (pastPrice : ∀ c x s price after, route c.active.image = .ok .historical →
       past c x s price after → EdgeAllowance m c x price)
     (modernPrice : ∀ c x s price after,
       (route c.active.image = .ok .activation ∨ route c.active.image = .ok .modern) →
       x.block.receipts.isEmpty = true → supply c x s price after → EdgeAllowance m c x price)
-    (applyPast : HistoricalDelivery mode m v budget past live host)
+    (applyPast : HistoricalDelivery mode m v budget past live host localSprout)
     (applySource : ∀ c x t price after, supply c x t price after → live t → c.generation < budget →
       Covers host price → At (v.modern c.session (modernScope c x)) t
         (fun r u => live u ∧ ∃ ok, r = .ok ok ∧ after ok.after ∧
@@ -284,8 +285,8 @@ theorem Itinerary.rebuild {m recipes mode root v past supply c xs s demand} {hos
     have old := applyPast c x s price _ source initial (by omega) (cover.trans (left _ _))
     have checked := historical_step (v := v) (p := fun ready u => live u ∧
         after (Zcash.Chain.Historical.Branch.install ready).active ∧
-        recipes x.rank = .historical mode ready.result.checked.scope ready.result.receipts ∧
-        HistoricalSource mode m (Zcash.Chain.Historical.Branch.recorded ready)) lane
+        recipes x.rank = .historical mode ready.result.checked.scope ready.result.receipts localSprout ∧
+        HistoricalSource mode m (Zcash.Chain.Historical.Branch.recorded ready) localSprout) lane
       (old.weaken fun _ _ ⟨hl,ok,eq,⟨valid,indexed⟩,seen⟩ => ⟨ok,eq,hl,valid,indexed _ _ rfl,seen⟩)
     obtain ⟨_,u,ran,ok,ready,rfl,image,next,valid,indexed,seen⟩ := checked
     have enough : (install ok).generation + xs.length ≤ budget := by simp only [install]; omega
