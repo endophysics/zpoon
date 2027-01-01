@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Runtime.Historical.WorkerCompletionReceiptSource
+public import Zcash.Pools.Sapling.Recovery.LocalCompleteness
 public import Zcash.Validation.Historical.LocalStateVerdicts
 import all Zcash.Validation.Historical.LocalTrees
 import all Zcash.Validation.Historical.LocalStateRecovery
@@ -14,6 +15,7 @@ open Zcash.Validation.Historical Zcash.Validation.Historical.LocalState
 open Zcash.Primitives.Historical Zcash.Upgrades.Historical
 open MixedBlockValidation (PreparedSource)
 open SaplingAuthorization (componentOf format)
+open Zcash.Pools.Sapling
 
 /-- Ordered original ciphertext occurrences and the corresponding checked summaries.
 Neither a receipt nor a serialized trace is part of this relation. -/
@@ -33,18 +35,116 @@ private theorem Outputs.unique {related : α → β → Prop} {project : β → 
       cases right with
       | cons other rest => rw [deterministic note other, ih rest]
 
+private theorem Outputs.related_of_mem {related : α → β → Prop} {project : β → Nat → RecoveredOutput}
+    {i occurrences summaries} (source : Outputs related project i occurrences summaries) {out : α}
+    (mem : out ∈ occurrences) : ∃ note, related out note := by
+  induction source with
+  | nil => cases mem
+  | cons related _ ih =>
+    rcases List.mem_cons.mp mem with rfl | later
+    · exact ⟨_, related⟩
+    · exact ih later
+
 abbrev saplingView (scope : MixedBlockValidation.Prepared) :=
   scope.commitments.projection.view.transactions.head?.bind LocalSaplingRecovery.TransactionView.select
 
 abbrev saplingVersion (scope : MixedBlockValidation.Prepared) : Zcash.Pools.Sapling.Recovery.Local.Version :=
   if scope.prepared.effective.sapling.plaintextVersion = 2 then .v2 else .v1
 
+abbrev saplingOccurrence (scope : MixedBlockValidation.Prepared) (view : LocalSaplingRecovery.TransactionView) :
+    LocalSaplingRecovery.Occurrence :=
+  ⟨view, saplingVersion scope, branchId scope.prepared.era⟩
+
+abbrev RelatedSaplingOutput (source : LocalSaplingRecovery.Occurrence)
+    (out : LocalSaplingRecovery.OutputView) (note : Recovery.Note) : Prop :=
+  Recovery.Local.Related Recovery.localPrimitives source.version
+    (out.input source.transaction.original.cursor.bytes) note
+
+abbrev SaplingNotes (source : LocalSaplingRecovery.Occurrence) :=
+  Outputs (RelatedSaplingOutput source) Recovery.Note.project
+
 abbrev SaplingOutputs (scope : MixedBlockValidation.Prepared) (outputs : List RecoveredOutput) : Prop :=
   match saplingView scope with
   | none => outputs = []
-  | some v => Outputs (fun out => Zcash.Pools.Sapling.Recovery.Local.Related
-      Zcash.Pools.Sapling.Recovery.localPrimitives (saplingVersion scope)
-      (out.input v.original.cursor.bytes)) Zcash.Pools.Sapling.Recovery.Note.project 0 v.outputs outputs
+  | some v => Outputs (fun out => Recovery.Local.Related
+      Recovery.localPrimitives (saplingVersion scope)
+      (out.input v.original.cursor.bytes)) Recovery.Note.project 0 v.outputs outputs
+
+/-- An original coinbase occurrence and independently specified plaintexts in
+wire order. Neither the local selector nor any recovery trace is a premise. -/
+def SaplingInputSource (scope : MixedBlockValidation.Prepared) (job : Job) : Prop :=
+  ∃ (view : LocalSaplingRecovery.TransactionView) (notes : List RecoveredOutput),
+    let source := saplingOccurrence scope view
+    LocalSaplingRecovery.SelectedSource scope.commitments.projection scope.prepared job source ∧
+    (∀ out ∈ view.outputs, LocalSaplingRecovery.InTransaction source out) ∧
+    SaplingNotes source 0 view.outputs notes
+
+private theorem saplingSelect {scope job view}
+    (selected : LocalSaplingRecovery.SelectedSource scope.commitments.projection scope.prepared job
+      (saplingOccurrence scope view)) :
+    LocalSaplingRecovery.select scope.commitments.projection scope.prepared job =
+      .ok ⟨saplingOccurrence scope view, selected⟩ := by
+  have selectable : LocalSaplingRecovery.TransactionView.select view.original = some view := by
+    cases view with
+    | v4 => rfl
+    | modern view => cases view <;> rfl
+  obtain ⟨tx, projected, bound⟩ := selected.projected
+  have original : scope.commitments.projection.view.transactions.head? = some view.original := selected.original
+  unfold LocalSaplingRecovery.select
+  split
+  · rename_i v t head dto
+    cases Option.some.inj (head.symm.trans original)
+    cases Option.some.inj (dto.symm.trans projected)
+    split
+    · rename_i absent
+      rw [selectable] at absent
+      cases absent
+    · rename_i v present
+      cases Option.some.inj (present.symm.trans selectable)
+      exact dite_eq_left bound
+  · rename_i exclude
+    exact (exclude _ _ original projected).elim
+
+theorem SaplingInputSource.input {scope job} (source : SaplingInputSource scope job) :
+    LocalState.SaplingInput scope job := by
+  obtain ⟨view, _, selected, intervals, outputs⟩ := source
+  refine ⟨⟨saplingOccurrence scope view, selected⟩, saplingSelect selected, ?_⟩
+  intro out listed
+  obtain ⟨note, related⟩ := outputs.related_of_mem listed
+  obtain ⟨calls, trace⟩ := Recovery.Local.related_trace related
+  exact ⟨intervals out listed, note, calls, trace⟩
+
+/-- Realize the independently related output list, including any nonempty
+prefix, at the exact original ordinal and with the specified summaries. -/
+theorem SaplingNotes.runRows {source start occurrences notes} (outputs : SaplingNotes source start occurrences notes)
+    (intervals : ∀ out ∈ occurrences, LocalSaplingRecovery.InTransaction source out) :
+    ∃ rows, LocalSaplingRecovery.runRows source start occurrences = .ok rows ∧
+      rows.map LocalSaplingRecovery.Row.project = notes := by
+  induction outputs with
+  | nil => exact ⟨[], rfl, rfl⟩
+  | @cons out note start rest notes related _ ih =>
+    obtain ⟨calls, recovered⟩ := Recovery.Local.recover_complete related
+    obtain ⟨rows, made, projected⟩ := ih (fun o hit => intervals o (List.mem_cons_of_mem _ hit))
+    exact ⟨⟨start, out, note, calls⟩ :: rows,
+      by simp [LocalSaplingRecovery.runRows, intervals out List.mem_cons_self, recovered, made, Except.map],
+      by simp [LocalSaplingRecovery.Row.project, projected]⟩
+
+/-- A one-output original coinbase with an independently related plaintext
+produces that exact note at ordinal zero, without assuming local recovery. -/
+theorem produceSaplingSingle {scope job view out note}
+    (selected : LocalSaplingRecovery.SelectedSource scope.commitments.projection scope.prepared job
+      (saplingOccurrence scope view))
+    (singleton : view.outputs = [out])
+    (interval : LocalSaplingRecovery.InTransaction (saplingOccurrence scope view) out)
+    (related : RelatedSaplingOutput (saplingOccurrence scope view) out note) :
+    ∃ calls, LocalSaplingRecovery.produce scope.commitments.projection scope.prepared job =
+      .ok ⟨job, saplingOccurrence scope view, [⟨0, out, note, calls⟩]⟩ := by
+  obtain ⟨calls, recovered⟩ := Recovery.Local.recover_complete related
+  refine ⟨calls, ?_⟩
+  simp only [LocalSaplingRecovery.produce, saplingSelect selected, bind, Except.bind, Functor.map]
+  change (LocalSaplingRecovery.runRows (saplingOccurrence scope view) 0 view.outputs).map _ = _
+  rw [singleton]
+  simp [LocalSaplingRecovery.runRows, interval, recovered, Except.map]
 
 abbrev OrchardOutputs (scope : MixedBlockValidation.Prepared) (outputs : List RecoveredOutput) : Prop :=
   match LocalOrchardRecovery.selected scope.commitments.projection with
@@ -412,6 +512,16 @@ private theorem saplingView_picked {scope v}
   cases v with
   | v4 => rfl
   | modern v => cases v <;> rfl
+
+/-- Reuse the transition's independent recovery summaries at the selected
+coinbase, rather than specifying the same note plaintexts for a second time. -/
+theorem SaplingInputSource.ofOutputs {scope job view notes}
+    (selected : LocalSaplingRecovery.SelectedSource scope.commitments.projection scope.prepared job
+      (saplingOccurrence scope view))
+    (intervals : ∀ out ∈ view.outputs, LocalSaplingRecovery.InTransaction (saplingOccurrence scope view) out)
+    (outputs : SaplingOutputs scope notes) : SaplingInputSource scope job := by
+  refine ⟨view, notes, selected, intervals, ?_⟩
+  simpa only [SaplingOutputs, saplingView_picked selected.original] using outputs
 
 private theorem coinbase_isCoinbase {cb : Transaction} (shape : SourceCoinbaseShape cb) :
     isCoinbase cb = true := by
