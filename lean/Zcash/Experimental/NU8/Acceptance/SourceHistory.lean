@@ -41,7 +41,6 @@ structure Facts (m : Meaning) (s : State) (g : Nat) (raw : Branch.Input) (i : In
   framing : Framing (s.deployment s.profile.consensus.nu8Stop) (scope s g raw).input i.flight
   commitment : Block.HeaderMatch Blake2b256.Model.hash i.flight.context.block i.block i.checked
   header : Header.Admissible m.equihash (scope s g raw) i.block i.header
-  unchanged : s.sprout.valueBalance = i.proposal.economics.after.physical.sprout
   digests : Constructible m.sha (scope s g raw).input i.flight.plan i.block
   resolution : Resolution (scope s g raw) i.flight i.block i.checked i.proposal
   coinbase : RecoveryCoinbase ((i.retained s).view (scope s g raw))
@@ -60,7 +59,7 @@ theorem Facts.prepared {m s g raw i} (h : Facts m s g raw i)
   have domain : Supported (scope s g raw) :=
     ⟨config,rfl,active,h.within,h.window,by change s.history.isSome = true; rw [h.history]; rfl,
       rfl,rfl,generation,h.time⟩
-  exact ⟨⟨domain,h.framing,h.commitment,h.header,h.unchanged⟩,h.digests,h.resolution,h.coinbase,h.paid⟩
+  exact ⟨⟨domain,h.framing,h.commitment,h.header⟩,h.digests,h.resolution,h.coinbase,h.paid⟩
 
 def Canonical (m : Meaning) (s : State) (g : Nat) (raw : Branch.Input) (i : Input)
     (trees : TreesAt) (mmr : MMR) : Prop :=

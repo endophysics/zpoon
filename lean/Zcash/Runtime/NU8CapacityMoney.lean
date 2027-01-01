@@ -55,9 +55,10 @@ inductive PublicationSafety (deterministic : Prop) (v : Validators IO) (book : B
   | conditional (safe : ∀ result t, publishM v book key s = .ok result t →
       ¬ TranscriptBad ((LiveBook.entries book result).map OwnedEntry.observation))
 
-/-- Complete the actual command, install the resulting book and deliver its
-full report. The opening and monetary replay are for that installed path,
-not for another invocation or the contender as originally checked. -/
+/-- Complete the actual command from its source itinerary, install the
+resulting book and deliver its full report. The same return gives both the
+economic source spine and the selected monetary replay; each eligible
+contender is accounted for at its own retained image. -/
 theorem publish_recorded_money {m recipes params root paid tip ss line budget s live supervisor demand} {host : Vector}
     {deterministic : Prop} {boundary : Boundary m params} (e : Endpoint) (replay : NU8Prefix.Replay)
     (command : PublishCommand ss line (ticket ss.book tip) budget true)
@@ -97,8 +98,11 @@ theorem publish_recorded_money {m recipes params root paid tip ss line budget s 
         ReportOrigin e replay ss root ∧ PublicationDispatch m v ss.book tip s demand result publishedAt ∧
         (∀ axis, administrationAt ss.book tip result.progress axis + demand (.work axis) ≤ host (.work axis)) ∧
         (deterministic → result.book.current.active.image.batchEntries = []) ∧
-        ∃ out : SelectedReadback boundary result.book.current.session result.book.current.active,
-          PublicationReplay v ss.book (ticket ss.book tip) result current out) := by
+        SourceSpine m recipes root result.book.current.active ∧
+        (∃ out : SelectedReadback boundary result.book.current.session result.book.current.active,
+          PublicationReplay v ss.book (ticket ss.book tip) result current out ∧
+          ImageAccounting boundary result.book.current.active.image out.live) ∧
+        ∀ other ∈ eligible ss.book, ∃ live, ImageAccounting boundary other.path.image live) := by
   obtain ⟨_,committed,selected⟩ := publish_recorded_source e replay command domain owner anchor operatorRoom budgetRoom
     cover ready noConflict actionMode effects _ (historical_delivery m e _ effects.refs)
     (fun _ _ _ _ _ => historical_edges_allowance) (fun _ _ _ _ _ => edge_supply_allowance)
@@ -119,8 +123,9 @@ theorem publish_recorded_money {m recipes params root paid tip ss line budget s 
     (keep := fun result t =>
       PublicationDispatch m (e.validators (ss.book.current.generation + budget)) ss.book tip s demand result t ∧
       (∀ axis, administrationAt ss.book tip result.progress axis + demand (.work axis) ≤ host (.work axis)) ∧
-      (deterministic → result.book.current.active.image.batchEntries = []))
-    (selected.weaken fun _ _ ⟨_,ok,_,_,admin,clean,_,_,_,_,_,priced⟩ => ⟨ok,priced,admin,clean⟩)
+      (deterministic → result.book.current.active.image.batchEntries = []) ∧
+      SourceSpine m recipes root result.book.current.active)
+    (selected.weaken fun _ _ ⟨_,ok,_,_,admin,clean,spine,_,_,_,_,priced⟩ => ⟨ok,priced,admin,clean,spine⟩)
     laws current eligibleSpines safe
   have room : (ticket ss.book tip).withinCapacity (ss.capacityFor (ticket ss.book tip)) = true := by
     rcases operatorRoom with auto | ⟨n,selected,enough⟩
@@ -132,13 +137,19 @@ theorem publish_recorded_money {m recipes params root paid tip ss line budget s 
     PublicationDispatch m (e.validators (ss.book.current.generation + budget)) ss.book tip s demand result t ∧
     (∀ axis, administrationAt ss.book tip result.progress axis + demand (.work axis) ≤ host (.work axis)) ∧
     (deterministic → result.book.current.active.image.batchEntries = []) ∧
-    ∃ out : SelectedReadback boundary result.book.current.session result.book.current.active,
+    SourceSpine m recipes root result.book.current.active ∧
+    (∃ out : SelectedReadback boundary result.book.current.session result.book.current.active,
       PublicationReplay (e.validators (ss.book.current.generation + budget)) ss.book
-        (ticket ss.book tip) result current out
+        (ticket ss.book tip) result current out ∧
+      ImageAccounting boundary result.book.current.active.image out.live) ∧
+    ∀ other ∈ eligible ss.book, ∃ live, ImageAccounting boundary other.path.image live
   have served := serve_publication (post := post) command room
-    (money.weaken fun _ _ ⟨ok,⟨priced,admin,clean⟩,replayed,_⟩ => ⟨ok,priced,admin,clean,replayed⟩) output
-  exact ⟨committed,served.weaken fun _ _ ⟨r,t,ran,next,ok,⟨priced,admin,clean,money⟩,_⟩ =>
-    ⟨r,t,ran,next,ok,⟨owner,anchor⟩,priced,admin,clean,money⟩⟩
+    (money.weaken fun _ _ ⟨ok,⟨priced,admin,clean,spine⟩,⟨out,replay⟩,prior⟩ =>
+      ⟨ok,priced,admin,clean,spine,⟨out,replay,out.accounting⟩,fun other member =>
+        let ⟨readback⟩ := prior other member
+        ⟨readback.live, readback.accounting⟩⟩) output
+  exact ⟨committed,served.weaken fun _ _ ⟨r,t,ran,next,ok,kept,_⟩ =>
+    ⟨r,t,ran,next,ok,⟨owner,anchor⟩,kept⟩⟩
 
 end Selection
 

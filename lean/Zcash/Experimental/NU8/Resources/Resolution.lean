@@ -105,20 +105,9 @@ private theorem walk {co h p parent i seen t xs rows u}
     exact .cons a (original b (room _ (by simp))) c d e f g h j k
       (ih fun _ mem => room _ (List.mem_cons_of_mem _ mem))
 
-def Component (p : Profile) (q : Coins.Request) (out : Coins.Proposal) : Prop :=
-  let base := q.parent.economics
-  Zip219.Context p base.cut.candidate true ∧ Fees.Selected p base.cut ∧
-  q.funding = .feesAndFields out.economics.funding ∧ out.economics.funding.cut = base.cut ∧
-  (0 < q.parameters.epoch ∧ q.parameters.epoch < UInt32.size) ∧
-  ∃ t, Coins.Imported p.consensus base.cut q.parent.entries t ∧
-    Coins.Walk p.consensus base.cut.height (Read q.parameters) (Coins.retainedIds q.parent)
-      0 ∅ t q.transactions out.rows out.inventory ∧
-    Coins.SignedRows q.parameters out.rows out.signatures ∧
-    Coins.Assessed p base out.economics.funding out.rows out.economics
-
-private theorem component {p q out} (h : Component p q out)
+private theorem coinsWithinBudget {p q out} (h : ResolutionCoins (Read q.parameters) p q out)
     (room : ∀ x ∈ q.transactions, x.source.remaining ≤ q.parameters.budget) :
-    Coins.Component p q out := by
+    ResolutionCoins (Coins.Original q.parameters) p q out := by
   obtain ⟨ctx,sel,funding,cut,range,t,loaded,w,sigs,assessed⟩ := h
   exact ⟨ctx,sel,funding,cut,range,t,loaded,walk w room,sigs,assessed⟩
 
@@ -139,7 +128,7 @@ private theorem rows {p i rs} (h : Rows p i rs)
 
 structure SourceResolution (q : Acceptance.Scope) (flight : Policy.Flight) (b : Block.Result)
     (proposal : Coins.Proposal) : Prop where
-  schedule : Economics.Schedule q.before (resolutionSchedule q)
+  funding : ResolutionFunding q.before
   profile : flight.context.profile = q.before.profile
   mode : flight.context.block.mode = .historyAuthorization
   parent : q.before.parent.economics.cut = flight.context.block.cut
@@ -148,13 +137,14 @@ structure SourceResolution (q : Acceptance.Scope) (flight : Policy.Flight) (b : 
   inventory : Rows (resolutionRequest q flight b).parameters 0 b.rows
   epoch : (resolutionRequest q flight b).parameters.epoch = Zcash.Network.NU8.branchId.toNat
   registered : Authorization.Registered
-  coins : Component flight.context.profile (Authorization.normalize (resolutionRequest q flight b)) proposal
+  coins : ResolutionCoins (Read (resolutionRequest q flight b).parameters) flight.context.profile
+    (Authorization.normalize (resolutionRequest q flight b)) proposal
 
 theorem SourceResolution.complete {q f b p} (h : SourceResolution q f b p)
     (room : ∀ r ∈ b.rows, r.source.remaining ≤ q.input.budget)
     (checked : Block.Checked) : Resolution q f b checked p := by
-  refine ⟨h.schedule,h.profile,h.mode,h.parent,h.headerParent,h.distinct,rows h.inventory room,h.epoch,
-    h.registered,component h.coins ?_⟩
+  refine ⟨h.funding,h.profile,h.mode,h.parent,h.headerParent,h.distinct,rows h.inventory room,h.epoch,
+    h.registered,coinsWithinBudget h.coins ?_⟩
   intro x mem
   simp only [Authorization.normalize, resolutionRequest, Block.Resolver.manifest, List.map_map,
     List.mem_map, Function.comp_apply] at mem

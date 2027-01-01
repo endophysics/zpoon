@@ -44,9 +44,7 @@ inductive SelectedServices (deterministic : Prop) {live : World → Prop} (refs 
     (p : NU8Acceptance.Providers) (action : NU8AttemptCapacity.Action) (m : Meaning) (q : Scope)
     (block : Block.Result) (x : Prescription) (s : World) (session job : Nat) (plan : MixedShielded.Plan)
     (r : Answers) : Vector → Prop where
-  | individual {original}
-      (selected : NU8SelectedEvidence.Selected m p.localSapling action session q x plan p.scripts.pq.identity original r)
-      (run : ModernRun p live s job)
+  | individual (run : ModernRun p live s job)
       (inputs : ∀ host, CoveredWorker host p action m q block session job plan r →
         ∀ u, ModernStart s u → WorkerPrimitives live p action m q x session job u ∧
           WorkerInputs m refs p action q x session job plan r u) :
@@ -65,7 +63,9 @@ inductive SelectedServices (deterministic : Prop) {live : World → Prop} (refs 
 
 /-- A source transition at this exact prefix, with transport and operating
 conditions for *its* jobs. No premise about a successful validation, a
-successful replay, or a retained child's equality with the expected tip. -/
+successful replay, or a retained child's equality with the expected tip.
+Services receive the canonical prescription and source-derived authorization
+demand; their caller does not supply an admitted replacement. -/
 def EdgeSupply (recipes : SourcePlan) (e : Endpoint) (limit : Nat) (m : Meaning) (deterministic : Prop) {live : World → Prop}
     (refs : NU8AttemptCapacity.References live) (diskBytes : Nat)
     (c : Controller) (x : Request) (s : World) (price : Vector) (after : State → Prop) : Prop :=
@@ -73,20 +73,26 @@ def EdgeSupply (recipes : SourcePlan) (e : Endpoint) (limit : Nat) (m : Meaning)
   let parent := c.active.image.phase.view
   let raw := x.block.source
   let q := modernScope c x
-  ∃ i : SourceHistory.Input, ∃ trees mmr plan r rows job cut width extra,
-    recipes x.rank = .modern (coordinates i) ∧ SupportedSource m parent c.generation raw i ∧ SourceAllowed m parent c.generation raw i p.scripts.pq.identity ∧
-    SourceHistory.Canonical m parent c.generation raw i trees mmr ∧
-    Admitted m q (i.fill trees mmr) plan p.scripts.pq.identity r ∧
-    (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows ∧
-    Transport.OldCoordinates plan raw.raw.size ∧ NU8AttemptCapacity.Profile p q ∧ c.session < 2 ^ 64 ∧
-    price = serial (workerNeed m parent c.generation raw i p e.action c.session job plan r rows)
-      (serial (spoolRowNeed cut width) extra) ∧
-    after = (fun child => child = (i.fill trees mmr).after parent ∧ Source m q child) ∧
-    SpoolSupply live e.attempts
-      (modernPreparation e.historical p e.action e.memo limit c.session q) s cut width diskBytes ∧
-    (∀ supervisor, p.sapling.supervision = some supervisor →
-      ModernConfirmation live p e.action c.session q s supervisor) ∧
-    SelectedServices deterministic refs p e.action m q i.block (i.fill trees mmr) s c.session job plan r extra
+  ∃ i : SourceHistory.Input,
+    recipes x.rank = .modern (coordinates i) ∧ SupportedSource m parent c.generation raw i ∧
+    SourceAllowed m parent c.generation raw i p.scripts.pq.identity ∧
+    ∀ trees mmr plan original,
+      SourceHistory.Canonical m parent c.generation raw i trees mmr →
+      Admitted m q (i.fill trees mmr) plan p.scripts.pq.identity original →
+      NU8SelectedEvidence.Realization m p.localSapling e.action plan ∧
+      ∀ r, NU8SelectedEvidence.Selected m p.localSapling e.action c.session q
+        (i.fill trees mmr) plan p.scripts.pq.identity original r →
+      ∃ rows job cut width extra,
+        (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows ∧
+        Transport.OldCoordinates plan raw.raw.size ∧ NU8AttemptCapacity.Profile p q ∧ c.session < 2 ^ 64 ∧
+        price = serial (workerNeed m parent c.generation raw i p e.action c.session job plan r rows)
+          (serial (spoolRowNeed cut width) extra) ∧
+        after = (fun child => child = (i.fill trees mmr).after parent ∧ Source m q child) ∧
+        SpoolSupply live e.attempts
+          (modernPreparation e.historical p e.action e.memo limit c.session q) s cut width diskBytes ∧
+        (∀ supervisor, p.sapling.supervision = some supervisor →
+          ModernConfirmation live p e.action c.session q s supervisor) ∧
+        SelectedServices deterministic refs p e.action m q i.block (i.fill trees mmr) s c.session job plan r extra
 
 /-- Actual priced prefix on the original ranked replacement, including a
 refused last dispatch. The final world and progress are from this publication. -/
@@ -176,8 +182,12 @@ theorem publish_recorded_source {m recipes receiptMode root paid tip ss line bud
     (live := live) (host := host) (routeRoom.trans (schedule_member (by simp)))
     (Nat.add_le_add_left budgetRoom _) pastPrice modernPrice historicalDelivery (by
       intro c x t price after edge active enough funded
-      obtain ⟨i,trees,mmr,plan,r,rows,job,cut,width,extra,indexed,d,valid,canon,admitted,shape,coordinates,profile,sessionWidth,
-        rfl,rfl,spool,confirm,services⟩ := edge
+      obtain ⟨i,indexed,d,valid,supply⟩ := edge
+      obtain ⟨trees,mmr,plan,original,canon,admitted⟩ := d.admitted valid
+      obtain ⟨localSource,deliver⟩ := supply trees mmr plan original canon admitted
+      obtain ⟨r,selected⟩ := localSource.admitted c.session admitted
+      obtain ⟨rows,job,cut,width,extra,shape,coordinates,profile,sessionWidth,
+        rfl,rfl,spool,confirm,services⟩ := deliver r selected
       have step : SourceStep m (recipes x.rank) c.active.image.phase c.generation x.block.source
           (.modern ((i.fill trees mmr).after c.active.image.phase.view)) := by
         rw [indexed]
@@ -185,10 +195,10 @@ theorem publish_recorded_source {m recipes receiptMode root paid tip ss line bud
       have paidRow := spool.modern
         (host := host) (funded.trans ((right _ _).trans (left _ _)))
       cases services with
-      | individual selected rounds inputs =>
+      | individual rounds inputs =>
         have checked := reached_source_at (old := e.historical) (action := e.action) (session := c.session)
           (attempts := e.attempts) (memo := e.memo) (job := job) (host := host)
-          d valid admitted shape enough ready noConflict actionMode profile effects
+          d valid selected.admitted shape enough ready noConflict actionMode profile effects
           ⟨rounds,coordinates,funded.trans (left _ _),paidRow,fun h u start => (inputs host h u start).1,
             fun h u start => WorkerInputs.delivered selected sessionWidth d.generationABI (inputs host h u start).2,
             confirm⟩ active
@@ -197,9 +207,9 @@ theorem publish_recorded_source {m recipes receiptMode root paid tip ss line bud
       | @batch h mode extra lock audit rounds inputs capacity lifetime =>
         have checked := reached_batch_source_at (m := m) (old := e.historical) (action := e.action) (session := c.session)
           (attempts := e.attempts) (memo := e.memo) (job := job) (host := host) (lock := lock) (mode := mode)
-          d valid admitted shape enough ready noConflict actionMode profile effects
+          d valid selected.admitted shape enough ready noConflict actionMode profile effects
           ⟨rounds,coordinates,funded.trans (left _ _),paidRow,fun h u start => (inputs host h u start).1,
-            fun h u start => BatchWorkerInputs.delivered admitted sessionWidth d.generationABI (inputs host h u start).2,
+            fun h u start => BatchWorkerInputs.delivered selected.admitted sessionWidth d.generationABI (inputs host h u start).2,
             fun u start => (capacity u start).weaken (funded.trans ((right _ _).trans (right _ _))),
             lifetime,confirm⟩ active
         exact checked.weaken fun _ _ ⟨alive,out,result,after,source,strict,_⟩ =>

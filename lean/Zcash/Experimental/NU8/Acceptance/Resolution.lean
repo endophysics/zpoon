@@ -7,7 +7,8 @@ import all Zcash.Experimental.NU8.Economics.Exec
 @[expose] public section
 
 namespace Zcash.Experimental.NU8.Acceptance
-open Zcash.Primitives
+open Zcash.Primitives Zcash.Accounting.PoolEffects
+open Zcash.Validation.Historical (sourceScheduledLockboxDisbursements)
 
 attribute [local simp] bind pure throw Except.bind Except.pure Functor.map Except.map
 
@@ -39,12 +40,43 @@ inductive ResolutionRows (p : Coins.Parameters) : Nat → List Block.Row → Pro
       (identity : f.txid = r.txid) (roots : Block.Resolver.sameRoots r f = true)
       (tail : ResolutionRows p (i + 1) rs) : ResolutionRows p i (r :: rs)
 
+/-- The selected funding and independently stated economics of the exact
+ordered coin resolution. `read` is the relation for each original frame;
+capacity can derive its byte guards without changing any economic rule. -/
+def ResolutionCoins (read : Coins.Occurrence → Coins.Frame → Prop)
+    (p : Zcash.Network.Historical.Profile) (q : Coins.Request) (out : Coins.Proposal) : Prop :=
+  let base := q.parent.economics
+  Zip219.Context p base.cut.candidate true ∧ Fees.Selected p base.cut ∧
+  q.funding = .feesAndFields out.economics.funding ∧ out.economics.funding.cut = base.cut ∧
+  (0 < q.parameters.epoch ∧ q.parameters.epoch < UInt32.size) ∧
+  ∃ t, Coins.Imported p.consensus base.cut q.parent.entries t ∧
+    Coins.Walk p.consensus base.cut.height read (Coins.retainedIds q.parent)
+      0 ∅ t q.transactions out.rows out.inventory ∧
+    Coins.SignedRows q.parameters out.rows out.signatures ∧
+    Coins.AssessmentSource p base out.economics.funding out.rows out.economics
+
+theorem ResolutionCoins.assessment {read p q out} (h : ResolutionCoins read p q out) :
+    Coins.AssessmentSource p q.parent.economics out.economics.funding out.rows out.economics := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,h⟩ := h
+  exact h
+
+theorem ResolutionCoins.component {p q out} (h : ResolutionCoins (Coins.Original q.parameters) p q out) :
+    Coins.Component p q out := by
+  obtain ⟨ctx,sel,funding,cut,range,t,loaded,walked,signed,money⟩ := h
+  exact ⟨ctx,sel,funding,cut,range,t,loaded,walked,signed,money.assessed⟩
+
+/-- Funding rules not already fixed by the selected context and the actual
+reserve transition. The zero-credit scheduler's arithmetic is derived from
+the actual assessment, not an independent condition on a second block. -/
+def ResolutionFunding (s : State) : Prop :=
+  Economics.Opening s ∧ sourceScheduledLockboxDisbursements s.profile.consensus (s.height + 1) = []
+
 /-- Independent ordered resolution, including exact retained inventory, signing
 and economic rows. It contains no successful parser, resolver, or preparation
 execution. Header checking and primitive construction are separate layers. -/
 structure Resolution (q : Scope) (flight : Policy.Flight) (b : Block.Result)
     (_checked : Block.Checked) (proposal : Coins.Proposal) : Prop where
-  schedule : Economics.Schedule q.before (resolutionSchedule q)
+  funding : ResolutionFunding q.before
   profile : flight.context.profile = q.before.profile
   mode : flight.context.block.mode = .historyAuthorization
   parent : q.before.parent.economics.cut = flight.context.block.cut
@@ -53,8 +85,54 @@ structure Resolution (q : Scope) (flight : Policy.Flight) (b : Block.Result)
   rows : ResolutionRows (resolutionRequest q flight b).parameters 0 b.rows
   epoch : (resolutionRequest q flight b).parameters.epoch = Zcash.Network.NU8.branchId.toNat
   registered : Authorization.Registered
-  component : Coins.Component flight.context.profile
+  coins : ResolutionCoins (Coins.Original (resolutionRequest q flight b).parameters) flight.context.profile
     (Authorization.normalize (resolutionRequest q flight b)) proposal
+
+theorem Resolution.component {q f b checked proposal} (h : Resolution q f b checked proposal) :
+    Coins.Component f.context.profile (Authorization.normalize (resolutionRequest q f b)) proposal :=
+  h.coins.component
+
+theorem Resolution.schedule {q f b checked proposal} (h : Resolution q f b checked proposal) :
+    Economics.Schedule q.before (resolutionSchedule q) := by
+  obtain ⟨ctx,_,_,_,_,_⟩ := h.coins
+  obtain ⟨_,_,_,reserve,_⟩ := h.coins.assessment.settlement
+  rw [h.profile] at ctx reserve
+  exact ⟨ctx,h.funding.1,h.funding.2,reserve.zeroFees,rfl⟩
+
+/-- The actual assessor accepts these exact resolved occurrences and
+returns their prescribed accounting at the retained parent. -/
+theorem Resolution.assessment {q f b checked proposal} (h : Resolution q f b checked proposal) :
+    Coins.assess q.before.profile q.before.parent.economics proposal.economics.funding proposal.rows =
+      .ok proposal.economics := by
+  simpa only [Authorization.normalize, resolutionRequest, h.profile] using h.coins.assessment.complete
+
+private theorem sproutRow {co r d flows} (h : Coins.EconomicReadback co r d flows) :
+    flows.deltas.sprout = 0 := by
+  cases body : r.frame.body <;> cases d <;>
+    simp only [Coins.EconomicReadback, body] at h <;> try contradiction
+  · obtain ⟨_,_,_,_,_,legacy,flow,_⟩ := h
+    rw [flow, legacy] <;> rfl
+  · obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,flow⟩ := h
+    rw [flow] <;> rfl
+
+private theorem sproutRows {co rs es} (h : Coins.EconomicRows co rs es) :
+    (Deltas.sum (es.map fun e => e.flows.deltas)).sprout = 0 := by
+  induction h with
+  | nil => rfl
+  | cons _ read _ ih =>
+    change _ + _ = 0
+    rw [sproutRow read, ih, Int.add_zero]
+
+/-- Every resolved NU8 format leaves Sprout frozen. The worker's final
+unchanged-coordinate check follows from the same ordered settlement, not
+another condition on the proposed balances or on private openings. -/
+theorem Resolution.unchanged {q f b checked proposal} (h : Resolution q f b checked proposal) :
+    q.before.sprout.valueBalance = proposal.economics.after.physical.sprout := by
+  obtain ⟨_,_,rows,_,_,_,_,_,_,_,steps,_⟩ := h.coins.assessment.assessed
+  have indexed := congrArg (·.sprout) (Fees.Installed.sum steps)
+  change proposal.economics.after.physical.sprout =
+    q.before.sprout.valueBalance + (Deltas.sum (proposal.economics.rows.map fun e => e.flows.deltas)).sprout at indexed
+  simpa only [sproutRows rows, Int.add_zero] using indexed.symm
 
 private theorem ResolutionRows.inspect {p i rows} (h : ResolutionRows p i rows) :
     Block.Resolver.inspectRows p i rows = .ok () := by

@@ -612,4 +612,23 @@ theorem Source.admitted {m q x build} (source : Source m q x build)
     ∃ plan answers, Admitted m q x plan build answers :=
   SourceFor.admitted source prepared state (fun _ s => ShieldedSource.realize s) RecoverySource.realize
 
+/-- Independent coin resolution and accounting, source authorization and
+tree/history relations suffice at the actual staged acceptance boundary.
+The ideal backend is constructed; the returned ticket is the one whose
+installed ledger and full source readback are exported. -/
+theorem Source.installed {m q x build} (source : Source m q x build)
+    (prepared : PreparedSource m q x) (state : ConstructibleState m q x)
+    (prior : Fidelity m q.before)
+    (initialS : SaplingTreeValidation.InitialRootAgreement m.pedersen q.before.profile)
+    (initialM : NoteTreeValidation.InitialRootAgreement m.sinsemilla)
+    (eligible : Header.Eligible q x.block) :
+    ∃ (b : Backend Id) (out : Ready q), b.build = build ∧ validateM b q = .ok out ∧
+      out.after = x.after q.before ∧ Acceptance.Source m q out.after ∧
+      out.after.balances = x.proposal.economics.after ∧
+      out.after.nsmValueBalance = x.proposal.economics.change.child := by
+  obtain ⟨_,_,admission⟩ := source.admitted prepared state
+  obtain ⟨b,buildEq,_,truth,out,_,ran,after⟩ :=
+    admitted_progress admission prior initialS initialM eligible
+  exact ⟨b,out,buildEq,ran,after,validateM_sound prior truth ran,after.symm ▸ prepared.resolution.ledger⟩
+
 end Zcash.Experimental.NU8.Acceptance.SourceReplies

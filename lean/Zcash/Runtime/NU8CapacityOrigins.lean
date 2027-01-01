@@ -117,6 +117,32 @@ inductive SourceSpine (m : Meaning) (recipes : SourcePlan) (root : Branch.Path) 
       (source : SourceStep m (recipes f.request.rank) p.image.phase f.generation f.request.block.source image.phase) :
       SourceSpine m recipes root ⟨image,f :: p.frames⟩
 
+/-- Read the newest modern install at its original ranked occurrence and
+actual before-image. The stated assessment is the independent source
+relation, not another successful run or an output supplied by the book. -/
+theorem SourceSpine.latestLedger {m recipes root path child} (spine : SourceSpine m recipes root path)
+    (phase : path.image.phase = .modern child) :
+    ∃ (frame : Frame) (earlier : List Frame) (i : SourceHistory.Input),
+      path.frames = frame :: earlier ∧ recipes frame.request.rank = .modern (coordinates i) ∧
+      SourceHistory.Facts m frame.before.phase.view frame.generation frame.request.block.source i ∧
+      Coins.AssessmentSource frame.before.phase.view.profile frame.before.phase.view.parent.economics
+        i.proposal.economics.funding i.proposal.rows i.proposal.economics ∧
+      child.balances = i.proposal.economics.after ∧
+      child.nsmValueBalance = i.proposal.economics.change.child := by
+  cases spine with
+  | start => simp [Image.phase] at phase
+  | @next prior frame image old before step =>
+    rw [phase] at step
+    generalize rankEq : recipes frame.request.rank = recipe at step
+    generalize parentEq : prior.image.phase = parent at step
+    cases step with
+    | @modern _ _ _ i trees mmr source _ _ =>
+      refine ⟨frame,prior.frames,i,rfl,rankEq,?_,?_,source.resolution.ledger (x := i.fill trees mmr)⟩
+      · simpa only [before,parentEq] using source
+      · rw [before,parentEq]
+        simpa only [Authorization.normalize, resolutionRequest, source.resolution.profile, scope] using
+          source.resolution.coins.assessment
+
 /-- A historical frame's source action follows from the observation for the
 actual indexed check, with the old phase preserved by historical dispatch. -/
 theorem SourceSpine.historical {m recipes root c x mode}

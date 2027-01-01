@@ -35,10 +35,9 @@ theorem facts (book : Book) (b : Bool) {m : Meaning} (calls : Calls m) :
   case framing => exact framing book b valid
   case commitment => exact matchHeader b
   case header => exact headerReady book b calls
-  case unchanged => cases b <;> rfl
   case digests => exact constructible b calls (fits b)
   case resolution =>
-    exact resolve valid book b (cbId_eq b) spendId_eq
+    exact resolve book b (cbId_eq b) spendId_eq
       (component valid book b (cbId_eq b) spendId_eq)
   case coinbase => exact .v5 (cbResolved b) (V5Projection.fields (cb b)) rfl rfl
   case paid => exact paid book b

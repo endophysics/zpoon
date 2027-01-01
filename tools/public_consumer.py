@@ -525,6 +525,7 @@ _HISTORICAL_PROOFS = {
     "SproutInterstitial": "Zcash.Chain.Historical.SproutLifecycle",
 }
 _NU8_PROOFS = {
+    "NU8Acceptance": "Zcash.Experimental.NU8.Acceptance",
     "NU8SaplingInputs": "Zcash.Experimental.NU8.Acceptance.SaplingInputsOpening",
     "NU8SaplingLifecycle": "Zcash.Experimental.NU8.Acceptance.SaplingLifecycle.Local",
     "NU8QuantifiedBatch": "Zcash.Experimental.NU8.Parallel.SpendBatch.Quantified",

@@ -78,7 +78,7 @@ LEGACY_PROOF_CLIENTS = {
     'LocalStatePublication': 'Zcash.Runtime.Historical.StateRecoveryPublication',
     'HistoricalPoseidon': 'Zcash.Chain.Historical.Ironwood.Poseidon',
     'MonetaryPublication': 'Zcash.Runtime.Historical.MonetaryPublication',
-    'NU8MonetaryPublication': 'Zcash.Runtime.NU8MonetaryCharges',
+    'NU8MonetaryPublication': 'Zcash.Runtime.NU8CapacityMoney',
     'NU8Capacity': 'Zcash.Runtime.NU8CapacityMoney',
     'V7Lifecycle': 'Zcash.Runtime.NU8LocalActionLifecycle',
 }

@@ -43,7 +43,6 @@ structure Domain (m : Meaning) (s : Acceptance.State) (g : Nat) (raw : Branch.In
   frame : Capacity.Frame (s.deployment s.profile.consensus.nu8Stop) ⟨raw.raw,0,raw.raw.size⟩ i.flight
   commitment : Block.HeaderMatch Blake2b256.Model.hash i.flight.context.block i.block i.checked
   header : Header.Admissible m.equihash (scope s g raw) i.block i.header
-  unchanged : s.sprout.valueBalance = i.proposal.economics.after.physical.sprout
   projections : Projections m.sha g i.flight.plan i.block
   resolution : ResolutionCost.SourceResolution (scope s g raw) i.flight i.block i.proposal
   coinbase : RecoveryCoinbase ((i.retained s).view (scope s g raw))
@@ -89,7 +88,7 @@ theorem Domain.facts {m s g raw i} (d : Domain m s g raw i) : SourceHistory.Fact
   change raw.raw.size - 0 ≤ 2000000 at bytes
   have small : raw.raw.size ≤ Sha256.Batch.maxInputBytes := by unfold Sha256.Batch.maxInputBytes; omega
   obtain ⟨full,header⟩ := whole_bytes d.frame.policy.wire
-  refine ⟨d.within,d.window,d.history,d.time,frame,d.commitment,d.header,d.unchanged,?_,
+  refine ⟨d.within,d.window,d.history,d.time,frame,d.commitment,d.header,?_,
     d.resolution.complete extent _,d.coinbase,d.paid,d.effects,d.cache⟩
   exact ⟨d.projections.view,inventory,count ▸ frame.count,d.projections.rows,
     d.projections.fingerprint,d.projections.header,Nat.le_trans (Nat.le_of_eq full) small,

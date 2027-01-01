@@ -124,7 +124,7 @@ theorem CircuitSpend.localInstalledBalance {r : BalanceReturns V7CircuitTranscri
   spent.installedBalance binding use.bundle.protocolBinding
 
 /-- The selected local Binding judgment also closes the full per-row
-accounting readback, retaining the actual checked gross and pool steps. -/
+accounting readback, retaining exact turnover and the checked pool steps. -/
 theorem CircuitSpend.localInstalledNet {r : BalanceReturns V7CircuitTranscript} {build auth trees mmr}
     (spent : CircuitSpend use (artifact := artifact) r.assignments assignment raw)
     (step : Transition (ProtocolPedersen.meaning (SaplingLocal.meaning localKeys m))
@@ -134,8 +134,6 @@ theorem CircuitSpend.localInstalledNet {r : BalanceReturns V7CircuitTranscript} 
       economic.flows = {Fees.flows7 v.shielded with transparent := row.flow} ∧
       economic.flows.sapling = Zcash.Accounting.PoolEffects.Flow.ofBalance (projectAssignment assignment).net ∧
       economic.flows.deltas.sapling = -(projectAssignment assignment).net ∧
-      SourceMoney q.before.profile.consensus (economic.gross Zcash.Accounting.PoolEffects.Flow.release) ∧
-      SourceMoney q.before.profile.consensus (economic.gross Zcash.Accounting.PoolEffects.Flow.deposit) ∧
       Coins.EconomicPoolSteps q.before.profile.consensus q.before.balances.physical
         c.prepared.proposal.economics.rows child.balances.physical ∧
       child.sapling.valueBalance = q.before.sapling.valueBalance +

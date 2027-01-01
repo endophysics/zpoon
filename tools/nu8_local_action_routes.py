@@ -2,7 +2,7 @@
 """Focused local Action, Sapling and historical Sprout proof worker checks.
 
 Pass v7-local/inputs and v7-activation/inputs from the existing fixture packet.
-Use --role to run only acceptance or selection. Acceptance uses --miner to
+Use --role selection-economics for a native mixed activation and funding refusal. Acceptance uses --miner to
 produce the two H601 controls, or --controls to reuse them on another host.
 --prepare-only requires only --inputs, --miner and --output.
 """
@@ -604,6 +604,55 @@ def selection(root, exchange, invalid=None, native_comparison=False):
     return {'lightTip': first['tip'], 'replacementTip': installed['tip'], 'crossingTip': sapling.tip(winner)}
 
 
+def selection_economics(root, exchange):
+    """One activation, one wrong subsidy, a short replay and a fresh publication."""
+    from collections import deque
+    from nu8_suffix_negatives import mutate_map
+
+    def checked(tr, raw, height, generation, session):
+        same(tr['scope']['session'], session, 'selected owner')
+        sapling.attempt(tr, raw, height, generation, 'native')
+
+    selector = Selector(exchange, 599, checked)
+    before = selector.current['state']
+    selector.send('policy', limits=dict(anchor='research', retainedFrom=599, maxUndo=None))
+    raw = block(root, crossing.WINNER)
+    cb, *payments = fixtures.transactions(raw)
+    same([t['format'] for t in projection._parsed(raw)['occurrences']],
+         ['v7', 'v7', 'v5', 'v6'], 'mixed activation')
+    last, = deque(fixtures.lines(root / 'heavy.jsonl'), maxlen=1)
+    tip, = last['blocks']
+    parent = bytes.fromhex(tip['request']['sourceHex'])
+    cut = lifecycle.cut(sha((root / 'profile.json').read_bytes()), parent, 600, 600)
+    history = sapling.meta(before)['history']['root']
+    same(fixtures.block_template(raw, [cb, *payments], history, cut), raw, 'original commitments')
+
+    def raise_subsidy(body):
+        n = int.from_bytes(body[4:12], 'little')
+        return body[:4] + (n + 1).to_bytes(8, 'little') + body[12:]
+
+    wrong = mutate_map(cb, 'effects', 1, raise_subsidy)
+    # The policy checks original economic resolution before contextual PoW.
+    bad = frame(fixtures.block_template(raw, [wrong, *payments], history, cut))
+    rank = selector.send('receive', 'pending', parent=0, notice=bad)['rank']
+    refused = selector.send('check', 'rejected', rank=rank, block=bad, budget=1, observe=True)
+    failure, = refused['attempts']
+    same((failure['status'], failure['reason']), ('rejected', 'funding'), 'subsidy mismatch')
+    same(refused['state'], before, 'failed economic preparation changed installed state')
+    rank = selector.admit(raw, 600, 0, frame(raw))
+    expected = selector.send('inspect', rank=rank)['detail']
+    stopped, ticket = selector.publish([rank], interrupt=True)
+    same((stopped['state'], stopped['issued']), (before, []), 'blocked publication changed the incumbent')
+    selector.send('publish', 'stale', observe=True, ticket=ticket['owner'], budget=1)
+    published = selector.publish([rank])
+    same(published['state'], expected, 'freshly published mixed activation')
+    monetary(published['state'], published['monetary'], before, [raw])
+    selected = published['monetary']['selected']
+    need(selected['deferred'] != selected['fdldf'] > 0 and
+         selected['storedReserve'] != balances(before)['storedReserve'], 'undistinguished pool coordinates')
+    return dict(rejected=failure['reason'], parent=balances(before), selected=selected, issued=published['issued'])
+
+
 def selection_sprout(original, exchange):
     """Retain and freshly publish H4; the proof is not a startup-only test."""
     def checked(tr, raw, height, generation, session):
@@ -903,7 +952,7 @@ def run_worker(out, role, paths, fixture, tape, timeout, schedule, *, legacy_h60
     accept = role == 'acceptance'
     if native_auth:
         with (out / 'prefix.jsonl').open('xb') as f:
-            for source in ('replay.jsonl', 'light.jsonl'):
+            for source in ('replay.jsonl', tape or 'light.jsonl'):
                 f.write((fixture / source).read_bytes())
         native, shielded = paths['native'], paths['shielded']
     else:
@@ -939,14 +988,15 @@ def run_worker(out, role, paths, fixture, tape, timeout, schedule, *, legacy_h60
         if growth:
             result['sessionGrowth'] = session_growth(worker, exchange, worker.last_report.body)
         worker.finish()
+    if native_auth:
+        return result
     # Funded fork receipts are replacement input, not its startup prefix.
     if not accept and not legacy_h600:
         covered.extend(entry['job'] for family in ('light', 'heavy')
                        for row in fixtures.lines(fixture / f'{family}.jsonl') for b in row['blocks']
                        for entry in b['finalize']['receipts'] if original_action(entry['job']))
-    if not native_auth:
-        proofs.extend(retained_proofs)
-        provider_checks(out, deployment, covered, local_recovery, proofs=proofs, native_comparison=native_comparison)
+    proofs.extend(retained_proofs)
+    provider_checks(out, deployment, covered, local_recovery, proofs=proofs, native_comparison=native_comparison)
     return result
 
 
@@ -958,7 +1008,7 @@ def main():
     source.add_argument('--controls', type=lambda s: Path(s).resolve())
     source.add_argument('--miner', type=lambda s: Path(s).resolve(), help='existing nu8-suffix-miner executable')
     schedules = ('acceptance', 'selection', 'selection-action', 'selection-sprout')
-    parser.add_argument('--role', choices=schedules, help='run only the selected schedule')
+    parser.add_argument('--role', choices=(*schedules, 'selection-economics'), help='run only the selected schedule')
     parser.add_argument('--native-comparison', action='store_true',
                         help='selection: retain native Sapling, verify Groth16 and modern JoinSplit signatures both ways')
     parser.add_argument('--session-growth', action='store_true',
@@ -984,7 +1034,7 @@ def main():
         roles = tuple(dict.fromkeys(name.partition('-')[0] for name in schedules))
         if recovery_run and 'acceptance' not in roles:
             roles += ('acceptance',)
-        if 'selection' in schedules and args.crossing is None:
+        if any(s in schedules for s in ('selection', 'selection-economics')) and args.crossing is None:
             parser.error('selection requires --crossing')
         if 'acceptance' in schedules and args.controls is None and args.miner is None:
             parser.error('acceptance requires --controls or --miner')
@@ -994,8 +1044,9 @@ def main():
             if path is None or not path.is_file() or not os.access(path, os.X_OK):
                 parser.error(f'provide executable --{role} or set --bins ({path})')
         args.output.mkdir()
-        for role in roles:
-            authorization_options(role, paths[role], legacy / 'profile.json', args.output / f'{role}-options.log')
+        if args.role != 'selection-economics':
+            for role in roles:
+                authorization_options(role, paths[role], legacy / 'profile.json', args.output / f'{role}-options.log')
         result = {}
         if 'acceptance' in schedules:
             controls = args.controls
@@ -1023,6 +1074,11 @@ def main():
                 args.output / 'selection-action', 'selection', paths, legacy, 'advance.jsonl',
                 args.timeout, lambda exchange: selection_action(legacy, exchange),
                 legacy_h600=True, height=599, conditional=True, growth=args.session_growth)
+        if 'selection-economics' in schedules:
+            result['selection-economics'] = run_worker(
+                args.output / 'selection-economics', 'selection', paths, args.crossing, 'heavy.jsonl',
+                args.timeout, lambda exchange: selection_economics(args.crossing, exchange),
+                native_auth=True, height=599)
         if 'selection-sprout' in schedules:
             early = args.output / 'early.jsonl'
             original = iter(fixtures.lines(legacy / 'advance.jsonl'))

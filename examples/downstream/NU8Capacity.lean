@@ -85,17 +85,22 @@ theorem exact_recorded_modern {m s g raw i live action session old attempts memo
           WorkerInputs m effects.refs p action (scope s g raw) (i.fill trees mmr) session job jobs records u) →
       At ((recordedValidators old p action attempts id (fun _ => none) memo budget).modern session (scope s g raw))
         atWorld (fun result next => live next ∧ ∃ out, result = .ok out ∧ out.after = (i.fill trees mmr).after s ∧
-          Source m (scope s g raw) out.after ∧ out.assurance.entries = []) := by
+          Source m (scope s g raw) out.after ∧ out.assurance.entries = [] ∧
+          out.after.balances = i.proposal.economics.after ∧
+          out.after.nsmValueBalance = i.proposal.economics.change.child) := by
   obtain ⟨trees,mmr,jobs,prior,records,canonical,_,selected⟩ := exact_edge session domain allowed localProofs
   obtain ⟨rows,shape⟩ := projected jobs.prepared selected.admitted.obligations.shielded
   refine ⟨trees,mmr,jobs,records,rows,canonical,selected.admitted.obligations,shape,?_⟩
   intro job host cut width modern allocated room spool service
-  exact reached_source_at (job := job) (host := host) domain allowed selected.admitted shape attemptRoom ready
+  refine (reached_source_at (job := job) (host := host) domain allowed selected.admitted shape attemptRoom ready
     compatible mode profile effects
     ⟨allocated,Transport.OldCoordinates.of_modern modern,room.trans (left _ _),spool.modern (room.trans (right _ _)),
       fun cover u opened => (service cover u opened).1,
       fun cover u opened => WorkerInputs.delivered selected sessionWidth domain.generationABI (service cover u opened).2,
-      confirm⟩ start
+      confirm⟩ start).weaken ?_
+  intro _ _ ⟨active,out,ran,same,source,individual⟩
+  exact ⟨active,out,ran,same,source,individual,
+    same.symm ▸ selected.admitted.resolution.ledger (x := i.fill trees mmr)⟩
 
 open Zcash.Runtime in
 /-- The selected payloads are admitted against the actual byte settings
@@ -503,14 +508,17 @@ theorem covered_publication_money {m recipes params root paid tip ss line budget
         ReportOrigin e replay ss root ∧ PublicationDispatch m v ss.book tip s demand result publishedAt ∧
         (∀ axis, administrationAt ss.book tip result.progress axis + demand (.work axis) ≤ inputs (.work axis)) ∧
         result.book.current.active.image.batchEntries = [] ∧
-        ∃ out : SelectedReadback boundary result.book.current.session result.book.current.active,
-          PublicationReplay v ss.book (ticket ss.book tip) result current out) := by
+        SourceSpine m recipes root result.book.current.active ∧
+        (∃ out : SelectedReadback boundary result.book.current.session result.book.current.active,
+          PublicationReplay v ss.book (ticket ss.book tip) result current out ∧
+          ImageAccounting boundary result.book.current.active.image out.live) ∧
+        ∀ other ∈ eligible ss.book, ∃ live, ImageAccounting boundary other.path.image live) := by
   obtain ⟨committed,served⟩ := publish_recorded_money e replay command domain owner anchor (.inl auto) budgetRoom
     funded ready compatible mode effects registered sources
     (fun base cut _ => cleanCut base cut) initial
     output laws current eligibleSpines (.deterministic trivial eligibleClean)
-  exact ⟨committed,served.weaken fun _ _ ⟨r,t,ran,next,ok,origin,priced,admin,clean,money⟩ =>
-    ⟨r,t,ran,next,ok,origin,priced,admin,clean trivial,money⟩⟩
+  exact ⟨committed,served.weaken fun _ _ ⟨r,t,ran,next,ok,origin,priced,admin,clean,readback⟩ =>
+    ⟨r,t,ran,next,ok,origin,priced,admin,clean trivial,readback⟩⟩
 
 /-- Consume the selected native-Sapling / paired-Sprout services in the
 actual served publication. Both the installed book and its money evidence
@@ -552,7 +560,7 @@ theorem comparison_publication_money {m recipes params root paid tip ss line bud
   have reached := (covered_publication_money (boundary := boundary) (comparison deployment key)
     replay command domain auto owner anchor budgetRoom ready rfl mode effects registered
     inputs funded sources cleanCut initial output laws current eligibleSpines eligibleClean).2
-  exact reached.weaken fun _ _ ⟨r,t,ran,next,ok,_,_,_,_,money⟩ => ⟨r,t,ran,next,ok,money⟩
+  exact reached.weaken fun _ _ ⟨r,t,ran,next,ok,_,_,_,_,_,⟨out,replay,_⟩,_⟩ => ⟨r,t,ran,next,ok,out,replay⟩
 
 open Zcash.Runtime Zcash.Runtime.NU8BatchPublication Zcash.Runtime.NU8MonetaryPublication
 open Zcash.Experimental.NU8.Selection.LiveBook (PublishCall)
@@ -619,8 +627,8 @@ theorem conditional_publication_money {m recipes params root tip ss line budget 
     run providers chosen session prior closed frame primitives retirement remaining
   apply At.weaken charged
   intro next report
-  rintro ⟨result,t,ran,installed,published,⟨priced,_,_,money⟩,aligned,_,_,retained,valid,debits⟩
-  exact ⟨result,t,ran,installed,published,aligned,priced,retained,valid.1,valid.2 (safe result t ran),debits,money⟩
+  rintro ⟨result,t,ran,installed,published,⟨priced,_,_,_,⟨out,money,_⟩,_⟩,aligned,_,_,retained,valid,debits⟩
+  exact ⟨result,t,ran,installed,published,aligned,priced,retained,valid.1,valid.2 (safe result t ran),debits,out,money⟩
 
 /-- Strict SpendAuth audit from the funded source publication. No
 conditional rows survive on the incumbent cut, winner or eligible
@@ -683,8 +691,8 @@ theorem audit_publication_money {m recipes params root tip ss line budget s live
   apply audit_served eligibleClean
   apply At.weaken charged
   intro next report
-  rintro ⟨result,t,ran,installed,published,⟨priced,_,clean,money⟩,aligned,_,_,retained,valid,debits⟩
-  exact ⟨result,t,ran,installed,published,⟨aligned,priced,retained,debits,money⟩,clean,valid.2⟩
+  rintro ⟨result,t,ran,installed,published,⟨priced,_,clean,_,⟨out,money,_⟩,_⟩,aligned,_,_,retained,valid,debits⟩
+  exact ⟨result,t,ran,installed,published,⟨aligned,priced,retained,debits,out,money⟩,clean,valid.2⟩
 
 /-- A stopped private suffix and the actual fresh served command use one
 closed owner. Reusing the stale ticket does not visit the worker; fresh

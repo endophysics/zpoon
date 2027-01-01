@@ -27,7 +27,7 @@ WITNESS = 'Tests.NU8Witness.'
 WITNESS_ROOTS = [WITNESS + name for name in (
     'enabled', 'cbId_eq', 'spendId_eq', 'cbAuth_eq', 'spendAuth_eq', 'combine_eq', 'authPair',
     'oldHash', 'firstHash', 'matchHeader', 'headerReady', 'eligible', 'framing', 'constructible',
-    'resolve', 'component', 'walked', 'assessed', 'rows', 'schedule', 'paid',
+    'resolve', 'component', 'walked', 'assessment', 'rows', 'selectedContext', 'resolutionFunding', 'paid',
     'effectsReady', 'extensionEmpty', 'initialMMR', 'initialFidelity',
     'pairFits', 'pairChild', 'cacheReady', 'firstCache', 'facts', 'quiet', 'base', 'active',
     'supplied', 'fromOrigin')]
@@ -140,7 +140,8 @@ def audit_source(modules, roots, full):
             checks += '  requireDirect env `' + PREFIX + root + ' [' + ', '.join(
                 lean_name(PREFIX + dep) for dep in deps) + ']\n'
         for root, deps in {
-                'component': ['walked', 'assessed', 'schedule'],
+                'resolve': ['resolutionFunding'],
+                'component': ['walked', 'assessment', 'selectedContext'],
                 'facts': ['framing', 'matchHeader', 'headerReady', 'constructible', 'resolve', 'component', 'paid',
                           'effectsReady', 'extensionEmpty', 'cacheReady'],
                 'supplied': ['facts', 'initialFidelity', 'initialMMR', 'base', 'active', 'carry', 'reset'],

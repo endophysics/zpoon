@@ -40,4 +40,19 @@ theorem concrete_recorded {m : Meaning} {b : Backend Id} {q : Scope} {out : Read
       q.before q.stop q.input.cursor out.after :=
   (validateM_concreteSha_sound prior header observations sapling action ok).recorded
 
+/-- The ordered economic source is independent of a ready ticket, and the
+returned validator state installs its exact pool, lockbox and reserve values. -/
+theorem source_installs_ledger {m q x build}
+    (economic : PreparedSource m q x) (authorization : SourceReplies.Source m q x build)
+    (state : ConstructibleState m q x) (prior : Fidelity m q.before)
+    (sapling : SaplingTreeValidation.InitialRootAgreement m.pedersen q.before.profile)
+    (modern : NoteTreeValidation.InitialRootAgreement m.sinsemilla)
+    (time : Header.Eligible q x.block) :
+    ∃ (b : Backend Id) (out : Ready q), b.build = build ∧ validateM b q = .ok out ∧
+      Source m q out.after ∧ out.after.balances = x.proposal.economics.after ∧
+      out.after.nsmValueBalance = x.proposal.economics.change.child := by
+  obtain ⟨b,out,selected,ran,_,source,balances,reserve⟩ :=
+    authorization.installed economic state prior sapling modern time
+  exact ⟨b,out,selected,ran,source,balances,reserve⟩
+
 end Downstream.NU8Acceptance

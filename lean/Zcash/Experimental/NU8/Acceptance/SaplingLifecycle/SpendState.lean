@@ -87,27 +87,12 @@ structure AccountingAt (before after : State) (c : Economics.Candidate) (rows : 
   delta : publicBalance = Fees.delta v.envelope 2
   indexed : ∃ e, c.prepared.proposal.economics.rows[i]? = some e ∧ e.resolved = r ∧
     Coins.EconomicReadback before.profile.consensus r e.detail e.flows ∧
-    SourceMoney before.profile.consensus (e.gross Flow.release) ∧
-    SourceMoney before.profile.consensus (e.gross Flow.deposit) ∧
+    e.flows.transparent = r.flow ∧
     ShieldedState.poolDelta .sapling e.flows.deltas = -publicBalance
   zip219 : Zip219.Permitted true (Fees.saplingFacts v.shielded)
   installed : after.sapling.valueBalance = before.sapling.valueBalance -
     (((rows.take i).map (·.balance .sapling)).sum + publicBalance +
       ((rows.drop (i+1)).map (·.balance .sapling)).sum)
-
-private theorem rowChecks {co xs es} (h : Coins.EconomicRows co xs es) {i : Nat} {row}
-    (found : xs[i]? = some row) :
-    ∃ e, es[i]? = some e ∧ e.resolved = row ∧ Coins.EconomicReadback co row e.detail e.flows ∧
-      SourceMoney co (e.gross Flow.release) ∧ SourceMoney co (e.gross Flow.deposit) := by
-  induction h generalizing i with
-  | nil => simp at found
-  | @cons r rs x xs same read release deposit later ih =>
-    cases i with
-    | zero =>
-      have eq : r = row := Option.some.inj found
-      subst row
-      exact ⟨x,rfl,same,read,release,deposit⟩
-    | succ i => exact ih found
 
 private theorem accounting {m q child build c work replies a trees mmr i row v digests owned bundle}
     (step : Transition m q child build c work replies a trees mmr)
@@ -117,7 +102,7 @@ private theorem accounting {m q child build c work replies a trees mmr i row v d
     AccountingAt q.before child c work.effects.rows i row v owned := by
   have assessed := step.contextual.assessed.2.2.1
   rw [step.sameRows] at assessed
-  obtain ⟨e, atE, same, read, release, deposit⟩ := rowChecks assessed atRow
+  obtain ⟨e, atE, same, read⟩ := assessed.index atRow
   have field : (ShieldedState.events row).balance .sapling = owned := by
     simp only [ShieldedState.Events.balance,ShieldedState.Events.bundle,atBundle,Option.map_some,Option.getD_some,balance]
   have delta := field.symm.trans (ShieldedState.modern_linked_balance body read).1
@@ -125,7 +110,7 @@ private theorem accounting {m q child build c work replies a trees mmr i row v d
   rw [field] at flow
   have zip := ShieldedState.economic_zip219 read
   rw [body] at zip
-  refine ⟨delta,⟨e,atE,same,read,release,deposit,by omega⟩,zip,?_⟩
+  refine ⟨delta,⟨e,atE,same,read,read.transparent,by omega⟩,zip,?_⟩
   obtain ⟨bound, readAt⟩ := List.getElem?_eq_some_iff.mp atEvent
   have split : work.effects.rows.take i ++ (ShieldedState.events row) :: work.effects.rows.drop (i+1) =
       work.effects.rows := by

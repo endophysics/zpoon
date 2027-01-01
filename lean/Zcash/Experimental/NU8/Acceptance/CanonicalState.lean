@@ -608,7 +608,7 @@ theorem admitted_from_witness {m : Meaning} {q : Scope} {x : Prescription} {plan
     constructible_from_witness effectsSource witness
   have sourceY : PreparedSource m q y := by
     rw [same]
-    exact ⟨⟨source.domain, source.framing, source.commitment, source.header, source.unchanged⟩,
+    exact ⟨⟨source.domain, source.framing, source.commitment, source.header⟩,
       source.digests, source.resolution, source.coinbase, source.paid⟩
   have obligationsY : Obligations m q y plan build r := by
     rw [same]

@@ -24,6 +24,23 @@ structure PreparedSource (m : Meaning) (q : Scope) (x : Prescription) : Prop
   coinbase : RecoveryCoinbase (x.view q)
   paid : Economics.Payouts (resolutionSchedule q).required x.proposal.rows
 
+theorem PreparedSource.unchanged {m q x} (s : PreparedSource m q x) :
+    q.before.sprout.valueBalance = x.proposal.economics.after.physical.sprout :=
+  s.resolution.unchanged
+
+/-- The state prescription installs the assessed physical pools, both
+lockboxes and the materialized reserve. Sprout is copied from the parent
+because the assessed write at that coordinate is the identity. -/
+theorem Resolution.ledger {q : Scope} {x : Prescription}
+    (s : Resolution q x.flight x.block x.checked x.proposal) :
+    (x.after q.before).balances = x.proposal.economics.after ∧
+      (x.after q.before).nsmValueBalance = x.proposal.economics.change.child := by
+  refine ⟨?_,rfl⟩
+  have frozen := s.unchanged
+  rcases same : x.proposal.economics.after with ⟨⟨t,z,sap,orch,iron⟩,d,f⟩
+  rw [same] at frozen
+  simp only [Prescription.after, State.balances, same, frozen]
+
 /-- Projection used for scoping replies, not a way of issuing a candidate.
 A separate theorem constructs the unique candidate on *both* routes. -/
 structure Demanded (q : Scope) (x : Prescription) (c : Economics.Candidate) : Prop where

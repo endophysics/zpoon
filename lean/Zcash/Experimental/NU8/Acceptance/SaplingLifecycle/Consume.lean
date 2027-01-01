@@ -161,7 +161,7 @@ theorem ConcreteSpend.checkedSteps {extract assignment w build auth trees mmr}
     Fees.delta v.envelope 2 = assignment.net ∧
     Coins.EconomicPoolSteps q.before.profile.consensus q.before.balances.physical
       c.prepared.proposal.economics.rows child.balances.physical := by
-  obtain ⟨net,_,_,_,_,_,_,_,_,steps,_⟩ := SaplingInputs.v7PairedInstalledNet
+  obtain ⟨net,_,_,_,_,_,_,steps,_⟩ := SaplingInputs.v7PairedInstalledNet
     (m := ProtocolPedersen.meaning m) step accepted.bundle spend.assignmentAt binding
   exact ⟨net,steps⟩
 

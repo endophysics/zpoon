@@ -48,7 +48,6 @@ structure RawTransition (m : Meaning) (q : Scope) (x : Prescription) : Prop wher
   framing : Framing (q.before.deployment q.stop) q.input x.flight
   commitment : Block.HeaderMatch Blake2b256.Model.hash x.flight.context.block x.block x.checked
   header : Header.Admissible m.equihash q x.block x.header
-  unchanged : q.before.sprout.valueBalance = x.proposal.economics.after.physical.sprout
 
 /-- Both maintained validators must return the very same ticket (including
 resource charges) and the independently prescribed complete child. -/

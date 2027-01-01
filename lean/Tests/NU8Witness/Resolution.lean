@@ -94,45 +94,19 @@ theorem rows (book : Book) (b : Bool)
   · exact .cons 0 _ _ _ rfl rfl cbOriginal rfl rfl
       (.cons 1 _ _ _ rfl rfl spendOriginal rfl rfl (.nil _))
 
-theorem schedule (valid : Zip219.Deployment profile) (book : Book) (b : Bool) :
-    Economics.Schedule (job book b).before (resolutionSchedule (job book b)) := by
-  unfold Economics.Schedule Economics.FundingSchedule
-  refine ⟨?_, ?_, ?_, ?_, rfl⟩
-  · refine ⟨?_, ?_, ?_⟩
-    · cases b <;> exact valid
-    · cases b
-      · constructor
-        · rfl
-        · change 499 < 2^32
-          decide
-      · constructor
-        · rfl
-        · change 500 < 2^32
-          decide
-    · cases b
-      · constructor
-        · intro _
-          exact ⟨499, rfl, by change 499 ≤ 498 + 1; decide⟩
-        · intro _
-          rfl
-      · constructor
-        · intro _
-          exact ⟨499, rfl, by change 499 ≤ 499 + 1; decide⟩
-        · intro _
-          rfl
-  · cases b <;> (intro _; rfl)
-  · cases b <;> rfl
+theorem selectedContext (valid : Zip219.Deployment profile) (book : Book) (b : Bool) :
+    Zip219.Context (flight b).context.profile (job book b).before.cut.candidate true := by
+  refine ⟨?_, ?_, ?_⟩
+  · cases b <;> exact valid
   · cases b
-    · change ∃ basis, Fees.ReserveSource profile.consensus 499 0 0 0 basis
-      have present : (Fees.reserve profile.consensus 499 0 0 0).isSome = true := by decide +kernel
-      cases h : Fees.reserve profile.consensus 499 0 0 0 with
-      | none => rw [h] at present; contradiction
-      | some basis => exact ⟨basis, (Fees.reserve_iff ..).mp h⟩
-    · change ∃ basis, Fees.ReserveSource profile.consensus 500 0 0 0 basis
-      have present : (Fees.reserve profile.consensus 500 0 0 0).isSome = true := by decide +kernel
-      cases h : Fees.reserve profile.consensus 500 0 0 0 with
-      | none => rw [h] at present; contradiction
-      | some basis => exact ⟨basis, (Fees.reserve_iff ..).mp h⟩
+    · exact ⟨rfl, by change 499 < 2^32; decide⟩
+    · exact ⟨rfl, by change 500 < 2^32; decide⟩
+  · cases b
+    · exact ⟨fun _ => ⟨499, rfl, by change 499 ≤ 498 + 1; decide⟩, fun _ => rfl⟩
+    · exact ⟨fun _ => ⟨499, rfl, by change 499 ≤ 499 + 1; decide⟩, fun _ => rfl⟩
+
+theorem resolutionFunding (book : Book) (b : Bool) : ResolutionFunding (job book b).before := by
+  exact ⟨by cases b <;> (intro _; rfl), by cases b <;> rfl⟩
 
 def loaded (b : Bool) : Coins.Table :=
   let q := Authorization.normalize (resolutionRequest (job ∅ b) (flight b) (block b))

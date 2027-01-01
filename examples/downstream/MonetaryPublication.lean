@@ -37,7 +37,9 @@ theorem full_local_selected
       (∀ block ∈ source.trace.drop prior.length, selection.Chosen block.selected ∧
         ∃ member, FullLocalSelected (extract block.edge member) block.selected) ∧
       (∀ block ∈ source.trace, ReplaySelected block.selected) ∧
-      CutAgreement base.state (Inventory.initial notes) result.book.current.active.state live (skippedValue (prior ++ fresh)) ∧
+      PoolAgreement base.state (Inventory.initial notes) result.book.current.active.state live (skippedValue (prior ++ fresh)) ∧
+      ((∀ edge ∈ prior ++ fresh, SproutFrozen edge.result.commitments.projection.block) →
+        CutAgreement base.state (Inventory.initial notes) result.book.current.active.state live (skippedValue (prior ++ fresh))) ∧
       assetValue result.book.current.active.state live + skippedValue (prior ++ fresh) =
         assetValue base.state (Inventory.initial notes) + scheduledIssuance base.state result.book.current.active.state +
           seedCredit base.state result.book.current.active.state := by
@@ -46,6 +48,7 @@ theorem full_local_selected
     publishFullLocal laws keysSelected pedersen hash cut incumbent old before contenders withinCut ran success extract selection security
   exact ⟨selected, prior, fresh, live, source, work, agreement, retains.trans fixed,
     fun block mem => ⟨opens block mem, (opens block mem).authorizedAt⟩, verified, agree,
+    source.history.frozenAgreement cut.openings.valid,
     by simpa only [source.history.loss_zero, Int.add_zero] using value⟩
 
 open Zcash.Validation.Historical (StateInvariant) in

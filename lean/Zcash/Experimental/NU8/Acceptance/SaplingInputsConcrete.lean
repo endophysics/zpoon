@@ -132,7 +132,7 @@ theorem V7BundleAt.net {native : MixedShielded.Primitives}
 
 /-- One actual economic row with the original resolver occurrence, the
 signed wire balance and its opposite physical Sapling contribution. The
-remaining pool coordinates and actual gross/checked steps are retained. -/
+remaining pool coordinates, exact turnover, and checked steps are retained. -/
 theorem v7InstalledNet {m q child build c w a trees mmr answers} {assignment : Witnesses}
     (step : Transition m q child build c w answers a trees mmr)
     (h : V7BundleAt c.prepared w.plan answers.shielded i tx r v s bs k b rep e m.shielded)
@@ -168,20 +168,6 @@ theorem v7InstalledNet {m q child build c w a trees mmr answers} {assignment : W
     rw [same,step.writes.ledger.1]
     exact ⟨economic,atE,resolved,flow,contribution,physical,steps,congrArg (·.sapling) sum⟩
 
-private theorem gross_at {co rs rows} {i : Nat} {e : Coins.EconomicRow}
-    (checked : Coins.EconomicRows co rs rows) (selected : rows[i]? = some e) :
-    Zcash.Validation.Historical.SourceMoney co (e.gross Flow.release) ∧
-      Zcash.Validation.Historical.SourceMoney co (e.gross Flow.deposit) := by
-  induction checked generalizing i with
-  | nil => simp at selected
-  | cons _ _ release deposit _ ih =>
-    cases i with
-    | zero =>
-      simp only [List.getElem?_cons_zero,Option.some.injEq] at selected
-      subst e
-      exact ⟨release,deposit⟩
-    | succ i => exact ih selected
-
 /-- The stronger composition consumes the exact assignment already available
 to the weaker Spend/Output theorem. It does not take a precomputed final
 balance, a caller-owned economic row or another verifier success. -/
@@ -195,15 +181,12 @@ theorem v7PairedInstalledNet {m q child build c w a trees mmr answers} {assignme
       ∃ economic, c.prepared.proposal.economics.rows[i]? = some economic ∧ economic.resolved = r ∧
         economic.flows = {Fees.flows7 v.shielded with transparent := r.flow} ∧
         economic.flows.sapling = Flow.ofBalance assignment.net ∧ economic.flows.deltas.sapling = -assignment.net ∧
-        Zcash.Validation.Historical.SourceMoney q.before.profile.consensus (economic.gross Flow.release) ∧
-        Zcash.Validation.Historical.SourceMoney q.before.profile.consensus (economic.gross Flow.deposit) ∧
         Coins.EconomicPoolSteps q.before.profile.consensus q.before.balances.physical
           c.prepared.proposal.economics.rows child.balances.physical ∧
         child.sapling.valueBalance = q.before.sapling.valueBalance +
           (Deltas.sum (c.prepared.proposal.economics.rows.map fun e => e.flows.deltas)).sapling := by
   have net := h.net proofs paired
   obtain ⟨economic,position,row,flows,contribution,delta,steps,installed⟩ := v7InstalledNet step h net
-  obtain ⟨release,deposit⟩ := gross_at step.economic.ready.assessed.2.2.1 position
-  exact ⟨net,economic,position,row,flows,contribution,delta,release,deposit,steps,installed⟩
+  exact ⟨net,economic,position,row,flows,contribution,delta,steps,installed⟩
 
 end Zcash.Experimental.NU8.Acceptance.SaplingInputs

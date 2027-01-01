@@ -1,4 +1,4 @@
-import Zcash.Runtime.NU8MonetaryCharges
+import Zcash.Runtime.NU8CapacityMoney
 
 open Zcash.Experimental.NU8 Acceptance Monetary Parallel.SpendBatch
 open Zcash.Runtime.NU8MonetaryPublication
@@ -452,3 +452,36 @@ example {d check m root old memo p base initialWitness subsequent past historica
   exact ⟨same,⟨opened,used.accounting cut history activation⟩,⟨cs,charged⟩,ordered⟩
 
 end WorkerMonetary
+
+section ServedEconomicSource
+open Zcash.Runtime.NU8Capacity.Selection
+
+/-- Consume the source and monetary evidence of `publish_recorded_money`
+at the actually installed session. The winner's openings are not used to
+account for a retained competing image. -/
+example {m p recipes root e replay installed ss line invocation key budget s}
+    {boundary : Boundary m p}
+    (served : ServedSelection e replay installed ss line invocation key budget s (fun result _ =>
+      SourceSpine m recipes root result.book.current.active ∧
+      (∃ opened : SelectedReadback boundary result.book.current.session result.book.current.active,
+        ImageAccounting boundary result.book.current.active.image opened.live) ∧
+      ∀ other ∈ Selection.eligible ss.book, ∃ live, ImageAccounting boundary other.path.image live)) :
+    Zcash.Runtime.NU8Capacity.At (servedPublication e replay installed ss line invocation) s (fun next _ =>
+      (∀ child, next.book.current.active.image.phase = .modern child →
+        ∃ (frame : Selection.Frame) (i : SourceHistory.Input),
+          next.book.current.active.frames.head? = some frame ∧
+          SourceHistory.Facts m frame.before.phase.view frame.generation frame.request.block.source i ∧
+          Coins.AssessmentSource frame.before.phase.view.profile frame.before.phase.view.parent.economics
+            i.proposal.economics.funding i.proposal.rows i.proposal.economics ∧
+          child.balances = i.proposal.economics.after ∧
+          child.nsmValueBalance = i.proposal.economics.change.child) ∧
+      (∃ live, ImageAccounting boundary next.book.current.active.image live) ∧
+      ∀ other ∈ Selection.eligible ss.book, ∃ live, ImageAccounting boundary other.path.image live) := by
+  apply served.weaken
+  rintro _ _ ⟨_,_,_,rfl,_,spine,⟨opened,assets⟩,retained⟩
+  refine ⟨?_,⟨opened.live,assets⟩,retained⟩
+  intro child phase
+  obtain ⟨frame,_,i,stack,_,source,economic,balances,reserve⟩ := spine.latestLedger phase
+  exact ⟨frame,i,by simp [stack],source,economic,balances,reserve⟩
+
+end ServedEconomicSource

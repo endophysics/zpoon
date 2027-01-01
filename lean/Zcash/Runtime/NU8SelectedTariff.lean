@@ -15,7 +15,11 @@ theorem edge_supply_allowance {recipes e budget m deterministic live refs disk c
     (empty : x.block.receipts.isEmpty = true)
     (edge : EdgeSupply recipes e budget m deterministic (live := live) refs disk c x s price after) :
     EdgeAllowance m c x price := by
-  obtain ⟨i,trees,mmr,plan,r,rows,job,cut,width,extra,_,_,_,_,admitted,_,_,_,_,rfl,_⟩ := edge
+  obtain ⟨i,_,domain,allowed,supply⟩ := edge
+  obtain ⟨trees,mmr,plan,original,canonical,admitted⟩ := domain.admitted allowed
+  obtain ⟨localSource,deliver⟩ := supply trees mmr plan original canonical admitted
+  obtain ⟨r,selected⟩ := localSource.admitted c.session admitted
+  obtain ⟨rows,job,_,_,_,_,_,_,_,rfl,_⟩ := deliver r selected
   let parent := c.active.image.phase.view
   let raw := x.block.source
   have producer : Covers (workerNeed m parent c.generation raw i e.providers e.action c.session job plan r rows)

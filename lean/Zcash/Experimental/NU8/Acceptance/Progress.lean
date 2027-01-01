@@ -86,7 +86,7 @@ theorem scoped_complete {m q x plan r} {b : Backend Id}
   obtain ⟨inputs,effect,trees,ran,history⟩ := s.construction.complete available prior initialS initialM demand
   obtain ⟨planned,a,auth,money⟩ := s.authorized demand
     ⟨x.block,(x.view q).request,x.proposal,x.proposal.rows.map ShieldedState.events,x.fresh,inputs⟩
-  exact issue_progress s.toRawTransition eligible available demand pureOk stageOk effect rfl rfl
+  exact issue_progress s.toPreparedSource eligible available demand pureOk stageOk effect rfl rfl
     planned auth money trees ran history
 
 /-- Ideal availability is constructive. No existentially chosen provider or

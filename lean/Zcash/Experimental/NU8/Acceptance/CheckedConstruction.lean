@@ -104,7 +104,7 @@ theorem ConstructibleState.complete {m q x plan r b c}
 is discharged by a source theorem in `scoped_complete`. The private ticket
 is obtained through `issue`, never by exposing its constructor to clients. -/
 theorem issue_progress {m q x plan r b c e a}
-    (source : RawTransition m q x) (eligible : Header.Eligible q x.block)
+    (source : PreparedSource m q x) (eligible : Header.Eligible q x.block)
     (real : Realizes m q x plan r b) (demand : Demanded q x c)
     (pureOk : Economics.prepare m.sha q = .ok c)
     (stageOk : Economics.staged (Digest.send m.sha) q = .ok c)

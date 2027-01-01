@@ -17,19 +17,20 @@ set_option maxHeartbeats 1500000
 private theorem funding (b : Bool) :
     (resolutionSchedule (job ∅ b)).subsidy = reward ∧
     (resolutionSchedule (job ∅ b)).funding.deposits = [] := by
-  cases b <;> decide +kernel
+  cases b <;> exact ⟨rfl,rfl⟩
 
 /-- The selected cut and parent table come from the retained child, not
 from the proposed residual inventory. Old-format rows have no V7 roots. -/
 theorem component (valid : Zip219.Deployment profile) (book : Book) (b : Bool)
     (hc : (Identity.V5.digest Blake2b256.Model.hash (cb b)).raw = coinId b)
     (hs : (Identity.V5.digest Blake2b256.Model.hash spend).raw = spendId) :
-    Coins.Component (flight b).context.profile
+    ResolutionCoins (Coins.Original (resolutionRequest (job book b) (flight b) (block b)).parameters)
+      (flight b).context.profile
       (Authorization.normalize (resolutionRequest (job book b) (flight b) (block b))) (proposal b) := by
-  refine ⟨?_,?_,?_,?_,?_,loaded b,?_,walked book b hc hs,?_,assessed book b⟩
+  refine ⟨?_,?_,?_,?_,?_,loaded b,?_,walked book b hc hs,?_,assessment book b⟩
   · cases b
-    · exact (schedule valid book false).1
-    · exact (schedule valid book true).1
+    · exact selectedContext valid book false
+    · exact selectedContext valid book true
   · cases b <;> exact ⟨rfl,rfl,Zcash.Types.Hash32.toWireBytes_size _,rfl,rfl⟩
   · have eq := congrArg (fun p : Int × List (Nat × Int) => Fees.Scope.feesAndFields
         ⟨(resolutionSchedule (job ∅ b)).cut,p.1,p.2⟩)
