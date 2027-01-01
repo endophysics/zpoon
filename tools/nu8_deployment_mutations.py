@@ -56,8 +56,8 @@ CASES = [
      'p.consensus.nu8Stop.all (fun stop => height < stop) = true',
      'p.consensus.nu8Stop.all (fun stop => height ≤ stop) = true', 'Cutoff', None),
     ('capability-as-rejection', DOMAIN, DOMAIN,
-     'if enabled p a = false then .error (.unsupported (exclusion p a))',
-     'if enabled p a = false then .error (.rejected (exclusion p a))', 'Capability', None),
+     'if enabled p a = false then .error (.deployment (exclusion p a))',
+     'if enabled p a = false then .error (.rejected (.policy (.selection .unsupported)))', 'Capability', None),
     ('obsolete-seed', STATE, STATE,
      '0,s.nsmValueBalance,s.prefix⟩',
      '0,s.nsmValueBalance + (s.profile.consensus.nu7.map fun params => params.initialNsmValueBalance).getD 0,s.prefix⟩', 'Seed', None),
@@ -69,7 +69,8 @@ CASES = [
      'deferredValueBalance := x.balances.deferred, fdldf := q.before.fdldf,', 'Writes', None),
     ('local-future-permanent', HEADER, PREFIX + 'HeaderProofs',
      '            else .error .timeDeferred',
-     '            else .error (.rejected "header context")', None, 'Admissible.deferred'),
+     '            else .error (.rejected (.header (.context (.rejected .prepare .headerTime))))',
+     None, 'Admissible.deferred'),
     ('premature-mmr-reset', HISTORY, PREFIX + 'HistoryProofs',
      'let base := if p.start = s.height + 1 then Frontier.empty else retained',
      'let base := Frontier.empty', None, 'construct_sound'),
@@ -81,7 +82,7 @@ CASES = [
      'let .ok () := (Except.error (domainFailure q) : Except Failure Unit) | return .error (domainFailure q)\n  backend.milestone "admitted"', None, 'PreparedSource.deferred'),
     ('reject-eligible-staged', READY, PREFIX + 'Progress',
      '| .ok w =>\n      backend.milestone "planned"',
-     '| .ok w =>\n      let .ok () := (Except.error (.rejected "eligible mutation") : Except Failure Unit) | return .error (.rejected "eligible mutation")\n      backend.milestone "planned"', None, 'issue_progress'),
+     '| .ok w =>\n      let .ok () := (Except.error (.rejected .payout) : Except Failure Unit) | return .error (.rejected .payout)\n      backend.milestone "planned"', None, 'issue_progress'),
     ('nested-impossible', PREFIX + 'Progress', PREFIX + 'Progress',
      '  obligations : Obligations m q x plan build r\n',
      '  obligations : Obligations m q x plan build r\n  impossible : False\n', 'Premise', None),
@@ -118,28 +119,32 @@ def relative(module):
 
 
 def soundness_tactic_repair(text, name):
-    """Prove the unchanged success-implies-soundness theorem vacuously.
-
-    A reject-all implementation makes its success premise impossible. Replace
-    only that theorem's proof, never its statement, with the contradiction.
-    """
-    if name == 'reject-eligible-staged':
-        start = text.index('theorem validateM_steps ')
+    """Adapt only proofs whose successful stages the mutation makes unreachable."""
+    def replace_proof(text, theorem, endpoint, proof):
+        start = text.index('theorem ' + theorem + ' ')
         body = text.index(':= by\n', start) + len(':= by\n')
-        finish = text.index('\nend Zcash.Experimental.NU8.Acceptance', body)
-        return (text[:body] +
-                '  simp only [validateM,bind,pure,Header.checkM_id] at ok\n'
-                '  split at ok <;> try contradiction\n'
-                '  split at ok <;> try contradiction\n'
-                '  split at ok <;> simp_all\n' + text[finish:])
-    staged = name == 'reject-all-staged'
-    theorem = 'validateM_steps' if staged else 'validate_steps'
-    endpoint = '\nend Zcash.Experimental.NU8.Acceptance' if staged else '\ntheorem validateM_steps'
-    start = text.index('theorem ' + theorem + ' ')
-    body = text.index(':= by\n', start) + len(':= by\n')
-    finish = text.index(endpoint, body)
-    operation = 'validateM' if staged else 'validate'
-    return text[:body] + '  simp [' + operation + ', bind, Except.bind] at ok\n' + text[finish:]
+        finish = text.index(endpoint, body)
+        return text[:body] + proof + text[finish:]
+    if name == 'reject-all-pure':
+        theorem = 'validateGuarded_steps'
+        endpoint = '\ntheorem validate_steps'
+        proof = '  simp [validateGuarded, bind, Except.bind] at ok\n'
+    else:
+        theorem = 'validateWithM_steps'
+        endpoint = '\nprivate theorem mapped_ok'
+        if name == 'reject-eligible-staged':
+            proof = ('  simp only [validateWithM,bind,pure,Header.checkM_id] at ok\n'
+                     '  split at ok <;> try contradiction\n'
+                     '  split at ok <;> try contradiction\n'
+                     '  split at ok <;> simp_all\n')
+        else:
+            proof = '  simp [validateWithM, bind, pure] at ok\n'
+    text = replace_proof(text, theorem, endpoint, proof)
+    if name == 'reject-all-pure':
+        return text
+    return replace_proof(text, 'validateM_authorization_agrees',
+                         '\nend Zcash.Experimental.NU8.Acceptance',
+                         '  simp only [validateBatchM,validateM,validateWithM,bind,pure]\n')
 
 
 def repair_record(module, original, altered):
@@ -182,13 +187,19 @@ def witness_error(result, witness, path):
     return bool(errors)
 
 
-def discriminator_valid(name, baseline, mutant):
+def discriminator_baseline(name, baseline):
     diagnostic = baseline['stdout'] + baseline['stderr']
     filename, field = DISCRIMINATORS[name]
     errors = re.findall(r'(?m)^.*' + re.escape(filename) + r':\d+:\d+: error[^\n]*', diagnostic)
     expected = 'error: unsolved goals' if field is None else f'error(lean.invalidField): Invalid field `{field}`'
+    if field is None and 'Except.error (Failure.rejected Rule.payout)' not in diagnostic:
+        return False
     return (baseline['returncode'] not in (0, None) and len(errors) == 1
-            and expected in errors[0] and mutant['returncode'] == 0)
+            and expected in errors[0])
+
+
+def discriminator_valid(name, baseline, mutant):
+    return discriminator_baseline(name, baseline) and mutant['returncode'] == 0
 
 
 def save(path, data):

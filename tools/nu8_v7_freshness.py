@@ -5,8 +5,11 @@ import json
 from pathlib import Path
 import sys
 
+from nu8_parallel_batch_publication import check_attempt_identity, check_failure
+from nu8_reports import iter_wire
 from nu8_v7_lifecycle import NAMES, PROFILE, digest, lines, read_json, require, reverse
 from nu8_v7_spend_issue import ROOT
+from report_transport import cause_schema, identical
 
 NAMES_NEGATIVE = ('same-transaction', 'later-transaction', 'subsequent-block')
 
@@ -97,7 +100,7 @@ def execute(a):
             r=send('receive',parent=parent,notice=frame)
             require(r['status']=='pending',f'unexpected receive: {name}')
             rank=r['rank']; comparison=send('check',rank=rank,block=frame,budget=1)
-            checked[name]={k:comparison[k] for k in ('attempts','status','disposition') if k in comparison}
+            checked[name]={k:comparison[k] for k in ('causeSchema','attempts','status','disposition') if k in comparison}
             return rank, comparison
         require(send('policy',limits=dict(anchor='research',retainedFrom=599,maxUndo=None))['status']=='checked','selection policy')
         rank=0
@@ -112,8 +115,25 @@ def execute(a):
         send('inspect',rank=rank,observe=True)
         check(NAMES_NEGATIVE[2],rank)
         child.finish()
-    (a.out/'observed.json').write_bytes(wire(checked))
+    with (a.out/'observed.json').open('wb') as stream:
+        stream.writelines(iter_wire(checked))
     read(a.out)
+
+
+def check_duplicate(row, owner, fingerprint, label):
+    attempts = row['attempts']
+    require(row['status']=='rejected' and len(attempts)==1, label+' did not reach inventory refusal')
+    attempt, = attempts
+    schema = cause_schema(row, None)
+    if schema:
+        check_attempt_identity(attempt, fingerprint, owner[0])
+        require(attempt['generation'] == owner[1] and attempt['status'] == 'rejected',
+                label+' foreign or non-rejected inventory attempt')
+    check_failure(attempt,
+                  'Zcash.Experimental.NU8.ShieldedState.Inventory.Error.duplicate (Zcash.Experimental.NU8.ShieldedState.Pool.ironwood)',
+                  'duplicate nullifier', label, schema=schema, pool='ironwood')
+    require(attempt['earlySource']==fingerprint and not attempt['action'],
+            label+' did not stop at nullifier freshness')
 
 
 def read(out):
@@ -147,12 +167,15 @@ def read(out):
                 f'wrong original or duplicate identity: {name}')
         idx,= [i for i,r in enumerate(requests) if r['op']=='check' and r['block']['sourceHex']==source]
         row=rows[idx+1]
-        require(row['status']==ok[name]['status'] and row['attempts']==ok[name]['attempts'],f'not actual scoped observation: {name}')
-        attempts=row['attempts']
-        require(row['status']=='rejected' and len(attempts)==1 and
-                attempts[0]['reason']=='Zcash.Experimental.NU8.ShieldedState.Inventory.Error.duplicate (Zcash.Experimental.NU8.ShieldedState.Pool.ironwood)' and
-                attempts[0]['earlySource']==scope['negatives'][name] and not attempts[0]['action'],
-                f'did not reach expected nullifier freshness: {name}')
+        schema = cause_schema(ok[name], cause_schema(row, None))
+        actual, recorded = row['attempts'], ok[name]['attempts']
+        if schema:
+            # The auxiliary copy binds the same observation, not its diagnostic prose.
+            actual, recorded = ([{k: v for k, v in a.items() if k != 'reason'} for a in attempts]
+                                for attempts in (actual, recorded))
+        require(row['status']==ok[name]['status'] and identical(actual, recorded),
+                f'not actual scoped observation: {name}')
+        check_duplicate(row, requests[idx]['owner'], scope['negatives'][name], name)
         results[name]=row['status']
     states=[r['detail']['historical'] for r in rows if r.get('detail') and r['detail']['historical']['snapshot'][0]['state']['height'] in (603,604)]
     old,new=states

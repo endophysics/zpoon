@@ -2,9 +2,13 @@ module
 
 public import Zcash.Runtime.NU8LateCollect
 public import Zcash.Runtime.NU8AttemptCapacityBatch
+public import Zcash.Runtime.NU8LateChargesWire
 import all Zcash.Runtime.NU8AttemptCapacity
 import all Zcash.Runtime.NU8AttemptCapacityBatch
 import all Zcash.Runtime.NU8Acceptance
+import all Zcash.Runtime.NU8BatchWire
+import all Zcash.Runtime.NU8BatchWireTrace
+import all Zcash.Runtime.NU8LocalBatchSlots
 import all Init.System.IO
 import all Init.System.ST
 
@@ -15,19 +19,68 @@ open Lean Zcash.Experimental.NU8 Acceptance NU8Acceptance
 open Zcash.Runtime.Historical NU8Capacity NU8AttemptCapacity
 open Parallel.SpendBatch (Mode)
 
+/-- The selected observer and native callbacks in the ordinary/batch wire
+    prefix. A local refusal does not execute the later residual callback. -/
+@[no_expose] def batchActionObserver (config : BatchSetup) : NU8LocalAction.Observer :=
+  NU8Acceptance.actionObserver config.log
+
+@[no_expose] def batchLateFull (config : BatchSetup) (p : Providers) (verify : ActionCheck) : NU8BatchWire.ExtraCheck :=
+  NU8Acceptance.batchFullCheck p (config.toSetup.observers p (some verify))
+
+@[no_expose] def batchLateResidual (config : BatchSetup) (p : Providers) (verify : ActionCheck) : NU8BatchWire.ExtraCheck :=
+  NU8Acceptance.batchResidualCheck (config.toSetup.observers p (some verify))
+
 /-- Entered through the original header/plan and the real successful Script
     phase. Any native or local operations that issued work before this wire
     refusal have already happened on the same live owner. -/
 structure BatchCollectorRefusal (live : World → Prop) (config : BatchSetup) (p : Providers)
     (h : NU8BatchOwner.Handle) (verify : ActionCheck) (mode : Mode) (bp : Parallel.Plan)
     (entry : World) (why : Failure) : Prop where
-  reached : ∃ pool coins scripts limits trace token t charged,
+  reached : ∃ pool coins scripts limits trace token t charged reqs target u z observed,
+    let sapling := selectedSaplingGate config.toSetup p bp.owner.session bp.mixed
+    let observe := batchActionObserver config
     TypedCoinReport.reportDocument (collectorId bp.owner.session bp.owner.candidate)
       bp.owner.candidate.prepared.request.parent bp.owner.candidate.prepared.proposal = .ok coins ∧
     scriptDecision p bp.owner.candidate scripts = .ok charged ∧
     BatchWireAt config p h (some verify) mode bp entry pool coins scripts limits trace token t ∧
-    At (batchWire config p h (some verify) token limits trace) t (fun out u => out = .error why ∧ live u)
+    NU8BatchWire.localRequestsFor bp limits sapling.isSome = .ok reqs ∧
+    NU8ParallelWire.admit limits.requestBytes 0 (reqs.filterMap (·.packet)) = true ∧
+    NU8BatchWire.BeforeLocal h token limits p.shielded trace (batchLateFull config p verify)
+      (batchLateResidual config p verify) sapling verify observe target reqs 0 #[] #[] t u ∧
+    target.packet = none ∧
+    NU8BatchWire.LocalRowTrace h token verify observe sapling target u z (.error why) observed ∧ live z
   report : ∀ pool u, BatchPoolAt p bp entry (some pool) u → Live live pool.report
+
+private theorem localRowExecutes {h : NU8BatchOwner.Handle} {token : NU8BatchOwner.Token bp}
+    {verify observe sapling target s t result calls}
+    (recorded : NU8BatchWire.LocalRowTrace h token verify observe sapling target s t result calls) :
+    NU8LocalBatch.selectedVisit h token verify observe sapling target s = .ok result t := by
+  unfold NU8LocalBatch.selectedVisit NU8BatchWire.visitLocalAction
+  cases recorded with
+  | individual covered slot checked =>
+    simp only [covered,↓reduceIte,slot,NU8BatchWire.localVisit]
+    exact bind_run checked rfl
+  | sapling uncovered chosen checked =>
+    simp only [uncovered,Bool.false_eq_true,↓reduceIte,chosen,NU8BatchWire.localVisit]
+    exact bind_run checked rfl
+  | schedule uncovered absent => simp only [uncovered,Bool.false_eq_true,↓reduceIte,absent] <;> rfl
+  | owned call covered slot tail =>
+    simp only [covered,↓reduceIte,slot]
+    apply bind_run call.returned
+    generalize call.result = decision at tail ⊢
+    cases tail with
+    | ownerRefused logged => exact bind_run logged rfl
+    | rejected checked => exact bind_run checked rfl
+    | joinRefused checked joined logged =>
+      apply bind_run checked
+      simp only [NU8BatchWire.localJoined] at joined
+      simp only [joined]
+      exact bind_run logged rfl
+    | accepted checked joined logged =>
+      apply bind_run checked
+      simp only [NU8BatchWire.localJoined] at joined
+      simp only [joined]
+      exact bind_run logged rfl
 
 private theorem follow {a : IO α} {k : α → IO β} {s t x P} (ran : a s = .ok x t)
     (tail : At (k x) t P) : At (a >>= k) s P := by
@@ -102,7 +155,8 @@ structure BatchScriptRefusal (live : World → Prop) (config : BatchSetup) (p : 
     batchScript p bp pool cap scriptAt = .ok (.ok scripts) readReset ∧
     resetOld p scripts.old readReset = .ok () resetAt ∧
     config.toSetup.ScriptsLogged scripts resetAt logs ∧
-    LateTransparent.Refuses bp.owner.candidate.prepared p.scripts.pq.identity scripts.answers scripts.old why ∧
+    LateTransparent.Refuses LateAuthority.transparent bp.owner.candidate.prepared
+      p.scripts.pq.identity scripts.answers scripts.old why ∧
     Transparent.scriptCheck p.scripts.legacy.script scripts.answers scripts.old = true ∧ live logs
   report : ∀ pool u, BatchPoolAt p bp entry (some pool) u → Live live pool.report
 
@@ -184,9 +238,14 @@ theorem BatchCollectorRefusal.realize {live config p h verify mode bp entry why 
     (refs : References live) (own : config.Owns refs) :
     At ((config.backend p session h (some verify) mode).collect bp) entry
       (fun result t => result = .error why ∧ live t) := by
-  obtain ⟨pool,coins,scripts,limits,trace,token,started,charged,coin,transparent,reached,wire⟩ := stop.reached
+  obtain ⟨pool,coins,scripts,limits,trace,token,started,charged,reqs,target,u,z,observed,
+    coin,transparent,reached,built,admission,before,localSlot,recorded,alive⟩ := stop.reached
+  obtain ⟨returned,_⟩ := before.run_refuses built admission localSlot (localRowExecutes recorded) recorded
+  have ran : batchWire config p h (some verify) token limits trace started = .ok (.error why) z := by
+    simpa only [batchWire,batchLateFull,batchLateResidual,selectedSaplingGate,batchActionObserver] using returned
   obtain ⟨beginAt,installedAt,reached,began,installed⟩ := reached.reached
-  exact collectorPrefix refs own coin transparent reached began (failedBatchLive refs own installed wire) stop.report
+  exact collectorPrefix refs own coin transparent reached began
+    (failedBatchLive refs own installed ⟨.error why,z,ran,rfl,alive⟩) stop.report
 
 /-- A completed shielded prefix (including any real reservations or
     conditional certificates) is followed by local recovery of the original

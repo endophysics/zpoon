@@ -62,14 +62,18 @@ and unignored new files. Fetch the remote branch if it is missing, or use
 `--base REV` to compare directly with a local revision (e.g. `--base HEAD`
 for uncommitted changes only). A repeatable `--path PATH` explicitly restricts
 the changed inputs for a targeted rerun. CI does not use this restriction.
-Pull requests compare the checked-out merge result with the target revision;
-pushes to the integration branches compare with the previous revision.
+Pull requests compare the checked-out merge result with the target revision.
+Feature pushes compare cumulatively from the track's merge base, so a newer
+push still checks earlier changes. Integration-branch pushes compare with the
+previous revision and are not superseded by later pushes.
 
 The plan lists changed inputs, affected Lean modules and public clients, and
 selected regressions. It includes both sides of a rename, checks surviving
 callers of removals, and fails if it cannot classify an input or read a
-needed import graph. Documentation-only changes and Python test-only changes
-do not start Lake. When a generator changes, inspect its selected output
+needed import graph. Documentation-only changes and fixture-local Python
+tests do not start Lake. Transport tests that use compiled workers build those
+specific binaries first. Fixture-driven campaigns needing a separate packet or
+output directory stay explicit. When a generator changes, inspect its selected output
 check; regenerate and include the actual outputs if they changed.
 
 The first run that needs Lean can use `dev --fetch-mathlib` to fetch missing

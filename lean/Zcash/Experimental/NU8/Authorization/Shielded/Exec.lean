@@ -46,7 +46,7 @@ def schedule (cut : Fees.Cut) : Option Computed → Except String (List Job)
     else .error "coinbaseShielded"
 
 def prepare (p : Profile) (q : Coins.Request) : Except String Plan := do
-  let proposal ← (Authorization.submit p q).2
+  let proposal ← (Authorization.submit p q).2.mapError Coins.ResolverError.diagnostic
   let rows ← proposal.signatures.mapM (schedule q.parent.economics.cut)
   return ⟨proposal, rows⟩
 

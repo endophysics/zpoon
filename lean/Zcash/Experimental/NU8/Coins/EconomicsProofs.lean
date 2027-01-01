@@ -224,16 +224,24 @@ theorem economicSettle_iff (co b f rs out) :
     Fees.settleBy co b f EconomicRow.physical rs = some out ↔ EconomicSettlement co b f rs out := by
   simp only [Fees.settleBy_iff, EconomicSettlement, settlementRows_iff]
 
-private theorem step_ok (x : Except String α) (f : α → Except String β) (z : β) :
+theorem settleCandidate_iff (co b f rs out) :
+    settleCandidate co b f rs = .ok out ↔ EconomicSettlement co b f rs out := by
+  rw [← economicSettle_iff]
+  cases ran : Fees.settleBy co b f EconomicRow.physical rs with
+  | none =>
+    by_cases valid : Fees.issuedOk co b = true <;> simp [settleCandidate, ran, valid]
+  | some after => simp [settleCandidate, ran]
+
+private theorem step_ok (x : Except ε α) (f : α → Except ε β) (z : β) :
     (x >>= f) = .ok z ↔ ∃ y, x = .ok y ∧ f y = .ok z := by
   cases x <;> simp [bind, Except.bind]
 
-private theorem enforce_ok (p : Prop) [Decidable p] (e : String) (u : Unit) :
+private theorem enforce_ok (p : Prop) [Decidable p] (e : ε) (u : Unit) :
     Fees.enforce p e = .ok u ↔ p := by
   cases u
   by_cases h : p <;> simp [Fees.enforce,h]
 
-private theorem need_ok (e : String) (x : Option α) (y : α) :
+private theorem need_ok (e : ε) (x : Option α) (y : α) :
     Fees.need e x = .ok y ↔ x = some y := by
   cases x <;> simp [Fees.need]
 
@@ -335,7 +343,8 @@ theorem economicDetail_iff (co : Consensus) (r : Resolved) (d : Fees.Detail) :
 
 theorem economicRow_iff (co : Consensus) (r : Resolved) (x : EconomicRow) :
     economicRow co r = .ok x ↔ x.resolved = r ∧ EconomicReadback co r x.detail x.flows := by
-  simp only [economicRow, step_ok, pure, Except.pure, Except.ok.injEq, economicDetail_iff]
+  simp only [economicRow, step_ok, Fees.mapError_success, pure, Except.pure,
+    Except.ok.injEq, economicDetail_iff]
   constructor
   · rintro ⟨detail,read,rfl⟩
     exact ⟨rfl,read⟩
@@ -390,7 +399,7 @@ theorem assess_settlement {p base f rs q} (h : assess p base f rs = .ok q) :
   cases rows with
   | nil => simp at rest
   | cons first ordinary =>
-    simp only [step_ok, need_ok, Fees.reserve_iff, enforce_ok, economicSettle_iff,
+    simp only [step_ok, Fees.mapError_success, need_ok, Fees.reserve_iff, enforce_ok, settleCandidate_iff,
       pure, Except.pure, Except.ok.injEq] at rest
     obtain ⟨change, reserve, _, subsidy, _, claim, after, settled, eq⟩ := rest
     cases eq
@@ -433,7 +442,7 @@ theorem assess_iff (p : Profile) (base : Fees.Parent) (f : Fees.Funding)
     subst rows
     simp only [assess, step_ok, economicRows_iff]
     refine ⟨first :: ordinary, ordered, ?_⟩
-    simp only [step_ok, need_ok, Fees.reserve_iff, enforce_ok, economicSettle_iff,
+    simp only [step_ok, Fees.mapError_success, need_ok, Fees.reserve_iff, enforce_ok, settleCandidate_iff,
       pure, Except.pure, Except.ok.injEq]
     exact ⟨change, reserve, (),subsidy,
       (), (Fees.entitlement_iff reserve ..).mpr claim, after, settled,rfl⟩

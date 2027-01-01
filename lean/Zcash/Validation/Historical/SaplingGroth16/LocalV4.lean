@@ -12,18 +12,18 @@ open Zcash.Pools.Sapling Zcash.Pools.Sapling.Statement
 open Zcash.Primitives
 open SaplingAuthorization (Plan Rows)
 
-private def readSpend (row : WireV4.Spend.View) :
+private def readSpend (index : Nat) (row : WireV4.Spend.View) :
     Except SaplingAuthorization.Error {i : SpendInputs // SaplingV4.SpendSource RedJubjub.group row i} := do
-  let cv ← RedJubjub.point row.cv
-  let rk ← RedJubjub.point row.rk
+  let cv ← (RedJubjub.point row.cv).mapError (RedJubjub.locatePoint .spendCv (some index))
+  let rk ← (RedJubjub.point row.rk).mapError (RedJubjub.locatePoint .spendKey (some index))
   match anchor : decodeBase row.anchor with
   | none => throw .field
   | some a => return ⟨⟨a, cv.val, row.nullifier, rk.val⟩, anchor, cv.property, rfl, rk.property⟩
 
-private def readOutput (row : WireV4.Output.View) :
+private def readOutput (index : Nat) (row : WireV4.Output.View) :
     Except SaplingAuthorization.Error {i : OutputInputs // SaplingV4.OutputSource RedJubjub.group row i} := do
-  let cv ← RedJubjub.point row.cv
-  let epk ← RedJubjub.point row.ephemeralKey
+  let cv ← (RedJubjub.point row.cv).mapError (RedJubjub.locatePoint .outputCv (some index))
+  let epk ← (RedJubjub.point row.ephemeralKey).mapError (RedJubjub.locatePoint .ephemeralKey (some index))
   match cmu : decodeBase row.cmu with
   | none => throw .field
   | some c => return ⟨⟨cv.val, c, epk.val⟩, cv.property, cmu, epk.property⟩
@@ -34,8 +34,8 @@ the binding key is computed from all original commitments and the balance. -/
 def buildV4Fields (source : SaplingV4.Occurrence) :
     Except SaplingAuthorization.Error {fields : SaplingAuthorization.Fields //
       SaplingV4.SourceFields RedJubjub.group source fields} := do
-  let spends ← RedJubjub.collect readSpend source.transaction.spends
-  let outputs ← RedJubjub.collect readOutput source.transaction.saplingOutputs
+  let spends ← RedJubjub.collect readSpend 0 source.transaction.spends
+  let outputs ← RedJubjub.collect readOutput 0 source.transaction.saplingOutputs
   let key := RedJubjub.group.bindingKey (spends.val.map (·.cv)) (outputs.val.map (·.cv)) source.balance
   return ⟨⟨spends.val, outputs.val, key⟩, spends.property, outputs.property, rfl⟩
 

@@ -1,7 +1,7 @@
 module
 
 public import Zcash.Experimental.NU8.Coins.Signing
-public import Zcash.Transaction.Digest.V7.Exec
+public import Zcash.Experimental.NU8.Coins.Failure
 
 @[expose] public section
 
@@ -12,10 +12,6 @@ open Zcash.Transaction.Digest.V7 Zcash.Primitives.Blake2b256
 @[inline] def signingQuery (p : Parameters) (r : Resolved) : Query :=
   ⟨r.frame.request.source, ⟨p.job, r.frame.request.ordinal⟩, p.budget,
     some p.epoch, .sign (signingCoins r) r.frame.request.selection, true⟩
-
-def signingError : SignError → String
-  | .coins => "coins" | .site => "site" | .metadata => "metadata"
-  | .overflow => "overflow" | .suffix => "suffix"
 
 /-- Extend the already checked root trace with the three full spent-vector
 commitments and the requested signatures, without decoding or hashing roots a
@@ -33,17 +29,18 @@ def signCached (scope : Scope) (roots : Result) (plan : SignPlan) : Result := Id
 
 /-- All signing sites use the same resolved vector. Source and root fidelity
 are established by the enclosing source certificate, not caller tags. -/
-def sign (p : Parameters) (r : Resolved) : Except String (Option Computed) := do
+def sign (p : Parameters) (r : Resolved) : Except ResolverError (Option Computed) := do
   match r.frame.body with
   | .old _ => return none
   | .modern view roots =>
     let q := signingQuery p r
     if Agrees q.branch view.envelope.header.branch then
       let coins := signingCoins r
-      let rows ← (select view q.scope.occurrence coins r.frame.request.selection).mapError signingError
+      let rows ← (select view q.scope.occurrence coins r.frame.request.selection).mapError
+        (.signing q.scope.occurrence)
       -- The roots have already been checked on this exact occurrence. Do not
       -- rebuild their literals merely to gate the new spent-vector hashing.
       return some ⟨q, view, some (coins, rows), signCached q.scope roots (Build.sign coins rows)⟩
-    else throw "branch"
+    else throw (.rule (.transaction q.scope.occurrence .branch))
 
 end Zcash.Experimental.NU8.Coins

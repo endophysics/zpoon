@@ -77,13 +77,14 @@ private theorem actionSelected {bp : Parallel.Plan} {i j} {a : MixedShielded.Act
   simp [ActionLocalSelection.selected,MixedShielded.actionOwned,covered,owner,
     (LocalActionCheck.associated_iff a.residual j).mpr selected]
 
-private theorem ActionSlot.modernResidual {check bp i j} (x : ActionSlot check bp i (.modern j)) :
-    LocalActionCheck.runResidual check (actionOwner bp i) (.modern j) = .ok (some (x.input.residual (actionOwner bp i))) := by
-  rcases x with ⟨⟨site,selected,prepared,decoded,accepted,spends,binding⟩,_⟩
-  have siteAt : site = .v7 j := by
-    cases found : j.bundle <;> simp [LocalActionCheck.select,found] at selected
-    exact selected.symm
-  subst site
+private theorem modern_residual_of_prepared {check bp i j}
+    (prepared : LocalActionCheck.Prepared (.v7 j))
+    (selected : LocalActionCheck.select (.modern j) = .ok (some (.v7 j)))
+    (decoded : LocalActionCheck.prepare (.v7 j) = .ok prepared)
+    (accepted : check prepared.input = .accepted)
+    (binding : LocalActionCheck.ValidBinding (prepared.wire.bindingCall prepared.bindingPoint.representation)) :
+    LocalActionCheck.runResidual check (actionOwner bp i) (.modern j) =
+      .ok (some ⟨actionOwner bp i,.v7 j,prepared,check,accepted,binding⟩) := by
   change LocalActionCheck.prepareModern j = .ok prepared at decoded
   have bounded : Zcash.Validation.Historical.RedPallas.verifyBinding
       prepared.bindingPoint.representation prepared.wire.bindingMessage.val
@@ -100,8 +101,16 @@ private theorem ActionSlot.modernResidual {check bp i j} (x : ActionSlot check b
       · simp [bounded] at actual
       · exact ⟨_,rfl,rfl⟩
   obtain ⟨out,run,eq⟩ := run
-  simp [LocalActionCheck.runResidual,selected,LocalActionCheck.checkSite,run,eq,ActionInput.residual,
-    bind,Except.bind,pure,Except.pure]
+  simp [LocalActionCheck.runResidual,selected,LocalActionCheck.checkSite,run,eq,bind,Except.bind,pure,Except.pure]
+
+private theorem ActionSlot.modernResidual {check bp i j} (x : ActionSlot check bp i (.modern j)) :
+    LocalActionCheck.runResidual check (actionOwner bp i) (.modern j) = .ok (some (x.input.residual (actionOwner bp i))) := by
+  rcases x with ⟨⟨site,selected,prepared,decoded,accepted,spends,binding⟩,_⟩
+  have siteAt : site = .v7 j := by
+    cases found : j.bundle <;> simp [LocalActionCheck.select,found] at selected
+    exact selected.symm
+  subst site
+  exact modern_residual_of_prepared prepared selected decoded accepted binding
 
 abbrev Still {h : Handle} (lock : LockModel h) (s : NU8Capacity.World) : NU8Capacity.World → Prop :=
   fun z => lock.state z = lock.state s

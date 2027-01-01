@@ -2368,6 +2368,7 @@ import all Zcash.Experimental.NU8.Coins.EconomicsExec
 import all Zcash.Experimental.NU8.Coins.EconomicsProofs
 import all Zcash.Experimental.NU8.Coins.EconomicsSpec
 import all Zcash.Experimental.NU8.Coins.Exec
+import all Zcash.Experimental.NU8.Coins.Failure
 import all Zcash.Experimental.NU8.Coins.FrameExec
 import all Zcash.Experimental.NU8.Coins.FrameProofs
 import all Zcash.Experimental.NU8.Coins.FrameSpec
@@ -2750,6 +2751,7 @@ import all Zcash.Primitives.Pallas.Order.Trace
 import all Zcash.Primitives.Pallas.Representation
 import all Zcash.Primitives.Pallas.Wire
 import all Zcash.Primitives.Pedersen.Exec
+import all Zcash.Primitives.Pedersen.FixedWindows
 import all Zcash.Primitives.Pedersen.Proofs
 import all Zcash.Primitives.Pedersen.Protocol
 import all Zcash.Primitives.Pedersen.Spec
@@ -2865,6 +2867,7 @@ import all Zcash.Validation.Historical.ConcreteSproutCompletionProofs
 import all Zcash.Validation.Historical.Ironwood.Input
 import all Zcash.Validation.Historical.Ironwood.LocalAuthorization
 import all Zcash.Validation.Historical.Ironwood.LocalFinish
+import all Zcash.Validation.Historical.LocalHeader
 import all Zcash.Validation.Historical.NoteTreeCompleteness
 import all Zcash.Validation.Historical.NoteTreeNativeSpec
 import all Zcash.Validation.Historical.NoteTreeOccurrenceProofs
@@ -2912,6 +2915,8 @@ import all Zcash.Validation.Historical.ShieldedInventory
 import all Zcash.Validation.Historical.SinsemillaExchange
 import all Zcash.Validation.Historical.TreeRoundBounds
 import all Zcash.Validation.Historical.V5PreparedContextProofs
+import all Zcash.Validator.Historical.Cause
+import all Zcash.Validator.Outcome
 -- END generated private audit imports
 
 namespace Tests.V7BlockDependencies

@@ -62,9 +62,9 @@ example {d m root c xs u s vs a b k stopped t w next mid gapEnd last final}
     {session : OwnedSession cap} {path : session.Coordinates}
     (prior : Execution d m root (.acceptance c) xs u s vs) (closed : Closed d path)
     (log l₁ l₂ : IO.Ref (Array Lean.Json))
-    (detail : String)
+    (cause : Coins.ResolverRule)
     (ran : Retained.switchM (d.check log) c [] [a,b,k] s =
-      .ok ⟨stopped,some (.rejected (.policy (.resolver detail))),2⟩ t)
+      .ok ⟨stopped,some (.rejected (.resolver cause)),2⟩ t)
     (before : VisitFrames (switchVisits d log c [] [a,b,k] s))
     (gap : (d.lock.state t).Continues (d.lock.state w))
     (first : Retained.switchM (d.check l₁) stopped [] [a] w = .ok ⟨next,none,1⟩ mid)

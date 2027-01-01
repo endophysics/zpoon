@@ -26,7 +26,7 @@ private theorem prepare_sound {sha q builder p}
       Block.decodeExact sha Blake2b256.Model.hash q.input = .ok b)
     (ok : prepare q builder = .ok p) : PreparedFrom sha q p := by
   simp only [prepare, resolve, thrown, reject_iff, bind_ok, map_ok, pure_ok, Decidable.not_not,
-    preflight_iff] at ok
+    preflight_iff, Coins.unit_exists, checkUnique_iff] at ok
   obtain ⟨f, ready, _, b, built, checked, compared, unique, r, requested, out, accepted, rfl⟩ := ok
   have parsed := refines f.plan b ready.plan built
   refine ⟨ready,parsed,?_,compared,unique,requested,accepted⟩

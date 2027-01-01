@@ -22,6 +22,27 @@ def wireFailure (e : Block.Wire.Error) : Acceptance.Failure :=
     | .malformed => .malformed (.block e)
   | _ => .malformed (.block e)
 
+def frameFailure (tx : Nat) (cause : Coins.FrameError) : Acceptance.Failure :=
+  match cause with
+  | .budget | .modern (.source .budget) | .modern (.provider .budget)
+  | .modern (.provider (.batch .inputLimit)) => .quota {resource := .checkerBudget}
+  | .selection => .context .wrongContext
+  | .branch | .modern .branch => .rejected (.resolver (.transaction tx .branch))
+  | .framing | .modern (.source .envelope) | .modern (.source .payload) =>
+    .malformed (.resolverFrame tx cause)
+  | .modern (.source (.unsupported _)) => .unsupportedCause .mode "resolver V7 bundle"
+  | .modern (.signing _) => .operation .association s!"resolver frame at transaction {tx}"
+  | .modern (.provider cause) => .operation .provider s!"resolver frame at transaction {tx}: {repr cause}"
+
+def resolverFailure : Coins.ResolverError → Acceptance.Failure
+  | .rule cause => .rejected (.resolver cause)
+  | .frame tx cause => frameFailure tx cause
+  | .signing tx cause => .operation .association s!"resolver signing at transaction {tx}: {repr cause}"
+  | .parent | .epoch | .fundingSubsidy | .funding .context | .funding .unresolvedCandidate =>
+    .context .wrongContext
+  | .funding cause => .unsupportedCause .deployment cause.diagnostic
+  | .order expected actual => .operation .association s!"resolver occurrence {actual}, expected {expected}"
+
 /-- Only associated checks on source data report rejection. Context and the
 local ability to run a check are separate from the rule under evaluation. -/
 def classify : Policy.Failure → Acceptance.Failure
@@ -37,8 +58,12 @@ def classify : Policy.Failure → Acceptance.Failure
   | .quota q => .quota q
   | .buildProvider => .provider "block construction"
   | .header .unsupportedMode => .unsupportedCause .mode "header commitment mode"
-  | .resolverContext => .context .wrongContext
-  | .resolverInventory => .operation .association "resolver inventory"
+  | .resolverContext | .resolverRequest .context => .context .wrongContext
+  | .resolverRequest (.frame tx cause) => frameFailure tx cause
+  | .resolverRequest (.unsupported _) => .unsupportedCause .transactionVersion "resolver input"
+  | .resolverRequest (.order tx) | .resolverRequest (.identity tx) =>
+    .operation .association s!"resolver inventory at transaction {tx}"
+  | .resolver cause => resolverFailure cause
   | .authorization .association
   | .authorization (.legacyAssociation _)
   | .authorization (.pqAssociation _) => .operation .association "transparent authorization"

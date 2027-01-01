@@ -60,6 +60,21 @@ def rejectThenContinue (h : Handle) (bad healthy : Zcash.Chain.Historical.Branch
       return some (cause,postAttempt,delivered)
     | .error other => throw other : ExceptT Error IO _).run
 
+/-- Observe a private suffix exhausting its actual lifetime quota, retry
+    the retired ticket, and then use the same handle in individual mode. -/
+def retryOwnerQuota (h : Handle) (old : Ticket) :
+    IO (Except Error (Publication × Option (Publication × Publication))) :=
+  (do
+    let stopped ← ExceptT.mk (install h old)
+    match stopped.refusal with
+    | some (.quota ⟨.spendAuthLifetime,_,_,_⟩) =>
+      let stale ← ExceptT.mk (install h old)
+      let _ ← ExceptT.mk (setAuthorization h .individual)
+      let fresh ← ExceptT.mk (nominate h)
+      let retried ← ExceptT.mk (install h fresh)
+      return (stopped,some (stale,retried))
+    | _ => return (stopped,none) : ExceptT Error IO _).run
+
 open Zcash.Validator.NU8.Proofs
 
 open Zcash.Experimental.NU8 Acceptance
@@ -69,7 +84,7 @@ open Zcash.Runtime.NU8Capacity.SourceHistorical (OriginalPrefix)
 open Zcash.Validation.Historical.Ironwood
 open Zcash.Validator.NU8Worker (Nominated TurnAccess TurnUnlock)
 open Zcash.Runtime.NU8Capacity.Selection
-open Zcash.Experimental.NU8.Selection (Tip findTip parentAt ticket)
+open Zcash.Experimental.NU8.Selection (Tip findTip modernScope parentAt ticket)
 open Zcash.Experimental.NU8.Resources.RouteCapacity
 open Zcash.Runtime.NU8AttemptCapacity (Effects)
 open Zcash.Validator.NU8.Opening (RetainedFor ReceiveAccess Receivable Received)
@@ -167,7 +182,7 @@ theorem lateRefusalThenCheck {h : Handle} {before : Zcash.Validator.NU8Core.Live
     (prior : SelectorHistory m recipes root paid before.session.book)
     (entered : Zcash.Experimental.NU8.Selection.checkedAt before.session.book
       (Zcash.Experimental.NU8.Selection.owner before.session.book) (request x) = .ok parent)
-    (bad : LocalSelectorLateRejection (Zcash.Validator.NU8.Proofs.endpointFor before spool) live
+    (bad : LocalSelectorLateRejection (Zcash.Validator.NU8.Proofs.endpointFor before spool) m live
       (before.session.book.current.generation + budget) (parentAt before.session.book parent)
       (request x) entry (host .attemptSpoolBytes))
     (funded : Covers host bad.need) (access : CheckAccess h before x spool s entry) (initial : live entry)
@@ -175,12 +190,13 @@ theorem lateRefusalThenCheck {h : Handle} {before : Zcash.Validator.NU8Core.Live
     (known : findTip before.session.book parent.rank = some parent) (range : Receivable healthy)
     (fresh : Zcash.Chain.Historical.Selection.first before.session.book.journal ⟨parent.rank,healthy⟩ = none)
     (room : 0 < retryBudget)
-    (onReturn : ∀ after exit, RefusedSource h before x budget spool m recipes root paid entry exit bad.why after →
+    (onReturn : ∀ after exit, RefusedSource h before x budget spool m recipes root paid entry exit (.late m bad.authority bad.why) bad.why after →
       ∃ read middle finish, TurnAccess h after exit read ∧ TurnUnlock h read middle ∧
         ReceiveAccess h after parent.rank healthy middle finish)
     (onHealthy : ∀ after exit finish next y,
-      RefusedSource h before x budget spool m recipes root paid entry exit bad.why after →
+      RefusedSource h before x budget spool m recipes root paid entry exit (.late m bad.authority bad.why) bad.why after →
       Received h after next parent.rank healthy y →
+      Zcash.Validator.NU8.Opening.Installed h next finish →
       ∃ (retrySpool : Report.Attempts) (retryEntry : World) (price : Vector)
         (profile : LocalSelectorProfile m (Zcash.Validator.NU8.Proofs.endpointFor next retrySpool))
         (effects : Effects next.modern live),
@@ -191,7 +207,9 @@ theorem lateRefusalThenCheck {h : Handle} {before : Zcash.Validator.NU8Core.Live
         CheckExit h next y retryBudget retrySpool retryEntry live) :
     At (validate h x budget []) s (fun result exit =>
       result = .error (Zcash.Validator.NU8Core.modernError bad.why) ∧
-      ∃ after cap middle, RefusedSource h before x budget spool m recipes root paid entry exit bad.why after ∧
+      ∃ after cap middle, RefusedSource h before x budget spool m recipes root paid entry exit (.late m bad.authority bad.why) bad.why after ∧
+        bad.authority.Selected before.modern LocalDecision.check ∧ bad.authority.Interprets m ∧
+        LateRefusal bad.authority (modernScope (parentAt before.session.book parent) (request x)) bad.why ∧
         retained h parent.rank exit = .ok (.ok cap) middle ∧
         At (checkOriginal h cap healthy retryBudget) middle (fun response t => live t ∧
           ∃ next y retrySpool retryEntry accepted afterCheck, response = .ok accepted ∧ accepted.source = some healthy ∧
@@ -199,9 +217,12 @@ theorem lateRefusalThenCheck {h : Handle} {before : Zcash.Validator.NU8Core.Live
             CheckedSource h next y retryBudget retrySpool m recipes root paid retryEntry t accepted afterCheck)) := by
   apply (validate_late_refuses profile effects own prior entered bad funded access initial release).weaken
   rintro _ _ ⟨_,classified,after,failed⟩
+  obtain ⟨actual,parentAtOriginal,pinned,meaning,original⟩ := failed.originalFailure
+  have sameParent := Except.ok.inj (parentAtOriginal.symm.trans entered)
+  subst actual
   obtain ⟨read,middle,finish,access,unlock,recv⟩ := onReturn after _ failed
   obtain ⟨cap,lookup,received⟩ := failed.ancestry.receiveRetained failed.history known range access unlock recv
-  refine ⟨classified,after,cap,middle,failed,lookup,?_⟩
+  refine ⟨classified,after,cap,middle,failed,pinned,meaning,original,lookup,?_⟩
   have found : findTip after.session.book parent.rank = some parent := by
     simpa only [findTip,failed.ancestry.tips] using known
   have fresh' : Zcash.Chain.Historical.Selection.first after.session.book.journal ⟨parent.rank,healthy⟩ = none := by
@@ -209,12 +230,120 @@ theorem lateRefusalThenCheck {h : Handle} {before : Zcash.Validator.NU8Core.Live
     exact fresh
   unfold checkOriginal
   apply received.bind
-  rintro _ receivedAt ⟨sameWorld,next,y,rfl,got,_⟩
+  rintro _ receivedAt ⟨sameWorld,next,y,rfl,got,installed⟩
   subst receivedAt
-  obtain ⟨retrySpool,retryEntry,_,_,_,source,funded,access,alive,release⟩ := onHealthy after _ finish next y failed got
+  obtain ⟨retrySpool,retryEntry,_,_,_,source,funded,access,alive,release⟩ :=
+    onHealthy after _ finish next y failed got installed
   exact (validate_received_complete failed.history got found fresh' range source room funded access alive release).weaken
     fun _ _ ⟨alive,accepted,afterCheck,ok,original,checked⟩ =>
       ⟨alive,next,y,retrySpool,retryEntry,accepted,afterCheck,ok,original,got,checked⟩
+
+open Zcash.Validator.NU8Worker (AccountingRead TurnRelease installedLive nominatedLive nominate_success)
+open Zcash.Runtime.NU8BatchPublication (Deployment)
+
+/-- The real owner is retained when changing to individual mode. The
+    provider record is not recreated, and the previous nomination is gone. -/
+private def resumedCut (live : Zcash.Validator.NU8Core.Live) : Zcash.Validator.NU8Core.Live :=
+  installedLive live (Zcash.Experimental.NU8.Selection.attempted live.session.book)
+
+/-- Physical turns after the H602 lifetime stop. The healthy plan is
+    requested only after the actual fresh nomination and at its exit world. -/
+structure QuotaRetryTurns {m : Meaning} {recipes : SourcePlan} {root : Zcash.Chain.Historical.Branch.Path}
+    {paid : Parallel.SpendBatch.OwnedEntry → Prop} (d : Deployment) (h : Handle)
+    (after : Zcash.Validator.NU8Core.Live) (exit : World) (live : World → Prop)
+    (host : Vector) (deterministic : Prop) where
+  staleRead : World
+  staleAccounted : World
+  staleExit : World
+  staleCharges : Accounting
+  staleAccess : TurnAccess h after exit staleRead
+  staleReadback : AccountingRead after.session.batch staleRead staleAccounted staleCharges
+  staleRelease : TurnRelease h after staleAccounted staleExit
+  staleOwner : NU8BatchPublication.OwnerContinues d exit staleExit
+  modeRead : World
+  modeSet : World
+  modeExit : World
+  modeAccess : TurnAccess h after staleExit modeRead
+  individual : NU8BatchOwner.setMode d.handle none modeRead = .ok () modeSet
+  modeRelease : TurnRelease h (resumedCut after) modeSet modeExit
+  modeBefore : NU8BatchPublication.OwnerContinues d staleExit modeRead
+  modeAfter : NU8BatchPublication.OwnerContinues d modeSet modeExit
+  tip : Tip
+  picked : Zcash.Experimental.NU8.Selection.nominate (resumedCut after).session.book = .ok tip
+  nonce : IO.Ref Unit
+  planRead : World
+  planNonce : World
+  planExit : World
+  planAccess : TurnAccess h (resumedCut after) modeExit planRead
+  allocated : (IO.mkRef () : IO _) planRead = .ok nonce planNonce
+  planRelease : TurnRelease h (nominatedLive (resumedCut after) (ticket (resumedCut after).session.book tip) nonce)
+    planNonce planExit
+  retry : ∀ choice, nominate h modeExit = .ok (.ok choice) planExit →
+    let ready := nominatedLive (resumedCut after) (ticket (resumedCut after).session.book tip) nonce
+    ∃ (spool : Report.Attempts) (entry : World)
+      (profile : LocalSelectorProfile m (Zcash.Validator.NU8.Proofs.endpointFor ready spool))
+      (effects : Effects ready.modern live)
+      (plan : LocalSelectorReplacement (Zcash.Validator.NU8.Proofs.endpointFor ready spool) m recipes profile
+        deterministic effects host ready.session.book tip (ticket ready.session.book tip).required paid root "" entry),
+      plan.intent = .complete ∧ InstallAccess h ready choice spool planExit entry ∧ live entry ∧
+      InstallExit h ready tip (ticket ready.session.book tip).required spool entry live
+
+/-- The charged H601/H602 case: one accepted private edge, then the
+    9-issued / zero-available lifetime refusal, stale retry, and publication
+    after the fresh individual nomination. Host facts concern the reached
+    cuts; neither the stale result nor the successful retry is supplied. -/
+theorem retryQuotaAfterOne {h : Handle} {before : Zcash.Validator.NU8Core.Live} {old : Ticket}
+    {spool s entry m recipes root live deterministic host tip d}
+    {profile : LocalSelectorProfile m (Zcash.Validator.NU8.Proofs.endpointFor before spool)}
+    {effects : Effects before.modern live}
+    (prior : SelectorHistory m recipes root d.Paid before.session.book)
+    (owned : OwnedBy before d)
+    (picked : Zcash.Experimental.NU8.Selection.nominate before.session.book = .ok tip)
+    (saved : Nominated before (ticket before.session.book tip) old)
+    (plan : LocalSelectorReplacement (Zcash.Validator.NU8.Proofs.endpointFor before spool) m recipes profile
+      deterministic effects host before.session.book tip (ticket before.session.book tip).required d.Paid root "" entry)
+    (stops : plan.intent = .interrupted (.ownerQuota 1 0 9) 1)
+    (access : InstallAccess h before old spool s entry) (initial : live entry)
+    (release : StoppedExit h before spool entry live (NU8BatchOwner.lifetimeQuota 1 0 9) 1)
+    (next : ∀ p after exit, install h old none none s = .ok (.ok p) exit →
+      StoppedSource h before tip (ticket before.session.book tip).required spool m recipes root
+        d.Paid entry exit (.ownerQuota 1 0 9) (NU8BatchOwner.lifetimeQuota 1 0 9) 1 p after →
+        Nonempty (QuotaRetryTurns (m := m) (recipes := recipes) (root := root) (paid := d.Paid)
+          d h after exit live host deterministic)) :
+    At (retryOwnerQuota h old) s (fun r t => live t ∧ ∃ stopped stale published returned,
+      r = .ok (stopped,some (stale,published)) ∧ stopped.committed = false ∧ stopped.progress = 1 ∧
+        stopped.refusal = some (.quota ⟨.spendAuthLifetime,some 1,some 0,some 9⟩) ∧
+        stale.refusal = some .stale ∧ stale.installed.state = stopped.installed.state ∧ published.committed = true ∧
+        OwnedBy returned d ∧ SelectorHistory m recipes root d.Paid returned.session.book ∧
+        ∃ read, TurnRelease h returned read t) := by
+  obtain ⟨_,exit,installStop,_,p,after,rfl,failed⟩ := install_ownerQuota_refuses
+    (budget := none) (capacity := none) prior picked saved (Nat.le_refl _) plan stops access initial release
+  obtain ⟨turns⟩ := next p after exit installStop failed
+  obtain ⟨q,stale,_,staleReason,_,view,_⟩ := failed.staleRetry (choice := old)
+    (retry := none) (capacity := none) turns.staleAccess turns.staleReadback turns.staleRelease
+  have retried := failed.resumeIndividual owned turns.staleOwner turns.modeAccess turns.individual turns.modeRelease
+    turns.modeBefore turns.modeAfter
+  have resumed := retried.1
+  let ready := resumedCut after
+  let issued := nominatedLive ready (ticket ready.session.book turns.tip) turns.nonce
+  obtain ⟨choice,nomination,nominated,_,_⟩ := nominate_success turns.planAccess turns.picked turns.allocated turns.planRelease
+  obtain ⟨retrySpool,retryEntry,retryProfile,retryEffects,retry,complete,entered,alive,leave⟩ :=
+    turns.retry choice nomination
+  have history : SelectorHistory m recipes root d.Paid issued.session.book := retried.2.2.1
+  obtain ⟨_,t,publish,ht,publication,returned,rfl,accepted⟩ := install_complete
+    (budget := none) (capacity := none) history turns.picked nominated (Nat.le_refl _) retry complete entered alive leave
+  have resumedOwner : OwnedBy issued d := ⟨retried.2.1.providers,retried.2.1.owner⟩
+  obtain ⟨_,_,_,read,_,_,_,_,_,_,returnedCut,_⟩ := accepted.reached
+  have reason : p.refusal = some (.quota ⟨.spendAuthLifetime,some 1,some 0,some 9⟩) := failed.refusal
+  refine ⟨_,t,?_,ht,p,q,publication,returned,rfl,failed.committed,failed.progress,reason,staleReason,view,
+    accepted.committed,(accepted.ownership resumedOwner).1,accepted.history,read,returnedCut⟩
+  unfold retryOwnerQuota
+  refine bind_run installStop ?_
+  simp only [ExceptT.bindCont, reason]
+  apply bind_run stale
+  apply bind_run resumed
+  apply bind_run nomination
+  exact bind_run publish rfl
 
 open Zcash.Runtime.NU8Capacity.AcceptanceWorker (InstallCell)
 
@@ -238,7 +367,7 @@ theorem serveStaleTrio {cfg : NU8AcceptanceSession.Context}
       let wire := TrioWire.ofSyntax firstBytes staleBytes lastBytes firstSyntax staleSyntax lastSyntax
       let m := concreteMeaning profile.keys residual
       ∀ attempts entry,
-        TurnEntry cfg (expected m cfg.providers.scripts.pq.identity (TrioWire.script start x y)) wire.start origin
+        TurnEntry cfg (expected m cfg.providers.scripts.pq.identity none (TrioWire.script start x y)) wire.start origin
           wire.start (.ok (.change [] [a]),wire.firstBytes,none) wire.frames.tail attempts entry →
         live wire.frames.tail entry →
         TrioWire.Operating cfg LocalDecision.check m deterministic provisioned (effects wire.frames.tail)
@@ -247,7 +376,7 @@ theorem serveStaleTrio {cfg : NU8AcceptanceSession.Context}
       let wire := TrioWire.ofSyntax firstBytes staleBytes lastBytes firstSyntax staleSyntax lastSyntax
       let m := concreteMeaning profile.keys residual
       ∀ (ok : TrioWire.FirstReady start a) attempts entry,
-        TurnEntry cfg (expected m cfg.providers.scripts.pq.identity (TrioWire.script start x y)) wire.start origin
+        TurnEntry cfg (expected m cfg.providers.scripts.pq.identity none (TrioWire.script start x y)) wire.start origin
           (wire.continued ok) (.ok (.change [] [b]),wire.lastBytes,none) [] attempts entry →
         live [] entry →
         TrioWire.Operating cfg LocalDecision.check m deterministic provisioned (effects [])
@@ -291,13 +420,15 @@ theorem serve {startup profileBytes genesis live paths lines headerCommand deadl
     (script : Script) (deterministic : Retained.Controller → Prop)
     (operating : LocalRuntime (opening.worker workers frameBytes spendBatch) paths
       (concreteMeaning opening.keys.sapling residual) lines headerCommand deadline limits oldLimit provisioned frames
-      (ActionRules.concrete _) script deterministic) (initial : live s) :
+      (ActionRules.concrete _)
+      (fun p => some (deployedLateAuthority opening.keys.sapling p.scripts.pq.identity)) script deterministic) (initial : live s) :
     let m := concreteMeaning opening.keys.sapling residual
     At (NU8Acceptance.runWorker
         (NU8Acceptance.localWorkerOptions startup LocalDecision.check workers frameBytes spendBatch legacy)
         paths id .historical headerCommand deadline limits oldLimit) s
       (WorkerSession (opening.worker workers frameBytes spendBatch) m lines paths headerCommand deadline limits oldLimit
-        frames (fun cfg => expected m cfg.providers.scripts.pq.identity script)) :=
+        frames (fun cfg => expected m cfg.providers.scripts.pq.identity
+          (some (deployedLateAuthority opening.keys.sapling cfg.providers.scripts.pq.identity)) script)) :=
   runWorker_original_complete opening (concreteMeaning.operations opening.keys.sapling residual) original history
     effects provisioned script deterministic operating initial
 

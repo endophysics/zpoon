@@ -113,7 +113,17 @@ class Reports(unittest.TestCase):
         stopped = dict(installed, status='rejected', progress=1, height=598, phase='historical',
                        tip=start['tip'], attempts=[old, refused], causeSchema=1)
         self.verify_selected(*bodies, stopped)
+        with self.assertRaisesRegex(IncompleteReport, 'cause'):
+            self.verify_selected(*bodies, dict(stopped, status='blocked'))
         self.verify_selected(*bodies, dict(stopped, attempts=[old, dict(refused, reason='attempt budget')]))
+        for rule in (dict(code='missing-input', txIndex=2, itemIndex=1), dict(code='subsidy', txIndex=0),
+                     dict(code='duplicate', txIndex=4), dict(code='shielded anchor', pool='orchard')):
+            indexed = dict(refused, cause=dict(rule, category='rejected'))
+            self.verify_selected(*bodies, dict(stopped, attempts=[old, indexed]))
+            for field in rule.keys() - {'code'}:
+                incomplete = {k: v for k, v in indexed['cause'].items() if k != field}
+                with self.subTest(rule=rule, field=field), self.assertRaisesRegex(IncompleteReport, 'cause'):
+                    self.verify_selected(*bodies, dict(stopped, attempts=[old, dict(refused, cause=incomplete)]))
         for bad in (None, dict(cause, code='unknown'), dict(cause, pool='sapling'),
                     dict(cause, itemIndex=False), dict(cause, category='operational', code='provider'),
                     {k: v for k, v in cause.items() if k != 'itemIndex'}):
@@ -123,6 +133,11 @@ class Reports(unittest.TestCase):
             self.verify_selected(*bodies, installed)
         with self.assertRaisesRegex(IncompleteReport, 'cause'):
             self.verify_selected(*bodies, dict(installed, causeSchema=1, attempts=[old, dict(new, cause=cause)]))
+
+    def test_typed_report_cannot_use_unframed_legacy_path(self):
+        raw = json.dumps(dict(self.body, causeSchema=1, cause={'category': 'rejected', 'code': 'unknown'}))
+        with self.assertRaisesRegex(ValueError, 'typed cause requires framed output'):
+            list(captured(BytesIO((raw + '\n').encode())))
 
     def test_typed_preflight_distinguishes_quota_from_operating_failure(self):
         start = self.selected_opening(599)

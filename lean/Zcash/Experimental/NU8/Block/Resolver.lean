@@ -13,7 +13,7 @@ inductive Error where
   | context
   | unsupported (ordinal : Nat)
   | order (ordinal : Nat)
-  | frame (ordinal : Nat) (reason : String)
+  | frame (ordinal : Nat) (cause : Coins.FrameError)
   | identity (ordinal : Nat)
   deriving DecidableEq, Repr
 
@@ -61,7 +61,8 @@ def request (b : Result) (ctx : Context) (parent : Coins.Parent) (funding : Fees
 
 /-- The original parent is returned on every path; this is not state installation. -/
 def submit (p : Profile) (b : Result) (ctx : Context) (parent : Coins.Parent)
-    (funding : Fees.Scope) (job budget : Nat) : Coins.Parent × Except Error (Except String Coins.Proposal) :=
+    (funding : Fees.Scope) (job budget : Nat) :
+    Coins.Parent × Except Error (Except Coins.ResolverError Coins.Proposal) :=
   match request b ctx parent funding job budget with
   | .error e => (parent, .error e)
   | .ok q => (parent, .ok (Authorization.submit p q).2)

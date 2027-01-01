@@ -298,10 +298,15 @@ def releaseOperations (p : Providers) (action : Option ActionCheck) (fields : Fi
 /-- Stable, machine-readable projection of the reached domain error. -/
 def modernCause (e : Failure) : Json :=
   match e with
+  | .rejected (.inventory reason) =>
+    let pool := match reason with | .anchor p | .duplicate p => p
+    let name := match pool with | .sapling => "sapling" | .orchard => "orchard" | .ironwood => "ironwood"
+    (causeJson e.category (Rule.inventory reason).code).setObjVal! "pool" (.str name)
   | .rejected r =>
     let pool := r.actionPool.map fun p => match p with | .orchard => "orchard" | .ironwood => "ironwood"
     causeJson e.category r.code r.occurrence r.site none pool
-  | .malformed (.v7Payload ordinal _) => causeJson e.category "wire" (some ordinal)
+  | .malformed (.block (.transaction ordinal _)) | .malformed (.v7Payload ordinal _)
+  | .malformed (.resolverFrame ordinal _) => causeJson e.category "wire" (some ordinal)
   | .malformed (.block _) => causeJson e.category "wire"
   | .timeDeferred => causeJson e.category "time"
   | .context k => causeJson e.category k.code
@@ -315,7 +320,7 @@ def modernCause (e : Failure) : Json :=
 
 private def failure : Failure → String × String
   | .timeDeferred => ("timeDeferred","local-future")
-  | .malformed (.block _) => ("rejected","wire")
+  | .malformed (.block _) | .malformed (.resolverFrame ..) => ("rejected","wire")
   | .malformed (.v7Payload ..) => ("rejected","payload")
   | .rejected e => ("rejected",e.diagnostic)
   | .unsupported e | .unsupportedCause _ e => ("unsupported",e)

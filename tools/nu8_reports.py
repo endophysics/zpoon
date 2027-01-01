@@ -2,7 +2,7 @@
 from hashlib import sha256
 from report_transport import (FRAME_BYTES, HEX, LEGACY_FRAME_BYTES, LEGACY_TOTAL_BYTES, PAYLOAD_BYTES,
                               UNBOUND_REQUEST, ProtocolError, Report, ReportFile, SpoolArray,
-                              cause_schema, check_cause,
+                              cause_schema, check_cause, check_historical_cause,
                               array, canonical_sha, decode_frame, identical, iter_wire, logical_file, nat,
                               read_report, require, IncompleteReport as _IncompleteReport, WorkerExit as _WorkerExit)
 
@@ -249,17 +249,26 @@ def _ticket(body, selector):
     return key.copy(), cut, rank
 
 
-_MODERN_RULES = {
+_RESOLVER_TX = {
+    'resolution-branch', 'duplicate', 'creator-overwrite', 'coinbase-shape', 'coinbase-spend', 'legacy-previous',
+    'legacy-amounts', 'zip219', 'bundle-registry', 'transaction-fee', 'voluntary-removal', 'transaction-balance',
+    'shielded-linkage', 'bundle-range', 'bundle-direction', 'transparent-delta', 'coinbase-payload',
+    'legacy-claim', 'coinbase-height', 'subsidy', 'coinbase-deposits', 'coinbase-fee-collection',
+    'coinbase-delta', 'coinbase-claim-range', 'output-domain',
+}
+_RESOLVER_INPUT = {'null-input', 'missing-input', 'input-kind', 'immature-coinbase'}
+_MODERN_RULES = _RESOLVER_TX | _RESOLVER_INPUT | {
+    'resolution-empty', 'reserve-balance', 'pool-balance',
     'Orchard restriction', 'RedJubjub signature', 'RedPallas signature', 'Sapling proof', 'activation',
     'bip34', 'blockSize', 'branch', 'coinbase', 'coinbaseExpiry', 'commitment', 'commitment encoding',
-    'companion', 'description', 'difficulty', 'duplicate', 'duplicate nullifier', 'empty', 'equihash',
+    'companion', 'description', 'difficulty', 'duplicate nullifier', 'empty', 'equihash',
     'equihash solution length', 'expiry', 'fdldfOpening', 'flags', 'format', 'header-context', 'header-time',
     'header-version', 'height', 'history header commitment', 'history leaf metadata', 'invalid-note',
     'ironwoodLimit', 'legacy script', 'legacyScript', 'local-action-binding', 'local-action-proof',
     'local-action-randomized-key', 'local-action-source', 'local-action-spend', 'local-sapling-binding',
     'local-sapling-output-proof', 'local-sapling-source', 'local-sapling-spend', 'local-sapling-spend-proof',
     'map', 'merkle', 'metadata', 'nonfinal', 'orchard', 'orchardLimit', 'payload', 'payout', 'policy',
-    'pqOutput', 'pqScript', 'pqScriptSize', 'proof of work', 'proofLength', 'registry', 'resolution',
+    'pqOutput', 'pqScript', 'pqScriptSize', 'proof of work', 'proofLength', 'registry',
     'sapling', 'saplingLimit', 'shape', 'sharedLimit', 'shielded aggregate proof', 'shielded anchor',
     'shielded authorization', 'shielded input', 'sigops', 'target', 'tree capacity', 'tree construction',
     'work',
@@ -284,26 +293,57 @@ def _modern_cause(row, *, opening=False):
     if cause is not None:
         require(cause['category'] in _MODERN_FAILURE.get(status, ()), 'conflicting NU8 cause status')
         code = cause['code']
-        if code.startswith(('local-action-', 'local-sapling-')):
+        if code.startswith(('local-action-', 'local-sapling-')) or code in _RESOLVER_TX:
             require('txIndex' in cause, 'missing local cause occurrence')
         if code.startswith('local-action-'):
             require('pool' in cause, 'missing Action cause pool')
-        if code in ('local-sapling-spend-proof', 'local-sapling-output-proof', 'local-sapling-spend',
-                    'local-action-spend', 'legacyScript', 'pqScript', 'legacy script', 'invalid-note'):
+        if code in _RESOLVER_INPUT or code in (
+                'local-sapling-spend-proof', 'local-sapling-output-proof', 'local-sapling-spend',
+                'local-action-spend', 'legacyScript', 'pqScript', 'legacy script', 'invalid-note',
+                'commitment encoding'):
             require('itemIndex' in cause, 'missing original cause site')
     return cause
+
+
+def _selector_refusal(cause, historical):
+    category, code = cause['category'], cause['code']
+    if category == 'deferred':
+        return ('timeDeferred',)
+    if category == 'rejected':
+        return ('rejected',)
+    if not historical:
+        if category == 'malformed':
+            return ('rejected',)
+        if category == 'context':
+            return ({'unknown-parent': 'unknownParent', 'pending': 'pending'}.get(code, 'wrongContext'),)
+        if category == 'ownership':
+            return ('stale',)
+        if category == 'unsupported':
+            return ('unsupported',)
+    else:
+        # Legacy projection, admission and completion group several distinct
+        # failures under a single machine label. Keep their real alternatives.
+        if category == 'context' and code == 'wrong-context':
+            return ('unknownParent', 'blocked')
+        if category == 'unsupported':
+            return ('unsupported', 'blocked', 'rejected')
+    return ('blocked',)
 
 
 def _attempt_cause(row, body, selector):
     if 'causeSchema' not in body:
         require('cause' not in row, 'unversioned NU8 cause')
         return
-    if row.get('phase') == 'historical':
-        check_cause(row, row.get('status') != 'ok')
+    historical = row.get('phase') == 'historical'
+    if historical:
+        cause = check_historical_cause(row, row.get('status') != 'ok', row.get('status'))
     else:
         cause = _modern_cause(row)
         if not selector and cause is not None and row.get('diagnosticsOmitted') != 'spool':
             require(identical(cause, body.get('cause')), 'foreign terminal NU8 cause')
+    if selector and cause is not None:
+        allowed = ('blocked',) if row.get('diagnosticsOmitted') == 'spool' else _selector_refusal(cause, historical)
+        require(body.get('status') in allowed, 'conflicting selector cause and terminal status')
 
 
 def _attempts(body, owner, prior, deployment, request):
@@ -454,6 +494,8 @@ class ReportReader:
         require(self.streamed is None or streamed == self.streamed, 'changed NU8 report protocol mid-session')
         self.streamed = streamed
         if not streamed:
+            require(not isinstance(row, dict) or ('causeSchema' not in row and 'cause' not in row),
+                    'typed cause requires framed output')
             require(acceptance_request is UNBOUND_REQUEST and selector_request is UNBOUND_REQUEST,
                     'bound command requires framed output')
             return Report(row, volume, logical=raw)

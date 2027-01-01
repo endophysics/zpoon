@@ -24,7 +24,8 @@ import nu8_local_sapling_fixtures as fixtures
 import nu8_local_sapling_supplement as crossing
 from nu8_local_sapling_provider import ACTION_AUTHORIZATION_KINDS, covered_historical, covered_shielded, original_action
 from nu8_parallel_batch_publication import (ACTOR_NAMES, CAP, Group, H601_ACTIONS, LOCK, Lane, STATE_SEALS,
-                                            batch_report, check_failure, seal)
+                                            batch_report, check_attempt_identity, check_failure, seal)
+from report_transport import cause_schema
 import nu8_sapling_lifecycle_issue as lifecycle
 from nu8_sapling_lifecycle_read import PINS as LEGACY_PINS
 from nu8_sapling_lifecycle_reference import frame, header, need, original_rows, reverse, same, sha, wire
@@ -143,7 +144,7 @@ def monetary(state, report, predecessor, modern, historical=()):
          'preserved historical discrepancy, not an inferred balancing loss')
 
 
-def local_recovery(attempt, raw, invalid=False):
+def local_recovery(attempt, raw, *, schema, invalid=False):
     _, (start, stop), spans, request = recovery.source(raw, attempt['height'])
     result, = attempt['recovery']
     same((result['implementation'], result['generation'], result['revision'], result['coinbaseStart'],
@@ -152,6 +153,8 @@ def local_recovery(attempt, raw, invalid=False):
          'independent local execution at original coinbase intervals')
     response = result['response']
     if invalid:
+        same(attempt['status'], 'rejected', 'recovery refusal status')
+        check_failure(attempt, 'invalid-note', 'invalid-note', 'local recovery', schema=schema, tx=0, item=0)
         same((response['ok'], response['outputs'], response['actionIndex'], response['stage'], response['operation'],
               [c['role'] for c in response['calls']], attempt['action'], attempt['sapling']),
              (False, [], 0, 'authenticationFailure', 'out', ['ock'], [], []), 'first failed decryption before tree work')
@@ -294,14 +297,15 @@ def action_rows(attempt, raw, mode):
     return actual
 
 
-def scope(attempt, raw, height, owner, session, status, reason='', *, native_sapling=False):
+def scope(attempt, raw, height, owner, session, status, *, schema, native_sapling=False):
     same((attempt['generation'], attempt['height'], attempt['parent'], attempt['status']),
          (owner, height, reverse(raw[4:36].hex()), status), 'exact reached attempt')
-    if 'cause' not in attempt:
-        same(attempt.get('reason', ''), reason, 'legacy attempt reason')
+    fingerprint, block_id = sha(raw), sapling.tip(raw)
+    if schema:
+        check_attempt_identity(attempt, fingerprint, session, block=block_id if status == 'ok' else None)
     original = attempt['scope']
     same((original['session'], original['generation'], original['block'], original['fingerprint']),
-         (session, owner, sapling.tip(raw), sha(raw)), 'same live source')
+         (session, owner, block_id, fingerprint), 'same live source')
     need(not any(covered_shielded(q['request'], not native_sapling, True) for q in attempt.get('shielded', [])),
          'native shielded authorization entered a local attempt')
 
@@ -361,18 +365,19 @@ def acceptance(legacy, controls, exchange):
         same((current['session'], current['status'], current['progress']),
              (session, status, int(status == 'ok')), 'worker response')
         attempt, = current['attempts']
+        schema = cause_schema(current, cause_schema(before, None))
         if status != 'ok':
             if status == 'operational':
-                check_failure(attempt, reason, 'spend-auth-lifetime', 'batch cap')
+                check_failure(attempt, reason, 'spend-auth-lifetime', 'batch cap', schema=schema, category='quota')
             elif role == 'proof':
-                check_failure(attempt, reason, 'local-action-proof', 'Action proof', tx=3)
+                check_failure(attempt, reason, 'local-action-proof', 'Action proof', schema=schema, tx=3, pool='ironwood')
             else:
-                check_failure(attempt, reason, 'local-action-spend', 'SpendAuth', tx=3, item=0)
-        if 'causeSchema' in current:
+                check_failure(attempt, reason, 'local-action-spend', 'SpendAuth', schema=schema, tx=3, item=0, pool='ironwood')
+        if schema:
             same(current['cause'], attempt.get('cause'), 'selected attempt cause')
         else:
-            same(current['reason'], reason, 'legacy verdict')
-        scope(attempt, raw, height, before['generation'], session, status, reason)
+            check_failure(current, reason, None, 'acceptance verdict', schema=schema)
+        scope(attempt, raw, height, before['generation'], session, status, schema=schema)
         sapling.check_batch(current, before, attempt, (group,) if group is not None else (), batch_mode)
         if status != 'ok':
             same(retained(current), retained(before), 'failed candidate changed retained state/edges')
@@ -382,7 +387,7 @@ def acceptance(legacy, controls, exchange):
                   row['accepted'], row['role'], row.get('index')),
                  (MODES[0][2:], 0, 3, 7, 'ironwood', False, role, index), 'distinguishing local Action rejection')
         else:
-            sapling.attempt(attempt, raw, height, before['generation'], 'local')
+            sapling.attempt(attempt, raw, height, before['generation'], 'local', schema=schema, session=session)
             action_rows(attempt, raw, spend)
             sapling.state_fields(current['observed'], raw, height, None if replace else before['observed'])
             if not replace:
@@ -472,7 +477,7 @@ class Selector:
 
     def check(self, tr, raw, height, clock, generation):
         same(tr['receivedAt'], clock, 'recheck used a different notice clock')
-        self.check_attempt(tr, raw, height, generation, self.session)
+        self.check_attempt(tr, raw, height, generation, self.session, cause_schema(self.current, None))
 
     def admit(self, raw, height, parent, candidate):
         clock = candidate['receivedAt']
@@ -524,17 +529,18 @@ class Selector:
         return row
 
 
-def selected_attempt(tr, raw, height, generation, session, spend, native_sapling=False):
-    scope(tr, raw, height, generation, session, 'ok', native_sapling=native_sapling)
+def selected_attempt(tr, raw, height, generation, session, spend, *, schema, native_sapling=False):
+    scope(tr, raw, height, generation, session, 'ok', schema=schema, native_sapling=native_sapling)
     action_rows(tr, raw, spend)
-    sapling.attempt(tr, raw, height, generation, 'native' if native_sapling else 'local')
+    sapling.attempt(tr, raw, height, generation, 'native' if native_sapling else 'local',
+                    schema=schema, session=session)
 
 
 def selection(root, exchange, invalid=None, native_comparison=False):
     winner = block(root, crossing.WINNER)
     base = fixtures.load(root / 'baseline-states.json')
 
-    def check_attempt(tr, raw, height, generation, session):
+    def check_attempt(tr, raw, height, generation, session, schema):
         if height < 600:
             same((tr['session'], tr['generation'], tr['height'], tr['parent'], tr['raw'], tr['status'],
                   tr.get('saplingProofMode'), tr['ironwoodProofMode']),
@@ -542,9 +548,10 @@ def selection(root, exchange, invalid=None, native_comparison=False):
                   None if native_comparison else 'local-sapling', MODES[0][2:]),
                  'historical replacement used a different source or mode')
         else:
-            selected_attempt(tr, raw, height, generation, session, 'individual', native_comparison)
+            selected_attempt(tr, raw, height, generation, session, 'individual', schema=schema,
+                             native_sapling=native_comparison)
             if invalid is not None:
-                local_recovery(tr, raw)
+                local_recovery(tr, raw, schema=schema)
             if raw == winner and not native_comparison:
                 same([(s['transaction'], s['version'], s['spends'], s['outputs']) for s in tr['localSapling']],
                      [(1, 7, 1, 2), (2, 5, 0, 2), (3, 6, 0, 2)], 'mixed activation Sapling authorization')
@@ -566,11 +573,13 @@ def selection(root, exchange, invalid=None, native_comparison=False):
         for height, raw in enumerate(modern, 600):
             if height == 602 and invalid is not None:
                 bad = frame(invalid)
-                rank = send('receive', 'pending', parent=path[-1], notice=bad)['rank']
-                rejected = send('check', 'rejected', rank=rank, block=bad, budget=1, observe=True)
+                pending = send('receive', 'pending', parent=path[-1], notice=bad)
+                rejected = send('check', 'rejected', rank=pending['rank'], block=bad, budget=1, observe=True)
                 failure, = rejected['attempts']
-                same((failure['status'], failure['reason']), ('rejected', 'invalid-note'), 'serial rejection')
-                local_recovery(failure, invalid, True)
+                schema = cause_schema(rejected, cause_schema(pending, None))
+                if schema:
+                    check_attempt_identity(failure, sha(invalid), pending['owner'][0])
+                local_recovery(failure, invalid, schema=schema, invalid=True)
             path.append(selector.admit(raw, height, path[-1], frame(raw)))
             if family == 'light' and height == 601:
                 created = send('inspect', rank=path[-1])['detail']
@@ -622,9 +631,9 @@ def selection_economics(root, exchange):
     from collections import deque
     from nu8_suffix_negatives import mutate_map
 
-    def checked(tr, raw, height, generation, session):
+    def checked(tr, raw, height, generation, session, schema):
         same(tr['scope']['session'], session, 'selected owner')
-        sapling.attempt(tr, raw, height, generation, 'native')
+        sapling.attempt(tr, raw, height, generation, 'native', schema=schema, session=session)
 
     selector = Selector(exchange, 599, checked)
     before = selector.current['state']
@@ -647,10 +656,14 @@ def selection_economics(root, exchange):
     wrong = mutate_map(cb, 'effects', 1, raise_subsidy)
     # The policy checks original economic resolution before contextual PoW.
     bad = frame(fixtures.block_template(raw, [wrong, *payments], history, cut))
-    rank = selector.send('receive', 'pending', parent=0, notice=bad)['rank']
-    refused = selector.send('check', 'rejected', rank=rank, block=bad, budget=1, observe=True)
+    pending = selector.send('receive', 'pending', parent=0, notice=bad)
+    refused = selector.send('check', 'rejected', rank=pending['rank'], block=bad, budget=1, observe=True)
     failure, = refused['attempts']
-    same((failure['status'], failure['reason']), ('rejected', 'funding'), 'subsidy mismatch')
+    schema = cause_schema(refused, cause_schema(pending, None))
+    same(failure['status'], 'rejected', 'subsidy attempt status')
+    check_failure(failure, 'funding', 'subsidy', 'subsidy mismatch', schema=schema, tx=0)
+    if schema:
+        check_attempt_identity(failure, sha(bytes.fromhex(bad['sourceHex'])), pending['owner'][0])
     same(refused['state'], before, 'failed economic preparation changed installed state')
     rank = selector.admit(raw, 600, 0, frame(raw))
     expected = selector.send('inspect', rank=rank)['detail']
@@ -663,12 +676,12 @@ def selection_economics(root, exchange):
     selected = published['monetary']['selected']
     need(selected['deferred'] != selected['fdldf'] > 0 and
          selected['storedReserve'] != balances(before)['storedReserve'], 'undistinguished pool coordinates')
-    return dict(rejected=failure['reason'], parent=balances(before), selected=selected, issued=published['issued'])
+    return dict(rejected='funding', parent=balances(before), selected=selected, issued=published['issued'])
 
 
 def selection_sprout(original, exchange):
     """Retain and freshly publish H4; the proof is not a startup-only test."""
-    def checked(tr, raw, height, generation, session):
+    def checked(tr, raw, height, generation, session, schema):
         same((tr['session'], tr['generation'], tr['height'], tr['raw'], tr['status']),
              (session, generation, height, sha(raw), 'ok'), 'historical source and issued owner')
 
@@ -716,8 +729,8 @@ def selection_action(legacy, exchange):
         # Ironwood Action sites. H603 Orchard is outside this batch policy.
         return 'conditional' if height in (601, 602) else 'individual'
 
-    def check_attempt(tr, raw, height, generation, session):
-        selected_attempt(tr, raw, height, generation, session, spend(height))
+    def check_attempt(tr, raw, height, generation, session, schema):
+        selected_attempt(tr, raw, height, generation, session, spend(height), schema=schema)
 
     selector = Selector(exchange, 599, check_attempt)
     start = selector.current
@@ -905,9 +918,14 @@ def parallel_recovery(root, invalid, exchange):
         attempt, = row['attempts']
         need('parallel' in attempt, 'parallel recovery lane was not selected')
         failed = raw == invalid
-        same((attempt['height'], row['status'], row['reason']),
-             (h, 'rejected', 'invalid-note') if failed else (h, 'ok', ''), 'parallel disposition')
-        local_recovery(attempt, raw, failed)
+        same((attempt['height'], row['status']), (h, 'rejected' if failed else 'ok'), 'parallel disposition')
+        schema = cause_schema(row, cause_schema(before, None))
+        if schema:
+            check_attempt_identity(attempt, sha(raw), before['session'], block=None if failed else sapling.tip(raw))
+            same(row['cause'], attempt.get('cause'), 'parallel recovery terminal cause')
+        else:
+            check_failure(row, 'invalid-note' if failed else '', None, 'parallel recovery', schema=schema)
+        local_recovery(attempt, raw, schema=schema, invalid=failed)
         if failed:
             same((row['observed'], row['monetary'], row['issued']),
                  (before['observed'], before['monetary'], before['issued']), 'parallel refusal changed installation')

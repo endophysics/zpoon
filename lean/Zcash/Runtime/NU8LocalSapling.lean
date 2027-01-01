@@ -19,6 +19,8 @@ def failure (j : MixedShielded.Job) : LocalSaplingCheck.Error → Failure
   | .proof output i cause => .rejected (.saplingProof j.occurrence output i cause)
   | .binding => .rejected (.saplingBinding j.occurrence)
 
+/-- Translation of the fixed native shielded protocol statuses. Host-side
+    byte admission and spool failures are classified at their own sites. -/
 def wireFailure : String → Failure
   | "limit" => .quota {resource := .checkerBudget}
   | "timeout" => .operation .provider "shielded timeout"
@@ -121,7 +123,11 @@ private def joinSelected (observe : NU8RedJubjub.Observers) (localSapling : Opti
           | some [] => return .error (wireFailure "cardinality")
           | some (r :: rs) => parallel := some rs; r.load
         used := used + packet.toOption.elim 0 String.utf8ByteSize
-        unless NU8Framing.permits limits.outputBytes used do return .error (wireFailure "limit")
+        unless NU8Framing.permits limits.outputBytes used do
+          return .error (.quota {
+            resource := .checkerBudget
+            requested := some used
+            available := some limits.outputBytes })
         let decoded := frames [q] packet
         rows := decoded.rows.foldl Diagnostics.append rows
         trace.set rows.result
@@ -147,21 +153,19 @@ def runSelected (session : Nat) (pool : Option NU8ParallelPool.Pool)
   let coversAction := (localAction.map Prod.fst).getD (fun _ => false)
   match schedule session p limits localSapling.isSome coversAction with
   | .error e => return .error e
-  | .ok slots =>
-    unless NU8ParallelWire.admitFrom limits.requestBytes Slot.packet slots do
-      return .error (wireFailure "limit")
+  | .ok slots => NU8ParallelWire.withAdmittedRequests limits.requestBytes Slot.packet slots <| do
     let consume := joinSelected observe localSapling localAction compareSapling limits native trace slots
     match pool with
     | none => consume none
     | some pool =>
-      NU8ParallelWire.withSpool (.error (wireFailure "limit")) fun dir => do
+      NU8ParallelWire.withShieldedSpool fun dir => do
         pool.mark "transparent-checked"
         pool.mark "shielded-encoded"
         let sends := slots.filterMap fun s => s.emit.map fun emit => (s.job,emit)
         let out ← NU8ParallelWire.dispatch dir pool limits native sends
         pool.mark "shielded-joined"
         match out with
-        | .error _ => return .error (.operational "parallel shielded")
+        | .error _ => return .error NU8ParallelWire.spoolFailure
         | .ok replies => consume (some replies)
 
 def run (session : Nat) (pool : Option NU8ParallelPool.Pool) (observe : NU8RedJubjub.Observers)

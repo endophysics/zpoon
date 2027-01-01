@@ -1,7 +1,6 @@
 module
 
 public import Zcash.Experimental.NU8.Policy.Preflight
-public import Zcash.Experimental.NU8.Block.Resolver
 public import Zcash.Experimental.NU8.Block.Staged
 public import Zcash.Experimental.NU8.Authorization.LegacyExec
 public import Zcash.Experimental.NU8.Authorization.PQ.Coverage
@@ -51,15 +50,47 @@ def stagedBuilder (send : Block.Staged.ShaExchange) (q : Block.Input) : Builder 
   Block.Staged.build (Block.Staged.shaChannel q.job send)
     (Block.Staged.blakeChannel q.job Block.Staged.localBlake) q.job
 
+def checkUniqueFrom : Nat → Coins.Ids → List Block.Row → Except Failure Unit
+  | _, _, [] => .ok ()
+  | i, seen, r :: rs =>
+    if r.txid ∈ seen then .error (.resolver (.rule (.transaction i .duplicate)))
+    else checkUniqueFrom (i + 1) (seen.insert r.txid) rs
+
+def checkUnique (rows : List Block.Row) : Except Failure Unit :=
+  checkUniqueFrom 0 ∅ rows
+
+private theorem checkUniqueFrom_iff (i : Nat) (seen : Coins.Ids) (rs : List Block.Row) :
+    checkUniqueFrom i seen rs = .ok () ↔
+      (rs.map Block.Row.txid).Nodup ∧ ∀ r ∈ rs, r.txid ∉ seen := by
+  induction rs generalizing i seen with
+  | nil => simp [checkUniqueFrom]
+  | cons r rs ih =>
+    simp only [checkUniqueFrom, List.map_cons, List.nodup_cons,
+      List.mem_cons, forall_eq_or_imp]
+    by_cases found : r.txid ∈ seen
+    · simp [found]
+    · simp only [found, ↓reduceIte, ih, Std.TreeSet.mem_insert, Std.LawfulEqOrd.compare_eq_iff_eq,
+        not_or, not_false_eq_true, true_and, List.mem_map, not_exists, not_and]
+      constructor
+      · rintro ⟨nodup, all⟩
+        exact ⟨⟨fun row mem eq => (all row mem).1 eq.symm, nodup⟩, fun row mem => (all row mem).2⟩
+      · rintro ⟨⟨fresh,nodup⟩,all⟩
+        exact ⟨nodup, fun row mem => ⟨fun eq => fresh row mem eq.symm, all row mem⟩⟩
+
+theorem checkUnique_iff (rs : List Block.Row) (u : Unit) :
+    checkUnique rs = .ok u ↔ (rs.map Block.Row.txid).Nodup := by
+  cases u
+  simp [checkUnique, checkUniqueFrom_iff]
+
 /-- Shared post-preflight consumer. The parameters of `Resolver.request`,
 including the selection of every signing site, do not come from a caller. -/
 def resolve (q : Request) (f : Flight) (build : Builder) : Except Failure Prepared := do
   if q.parent.economics.cut ≠ f.context.block.cut then throw .resolverContext
   let b ← (build f.plan).mapError (fun _ => .buildProvider)
   let checked ← (Block.check Blake2b256.Model.hash f.context.block b).mapError .header
-  if ¬(b.rows.map Block.Row.txid).Nodup then throw .duplicate
+  checkUnique b.rows
   let r ← (Block.Resolver.request b f.context.block q.parent q.funding q.input.job q.input.budget).mapError
-    (fun e => match e with | .context => .resolverContext | _ => .resolverInventory)
+    .resolverRequest
   let out ← (Authorization.submit f.context.profile r).2.mapError .resolver
   return ⟨f,b,checked,r,out⟩
 

@@ -26,9 +26,9 @@ instance : Decidable Registered := by
 /-- `Coins.submit` checks deployment, candidate successor, activation and the
 pinned cut, then matches every original branch against the supplied epoch.
 Additionally fix that epoch from the selected draft, never from a transaction. -/
-def submit (p : Profile) (q : Coins.Request) : Coins.Parent × Except String Coins.Proposal :=
+def submit (p : Profile) (q : Coins.Request) : Coins.Parent × Except Coins.ResolverError Coins.Proposal :=
   if q.parameters.epoch = Zcash.Network.NU8.branchId.toNat ∧ Registered then
     Coins.submit p (normalize q)
-  else (q.parent, .error "epoch")
+  else (q.parent, .error .epoch)
 
 end Zcash.Experimental.NU8.Authorization

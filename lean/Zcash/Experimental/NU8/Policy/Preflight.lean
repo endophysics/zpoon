@@ -7,6 +7,7 @@ public import Zcash.Experimental.NU8.Policy.LimitsExec
 public import Zcash.Experimental.NU8.Policy.SigopsExec
 public import Zcash.Experimental.NU8.Authorization.LegacyExec
 public import Zcash.Experimental.NU8.Block.Exec
+public import Zcash.Experimental.NU8.Block.Resolver
 public import Zcash.Validator.Outcome
 
 @[expose] public section
@@ -56,10 +57,9 @@ inductive Failure where
   | preflight (rule : PreflightRule)
   | header (cause : Block.HeaderError)
   | buildProvider
-  | duplicate
   | resolverContext
-  | resolverInventory
-  | resolver (reason : String)
+  | resolverRequest (cause : Block.Resolver.Error)
+  | resolver (cause : Coins.ResolverError)
   | authorization (cause : AuthorizationFailure)
   | resource (cause : ChargeFailure)
   deriving DecidableEq

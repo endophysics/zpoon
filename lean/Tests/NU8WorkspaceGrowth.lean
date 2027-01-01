@@ -36,9 +36,9 @@ private def raw : Except DecodeError ByteArray := do
 private def check (reason : String) (ok : Bool) : IO Unit := do
   unless ok do throw (IO.userError reason)
 
-private def fromExcept (r : Except String α) : IO α :=
+private def fromExcept (r : Except Coins.ResolverError α) : IO α :=
   match r with
-  | .error e => throw (IO.userError e)
+  | .error e => throw (IO.userError (reprStr e))
   | .ok a => pure a
 
 open Zcash.Encoding.Words Zcash.Pools.Transparent.Script Zcash.Runtime.Historical

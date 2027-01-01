@@ -29,7 +29,22 @@ inductive PlanError where
   | pointMismatch (role : PointRole)
   | decoder (role : PointRole) (failure : DecoderFailure)
   | message
+  | atAction (ordinal : Nat) (cause : PlanError)
   deriving DecidableEq, Repr
+
+def PlanError.ordinal : PlanError → Option Nat
+  | .atAction index _ => some index
+  | _ => none
+
+def PlanError.invalidField : PlanError → Bool
+  | .field _ | .point _ | .pointIdentity _ => true
+  | .atAction _ cause => cause.invalidField
+  | _ => false
+
+def PlanError.providerFailure : PlanError → Bool
+  | .pointMismatch _ | .decoder .. => true
+  | .atAction _ cause => cause.providerFailure
+  | _ => false
 
 private def readField (role : FieldRole) (raw : Hash32) :
     Except PlanError {element : BaseField // decodeBase raw = some element} :=
@@ -68,15 +83,19 @@ private def buildAction (decoder : PointDecoder) (anchor : BaseField) (flags : U
 /-- Check the exact ordered effect/signature rows without selecting a transaction
 message. A format adapter supplies its own independently resolved messages. -/
 @[no_expose]
-def buildRows (decoder : PointDecoder) (anchor : BaseField) (flags : UInt8) (restriction : Option Bool) :
-    (actions : List ActionView) → (signatures : List Span) →
+def buildRows (decoder : PointDecoder) (anchor : BaseField) (flags : UInt8) (restriction : Option Bool)
+    (actions : List ActionView) (signatures : List Span) (start : Nat := 0) :
+    Except PlanError {uses : List ActionUse // SourceRows anchor flags restriction actions signatures uses} :=
+  go start actions signatures
+where
+  go (index : Nat) : (actions : List ActionView) → (signatures : List Span) →
       Except PlanError {uses : List ActionUse // SourceRows anchor flags restriction actions signatures uses}
-  | [], [] => .ok ⟨[], trivial⟩
-  | action :: actions, signature :: signatures => do
-    let use ← buildAction decoder anchor flags restriction action signature
-    let rest ← buildRows decoder anchor flags restriction actions signatures
-    pure ⟨use.val :: rest.val, use.property, rest.property⟩
-  | _, _ => .error .framing
+    | [], [] => .ok ⟨[], trivial⟩
+    | action :: actions, signature :: signatures => do
+      let use ← (buildAction decoder anchor flags restriction action signature).mapError (.atAction index)
+      let rest ← go (index + 1) actions signatures
+      pure ⟨use.val :: rest.val, use.property, rest.property⟩
+    | _, _ => .error .framing
 
 /-- Run the checked digest core, including for coinbase and dummy signatures.
 The refinement to the independent source message is proved separately. -/
@@ -151,17 +170,18 @@ private theorem buildRows_complete {decoder : PointDecoder} (truth : FaithfulPoi
     (anchor : BaseField) (flags : UInt8) (restriction : Option Bool)
     {actions : List ActionView} {signatures : List Span}
     (lengths : actions.length = signatures.length)
-    (domain : ∀ action ∈ actions, ActionDomain action) :
-    ∃ result, buildRows decoder anchor flags restriction actions signatures = .ok result := by
-  induction actions generalizing signatures with
-  | nil => cases signatures <;> simp_all [buildRows]
+    (domain : ∀ action ∈ actions, ActionDomain action) (start : Nat := 0) :
+    ∃ result, buildRows decoder anchor flags restriction actions signatures start = .ok result := by
+  induction actions generalizing signatures start with
+  | nil => cases signatures <;> simp_all [buildRows, buildRows.go]
   | cons action actions ih =>
     cases signatures with
     | nil => simp at lengths
     | cons signature signatures =>
       obtain ⟨_, first⟩ := buildAction_complete truth anchor flags restriction signature (domain action (by simp))
-      obtain ⟨_, rest⟩ := ih (by simpa using lengths) (fun later member => domain later (by simp [member]))
-      simp [buildRows, first, rest, bind, Except.bind]
+      obtain ⟨_, rest⟩ := ih (by simpa using lengths) (fun later member => domain later (by simp [member])) (start + 1)
+      simp [buildRows, buildRows.go, first, show buildRows.go decoder anchor flags restriction
+        (start + 1) actions signatures = .ok _ from rest, Except.mapError, bind, Except.bind]
       exact ⟨_, _, rfl⟩
 
 theorem buildPlan_of_message (group : GroupOps) {decoder : PointDecoder} {hash : Interpretation}

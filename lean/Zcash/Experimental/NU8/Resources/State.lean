@@ -137,7 +137,7 @@ theorem anchorRun_bound (parent : NotePoolState) (keys : List Hash32) :
 keys on unwinding. An invalid suffix therefore prevents all earlier map
 insertions; a duplicate can likewise stop the unwinding early. -/
 structure LoadRun where
-  result : Except String Coins.Table
+  result : Except Coins.ResolverError Coins.Table
   visits : Nat
   lookups : Nat
   inserts : Nat
@@ -153,8 +153,8 @@ def loadRun (co : Zcash.Network.Historical.Consensus) (cut : Fees.Cut) :
       | .ok table =>
         if table[key]? = none then
           ⟨.ok (table.insert key coin), rest.visits + 1, rest.lookups + 1, rest.inserts + 1⟩
-        else ⟨.error "parent", rest.visits + 1, rest.lookups + 1, rest.inserts⟩
-    else ⟨.error "parent", 1, 0, 0⟩
+        else ⟨.error .parent, rest.visits + 1, rest.lookups + 1, rest.inserts⟩
+    else ⟨.error .parent, 1, 0, 0⟩
 
 theorem loadRun_result (co : Zcash.Network.Historical.Consensus) (cut : Fees.Cut)
     (entries : List (Zcash.Types.OutPoint × Coins.Coin)) :
@@ -194,32 +194,32 @@ theorem loadRun_bounds (co : Zcash.Network.Historical.Consensus) (cut : Fees.Cut
 missing coin, a kind mismatch, or an immature coin is a counted failing
 prefix, and erasure is counted only after all guards pass. -/
 structure ConsumeRun where
-  result : Except String (Coins.Table × List Coins.Coin)
+  result : Except Coins.ResolverError (Coins.Table × List Coins.Coin)
   visits : Nat
   lookups : Nat
   erases : Nat
 
-def consumeRun (co : Zcash.Network.Historical.Consensus) (h : Nat) :
-    Coins.Table → List Coins.Input → ConsumeRun
-  | table, [] => ⟨.ok (table, []), 0, 0, 0⟩
-  | table, input :: inputs =>
+def consumeRun (co : Zcash.Network.Historical.Consensus) (h tx : Nat) :
+    Nat → Coins.Table → List Coins.Input → ConsumeRun
+  | _, table, [] => ⟨.ok (table, []), 0, 0, 0⟩
+  | index, table, input :: inputs =>
     if input.point.isNull = false then
       match table[input.point]? with
-      | none => { result := .error "missing", visits := 1, lookups := 1, erases := 0 }
+      | none => ⟨.error (.rule (.input tx index .missing)), 1, 1, 0⟩
       | some coin =>
         if Coins.Matched input coin then
           if coin.coinbase = false ∨ coin.created + co.subsidy.coinbaseMaturity ≤ h then
-            let rest := consumeRun co h (table.erase input.point) inputs
+            let rest := consumeRun co h tx (index + 1) (table.erase input.point) inputs
             ⟨rest.result.map (fun (t, cs) => (t, coin :: cs)),
               rest.visits + 1, rest.lookups + 1, rest.erases + 1⟩
-          else ⟨.error "immature", 1, 1, 0⟩
-        else ⟨.error "kind", 1, 1, 0⟩
-    else ⟨.error "null", 1, 0, 0⟩
+          else ⟨.error (.rule (.input tx index .immature)), 1, 1, 0⟩
+        else ⟨.error (.rule (.input tx index .kind)), 1, 1, 0⟩
+    else ⟨.error (.rule (.input tx index .null)), 1, 0, 0⟩
 
-theorem consumeRun_result (co : Zcash.Network.Historical.Consensus) (h : Nat)
+theorem consumeRun_result (co : Zcash.Network.Historical.Consensus) (h tx index : Nat)
     (table : Coins.Table) (inputs : List Coins.Input) :
-    (consumeRun co h table inputs).result = Coins.consume co h table inputs := by
-  induction inputs generalizing table with
+    (consumeRun co h tx index table inputs).result = Coins.consume co h tx index table inputs := by
+  induction inputs generalizing index table with
   | nil => rfl
   | cons input inputs ih =>
     by_cases nonnull : input.point.isNull = false
@@ -233,7 +233,7 @@ theorem consumeRun_result (co : Zcash.Network.Historical.Consensus) (h : Nat)
           · simp only [consumeRun, Coins.consume, Fees.enforce, Fees.need, nonnull, found,
               matched, mature]
             rw [ih]
-            cases Coins.consume co h (table.erase input.point) inputs <;>
+            cases Coins.consume co h tx (index + 1) (table.erase input.point) inputs <;>
               simp [bind, Except.bind, Except.map, pure, Except.pure, matched, mature]
           · simp [consumeRun, Coins.consume, Fees.enforce, Fees.need, nonnull, found,
               matched, mature, bind, Except.bind]
@@ -241,12 +241,12 @@ theorem consumeRun_result (co : Zcash.Network.Historical.Consensus) (h : Nat)
             matched, bind, Except.bind]
     · simp [consumeRun, Coins.consume, Fees.enforce, nonnull, bind, Except.bind]
 
-theorem consumeRun_bounds (co : Zcash.Network.Historical.Consensus) (h : Nat)
+theorem consumeRun_bounds (co : Zcash.Network.Historical.Consensus) (h tx index : Nat)
     (table : Coins.Table) (inputs : List Coins.Input) :
-    (consumeRun co h table inputs).visits ≤ inputs.length ∧
-    (consumeRun co h table inputs).lookups ≤ inputs.length ∧
-    (consumeRun co h table inputs).erases ≤ inputs.length := by
-  induction inputs generalizing table with
+    (consumeRun co h tx index table inputs).visits ≤ inputs.length ∧
+    (consumeRun co h tx index table inputs).lookups ≤ inputs.length ∧
+    (consumeRun co h tx index table inputs).erases ≤ inputs.length := by
+  induction inputs generalizing index table with
   | nil => simp [consumeRun]
   | cons input inputs ih =>
     simp only [consumeRun, List.length_cons]
@@ -255,7 +255,7 @@ theorem consumeRun_bounds (co : Zcash.Network.Historical.Consensus) (h : Nat)
       · simp
       · split
         · split
-          · have bound := ih (table.erase input.point)
+          · have bound := ih (index + 1) (table.erase input.point)
             simp only at bound ⊢
             omega
           · simp
@@ -265,7 +265,7 @@ theorem consumeRun_bounds (co : Zcash.Network.Historical.Consensus) (h : Nat)
 /-- Instrumented output installation, including skipped outputs and the
 out-of-range failure before insertion. No output after that failure is visited. -/
 structure InstallRun where
-  result : Except String Coins.Table
+  result : Except Coins.ResolverError Coins.Table
   visits : Nat
   inserts : Nat
 
@@ -278,7 +278,7 @@ def installRun (h : Nat) (f : Coins.Frame) :
         let coin := Coins.coinAt h f (.ofNatLT i fits) output
         let rest := installRun h f (i + 1) outputs (table.insert coin.point coin)
         ⟨rest.result, rest.visits + 1, rest.inserts + 1⟩
-      else ⟨.error "output", 1, 0⟩
+      else ⟨.error (.rule (.output f.request.ordinal (some i))), 1, 0⟩
     else
       let rest := installRun h f (i + 1) outputs table
       ⟨rest.result, rest.visits + 1, rest.inserts⟩

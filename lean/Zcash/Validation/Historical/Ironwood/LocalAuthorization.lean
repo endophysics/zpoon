@@ -24,6 +24,7 @@ inductive Verdict where
 
 inductive Error where
   | source (job : Job)
+  | plan (job : Job) (cause : PlanError)
   | invalid (job : Job)
   | invalidSignature (job : Job) (failure : RedPallas.Failure)
   | unsupported (job : Job)
@@ -91,7 +92,7 @@ def checkOccurrence (check : Input → Verdict) (full : Bool) (source : Occurren
     Except Error (CheckedOccurrence check full source) :=
   match built : buildPlan Zcash.Primitives.Pallas.group Zcash.Validation.Historical.Pallas.decoder
       Zcash.Primitives.Blake2b256.hash source with
-  | .error _ => .error (.source source.job)
+  | .error cause => .error (.plan source.job cause)
   | .ok plan =>
     match checkResolved check (if full then .full else .proofOnly) source.bundle plan.val
         (input source plan.val) rfl with

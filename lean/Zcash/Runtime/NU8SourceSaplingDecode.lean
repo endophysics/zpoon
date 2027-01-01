@@ -18,7 +18,7 @@ private theorem originalSpend {anchor s x} (src : SpendSource Coordinates.group 
     Historical.RedJubjub.spend anchor s = .ok ⟨x,src⟩ := by
   unfold Historical.RedJubjub.spend
   rw [Historical.SaplingGroth16.point_exact src.cv, Historical.SaplingGroth16.point_exact src.rk]
-  simp only [bind, Except.bind]
+  simp only [Except.mapError, bind, Except.bind]
   split
   · rename_i miss; rw [src.shared] at miss; cases miss
   · rename_i a picked
@@ -31,7 +31,7 @@ private theorem originalOutput {o x} (src : OutputSource Coordinates.group o x) 
     Historical.RedJubjub.output o = .ok ⟨x,src⟩ := by
   unfold Historical.RedJubjub.output
   rw [Historical.SaplingGroth16.point_exact src.cv, Historical.SaplingGroth16.point_exact src.ephemeral]
-  simp only [bind, Except.bind]
+  simp only [Except.mapError, bind, Except.bind]
   split
   · rename_i miss; rw [src.cmu] at miss; cases miss
   · rename_i a picked

@@ -24,7 +24,7 @@ private def parse (base : Consensus) (j : Json) : Except String Json := do
     return Json.mkObj [("id",toJson id),("parent",renderParent q.parent),("error",.str "limit")]
   let (retained, result) := submit p q
   match result with
-  | .error e => return Json.mkObj [("id",toJson id),("parent",renderParent retained),("error",toJson e)]
+  | .error e => return Json.mkObj [("id",toJson id),("parent",renderParent retained),("error",toJson e.diagnostic)]
   | .ok q =>
     let out ← report id retained q
     if out.compress.utf8ByteSize > 16 * 1024 * 1024 then

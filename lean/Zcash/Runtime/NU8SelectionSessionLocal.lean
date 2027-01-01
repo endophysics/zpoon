@@ -344,6 +344,54 @@ theorem LocalHistoricalActionStop.run {e live limit c x s m why profileMeaning} 
       .ok (.error (.localAction why)) u := ran
   exact ⟨_,u,selector_historical_refuses stop.lane actual,alive,rfl,.historicalAction stop.lane source⟩
 
+/-- Lifetime exhaustion occurs inside the admitted selected batch, not at
+    the generation guard. Its staged supplier selects an actually short
+    owner on the original schedule; the row still has to be spooled. -/
+structure LocalSelectorOwnerQuota (e : Endpoint) (live : World → Prop)
+    (limit : Nat) (c : Controller) (x : Request) (s : World) (disk : Nat)
+    (requested available issued : Nat) where
+  cut : AttemptCut
+  width : Nat
+  lane : route c.active.image = .ok .activation ∨ route c.active.image = .ok .modern
+  empty : x.block.receipts.isEmpty = true
+  room : c.generation < limit
+  services : ∀ u, ModernStart s u → live u →
+    NU8AcceptanceSession.OwnerQuotaWorkerServices e.providers Ironwood.LocalDecision.check (modernScope c x)
+      c.session live u (NU8BatchOwner.lifetimeQuota requested available issued)
+  spool : SpoolSupply live e.attempts
+    (modernPreparation e.historical e.providers e.action e.memo limit c.session (modernScope c x)) s cut width disk
+
+def LocalSelectorOwnerQuota.need {e live limit c x s disk requested available issued}
+    (stop : LocalSelectorOwnerQuota e live limit c x s disk requested available issued) : Vector :=
+  schedule [selectorEarlyWork (modernScope c x),selectorDiagnosticNeed x.block.source.raw,spoolRowNeed stop.cut stop.width]
+
+theorem LocalSelectorOwnerQuota.run {e m live limit c x s requested available issued} {host : Vector}
+    (stop : LocalSelectorOwnerQuota e live limit c x s (host .attemptSpoolBytes) requested available issued)
+    (profile : LocalSelectorProfile m e) (effects : NU8AttemptCapacity.Effects e.providers live)
+    (cover : Covers host stop.need) (initial : live s) :
+    At (checkM (e.validators limit) c x) s (fun r t =>
+      live t ∧ r = .error (SelectorStopCause.ownerQuota requested available issued).reason ∧
+        (SelectorStopCause.ownerQuota requested available issued).Reached e limit c x s t) := by
+  let why := NU8BatchOwner.lifetimeQuota requested available issued
+  let reached := ∃ u, ModernStart s u ∧ live u ∧
+    NU8AcceptanceSession.OwnerQuotaWorkerServices e.providers Ironwood.LocalDecision.check (modernScope c x) c.session live u why
+  have pq : e.providers.scripts.pq.mode.localHash = true := by
+    simp [profile.modern.pq_eq,V7PQ.VerifyMode.localHash]
+  have room : (modernScope c x).input.job < limit := stop.room
+  have prepared := selector_prepare_local (old := e.historical) (action := e.action) (memo := e.memo)
+    (session := c.session) (post := fun result => result = .error why ∧ reached) room pq effects.refs
+    (fun rows extra u started alive outputs => by
+      rw [profile.action]
+      have work := stop.services u started alive
+      exact (NU8AcceptanceSession.owner_quota_worker profile.modern effects work outputs alive).weaken
+        (fun _ _ ⟨hl,declined⟩ => ⟨hl,declined,u,started,alive,work⟩)) initial
+  obtain ⟨_,u,ran,alive,failed,entered⟩ := reached_modern (post := fun result => result = .error why ∧ reached)
+    room prepared (stop.spool.modern (cover.trans (schedule_member (by simp))))
+  rw [failed] at ran
+  have actual : (e.validators limit).modern c.session (modernScope c x) s = .ok (.error why) u := ran
+  exact ⟨_,u,selector_modern_refuses stop.lane stop.empty actual,alive,rfl,
+    .ownerQuota stop.lane stop.empty profile.action entered⟩
+
 /-- Stops on the selected route. Preflight refusals issue no modern
     checker; the historical branches include their mandatory diagnostic. -/
 inductive LocalSelectorStop (e : Endpoint) (live : World → Prop) (limit : Nat)
@@ -355,12 +403,15 @@ inductive LocalSelectorStop (e : Endpoint) (live : World → Prop) (limit : Nat)
       LocalSelectorStop e live limit c x s disk zero (.modernQuota (modernScope c x).input.job limit)
   | historicalQuota (quota : LocalSelectorHistoricalQuota e (live := live) limit c x s disk) :
       LocalSelectorStop e live limit c x s disk quota.need .historicalQuota
+  | ownerQuota {requested available issued : Nat}
+      (stop : LocalSelectorOwnerQuota e live limit c x s disk requested available issued) :
+      LocalSelectorStop e live limit c x s disk stop.need (.ownerQuota requested available issued)
   | historicalAction {m why} (stop : LocalHistoricalActionStop e live limit c x s disk m why) :
       LocalSelectorStop e live limit c x s disk stop.need stop.cause
 
 theorem LocalSelectorStop.run {e m live limit c x s price cause} {host : Vector}
     (stop : LocalSelectorStop e live limit c x s (host .attemptSpoolBytes) price cause)
-    (profile : LocalSelectorProfile m e) (refs : NU8AttemptCapacity.References live)
+    (profile : LocalSelectorProfile m e) (effects : NU8AttemptCapacity.Effects e.providers live)
     (cover : Covers host price) (initial : live s) :
     At (checkM (e.validators limit) c x) s (fun r t =>
       live t ∧ r = .error cause.reason ∧ cause.Reached e limit c x s t) := by
@@ -372,8 +423,9 @@ theorem LocalSelectorStop.run {e m live limit c x s price cause} {host : Vector}
       modern_attempt_refused (old := e.historical) (p := e.providers) (memo := e.memo)
         (action := e.action) (attempts := e.attempts) (session := c.session) (q := modernScope c x) s short
     exact ⟨_,s,selector_modern_refuses lane empty noCheck,initial,rfl,.modernQuota lane short⟩
-  | historicalQuota quota => exact quota.run profile refs cover initial
-  | historicalAction stop => exact stop.run profile refs cover initial
+  | historicalQuota quota => exact quota.run profile effects.refs cover initial
+  | historicalAction stop => exact stop.run profile effects.refs cover initial
+  | ownerQuota stop => exact stop.run profile effects cover initial
 
 /-- An original candidate can fail its independent admission/economic/header
 rules inside the selected worker. Its exact diagnostic row is appended
@@ -410,9 +462,11 @@ theorem LocalSelectorRejection.coversPreparation {e live effects limit c x s dis
   selectorEarlyWork_preparation supported (cover.trans (schedule_member (by simp))) unit
 
 private theorem earlyCause {e limit c x s t why}
+    (lane : route c.active.image = .ok .activation ∨ route c.active.image = .ok .modern)
+    (empty : x.block.receipts.isEmpty = true)
     (source : NU8AcceptanceSession.EarlyRefusal (modernScope c x) why) :
     (SelectorStopCause.early why).Reached e limit c x s t := by
-  apply SelectorStopCause.Reached.early
+  apply SelectorStopCause.Reached.early lane empty
   cases source with
   | outside outside => exact .inl ⟨outside,rfl⟩
   | economics supported refused => exact .inr (.inl ⟨supported,refused⟩)
@@ -441,12 +495,13 @@ theorem LocalSelectorRejection.run {e m live effects limit c x s} {host : Vector
   rw [failed] at ran
   have actual : (e.validators limit).modern c.session (modernScope c x) s =
       .ok (.error reject.why) u := ran
-  exact ⟨_,u,selector_modern_refuses reject.lane reject.empty actual,alive,rfl,earlyCause reject.source⟩
+  exact ⟨_,u,selector_modern_refuses reject.lane reject.empty actual,alive,rfl,
+    earlyCause reject.lane reject.empty reject.source⟩
 
 /-- Failed authorization/finalization uses the reached worker services
     and mandatory record append. The measured selector reserve below is
     for the original preparation and diagnostics, not a successor. -/
-structure LocalSelectorLateRejection (e : Endpoint) (live : World → Prop)
+structure LocalSelectorLateRejection (e : Endpoint) (m : Meaning) (live : World → Prop)
     (limit : Nat) (c : Controller) (x : Request) (s : World) (disk : Nat) where
   why : Acceptance.Failure
   cut : AttemptCut
@@ -454,24 +509,28 @@ structure LocalSelectorLateRejection (e : Endpoint) (live : World → Prop)
   lane : route c.active.image = .ok .activation ∨ route c.active.image = .ok .modern
   empty : x.block.receipts.isEmpty = true
   room : c.generation < limit
-  source : NU8AcceptanceSession.LateRefusal (modernScope c x) why
+  authority : NU8AcceptanceSession.LateAuthority
+  selected : authority.Selected e.providers Ironwood.LocalDecision.check
+  interprets : authority.Interprets m
+  source : NU8AcceptanceSession.LateRefusal authority (modernScope c x) why
   services : ∀ u, ModernStart s u → live u →
     NU8AcceptanceSession.LateWorkerServices e.providers Ironwood.LocalDecision.check (modernScope c x)
       c.session live u why
   spool : SpoolSupply live e.attempts
     (modernPreparation e.historical e.providers e.action e.memo limit c.session (modernScope c x)) s cut width disk
 
-def LocalSelectorLateRejection.need {e live limit c x s disk}
-    (reject : LocalSelectorLateRejection e live limit c x s disk) : Vector :=
+def LocalSelectorLateRejection.need {e m live limit c x s disk}
+    (reject : LocalSelectorLateRejection e m live limit c x s disk) : Vector :=
   schedule [selectorEarlyWork (modernScope c x),selectorDiagnosticNeed x.block.source.raw,
     spoolRowNeed reject.cut reject.width]
 
 theorem LocalSelectorLateRejection.run {e m live limit c x s} {host : Vector}
-    (reject : LocalSelectorLateRejection e live limit c x s (host .attemptSpoolBytes))
+    (reject : LocalSelectorLateRejection e m live limit c x s (host .attemptSpoolBytes))
     (profile : LocalSelectorProfile m e) (effects : NU8AttemptCapacity.Effects e.providers live)
     (cover : Covers host reject.need) (initial : live s) :
     At (checkM (e.validators limit) c x) s (fun r t =>
-      live t ∧ r = .error (.modern reject.why) ∧ (.late reject.why : SelectorStopCause).Reached e limit c x s t) := by
+      live t ∧ r = .error (.modern reject.why) ∧
+        (.late m reject.authority reject.why : SelectorStopCause).Reached e limit c x s t) := by
   have pq : e.providers.scripts.pq.mode.localHash = true := by
     simp [profile.modern.pq_eq,V7PQ.VerifyMode.localHash]
   have room : (modernScope c x).input.job < limit := reject.room
@@ -481,14 +540,15 @@ theorem LocalSelectorLateRejection.run {e m live limit c x s} {host : Vector}
       (session := c.session) (post := fun result => result = .error reject.why) room pq effects.refs ?_ initial
     intro rows extra u started alive outputs
     rw [profile.action]
-    exact reject.source.worker profile.modern effects (reject.services u started alive) outputs alive
+    exact reject.source.worker profile.modern reject.selected effects (reject.services u started alive) outputs alive
   have selected := reached_modern (post := fun result => result = .error reject.why)
     room prepared (reject.spool.modern (cover.trans (schedule_member (by simp))))
   obtain ⟨result,u,ran,alive,failed⟩ := selected
   rw [failed] at ran
   have actual : (e.validators limit).modern c.session (modernScope c x) s =
       .ok (.error reject.why) u := ran
-  exact ⟨_,u,selector_modern_refuses reject.lane reject.empty actual,alive,rfl,.late reject.lane reject.empty reject.source⟩
+  exact ⟨_,u,selector_modern_refuses reject.lane reject.empty actual,alive,rfl,
+    .late reject.lane reject.empty profile.action reject.selected reject.interprets reject.source⟩
 
 inductive LocalSelectorIntent where
   | complete
@@ -514,10 +574,10 @@ inductive LocalSelectorSuffix (e : Endpoint) (m : Meaning) (recipes : SourcePlan
   | reject (reason : LocalSelectorRejection e effects (book.current.generation + budget) c x s (host .attemptSpoolBytes)) :
       LocalSelectorSuffix e m recipes profile deterministic effects host book budget paid root
         c (x :: xs) s (serial reason.need zero) (.interrupted (.early reason.why) 0)
-  | rejectLate (reason : LocalSelectorLateRejection e live (book.current.generation + budget) c x s
+  | rejectLate (reason : LocalSelectorLateRejection e m live (book.current.generation + budget) c x s
       (host .attemptSpoolBytes)) :
       LocalSelectorSuffix e m recipes profile deterministic effects host book budget paid root
-        c (x :: xs) s (serial reason.need zero) (.interrupted (.late reason.why) 0)
+        c (x :: xs) s (serial reason.need zero) (.interrupted (.late m reason.authority reason.why) 0)
   | next {c x xs s price envelope good}
       (source : LocalSelectorCandidate e m recipes profile deterministic effects host book budget paid c x s price)
       (room : c.generation < book.current.generation + budget)
@@ -570,7 +630,7 @@ theorem LocalSelectorSuffix.lower {e m recipes profile deterministic live effect
   induction source with
   | done => exact .done
   | halt stop =>
-    have refused := localStopRefusal (stop.run profile effects.refs (funded.trans (left _ _)) initial)
+    have refused := localStopRefusal (stop.run profile effects (funded.trans (left _ _)) initial)
     exact .next (.refused refused) (fun _ _ => zero) (fun _ _ => Covers.refl _)
       (fun _ _ ran _ _ => (stoppedNoChild refused ran).elim)
   | reject reason =>
@@ -579,7 +639,7 @@ theorem LocalSelectorSuffix.lower {e m recipes profile deterministic live effect
     exact .next (.refused refused) (fun _ _ => zero) (fun _ _ => Covers.refl _)
       (fun _ _ ran _ _ => (stoppedNoChild refused ran).elim)
   | rejectLate reason =>
-    have refused := localStopRefusal (cause := .late reason.why)
+    have refused := localStopRefusal (cause := .late m reason.authority reason.why)
       (reason.run profile effects (funded.trans (left _ _)) initial)
     exact .next (.refused refused) (fun _ _ => zero) (fun _ _ => Covers.refl _)
       (fun _ _ ran _ _ => (stoppedNoChild refused ran).elim)
@@ -619,7 +679,7 @@ theorem LocalSelectorSuffix.interrupted {e m recipes profile deterministic live 
   | done => cases interrupted
   | halt stop =>
     cases interrupted
-    obtain ⟨_,t,ran,alive,rfl,reached⟩ := stop.run profile effects.refs (funded.trans (left _ _)) initial
+    obtain ⟨_,t,ran,alive,rfl,reached⟩ := stop.run profile effects (funded.trans (left _ _)) initial
     exact ⟨t,alive,.here ran reached⟩
   | reject reason =>
     cases interrupted
@@ -865,7 +925,7 @@ structure LocalSelectorLine (e : Endpoint) (m : Meaning) (recipes : SourcePlan)
         LocalSelectorStop e live (state.book.current.generation + budget) c x s (host .attemptSpoolBytes) price cause) ∨
       (∃ rejection : LocalSelectorRejection e effects (state.book.current.generation + budget) c x s
           (host .attemptSpoolBytes), Covers host rejection.need) ∨
-      (∃ rejection : LocalSelectorLateRejection e live (state.book.current.generation + budget) c x s
+      (∃ rejection : LocalSelectorLateRejection e m live (state.book.current.generation + budget) c x s
           (host .attemptSpoolBytes), Covers host rejection.need) ∨
         ∃ price, Covers host price ∧ c.generation < state.book.current.generation + budget ∧
           LocalSelectorCandidate e m recipes profile deterministic effects host state.book budget paid c x s price
@@ -911,10 +971,10 @@ theorem LocalSelectorLine.dispatch {e m recipes deterministic root paid live hos
     | ok parent =>
       rcases source.check rank original budget command owner parent registry with
         ⟨price,cause,covered,stop⟩ | ⟨rejection,covered⟩ | ⟨rejection,covered⟩ | ⟨price,funded,room,valid⟩
-      · exact local_completion_refuses prior registry (stop.run source.profile source.effects.refs covered initial)
+      · exact local_completion_refuses prior registry (stop.run source.profile source.effects covered initial)
       · exact local_completion_refuses (cause := .early rejection.why) prior registry
           (rejection.run source.profile covered initial)
-      · exact local_completion_refuses (cause := .late rejection.why) prior registry
+      · exact local_completion_refuses (cause := .late m rejection.authority rejection.why) prior registry
           (rejection.run source.profile source.effects covered initial)
       · obtain ⟨supply,_,t,ran,_,ok,rfl,_⟩ := valid.checked (root := root) room funded initial
         refine (prior.complete (effects := source.effects) (host := host) (deterministic := deterministic)

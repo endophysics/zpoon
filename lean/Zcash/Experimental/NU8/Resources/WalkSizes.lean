@@ -63,10 +63,10 @@ theorem install_size (h : Nat) (f : Coins.Frame) (i : Nat)
       omega
 
 /-- Every successful consumption erases keys only. -/
-theorem consume_size (co : Consensus) (h : Nat) (inputs : List Coins.Input)
+theorem consume_size (co : Consensus) (h tx index : Nat) (inputs : List Coins.Input)
     (t u : Coins.Table) (cs : List Coins.Coin)
-    (result : Coins.consume co h t inputs = .ok (u, cs)) : u.size ≤ t.size := by
-  induction inputs generalizing t cs with
+    (result : Coins.consume co h tx index t inputs = .ok (u, cs)) : u.size ≤ t.size := by
+  induction inputs generalizing index t cs with
   | nil =>
     simp [Coins.consume] at result
     rcases result with ⟨rfl, rfl⟩
@@ -78,7 +78,7 @@ theorem consume_size (co : Consensus) (h : Nat) (inputs : List Coins.Input)
       | some coin =>
         by_cases matched : Coins.Matched input coin
         · by_cases mature : coin.coinbase = false ∨ coin.created + co.subsidy.coinbaseMaturity ≤ h
-          · cases rest : Coins.consume co h (t.erase input.point) inputs with
+          · cases rest : Coins.consume co h tx (index + 1) (t.erase input.point) inputs with
             | error e => simp [Coins.consume, Fees.enforce, Fees.need, nonnull, found, matched,
                 mature, rest, bind, Except.bind] at result
             | ok pair =>
@@ -86,7 +86,7 @@ theorem consume_size (co : Consensus) (h : Nat) (inputs : List Coins.Input)
               simp [Coins.consume, Fees.enforce, Fees.need, nonnull, found, matched,
                 mature, rest, bind, Except.bind] at result
               rcases result with ⟨rfl, rfl⟩
-              exact Nat.le_trans (ih _ _ rest) Std.TreeMap.size_erase_le
+              exact Nat.le_trans (ih _ _ _ rest) Std.TreeMap.size_erase_le
           · simp [Coins.consume, Fees.enforce, Fees.need, nonnull, found, matched,
               mature, bind, Except.bind] at result
         · simp [Coins.consume, Fees.enforce, Fees.need, nonnull, found, matched,
@@ -96,7 +96,7 @@ theorem consume_size (co : Consensus) (h : Nat) (inputs : List Coins.Input)
 /-- The final table of a successful walk has at most the initial table size
 plus the output slots selected from the original occurrence list. -/
 theorem walk_size (co : Consensus) (h : Nat)
-    (read : Coins.Occurrence → Except String Coins.Frame) (parent : Coins.Ids)
+    (read : Coins.Occurrence → Except Coins.FrameError Coins.Frame) (parent : Coins.Ids)
     (i : Nat) (seen : Coins.Ids) (t u : Coins.Table) (xs : List Coins.Occurrence)
     (rows : List Coins.Resolved)
     (result : Coins.walk co h read parent i seen t xs = .ok (rows, u)) :
@@ -107,17 +107,19 @@ theorem walk_size (co : Consensus) (h : Nat)
     rcases result with ⟨rfl, rfl⟩
     simp [WalkCoins.slots]
   | cons x xs ih =>
+    simp only [Coins.walk] at result
     by_cases ordinal : x.ordinal = i
     · cases source : read x with
-      | error e => simp [Coins.walk, Fees.enforce, ordinal, source, bind, Except.bind] at result
+      | error e => simp [Fees.enforce, ordinal, source, bind, Except.bind, Except.mapError] at result
       | ok f =>
+        simp only [source, Except.mapError] at result
         by_cases duplicate : f.txid ∈ seen
         · simp [Coins.walk, Fees.enforce, ordinal, source, duplicate, bind, Except.bind] at result
         · by_cases overwrite : f.txid ∈ parent
           · simp [Coins.walk, Fees.enforce, ordinal, source, duplicate, overwrite, bind, Except.bind] at result
           · by_cases shape : Coins.Shape i f
             · by_cases domain : Coins.OutputDomain co f
-              · cases consumed : Coins.consume co h t f.inputs with
+              · cases consumed : Coins.consume co h i 0 t f.inputs with
                 | error e =>
                   simp [Coins.walk, Fees.enforce, ordinal, source, duplicate, overwrite,
                     shape, domain, consumed, bind, Except.bind] at result
@@ -138,7 +140,7 @@ theorem walk_size (co : Consensus) (h : Nat)
                         simp [Coins.walk, Fees.enforce, ordinal, source, duplicate, overwrite,
                           shape, domain, consumed, policy, installed, tail, bind, Except.bind] at result
                         rcases result with ⟨_, rfl⟩
-                        have c := consume_size co h f.inputs t mid spent consumed
+                        have c := consume_size co h i 0 f.inputs t mid spent consumed
                         have ins := install_size h f 0 f.outputs mid next installed
                         have nextBound := ih (i + 1) (seen.insert f.txid) next rs tail
                         simp only [WalkCoins.slots, source]
@@ -156,7 +158,7 @@ theorem walk_size (co : Consensus) (h : Nat)
 /-- Composed import-and-walk cardinality bound, parameterized only by the
 supplied parent entries and source-selected occurrence slots. -/
 theorem loaded_size (co : Consensus) (cut : Fees.Cut)
-    (read : Coins.Occurrence → Except String Coins.Frame)
+    (read : Coins.Occurrence → Except Coins.FrameError Coins.Frame)
     (parent : Coins.Parent) (xs : List Coins.Occurrence)
     (rows : List Coins.Resolved) (u : Coins.Table)
     (result : (WalkCoins.loaded co cut read parent xs).result = .ok (rows, u)) :

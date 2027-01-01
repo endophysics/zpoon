@@ -53,12 +53,14 @@ private def policyCase (base : Consensus) (v : Nat) (shield out mature : Bool) :
   let x : Occurrence := ⟨1, cursor bytes, .all⟩
   let p : Parameters := ⟨933566043, 17, 200000⟩
   let result := walk co 500 (readFrame p) ∅ 1 ∅ ((∅ : Table).insert point coin) [x]
-  let expectedError := if !mature then some "immature" else if out && (v == 7 || shield) then some "coinbaseSpend" else none
+  let expectedError : Option ResolverRule :=
+    if !mature then some (.input 1 0 .immature)
+    else if out && (v == 7 || shield) then some (.transaction 1 .coinbaseSpend) else none
   let name := s!"policy-v{v}-shield-{shield}-outputs-{out}-mature-{mature}"
   match expectedError, result with
-  | some expected, .error actual =>
-    unless actual == expected do throw (IO.userError s!"{name}: {actual}, expected {expected}")
-    IO.println s!"{name} {actual}"
+  | some expected, .error (.rule actual) =>
+    unless actual = expected do throw (IO.userError s!"{name}: {repr actual}, expected {repr expected}")
+    IO.println s!"{name} {actual.diagnostic}"
   | none, .ok ([row], rest) =>
     unless row.frame.version == v && row.frame.outputs.isEmpty == !out && row.spent == [coin] &&
         rest[point]? == none do throw (IO.userError s!"{name}: wrong consumption")

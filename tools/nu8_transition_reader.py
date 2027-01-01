@@ -22,6 +22,8 @@ import nu8_transition_selector as selector
 import nu8_transition_state as state
 import observations
 from observations import canonical_hash
+from nu8_parallel_batch_publication import check_attempt_identity
+from report_transport import cause_schema
 from review_transport import load
 import v7_pq_observations as pq
 
@@ -108,29 +110,62 @@ def early(case, frame, attempt, profile, generation, parent):
            stages.MILESTONES[:1 if case in (extras.STRUCTURE,extras.EXCESS) else 2]],case+' early stage')
 
 
+# Stable rule/site expected from each original separating input. Legacy prose
+# is kept separately in t.REFUSALS and is used only for unmarked captures.
+REFUSAL_CAUSES = {
+    extras.STRUCTURE: ('wire', {'category': 'malformed'}),
+    extras.MEDIAN: ('header-time', {}),
+    extras.EXCESS: ('sigops', {}),
+    'h600-invalid-equihash': ('equihash', {}),
+    'h600-over-target': ('proof of work', {}),
+    'h600-stale-time': ('header-time', {}),
+    'h600-premature-reset': ('commitment', {}),
+    'h601-bad-legacy-auth': ('legacyScript', {'tx': 1, 'item': 0}),
+    'h601-foreign-anchor': ('shielded anchor', {'pool': 'ironwood'}),
+    'h602-reused-nullifier': ('duplicate nullifier', {'pool': 'ironwood'}),
+    'h603-duplicate-nullifiers': ('duplicate nullifier', {'pool': 'sapling'}),
+    'h604-duplicate-nullifiers': ('duplicate nullifier', {'pool': 'sapling'}),
+    'h602-wrong-subsidy': ('subsidy', {'tx': 0}),
+    'h602-wrong-deposit': ('coinbase-deposits', {'tx': 0}),
+    'live-h601-wrong-claim': ('legacy-claim', {'tx': 0}),
+    'h601-forward-reference': ('missing-input', {'tx': 1, 'item': 0}),
+    'h602-reused-input': ('missing-input', {'tx': 1, 'item': 0}),
+    'h602-bad-pq-signature': ('pqScript', {'tx': 1, 'item': 0}),
+    'h603-spent-pq': ('creator-overwrite', {'tx': 1}),
+    t.spent_pq.NAME: ('missing-input', {'tx': 1, 'item': 0}),
+    stages.RECOVERY: ('invalid-note', {'tx': 0, 'item': 0}),
+    **{name: ('shielded authorization', {'tx': 0 if name == 'live-h602-bad-binding' else 1})
+       for name in stages.FALSE},
+}
+
+
 def candidate(root, lane, case, previous, now, tree_job, transcript):
+    schema = cause_schema(now, cause_schema(previous, None) if previous is not None else None)
     if lane.variable:
         if case == t.DETACH:
-            exact([now[k] for k in ('session','status','reason','phase','height','generation','issued','attempts','progress')],
-                  [previous['session'],'ok','','historical',lane.activation-1,previous['generation']+1,[],[],0],
+            t.additional.check_outcome(now, None, 'ok', '', None, 'deployment detach', schema=schema)
+            exact([now[k] for k in ('session','phase','height','generation','issued','attempts','progress')],
+                  [previous['session'],'historical',lane.activation-1,previous['generation']+1,[],[],0],
                   'deployment detach')
             return tree_job
         return t.additional.check(root,lane,t.name_for(lane,case),previous,now,tree_job,transcript)
     basis = 'funded-history' if lane.funded else 'supplied-funded' if lane.name == 'supplied' else 'historical'
     if case is None:
+        t.additional.check_outcome(now, None, 'initialized', '', None, lane.name+' replay', schema=schema)
         exact([now[k] for k in ('status','basis','height','phase','generation','issued','attempts','progress')],
               ['initialized',basis,599,'historical',0,[],[],0],lane.name+' replay')
         projection.check_initial(root,now['observed'],lane.origin)
         return tree_job
-    result, reason = 'ok',''
-    if case in t.REFUSALS:
-        result, reason = 'rejected',t.REFUSALS[case]
+    result, reason, code, site = 'ok', '', None, {}
     if case == t.CLOCK:
-        result, reason = 'timeDeferred','local-future'
-    if case == 'late':
-        result, reason = 'operational','late comparison unavailable'
-    if case == 'stale':
-        result, reason = 'stale','session/generation'
+        result, reason, code, site = 'timeDeferred', 'local-future', 'time', {'category': 'deferred'}
+    elif case == 'late':
+        result, reason, code, site = 'operational', 'late comparison unavailable', 'incomplete', {'category': 'operational'}
+    elif case == 'stale':
+        result, reason, code, site = 'stale', 'session/generation', 'stale', {'category': 'ownership'}
+    elif case in t.REFUSALS:
+        result, reason = 'rejected', t.REFUSALS[case]
+        code, site = REFUSAL_CAUSES[case]
     installed = result == 'ok' and case != t.DETACH
     generation = previous['generation']
     handles = previous['issued']
@@ -138,21 +173,31 @@ def candidate(root, lane, case, previous, now, tree_job, transcript):
         handles = [generation,*handles]
     if case == t.DETACH:
         handles = handles[1:]
-    exact([now[k] for k in ('status','reason','session','basis','generation','issued','height','progress','phase','announced')],
-          [result,reason,previous['session'],basis,generation+int(case!='stale'),handles,599+len(handles),int(installed),
+    exact([now[k] for k in ('session','basis','generation','issued','height','progress','phase','announced')],
+          [previous['session'],basis,generation+int(case!='stale'),handles,599+len(handles),int(installed),
            'modern' if handles else 'historical',None],case+' owner or outcome')
     before = previous['observed']
     if result != 'ok':
         exact(now['observed'],before,case+' partial publication')
     if case in (t.DETACH,'stale'):
         exact(now['attempts'],[],case+' unexpected check')
+        t.additional.check_outcome(now, None, result, reason, code, case, schema=schema, **site)
         return tree_job
     attempt, = now['attempts']
     tree_job += 1
-    exact([attempt['status'],attempt.get('reason',''),attempt['treeJob']], [result,reason,tree_job],case+' attempt')
+    exact(attempt['treeJob'], tree_job, case+' attempt tree job')
     name = t.name_for(lane,case)
     profile = before['historical']['profile']['profileSha256']
     frame = t.frame(root,lane,case)
+    t.additional.check_outcome(now, attempt, result, reason, code, case, schema=schema, **site)
+    if schema:
+        raw = bytes.fromhex(frame['sourceHex'])
+        check_attempt_identity(attempt, sha256(raw).hexdigest(), previous['session'],
+                               block=sha256(sha256(raw[:1487]).digest()).digest()[::-1].hex() if installed else None)
+        # Reuse the archived trace checker after binding the schema-1 identity
+        # and outcome. All of its stage/payload checks still apply.
+        extra = {'session', 'phase', 'raw', 'block' if installed else 'cause'}
+        attempt = {k: v for k, v in attempt.items() if k not in extra}
     if case in (extras.MEDIAN,extras.EXCESS,extras.STRUCTURE,t.CLOCK):
         early(case,frame,attempt,profile,generation,compare.consensus(before))
     else:

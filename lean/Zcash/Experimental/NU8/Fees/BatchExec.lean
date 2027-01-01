@@ -13,10 +13,10 @@ namespace Zcash.Experimental.NU8.Fees
 open Zcash.Network.Historical Zcash.Encoding.Fields Zcash.Transaction.V7
 open Zcash.Accounting.PoolEffects Zcash.Validation.Historical Zcash.Upgrades.Historical
 
-def enforce (condition : Prop) [Decidable condition] (reason : String) : Except String Unit :=
+def enforce (condition : Prop) [Decidable condition] (reason : ε) : Except ε Unit :=
   if condition then .ok () else .error reason
 
-def need (reason : String) : Option α → Except String α
+def need (reason : ε) : Option α → Except ε α
   | some a => .ok a
   | none => .error reason
 
@@ -69,15 +69,29 @@ def oldClaim (co : Consensus) (h : Nat) (parent fees value : Int) (f : Funding) 
       reward.claim && signedMoneyRange co value && moneyRange co d && moneyRange co n &&
         d + n ≤ r.subsidy && decide (f.deposits = Economics.deposits d n)
 
+inductive CoinbaseRule where
+  | legacyClaim | payload | height | subsidy | deposits | collection | delta | claimRange
+  deriving DecidableEq, Repr
+
+def CoinbaseRule.diagnostic : CoinbaseRule → String
+  | .legacyClaim => "legacyClaim"
+  | .payload => "coinbasePayload"
+  | .height | .subsidy | .deposits => "funding"
+  | .collection => "collection"
+  | .delta => "coinbaseDelta"
+  | .claimRange => "claimRange"
+
 def entitlement (co : Consensus) (h : Nat) (parent fees : Int) (f : Funding) (r : Reserve) :
-    Detail → Except String Unit
-  | .old l => enforce (oldClaim co h parent fees l.flows.deltas.total f r) "legacyClaim"
-  | .modern _ _ none => .error "coinbasePayload"
+    Detail → Except CoinbaseRule Unit
+  | .old l => enforce (oldClaim co h parent fees l.flows.deltas.total f r) .legacyClaim
+  | .modern _ _ none => .error .payload
   | .modern v _ (some b) => do
-    enforce (b.height = h ∧ b.subsidy = r.subsidy ∧ b.deposits = f.deposits) "funding"
-    enforce (delta v 5 = fees) "collection"
-    enforce (delta v 1 = r.subsidy - f.total - r.base.feeContribution) "coinbaseDelta"
-    enforce (moneyRange co (r.subsidy + r.base.minerFees)) "claimRange"
+    enforce (b.height = h) .height
+    enforce (b.subsidy = r.subsidy) .subsidy
+    enforce (b.deposits = f.deposits) .deposits
+    enforce (delta v 5 = fees) .collection
+    enforce (delta v 1 = r.subsidy - f.total - r.base.feeContribution) .delta
+    enforce (moneyRange co (r.subsidy + r.base.minerFees)) .claimRange
 
 def poolsOk (co : Consensus) (b : Deltas) :=
   moneyRange co b.transparent && moneyRange co b.sprout && moneyRange co b.sapling &&
@@ -110,21 +124,31 @@ def settleBy (co : Consensus) (b : Balances) (f : Funding) (change : α → Delt
 def settle (co : Consensus) (b : Balances) (f : Funding) (rs : List Row) : Option Balances :=
   settleBy co b f (fun r => r.detail.physical) rs
 
-def selectFunding (p : Profile) (k : Cut) (scope : Scope) : Except String Funding :=
+inductive FundingError where
+  | invalidDeployment | unresolvedCandidate | inactive | context
+  deriving DecidableEq, Repr
+
+def FundingError.diagnostic : FundingError → String
+  | .invalidDeployment => "invalidDeployment"
+  | .unresolvedCandidate => "unresolvedCandidate"
+  | .inactive => "inactive"
+  | .context => "context"
+
+def selectFunding (p : Profile) (k : Cut) (scope : Scope) : Except FundingError Funding :=
   match Zip219.resolve p k.candidate with
-  | .error .invalidDeployment => .error "invalidDeployment"
-  | .error .unresolvedCandidate => .error "unresolvedCandidate"
-  | .ok false => .error "inactive"
+  | .error .invalidDeployment => .error .invalidDeployment
+  | .error .unresolvedCandidate => .error .unresolvedCandidate
+  | .ok false => .error .inactive
   | .ok true => match scope with
-    | .unresolved => .error "context"
-    | .feesAndFields f => if Selected p k ∧ f.cut = k then .ok f else .error "context"
+    | .unresolved => .error .context
+    | .feesAndFields f => if Selected p k ∧ f.cut = k then .ok f else .error .context
 
 def analyze (p : Profile) (base : Parent) (scope : Scope) (xs : List Input) : Except String Proposal := do
-  let f ← selectFunding p base.cut scope
+  let f ← (selectFunding p base.cut scope).mapError FundingError.diagnostic
   let t ← prepare p.consensus base.cut.height xs
   let r ← need "reserve" (reserve p.consensus base.cut.height base.reserve t.fees t.removals)
   enforce (f.subsidy = r.subsidy) "funding"
-  entitlement p.consensus base.cut.height base.reserve t.fees f r t.first.detail
+  (entitlement p.consensus base.cut.height base.reserve t.fees f r t.first.detail).mapError CoinbaseRule.diagnostic
   let after ← need "pools" (settle p.consensus base.balances f t.rows)
   return ⟨base,f,t,r,after⟩
 

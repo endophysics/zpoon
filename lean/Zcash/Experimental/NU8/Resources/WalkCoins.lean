@@ -23,29 +23,29 @@ def Counts.add (a b : Counts) : Counts :=
    a.identities + b.identities, a.visits + b.visits, a.coinOps + b.coinOps⟩
 
 structure Run where
-  result : Except String (List Coins.Resolved × Coins.Table)
+  result : Except Coins.ResolverError (List Coins.Resolved × Coins.Table)
   counts : Counts
 
-def measured (co : Consensus) (h : Nat) (read : Coins.Occurrence → Except String Coins.Frame)
+def measured (co : Consensus) (h : Nat) (read : Coins.Occurrence → Except Coins.FrameError Coins.Frame)
     (parent : Coins.Ids) : Nat → Coins.Ids → Coins.Table → List Coins.Occurrence → Run
   | _, _, t, [] => ⟨.ok ([], t), {}⟩
   | i, seen, t, x :: xs =>
-    if x.ordinal ≠ i then ⟨.error "ordinal", ⟨1, 0, 0, 0, 0⟩⟩
+    if x.ordinal ≠ i then ⟨.error (.order i x.ordinal), ⟨1, 0, 0, 0, 0⟩⟩
     else match read x with
-    | .error e => ⟨.error e, ⟨1, 1, 0, 0, 0⟩⟩
+    | .error e => ⟨.error (.frame i e), ⟨1, 1, 0, 0, 0⟩⟩
     | .ok f =>
-      if f.txid ∈ seen then ⟨.error "duplicate", ⟨1, 1, 1, 0, 0⟩⟩
-      else if f.txid ∈ parent then ⟨.error "overwrite", ⟨1, 1, 2, 0, 0⟩⟩
-      else if ¬ Coins.Shape i f then ⟨.error "shape", ⟨1, 1, 2, 0, 0⟩⟩
-      else if ¬ Coins.OutputDomain co f then ⟨.error "output", ⟨1, 1, 2, 0, 0⟩⟩
+      if f.txid ∈ seen then ⟨.error (.rule (.transaction i .duplicate)), ⟨1, 1, 1, 0, 0⟩⟩
+      else if f.txid ∈ parent then ⟨.error (.rule (.transaction i .overwrite)), ⟨1, 1, 2, 0, 0⟩⟩
+      else if ¬ Coins.Shape i f then ⟨.error (.rule (.transaction i .shape)), ⟨1, 1, 2, 0, 0⟩⟩
+      else if ¬ Coins.OutputDomain co f then ⟨.error (.rule (.output i none)), ⟨1, 1, 2, 0, 0⟩⟩
       else
-        let c := State.consumeRun co h t f.inputs
+        let c := State.consumeRun co h i 0 t f.inputs
         let base : Counts := ⟨1, 1, 2, c.visits, c.lookups + c.erases⟩
         match c.result with
         | .error e => ⟨.error e, base⟩
         | .ok (mid, cs) =>
           let r : Coins.Resolved := ⟨f, cs⟩
-          if ¬ Coins.SpendPolicy co r then ⟨.error "coinbaseSpend", base⟩
+          if ¬ Coins.SpendPolicy co r then ⟨.error (.rule (.transaction i .coinbaseSpend)), base⟩
           else
             let ins := State.installRun h f 0 f.outputs mid
             let done := base.add ⟨0, 0, 0, ins.visits, ins.inserts⟩
@@ -58,30 +58,32 @@ def measured (co : Consensus) (h : Nat) (read : Coins.Occurrence → Except Stri
 
 /-- The measured run erases to the production walk, including failed prefixes. -/
 theorem measured_result (co : Consensus) (h : Nat)
-    (read : Coins.Occurrence → Except String Coins.Frame) (parent : Coins.Ids)
+    (read : Coins.Occurrence → Except Coins.FrameError Coins.Frame) (parent : Coins.Ids)
     (i : Nat) (seen : Coins.Ids) (t : Coins.Table) (xs : List Coins.Occurrence) :
     (measured co h read parent i seen t xs).result = Coins.walk co h read parent i seen t xs := by
   induction xs generalizing i seen t with
   | nil => rfl
   | cons x xs ih =>
+    simp only [Coins.walk]
     by_cases ord : x.ordinal = i
     · cases hr : read x with
-      | error e => simp [measured, Coins.walk, Fees.enforce, ord, hr, bind, Except.bind]
+      | error e => simp [measured, Fees.enforce, ord, hr, bind, Except.bind, Except.mapError]
       | ok f =>
+        simp only [hr, Except.mapError]
         by_cases seen' : f.txid ∈ seen
         · simp [measured, Coins.walk, Fees.enforce, ord, hr, seen', bind, Except.bind]
         · by_cases parent' : f.txid ∈ parent
           · simp [measured, Coins.walk, Fees.enforce, ord, hr, seen', parent', bind, Except.bind]
           · by_cases shape : Coins.Shape i f
             · by_cases output : Coins.OutputDomain co f
-              · cases hc : (State.consumeRun co h t f.inputs).result with
+              · cases hc : (State.consumeRun co h i 0 t f.inputs).result with
                 | error e =>
-                  have hc' := State.consumeRun_result co h t f.inputs
+                  have hc' := State.consumeRun_result co h i 0 t f.inputs
                   simp [measured, Coins.walk, Fees.enforce, ord, hr, seen', parent', shape,
                     output, hc, ← hc', bind, Except.bind]
                 | ok pair =>
                   rcases pair with ⟨mid, cs⟩
-                  have hc' := State.consumeRun_result co h t f.inputs
+                  have hc' := State.consumeRun_result co h i 0 t f.inputs
                   by_cases policy : Coins.SpendPolicy co ⟨f, cs⟩
                   · cases hi : (State.installRun h f 0 f.outputs mid).result with
                     | error e =>
@@ -105,7 +107,7 @@ theorem measured_result (co : Consensus) (h : Nat)
     · simp [measured, Coins.walk, Fees.enforce, ord, bind, Except.bind]
 
 theorem empty_walk (co : Consensus) (h : Nat)
-    (read : Coins.Occurrence → Except String Coins.Frame) (parent : Coins.Ids)
+    (read : Coins.Occurrence → Except Coins.FrameError Coins.Frame) (parent : Coins.Ids)
     (i : Nat) (seen : Coins.Ids) (t : Coins.Table) :
     (measured co h read parent i seen t []).result = .ok ([], t) ∧
     (measured co h read parent i seen t []).counts.coinOps = 0 := by
@@ -113,22 +115,22 @@ theorem empty_walk (co : Consensus) (h : Nat)
 
 /-- Duplicate and parent-overwrite refusals are distinct reached prefixes. -/
 theorem duplicate_prefix (co : Consensus) (h : Nat)
-    (read : Coins.Occurrence → Except String Coins.Frame) (parent : Coins.Ids)
+    (read : Coins.Occurrence → Except Coins.FrameError Coins.Frame) (parent : Coins.Ids)
     (i : Nat) (seen : Coins.Ids) (t : Coins.Table) (x : Coins.Occurrence)
     (xs : List Coins.Occurrence) (f : Coins.Frame)
     (ordinal : x.ordinal = i) (source : read x = .ok f) (duplicate : f.txid ∈ seen) :
-    (measured co h read parent i seen t (x :: xs)).result = .error "duplicate" ∧
+    (measured co h read parent i seen t (x :: xs)).result = .error (.rule (.transaction i .duplicate)) ∧
     (measured co h read parent i seen t (x :: xs)).counts.identities = 1 ∧
     (measured co h read parent i seen t (x :: xs)).counts.coinOps = 0 := by
   simp [measured, ordinal, source, duplicate]
 
 theorem overwrite_prefix (co : Consensus) (h : Nat)
-    (read : Coins.Occurrence → Except String Coins.Frame) (parent : Coins.Ids)
+    (read : Coins.Occurrence → Except Coins.FrameError Coins.Frame) (parent : Coins.Ids)
     (i : Nat) (seen : Coins.Ids) (t : Coins.Table) (x : Coins.Occurrence)
     (xs : List Coins.Occurrence) (f : Coins.Frame)
     (ordinal : x.ordinal = i) (source : read x = .ok f)
     (fresh : f.txid ∉ seen) (overwrite : f.txid ∈ parent) :
-    (measured co h read parent i seen t (x :: xs)).result = .error "overwrite" ∧
+    (measured co h read parent i seen t (x :: xs)).result = .error (.rule (.transaction i .overwrite)) ∧
     (measured co h read parent i seen t (x :: xs)).counts.identities = 2 ∧
     (measured co h read parent i seen t (x :: xs)).counts.coinOps = 0 := by
   simp [measured, ordinal, source, fresh, overwrite]
@@ -171,7 +173,7 @@ theorem outputSourceSlots_eq (f : Coins.Frame) : outputSourceSlots f = f.outputs
 
 /-- Source-selected slots include every readable occurrence, regardless of
 whether the walk reaches it or whether a preceding guard fails. -/
-def slots (read : Coins.Occurrence → Except String Coins.Frame) :
+def slots (read : Coins.Occurrence → Except Coins.FrameError Coins.Frame) :
     List Coins.Occurrence → Nat
   | [] => 0
   | x :: xs =>
@@ -183,7 +185,7 @@ def slots (read : Coins.Occurrence → Except String Coins.Frame) :
 probes. `visits` covers consume/install slots, not the work of extracting a
 frame or evaluating its guards. -/
 theorem measured_bounds (co : Consensus) (h : Nat)
-    (read : Coins.Occurrence → Except String Coins.Frame) (parent : Coins.Ids)
+    (read : Coins.Occurrence → Except Coins.FrameError Coins.Frame) (parent : Coins.Ids)
     (i : Nat) (seen : Coins.Ids) (t : Coins.Table) (xs : List Coins.Occurrence) :
     let n := (measured co h read parent i seen t xs).counts
     n.occurrences ≤ xs.length ∧ n.reads ≤ xs.length ∧
@@ -198,7 +200,7 @@ theorem measured_bounds (co : Consensus) (h : Nat)
     · split
       · simp_all
       · rename_i f hr
-        have cb := State.consumeRun_bounds co h t f.inputs
+        have cb := State.consumeRun_bounds co h i 0 t f.inputs
         have budget : f.inputs.length + f.inputs.length + f.outputs.length ≤
             2 * f.inputs.length + f.outputs.length := by omega
         split
@@ -212,25 +214,25 @@ theorem measured_bounds (co : Consensus) (h : Nat)
               · split
                 · change 1 ≤ xs.length + 1 ∧ 1 ≤ xs.length + 1 ∧
                     2 ≤ 3 * (xs.length + 1) ∧
-                    (State.consumeRun co h t f.inputs).visits ≤ 2 * f.inputs.length + f.outputs.length + slots read xs ∧
-                    (State.consumeRun co h t f.inputs).lookups + (State.consumeRun co h t f.inputs).erases ≤
+                    (State.consumeRun co h i 0 t f.inputs).visits ≤ 2 * f.inputs.length + f.outputs.length + slots read xs ∧
+                    (State.consumeRun co h i 0 t f.inputs).lookups + (State.consumeRun co h i 0 t f.inputs).erases ≤
                       2 * f.inputs.length + f.outputs.length + slots read xs
                   omega
                 · rename_i mid cs hc
                   split
                   · change 1 ≤ xs.length + 1 ∧ 1 ≤ xs.length + 1 ∧
                       2 ≤ 3 * (xs.length + 1) ∧
-                      (State.consumeRun co h t f.inputs).visits ≤ 2 * f.inputs.length + f.outputs.length + slots read xs ∧
-                      (State.consumeRun co h t f.inputs).lookups + (State.consumeRun co h t f.inputs).erases ≤
+                      (State.consumeRun co h i 0 t f.inputs).visits ≤ 2 * f.inputs.length + f.outputs.length + slots read xs ∧
+                      (State.consumeRun co h i 0 t f.inputs).lookups + (State.consumeRun co h i 0 t f.inputs).erases ≤
                         2 * f.inputs.length + f.outputs.length + slots read xs
                     omega
                   · have ib := State.installRun_bounds h f 0 f.outputs mid
                     split
                     · change 1 ≤ xs.length + 1 ∧ 1 ≤ xs.length + 1 ∧
                         2 ≤ 3 * (xs.length + 1) ∧
-                        (State.consumeRun co h t f.inputs).visits + (State.installRun h f 0 f.outputs mid).visits ≤
+                        (State.consumeRun co h i 0 t f.inputs).visits + (State.installRun h f 0 f.outputs mid).visits ≤
                           2 * f.inputs.length + f.outputs.length + slots read xs ∧
-                        (State.consumeRun co h t f.inputs).lookups + (State.consumeRun co h t f.inputs).erases +
+                        (State.consumeRun co h i 0 t f.inputs).lookups + (State.consumeRun co h i 0 t f.inputs).erases +
                           (State.installRun h f 0 f.outputs mid).inserts ≤ 2 * f.inputs.length + f.outputs.length + slots read xs
                       omega
                     · rename_i next hn
@@ -239,10 +241,10 @@ theorem measured_bounds (co : Consensus) (h : Nat)
                       change 1 + (measured co h read parent (i + 1) (seen.insert f.txid) next xs).counts.occurrences ≤ xs.length + 1 ∧
                         1 + (measured co h read parent (i + 1) (seen.insert f.txid) next xs).counts.reads ≤ xs.length + 1 ∧
                         2 + (1 + (measured co h read parent (i + 1) (seen.insert f.txid) next xs).counts.identities) ≤ 3 * (xs.length + 1) ∧
-                        (State.consumeRun co h t f.inputs).visits + (State.installRun h f 0 f.outputs mid).visits +
+                        (State.consumeRun co h i 0 t f.inputs).visits + (State.installRun h f 0 f.outputs mid).visits +
                           (measured co h read parent (i + 1) (seen.insert f.txid) next xs).counts.visits ≤
                             2 * f.inputs.length + f.outputs.length + slots read xs ∧
-                        (State.consumeRun co h t f.inputs).lookups + (State.consumeRun co h t f.inputs).erases +
+                        (State.consumeRun co h i 0 t f.inputs).lookups + (State.consumeRun co h i 0 t f.inputs).erases +
                           (State.installRun h f 0 f.outputs mid).inserts +
                           (measured co h read parent (i + 1) (seen.insert f.txid) next xs).counts.coinOps ≤
                             2 * f.inputs.length + f.outputs.length + slots read xs
@@ -252,7 +254,7 @@ theorem measured_bounds (co : Consensus) (h : Nat)
 their actual map probes, removals and insertions, including failed prefixes. -/
 theorem load_walk_coin_bound (co : Consensus) (cut : Fees.Cut) (h : Nat)
     (entries : List (OutPoint × Coins.Coin))
-    (read : Coins.Occurrence → Except String Coins.Frame) (parent : Coins.Ids)
+    (read : Coins.Occurrence → Except Coins.FrameError Coins.Frame) (parent : Coins.Ids)
     (i : Nat) (seen : Coins.Ids) (t : Coins.Table) (xs : List Coins.Occurrence) :
     let l := State.loadRun co cut entries
     l.lookups + l.inserts + (measured co h read parent i seen t xs).counts.coinOps ≤
@@ -265,7 +267,7 @@ theorem load_walk_coin_bound (co : Consensus) (cut : Fees.Cut) (h : Nat)
 /-- The stateful inventory portion of `Coins.analyze`, after its funding and
 epoch guards. The identity set is the production set of original parent
 creator IDs, not the set of coins remaining after consumption. -/
-def loaded (co : Consensus) (cut : Fees.Cut) (read : Coins.Occurrence → Except String Coins.Frame)
+def loaded (co : Consensus) (cut : Fees.Cut) (read : Coins.Occurrence → Except Coins.FrameError Coins.Frame)
     (parent : Coins.Parent) (xs : List Coins.Occurrence) : Run :=
   let l := State.loadRun co cut parent.entries
   match l.result with
@@ -275,7 +277,7 @@ def loaded (co : Consensus) (cut : Fees.Cut) (read : Coins.Occurrence → Except
     ⟨w.result, Counts.add ⟨0, 0, 0, l.visits, l.lookups + l.inserts⟩ w.counts⟩
 
 theorem loaded_result (co : Consensus) (cut : Fees.Cut)
-    (read : Coins.Occurrence → Except String Coins.Frame)
+    (read : Coins.Occurrence → Except Coins.FrameError Coins.Frame)
     (parent : Coins.Parent) (xs : List Coins.Occurrence) :
     (loaded co cut read parent xs).result =
       (do let t ← Coins.load co cut parent.entries
@@ -290,7 +292,7 @@ theorem loaded_result (co : Consensus) (cut : Fees.Cut)
 /-- Load and walk are charged once each. Identity-set construction and the
 evaluation/materialization of `read` are separate cost classes. -/
 theorem loaded_bounds (co : Consensus) (cut : Fees.Cut)
-    (read : Coins.Occurrence → Except String Coins.Frame)
+    (read : Coins.Occurrence → Except Coins.FrameError Coins.Frame)
     (parent : Coins.Parent) (xs : List Coins.Occurrence) :
     let n := (loaded co cut read parent xs).counts
     n.occurrences ≤ xs.length ∧ n.reads ≤ xs.length ∧
@@ -323,7 +325,7 @@ structure Sizes where
   outpointBytes : Nat
   identityBytes : Nat
 
-def sizes (read : Coins.Occurrence → Except String Coins.Frame)
+def sizes (read : Coins.Occurrence → Except Coins.FrameError Coins.Frame)
     (parent : Coins.Parent) (xs : List Coins.Occurrence) : Sizes :=
   ⟨parent.entries.length,
     parent.entries.foldl (fun n e => n + payloadBytes e.2.payload) 0,

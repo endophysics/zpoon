@@ -142,6 +142,13 @@ cause (absent or null). The physical protocol, decision, owner and legacy
 status fields are unchanged. Readers also accept unmarked legacy sessions,
 but not a schema switch, unknown typed code or incomplete frame sequence.
 Do not treat an interpretation failure as consensus rejection.
+A typed, framed refusal must agree with the terminal attempt and its status.
+For example, `missing-input` records both the transaction and input indices;
+`subsidy` refers to the coinbase, not an arbitrary balance failure. A wire
+error retains the transaction ordinal when decoded. Inventory failures
+identify the pool without inventing an Action revision. A selected local
+spool I/O failure is operational; a byte cap is quota. An unframed legacy
+row cannot claim `causeSchema: 1`.
 Acceptance also reports the top-level cause, including refusals before
 entering the checker. A selector preflight need not have an attempt. A
 local Action refusal identifies `pool` and `revision`; optional quota fields

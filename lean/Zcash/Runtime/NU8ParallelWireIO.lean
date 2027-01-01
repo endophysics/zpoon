@@ -419,13 +419,13 @@ a source-ordered local authorization can be consumed. Storage refusal stays
 operational and cannot make a partial response authorize. -/
 def LocalIssued (pool : Pool) (session : Nat) (k : Limits) (native : String)
     (p : MixedShielded.Plan) (out : Except Failure (List MixedShielded.Evidence × List Json)) : Prop :=
-  out = .error (NU8LocalSapling.wireFailure "limit") ∨
+  out = .error (requestQuota k.requestBytes) ∨ out = .error spoolFailure ∨
     match localRequests session p k with
     | .error e => out = .error e
     | .ok jobs =>
       ∃ dir packets raw,
         Produced pool "shielded" jobs.zipIdx (store dir k native) k.outputBytes packets raw ∧
-        (∀ e, packets = .error e → out = .error (.operational "parallel shielded"))
+        (∀ e, packets = .error e → out = .error spoolFailure)
 
 theorem local_scheduled {pool session observe keys localTrace k native p log s out t}
     (handles : Handles) (positive : 0 < pool.plan.owner.limits.workers)
@@ -435,23 +435,23 @@ theorem local_scheduled {pool session observe keys localTrace k native p log s o
   simp only [Option.isSome_some,Option.map_none,Option.getD_none] at ran
   unfold LocalIssued localRequests
   cases built : NU8LocalSapling.schedule session p k with
-  | error e => rw [built] at ran; cases ran; exact .inr rfl
+  | error e => rw [built] at ran; cases ran; exact .inr (.inr rfl)
   | ok slots =>
-    rw [built] at ran
+    simp only [built,withAdmittedRequests] at ran
     cases fit : admitFrom k.requestBytes NU8LocalSapling.Slot.packet slots with
     | false =>
       simp only [fit,Bool.false_eq_true,↓reduceIte] at ran
       cases ran
       exact .inl rfl
     | true =>
-      simp only [fit,↓reduceIte] at ran
+      simp only [fit,↓reduceIte,withShieldedSpool] at ran
       rcases withSpool_returned ran with stopped | ⟨dir,start,_,_,ran⟩
-      · exact .inl stopped
+      · exact .inr (.inl stopped)
       obtain ⟨_,_,_,ran⟩ := thenIO ran
       obtain ⟨_,_,_,ran⟩ := thenIO ran
       obtain ⟨output,_,issued,ran⟩ := thenIO ran
       obtain ⟨waves,_,_,_,produced⟩ := run_with_ledger handles positive issued
-      refine .inr ⟨dir,output,_,produced,?_⟩
+      refine .inr (.inr ⟨dir,output,_,produced,?_⟩)
       intro e same
       subst output
       obtain ⟨_,_,_,ran⟩ := thenIO ran

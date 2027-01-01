@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Experimental.NU8.Parallel.SpendBatch
+public import Zcash.Runtime.NU8LateChargesStrictSource
 
 @[expose] public section
 
@@ -36,5 +37,30 @@ theorem Execution.completed_invalid_member {p : Parallel.Plan} {g : Group p} {wi
   cases result with
   | none => exact (r.refuses_invalid_member agrees trusted sound scheduled invalid completed).elim
   | some rejected => exact ⟨rejected,completed⟩
+
+private theorem false_member_of_first {members : List Member} {site}
+    (invalid : Zcash.Runtime.NU8LocalBatch.FirstInvalid members site) :
+    ∃ m ∈ members, m.index = site ∧ m.individual = false := by
+  induction invalid with
+  | here invalid => exact ⟨_,List.mem_cons_self,rfl,invalid⟩
+  | later _ _ ih =>
+    obtain ⟨m,member,index,no⟩ := ih
+    exact ⟨m,List.mem_cons_of_mem _ member,index,no⟩
+
+/-- An original invalid signature is transferred via the exact ordered
+    SpendAuth calls. For conditional execution this excludes acceptance only
+    under the *reached* certificates' trust and bad-event hypotheses. The
+    reported site need not be the earliest source-invalid member when the
+    premises only identify the existence of a completed refusal. -/
+theorem Execution.original_unspent {p : Parallel.Plan} {g : Group p} {width : Width} {mode quota}
+    {native : NativeBoundary g width} {actions : List Acceptance.LocalActionCheck.ActionSite}
+    (r : Execution g width mode quota)
+    (calls : g.members.map Member.call = (actions.zipIdx 0).map (fun (a,i) => a.spendCall i))
+    (invalid : Acceptance.LocalActionCheck.Unspent 0 actions site)
+    (agrees : r.IndividualsMatch Member.individual)
+    (trusted : r.CertificatesTrusted native) (sound : r.NoBadEvents native Member.individual)
+    (complete : ∃ v, r.verdict = .ok v) : ∃ bad, r.verdict = .ok (some bad) := by
+  obtain ⟨m,member,_,no⟩ := false_member_of_first (Zcash.Runtime.NU8LocalBatch.FirstInvalid.of_unspent invalid calls)
+  exact r.completed_invalid_member agrees trusted sound member no complete
 
 end Zcash.Experimental.NU8.Parallel.SpendBatch

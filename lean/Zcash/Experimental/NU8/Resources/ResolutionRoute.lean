@@ -12,9 +12,10 @@ namespace Zcash.Experimental.NU8.Resources.ResolutionRoute
 
 open Zcash.Experimental.NU8 Zcash.Primitives Zcash.Network.Historical
 
-/-- An operation is one coin-map lookup/erase/insert, one identity-set
-membership probe, or one parent identity-list visit/insertion. It does not
-include frame decoding, signatures, tree comparisons, or allocation. -/
+/-- Within the coin analyzer, an operation is one coin-map lookup/erase/insert,
+one identity-set membership probe, or one parent identity-list visit/insertion.
+This meter does not charge the preceding policy duplicate guard, frame decoding,
+signatures, tree comparisons, or allocation. -/
 structure Meter (ε α : Type) where
   result : Except ε α
   operations : Nat
@@ -35,7 +36,7 @@ theorem bind_result (x : Meter ε α) (f : α → Meter ε β) :
 
 /-- Slot extents are selected from the source lists of every readable frame,
 including occurrences beyond a failed walk prefix. -/
-def sourceSlots (read : Coins.Occurrence → Except String Coins.Frame) :
+def sourceSlots (read : Coins.Occurrence → Except Coins.FrameError Coins.Frame) :
     List Coins.Occurrence → Nat
   | [] => 0
   | x :: xs =>
@@ -44,7 +45,7 @@ def sourceSlots (read : Coins.Occurrence → Except String Coins.Frame) :
      | .ok f => 2 * WalkCoins.inputSourceSlots f + WalkCoins.outputSourceSlots f) +
       sourceSlots read xs
 
-theorem sourceSlots_eq (read : Coins.Occurrence → Except String Coins.Frame)
+theorem sourceSlots_eq (read : Coins.Occurrence → Except Coins.FrameError Coins.Frame)
     (xs : List Coins.Occurrence) : sourceSlots read xs = WalkCoins.slots read xs := by
   induction xs with
   | nil => rfl
@@ -59,12 +60,12 @@ def coinBudget (q : Coins.Request) : Nat :=
 
 /-- Meter the actual parent load and ordered coin walk after the same funding
 and epoch guards as `Coins.analyze`. -/
-def coins (p : Profile) (q : Coins.Request) : Meter String Coins.Proposal :=
+def coins (p : Profile) (q : Coins.Request) : Meter Coins.ResolverError Coins.Proposal :=
   if q.parameters.epoch = Zcash.Network.NU8.branchId.toNat ∧ Authorization.Registered then
     let q := Authorization.normalize q
     let base := q.parent.economics
-    chain (lift (Fees.selectFunding p base.cut q.funding)) fun funding =>
-    chain (lift (Fees.enforce (0 < q.parameters.epoch ∧ q.parameters.epoch < UInt32.size) "branch")) fun _ =>
+    chain (lift ((Fees.selectFunding p base.cut q.funding).mapError .funding)) fun funding =>
+    chain (lift (Fees.enforce (0 < q.parameters.epoch ∧ q.parameters.epoch < UInt32.size) .epoch)) fun _ =>
       let w := WalkCoins.loaded p.consensus base.cut (Coins.readFrame q.parameters) q.parent q.transactions
       let identities := match (State.loadRun p.consensus base.cut q.parent.entries).result with
         | .error _ => 0
@@ -74,7 +75,7 @@ def coins (p : Profile) (q : Coins.Request) : Meter String Coins.Proposal :=
            let signatures ← rows.mapM (Coins.sign q.parameters)
            let economics ← Coins.assess p base funding rows
            return ⟨inventory, rows, signatures, economics⟩), ops⟩
-  else lift (.error "epoch")
+  else lift (.error .epoch)
 
 theorem coins_result (p : Profile) (q : Coins.Request) :
     (coins p q).result = (Authorization.submit p q).2 := by
@@ -82,7 +83,7 @@ theorem coins_result (p : Profile) (q : Coins.Request) :
   · simp only [coins, Authorization.submit, guard, true_and, ↓reduceIte, Coins.submit, Coins.analyze,
       bind_result, lift, WalkCoins.loaded_result]
     cases Fees.selectFunding p (Authorization.normalize q).parent.economics.cut (Authorization.normalize q).funding <;>
-      simp [bind, Except.bind]
+      simp [bind, Except.bind, Except.mapError]
     split <;> try simp_all <;> try rfl
     cases Coins.load p.consensus (Authorization.normalize q).parent.economics.cut
       (Authorization.normalize q).parent.entries <;> simp
@@ -122,9 +123,9 @@ def resolve (q : Policy.Request) (f : Policy.Flight) (build : Policy.Builder) : 
   chain (lift (if q.parent.economics.cut ≠ f.context.block.cut then .error (.resolverContext) else .ok ())) fun _ =>
   chain (lift ((build f.plan).mapError (fun _ => .buildProvider))) fun b =>
   chain (lift ((Block.check Zcash.Primitives.Blake2b256.Model.hash f.context.block b).mapError Policy.Failure.header)) fun checked =>
-  chain (lift (if ¬(b.rows.map Block.Row.txid).Nodup then .error (.duplicate) else .ok ())) fun _ =>
+  chain (lift (Policy.checkUnique b.rows)) fun _ =>
   chain (lift ((Block.Resolver.request b f.context.block q.parent q.funding q.input.job q.input.budget).mapError
-    (fun e => match e with | .context => .resolverContext | _ => .resolverInventory))) fun r =>
+    .resolverRequest)) fun r =>
   chain (mapError (coins f.context.profile r) .resolver) fun out =>
   lift (.ok ⟨f,b,checked,r,out⟩)
 
@@ -141,18 +142,18 @@ theorem resolve_result (q : Policy.Request) (f : Policy.Flight) (build : Policy.
         simp [resolve, bind_result, lift, mapError, coins_result, Policy.resolve,
           ctx, hb, hc, bind, Except.bind, Except.mapError]
       | ok checked =>
-        by_cases nd : (b.rows.map Block.Row.txid).Nodup
-        · cases hr : Block.Resolver.request b f.context.block q.parent q.funding q.input.job q.input.budget with
+        cases nd : Policy.checkUnique b.rows with
+        | error e => simp [resolve, bind_result, lift, Policy.resolve,
+            ctx, hb, hc, nd, bind, Except.bind, Except.mapError]
+        | ok u =>
+          cases hr : Block.Resolver.request b f.context.block q.parent q.funding q.input.job q.input.budget with
           | error e =>
-            cases e <;>
-              simp [resolve, bind_result, lift, mapError, coins_result, Policy.resolve,
-                ctx, hb, hc, nd, hr, bind, Except.bind, Except.mapError]
+            simp [resolve, bind_result, lift, mapError, coins_result, Policy.resolve,
+              ctx, hb, hc, nd, hr, bind, Except.bind, Except.mapError]
           | ok r =>
             cases ha : (Authorization.submit f.context.profile r).2 <;>
               simp [resolve, bind_result, lift, mapError, coins_result, Policy.resolve,
                 ctx, hb, hc, nd, hr, ha, bind, Except.bind, Except.mapError, pure, Except.pure]
-        · simp [resolve, bind_result, lift, mapError, coins_result, Policy.resolve,
-            ctx, hb, hc, nd, bind, Except.bind, Except.mapError, throw, throwThe, MonadExceptOf.throw]
   · simp [resolve, bind_result, lift, mapError, coins_result, Policy.resolve,
       ctx, bind, Except.bind, Except.mapError, throw, throwThe, MonadExceptOf.throw]
 
@@ -166,10 +167,12 @@ def resolveBudget (q : Policy.Request) (f : Policy.Flight) (build : Policy.Build
     match Block.check Zcash.Primitives.Blake2b256.Model.hash f.context.block b with
     | .error _ => 0
     | .ok _ =>
-      if ¬(b.rows.map Block.Row.txid).Nodup then 0 else
-      match Block.Resolver.request b f.context.block q.parent q.funding q.input.job q.input.budget with
+      match Policy.checkUnique b.rows with
       | .error _ => 0
-      | .ok r => coinBudget (Authorization.normalize r)
+      | .ok _ =>
+        match Block.Resolver.request b f.context.block q.parent q.funding q.input.job q.input.budget with
+        | .error _ => 0
+        | .ok r => coinBudget (Authorization.normalize r)
 
 theorem resolve_bound (q : Policy.Request) (f : Policy.Flight) (build : Policy.Builder) :
     (resolve q f build).operations ≤ resolveBudget q f build := by
@@ -180,16 +183,17 @@ theorem resolve_bound (q : Policy.Request) (f : Policy.Flight) (build : Policy.B
       cases hc : Block.check Zcash.Primitives.Blake2b256.Model.hash f.context.block b with
       | error e => simp [resolve, resolveBudget, chain, lift, ctx, hb, hc, Except.mapError]
       | ok checked =>
-        by_cases nd : (b.rows.map Block.Row.txid).Nodup
-        · cases hr : Block.Resolver.request b f.context.block q.parent q.funding q.input.job q.input.budget with
+        cases nd : Policy.checkUnique b.rows with
+        | error e => simp [resolve, resolveBudget, chain, lift, ctx, hb, hc, nd, Except.mapError]
+        | ok u =>
+          cases hr : Block.Resolver.request b f.context.block q.parent q.funding q.input.job q.input.budget with
           | error e =>
-            cases e <;> simp [resolve, resolveBudget, chain, lift, ctx, hb, hc, nd, hr, Except.mapError]
+            simp [resolve, resolveBudget, chain, lift, ctx, hb, hc, nd, hr, Except.mapError]
           | ok r =>
             have cb := coins_bound f.context.profile r
             cases ha : (coins f.context.profile r).result <;>
               simpa [resolve, resolveBudget, chain, lift, mapError, ctx, hb, hc, nd, hr,
                 ha, Except.mapError] using cb
-        · simp [resolve, resolveBudget, chain, lift, ctx, hb, hc, nd, Except.mapError]
   · simp [resolve, resolveBudget, chain, lift, ctx]
 
 /-- Instrumented economic candidate preparation; failure preserves all

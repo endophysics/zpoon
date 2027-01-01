@@ -17,26 +17,27 @@ open Zcash.Runtime.NU8Capacity
 /-- The semantics of an attempted original occurrence, independent of IO, reports,
     ready tickets and the command loop. Operational withholding is separate from
     source validity; it does not assert a consensus failure. -/
-inductive Candidate (m : Meaning) (build : Authorization.PQ.Build) (parent : State)
+inductive Candidate (m : Meaning) (build : Authorization.PQ.Build) (authority : Option LateAuthority) (parent : State)
     (generation : Nat) (raw : Retained.Input) : Except Failure State → Prop where
   | valid {i trees mmr}
       (domain : SupportedSource m parent generation raw i)
       (validity : SourceAllowed m parent generation raw i build)
       (canonical : SourceHistory.Canonical m parent generation raw i trees mmr) :
-      Candidate m build parent generation raw (.ok ((i.fill trees mmr).after parent))
+      Candidate m build authority parent generation raw (.ok ((i.fill trees mmr).after parent))
   | outside (unsupported : ¬ Supported (scope parent generation raw)) :
-      Candidate m build parent generation raw (.error (domainFailure (scope parent generation raw)))
+      Candidate m build authority parent generation raw (.error (domainFailure (scope parent generation raw)))
   | economics {reason}
       (refused : Economics.staged (Digest.send Digest.sha) (scope parent generation raw) = .error reason) :
-      Candidate m build parent generation raw (.error reason)
+      Candidate m build authority parent generation raw (.error reason)
   | header {prepared reason}
       (staged : Economics.staged (Digest.send Digest.sha) (scope parent generation raw) = .ok prepared)
       (refused : Header.prepare (scope parent generation raw) prepared.prepared.block = .error reason) :
-      Candidate m build parent generation raw (.error reason)
-  | late {reason} (refused : LateRefusal (scope parent generation raw) reason) :
-      Candidate m build parent generation raw (.error reason)
-  | spool {child} (validity : Candidate m build parent generation raw (.ok child)) :
-      Candidate m build parent generation raw (.error (.operation .spool "attempt spool"))
+      Candidate m build authority parent generation raw (.error reason)
+  | late {selected reason} (chosen : authority = some selected) (identity : selected.build = build)
+      (meaning : selected.Interprets m) (refused : LateRefusal selected (scope parent generation raw) reason) :
+      Candidate m build authority parent generation raw (.error reason)
+  | spool {child} (validity : Candidate m build authority parent generation raw (.ok child)) :
+      Candidate m build authority parent generation raw (.error (.operation .spool "attempt spool"))
 
 abbrev Judgment := State → Nat → Retained.Input → Except Failure State → Prop
 
@@ -50,17 +51,17 @@ inductive Intent where
 
 abbrev Script := State → Nat → Retained.Input → Intent
 
-def expected (m : Meaning) (build : Authorization.PQ.Build) (script : Script) : Judgment :=
+def expected (m : Meaning) (build : Authorization.PQ.Build) (authority : Option LateAuthority) (script : Script) : Judgment :=
   fun parent generation raw result =>
-    Candidate m build parent generation raw result ∧
+    Candidate m build authority parent generation raw result ∧
       match script parent generation raw with
       | .accept i => ∃ trees mmr, SourceHistory.Canonical m parent generation raw i trees mmr ∧
           result = .ok ((i.fill trees mmr).after parent)
       | .reject why => result = .error why
       | .spoolRefusal _ => result = .error (.operation .spool "attempt spool")
 
-theorem expected_success {m build script parent generation raw result i}
-    (judged : expected m build script parent generation raw result)
+theorem expected_success {m build authority script parent generation raw result i}
+    (judged : expected m build authority script parent generation raw result)
     (planned : script parent generation raw = .accept i) :
     ∃ trees mmr, SourceHistory.Canonical m parent generation raw i trees mmr ∧
       result = .ok ((i.fill trees mmr).after parent) := by

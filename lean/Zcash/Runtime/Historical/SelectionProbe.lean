@@ -60,6 +60,7 @@ private def failureDetail (e : Branch.Failure) : Document :=
     | .localAction error =>
       let stage := match error with
         | .source _ => "source"
+        | .plan _ cause => if cause.invalidField then "finish" else if cause.providerFailure then "provider" else "source"
         | .unsupported _ => "capability"
         | .invalid _ | .invalidSignature .. | .disagreement _ => "finish"
       (stage, Ironwood.branchCode error)

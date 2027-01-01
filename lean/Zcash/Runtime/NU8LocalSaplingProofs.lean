@@ -3,6 +3,7 @@ module
 import all Init.System.IO
 import all Init.System.ST
 import all Zcash.Runtime.NU8LocalSapling
+import all Zcash.Runtime.NU8ParallelWire
 public import Zcash.Runtime.NU8LocalSapling
 public import Zcash.Experimental.NU8.Acceptance.ReadyIO
 public import Zcash.Experimental.NU8.Acceptance.LocalSaplingCheck
@@ -159,13 +160,14 @@ private theorem runSelected_joined {session pool observe localSapling localActio
   | error err => simp only [covers] at made; simp only [made] at ran; cases ran
   | ok slots =>
     simp only [covers] at made
-    simp only [made] at ran
+    simp only [made,NU8ParallelWire.withAdmittedRequests] at ran
     by_cases cap : NU8ParallelWire.admitFrom limits.requestBytes Slot.packet slots = true <;>
       simp only [cap,↓reduceIte] at ran
     case' neg => cases ran
     cases pool with
     | none => exact ⟨slots,none,s,t,rfl,ran⟩
     | some pool =>
+      simp only [NU8ParallelWire.withShieldedSpool] at ran
       rcases NU8ParallelWire.withSpool_returned ran with bad | ⟨_,_,_,_,entered⟩
       · cases bad
       · iterate 2 obtain ⟨_,_,_,entered⟩ := returned_bind entered

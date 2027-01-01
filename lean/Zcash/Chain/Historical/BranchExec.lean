@@ -21,6 +21,7 @@ open Zcash.Commitments.History (HashCall)
 
 inductive SaplingFailure where
   | association | source | signature (spend : Option Nat)
+  | point (role : SaplingAuthorization.PointRole) (ordinal : Nat) (issue : SaplingAuthorization.PointIssue)
   | inventory (circuit : Zcash.Pools.Sapling.SaplingCircuitKind) (ordinal : Nat)
   | proof (circuit : Zcash.Pools.Sapling.SaplingCircuitKind) (ordinal : Nat)
       (error : Zcash.Primitives.Groth16.CheckError)
@@ -58,6 +59,7 @@ def localSaplingFailure : SaplingGroth16.LocalFinishError → Failure
   | .authorization (.association job) => .localSapling job .association
   | .authorization (.authorization job e) => .localSapling job (match e with
       | .signature (.invalid _ spend) => .signature spend
+      | .signature (.fields _ (.pointAt role ordinal issue)) => .point role ordinal issue
       | .signature _ => .source
       | .shape circuit ordinal => .inventory circuit ordinal
       | .proof circuit ordinal error => .proof circuit ordinal error)

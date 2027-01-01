@@ -2,7 +2,7 @@ name: Consensus verification
 on:
   pull_request:
   push:
-    branches: [main, experimental/nu8]
+    branches: ['**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,11 +12,13 @@ jobs:
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # PR and feature-push plans are cumulative. Integration pushes check a
+    # single before/after delta, so never supersede a different push's check.
     concurrency:
-      group: consensus-focused-${{ github.event.pull_request.number || github.ref }}
+      group: consensus-focused-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/experimental/nu8') && format('{0}-{1}', github.ref, github.run_id)) || github.ref }}
       cancel-in-progress: true
     env:
-      ZPOON_DEV_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      ZPOON_DEV_BASE: ${{ github.event.pull_request.base.sha || ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/experimental/nu8') && github.event.before) || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,7 +26,10 @@ jobs:
           persist-credentials: false
       - name: Plan affected checks
         id: plan
-        run: python3 -B tools/zpoon.py dev --base "$ZPOON_DEV_BASE" --plan --github-output
+        run: |
+          base=()
+          if [[ -n "$ZPOON_DEV_BASE" ]]; then base=(--base "$ZPOON_DEV_BASE"); fi
+          python3 -B tools/zpoon.py dev "${base[@]}" --plan --github-output
       - name: Install the pinned Lean toolchain
         if: steps.plan.outputs.lean == 'true'
         run: |
@@ -46,8 +51,8 @@ jobs:
             lean/.lake/build
             examples/public/.lake/build
             examples/downstream/.lake/build
-          key: lean-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.base_ref || github.ref_name }}-${{ hashFiles('lean/lean-toolchain', 'lean/lake-manifest.json', 'lean/lakefile.toml', 'examples/*/lean-toolchain', 'examples/*/lakefile.toml') }}-${{ github.sha }}
-          restore-keys: lean-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.base_ref || github.ref_name }}-${{ hashFiles('lean/lean-toolchain', 'lean/lake-manifest.json', 'lean/lakefile.toml', 'examples/*/lean-toolchain', 'examples/*/lakefile.toml') }}-
+          key: lean-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ github.base_ref || github.ref_name }}-${{ hashFiles('lean/lean-toolchain', 'lean/lake-manifest.json', 'lean/lakefile.toml', 'examples/*/lean-toolchain', 'examples/*/lakefile.toml') }}-${{ github.sha }}
+          restore-keys: lean-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ github.base_ref || github.ref_name }}-${{ hashFiles('lean/lean-toolchain', 'lean/lake-manifest.json', 'lean/lakefile.toml', 'examples/*/lean-toolchain', 'examples/*/lakefile.toml') }}-
       - name: Prepare the pinned Zebra sources
         if: steps.plan.outputs.zebra == 'true'
         run: git submodule update --init --recursive
@@ -65,7 +70,10 @@ jobs:
           key: cargo-dev-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'toolchains.lock.toml', '.cargo/config.toml', '**/Cargo.lock', '**/Cargo.toml', '.gitmodules') }}-${{ github.sha }}
           restore-keys: cargo-dev-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'toolchains.lock.toml', '.cargo/config.toml', '**/Cargo.lock', '**/Cargo.toml', '.gitmodules') }}-
       - name: Run affected checks
-        run: python3 -B tools/zpoon.py dev --base "$ZPOON_DEV_BASE" --fetch-mathlib
+        run: |
+          base=()
+          if [[ -n "$ZPOON_DEV_BASE" ]]; then base=(--base "$ZPOON_DEV_BASE"); fi
+          python3 -B tools/zpoon.py dev "${base[@]}" --fetch-mathlib
 
   qualification:
     if: github.event_name == 'workflow_dispatch'

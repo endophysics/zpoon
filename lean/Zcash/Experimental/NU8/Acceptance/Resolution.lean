@@ -177,7 +177,8 @@ theorem Resolution.policy {q f b checked proposal build}
     Policy.prepare (q.request (resolutionSchedule q).scope) build =
       .ok (preparedView q f b checked proposal) := by
   change Policy.preflight (q.before.deployment q.stop) q.input = .ok f at preflight
-  simp [Policy.prepare, Policy.resolve, preflight, built, matched, h.parent, h.distinct,
+  have unique := (Policy.checkUnique_iff b.rows ()).mpr h.distinct
+  simp [Policy.prepare, Policy.resolve, preflight, built, matched, h.parent, unique,
     h.request, h.submit, Scope.request, preparedView, Except.mapError]
 
 theorem Resolution.prepare {q f b checked proposal sha}

@@ -13,7 +13,7 @@ both transaction identity guards, and UTXO spends. Price *key width* at
 each comparator, not each map operation. No assertion about rotations,
 update paths, instruction count or the number of bits the CPU examined. -/
 structure Run (α : Type) where
-  result : Except String α
+  result : Except Coins.ResolverError α
   bits : Nat
 
 def load (co : Consensus) (cut : Fees.Cut) : List (OutPoint × Coins.Coin) → Run Coins.Table
@@ -25,9 +25,9 @@ def load (co : Consensus) (cut : Fees.Cut) : List (OutPoint × Coins.Coin) → R
       | .error e => ⟨.error e,r.bits⟩
       | .ok table =>
         let tested := WalkTree.lookupMap table key
-        ⟨if tested.result = none then .ok (table.insert key coin) else .error "parent",
+        ⟨if tested.result = none then .ok (table.insert key coin) else .error .parent,
           r.bits + 288 * tested.comparisons⟩
-    else ⟨.error "parent",0⟩
+    else ⟨.error .parent,0⟩
 
 theorem load_result (co : Consensus) (cut : Fees.Cut) (xs) :
     (load co cut xs).result = Coins.load co cut xs := by
@@ -61,19 +61,19 @@ theorem load_bound (co : Consensus) (cut : Fees.Cut) (xs) :
 def frame (co : Consensus) (h i : Nat) (parent seen : Coins.Ids) (t : Coins.Table)
     (f : Coins.Frame) : Run (Coins.Resolved × Coins.Table) :=
   let first := 256 * (WalkTree.containsSet seen f.txid).comparisons
-  if f.txid ∈ seen then ⟨.error "duplicate",first⟩ else
+  if f.txid ∈ seen then ⟨.error (.rule (.transaction i .duplicate)),first⟩ else
   let keys := first + 256 * (WalkTree.containsSet parent f.txid).comparisons
-  if f.txid ∈ parent then ⟨.error "overwrite",keys⟩
-  else if ¬ Coins.Shape i f then ⟨.error "shape",keys⟩
-  else if ¬ Coins.OutputDomain co f then ⟨.error "output",keys⟩
+  if f.txid ∈ parent then ⟨.error (.rule (.transaction i .overwrite)),keys⟩
+  else if ¬ Coins.Shape i f then ⟨.error (.rule (.transaction i .shape)),keys⟩
+  else if ¬ Coins.OutputDomain co f then ⟨.error (.rule (.output i none)),keys⟩
   else
-    let r := WalkConsume.consume co h t f.inputs
+    let r := WalkConsume.consume co h i 0 t f.inputs
     let bits := keys + 288 * r.comparisons
     match r.result with
     | .error e => ⟨.error e,bits⟩
     | .ok (mid,cs) =>
       let row : Coins.Resolved := ⟨f,cs⟩
-      if ¬ Coins.SpendPolicy co row then ⟨.error "coinbaseSpend",bits⟩ else
+      if ¬ Coins.SpendPolicy co row then ⟨.error (.rule (.transaction i .coinbaseSpend)),bits⟩ else
       ⟨(Coins.install h f 0 f.outputs mid).map (fun u => (row,u)),bits⟩
 
 private theorem frame_bound (co h i parent seen t f) :
@@ -82,7 +82,7 @@ private theorem frame_bound (co h i parent seen t f) :
     ∀ r u, (frame co h i parent seen t f).result = .ok (r,u) → u.size ≤ t.size + f.outputs.length := by
   have p := WalkTree.containsSet_bound seen f.txid
   have q := WalkTree.containsSet_bound parent f.txid
-  have k := WalkConsume.consume_bound co h t f.inputs
+  have k := WalkConsume.consume_bound co h i 0 t f.inputs
   simp only [frame]
   split
   · exact ⟨by dsimp; omega,by intros; contradiction⟩
@@ -92,12 +92,12 @@ private theorem frame_bound (co h i parent seen t f) :
   · exact ⟨by dsimp; omega,by intros; contradiction⟩
   split
   · exact ⟨by dsimp; omega,by intros; contradiction⟩
-  cases hc : (WalkConsume.consume co h t f.inputs).result with
+  cases hc : (WalkConsume.consume co h i 0 t f.inputs).result with
   | error => exact ⟨by dsimp; omega,by intros; contradiction⟩
   | ok pair =>
     obtain ⟨mid,cs⟩ := pair
     rw [WalkConsume.consume_result] at hc
-    have midSize := WalkSizes.consume_size co h f.inputs t mid cs hc
+    have midSize := WalkSizes.consume_size co h i 0 f.inputs t mid cs hc
     dsimp only
     split
     · exact ⟨by dsimp; omega,by intros; contradiction⟩
@@ -110,15 +110,15 @@ private theorem frame_bound (co h i parent seen t f) :
       cases eq
       omega
 
-abbrev Reader := Coins.Occurrence → Except String Coins.Frame
+abbrev Reader := Coins.Occurrence → Except Coins.FrameError Coins.Frame
 
 def walk (co : Consensus) (h : Nat) (read : Reader) (parent : Coins.Ids) :
     Nat → Coins.Ids → Coins.Table → List Coins.Occurrence → Run (List Coins.Resolved × Coins.Table)
   | _,_,t,[] => ⟨.ok ([],t),0⟩
   | i,seen,t,x :: xs =>
-    if x.ordinal ≠ i then ⟨.error "ordinal",0⟩ else
+    if x.ordinal ≠ i then ⟨.error (.order i x.ordinal),0⟩ else
     match read x with
-    | .error e => ⟨.error e,0⟩
+    | .error e => ⟨.error (.frame i e),0⟩
     | .ok f =>
       let step := frame co h i parent seen t f
       match step.result with
@@ -132,7 +132,8 @@ theorem walk_result (co h read parent i seen t xs) :
   induction xs generalizing i seen t with
   | nil => rfl
   | cons x xs ih =>
-    simp only [walk,Coins.walk,frame,WalkConsume.consume_result,Fees.enforce,bind,Except.bind]
+    simp only [walk,Coins.walk,frame,WalkConsume.consume_result,Fees.enforce,bind,Except.bind,
+      Except.mapError]
     by_cases ord : x.ordinal = i <;> simp only [ne_eq,ord,not_true_eq_false,not_false_eq_true,↓reduceIte]
     · cases read x with
       | error => rfl
@@ -144,7 +145,7 @@ theorem walk_result (co h read parent i seen t xs) :
         by_cases c : Coins.Shape i f
         · by_cases d : Coins.OutputDomain co f
           · simp only [a,b,c,d,not_false_eq_true,not_true_eq_false,↓reduceIte]
-            cases Coins.consume co h t f.inputs with
+            cases Coins.consume co h i 0 t f.inputs with
             | error => rfl
             | ok pair =>
               obtain ⟨mid,coins⟩ := pair

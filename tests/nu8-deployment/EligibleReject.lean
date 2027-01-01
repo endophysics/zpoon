@@ -8,5 +8,5 @@ open Zcash.Experimental.NU8 Zcash.Experimental.NU8.Acceptance
 example (b : Backend Id) (q : Scope) (c : Economics.Candidate) (w : Work)
     (domain : Supported q) (prepared : Economics.staged b.send q = .ok c)
     (opened : beginWithHeader q c (Header.checkM (m := Id) b.header q c.prepared.block) = .ok w) :
-    validateM b q = .error (.rejected "eligible mutation") := by
-  simp [validateM, admit, domain, prepared, opened, bind, pure]
+    validateM b q = .error (.rejected .payout) := by
+  simp [validateM, validateWithM, admit, domain, prepared, opened, bind, pure]

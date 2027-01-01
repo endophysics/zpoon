@@ -179,7 +179,7 @@ private def State.finishGroup (state : State session cap) (live : Live) : State 
 private def finishGroup (h : Handle) (t : Token p) : IO Bool :=
   withLive h t false fun state live => (true, some (state.finishGroup live))
 
-def lifetimeQuota (requested available reached : Nat) : Acceptance.Failure :=
+@[expose] public def lifetimeQuota (requested available reached : Nat) : Acceptance.Failure :=
   .quota ⟨.spendAuthLifetime, some requested, some available, some reached⟩
 
 def fallbackQuota (requested available : Nat) : Acceptance.Failure :=

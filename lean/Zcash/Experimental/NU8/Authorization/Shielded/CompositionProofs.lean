@@ -38,7 +38,7 @@ theorem prepare_iff (p q plan) : prepare p q = .ok plan ↔
     (Authorization.submit p q).2 = .ok plan.proposal ∧
     Scheduled q.parent.economics.cut plan.proposal.signatures plan.rows := by
   cases plan
-  simp only [prepare, Coins.bind_success, scheduled_iff, pure, Except.pure, Except.ok.injEq,
+  simp only [prepare, Coins.bind_success, Fees.mapError_success, scheduled_iff, pure, Except.pure, Except.ok.injEq,
     Plan.mk.injEq, exists_eq_right_right]
 
 /-- Independent eligibility, source, digest, and economic witnesses at the

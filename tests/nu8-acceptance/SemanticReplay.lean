@@ -29,16 +29,16 @@ private def prematurePrepare (s : State) (b : Block.Result) (rows : List Shielde
   let some old := History.parentWindow s start
     | throw (.unsupported "missing predecessor history window")
   let some parent := s.history
-    | throw (.rejected "missing parent history")
+    | throw (.context .pending)
   let resetRoot := if start = s.height + 1 then childRoot else parent.root
   let ctx := Policy.selectedContext (s.deployment none) b.view.cursor b.view.header resetRoot
   let _ ← (Block.check Zcash.Primitives.Blake2b256.Model.hash ctx.block b).mapError
-    (fun _ => Failure.rejected "history header commitment")
-  if !History.associated b.rows rows then throw (.rejected "history event occurrences")
+    (fun cause => Failure.rejected (.history (.commitment cause)))
+  if !History.associated b.rows rows then throw (.operation .association "history event occurrences")
   if !cacheCapacity (s.height + 1 - start + 1) then
-    throw (.operational "history capacity")
+    throw (.quota {resource := .checkerBudget})
   let leaf ← (makeLeaf .v3 (History.fields s b rows roots)).mapError
-    (fun _ => Failure.rejected "history leaf metadata")
+    (fun cause => Failure.rejected (.history (.leaf cause)))
   return ⟨start, old, parent, leaf⟩
 
 -- Relocated Acceptance.historyFor. Only the installed-root expression is
@@ -101,7 +101,7 @@ public def main (args : List String) : IO Unit := do
   let some parent := before.history | throw (IO.userError "missing genuine parent")
   require (decide (activationChild.root ≠ parent.root)) "reset child root matched parent root"
   match prematurePrepare before b effects.rows (assemble before.asState effects staleTrees).historyRoots activationChild.root with
-  | .error (.rejected "history header commitment") => pure ()
+  | .error (.rejected (.history (.commitment .commitment))) => pure ()
   | _ => throw (IO.userError "premature reset did not fail parent commitment check")
   let funding : Fees.Funding := ⟨before.cut, 100, [(0, 7), (1, 11)]⟩
   let .some settled := Fees.settleBy before.profile.consensus before.balances funding

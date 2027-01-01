@@ -81,11 +81,12 @@ def classify : Failure → Status
   | .finish (.joinSplitInputs (.localPhgrInvalid _ _ error)) =>
     if error.isInvalidProof then .rejected else .blocked
   | .localAction (.invalid _) | .localAction (.invalidSignature ..) => .rejected
+  | .localAction (.plan _ reason) => if reason.invalidField then .rejected else .blocked
   | .localAction (.unsupported _) => .unsupported
   | .localRecovery stop => if stop.contractFailure then .blocked else .rejected
   | .nativeActionSignature _ => .rejected
   | .finish (.sproutConstruction (.unknownAnchor ..)) => .rejected
-  | .localSapling _ (.signature _)
+  | .localSapling _ (.signature _) | .localSapling _ (.point ..)
   | .localSapling _ (.proof _ _ (.proof _)) | .localSapling _ (.proof _ _ .equation)
   | .localHeader _ => .rejected
   | .finish (.completion .receipt) | .finish (.completion .nativeInvalid)

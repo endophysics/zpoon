@@ -304,7 +304,8 @@ class HistoricalReports(unittest.TestCase):
             self.assertFalse(report.outcome['committed'])
         finally:
             report.logical.close()
-        for bad in (None, dict(cause, code='unknown'), dict(cause, category='quota'), dict(cause, txIndex=True)):
+        for bad in (None, dict(cause, code='unknown'), dict(cause, category='quota'), dict(cause, txIndex=True),
+                    dict(category='operational', code='provider'), dict(category='rejected', code='sapling-proof')):
             with self.subTest(bad=bad), self.assertRaisesRegex(IncompleteReport, 'cause'):
                 read_refusal(bad)
         with self.assertRaisesRegex(IncompleteReport, 'schema'):

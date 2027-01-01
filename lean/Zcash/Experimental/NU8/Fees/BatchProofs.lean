@@ -14,15 +14,19 @@ namespace Zcash.Experimental.NU8.Fees
 open Zcash.Network.Historical Zcash.Encoding.Fields Zcash.Transaction.V7
 open Zcash.Accounting.PoolEffects Zcash.Validation.Historical Zcash.Upgrades.Historical
 
-private theorem step_ok (x : Except String α) (f : α → Except String β) (z : β) :
+private theorem step_ok (x : Except ε α) (f : α → Except ε β) (z : β) :
     (x >>= f) = .ok z ↔ ∃ y, x = .ok y ∧ f y = .ok z := by
   cases x <;> simp [bind, Except.bind]
 
-private theorem enforce_ok (p : Prop) [Decidable p] (e : String) (u : Unit) :
+private theorem enforce_ok (p : Prop) [Decidable p] (e : ε) (u : Unit) :
     enforce p e = .ok u ↔ p := by cases u; by_cases h : p <;> simp [enforce,h]
 
-private theorem need_ok (e : String) (x : Option α) (y : α) :
+private theorem need_ok (e : ε) (x : Option α) (y : α) :
     need e x = .ok y ↔ x = some y := by cases x <;> simp [need]
+
+theorem mapError_success (x : Except ε α) (f : ε → δ) (a : α) :
+    x.mapError f = .ok a ↔ x = .ok a := by
+  cases x <;> simp [Except.mapError]
 
 private theorem money_iff (co : Consensus) (x : Int) : moneyRange co x = true ↔ SourceMoney co x := by
   simp [moneyRange, SourceMoney]
@@ -217,7 +221,7 @@ theorem entitlement_iff {co h parent fees u r} (a : ReserveSource co h parent fe
   cases d with
   | old l => exact (enforce_ok ..).trans (oldClaim_iff a _ _)
   | modern v p b => cases b <;>
-    simp [entitlement, Entitled, step_ok, enforce_ok, money_iff, and_assoc]
+    simp [entitlement, Entitled, step_ok, enforce_ok, money_iff]
 
 theorem selectFunding_iff (p k scope f) : selectFunding p k scope = .ok f ↔
     Zip219.Context p k.candidate true ∧ Selected p k ∧ scope = .feesAndFields f ∧ f.cut = k := by
@@ -228,7 +232,8 @@ theorem selectFunding_iff (p k scope f) : selectFunding p k scope = .ok f ↔
   | ok active => cases active <;> cases scope <;> simp <;> split <;> grind
 
 theorem analyze_iff (p base scope xs q) : analyze p base scope xs = .ok q ↔ Component p base scope xs q := by
-  simp only [analyze, step_ok, selectFunding_iff, prepare_iff, need_ok, reserve_iff, enforce_ok, settle_iff,
+  simp only [analyze, step_ok, mapError_success, selectFunding_iff, prepare_iff, need_ok, reserve_iff,
+    enforce_ok, settle_iff,
     pure, Except.pure, Except.ok.injEq]
   constructor
   · rintro ⟨f,⟨ct,se,sc,k⟩,t,ordered,r,a,_,sub,⟨⟩,claim,out,settled,rfl⟩

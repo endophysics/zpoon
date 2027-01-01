@@ -46,7 +46,7 @@ theorem submit_iff (p q out) : (submit p q).2 = .ok out ↔ Component p q out :=
   have walking := fun t rows u => walk_iff p.consensus q.parent.economics.cut.height
     (readFrame q.parameters) (Original q.parameters) (retainedIds q.parent) 0 ∅ t
     q.transactions rows u (readFrame_iff _) (fun _ _ h => h.request)
-  simp only [submit, analyze, bind_success, Fees.selectFunding_iff, guard_success, load_iff,
+  simp only [submit, analyze, bind_success, Fees.mapError_success, Fees.selectFunding_iff, guard_success, load_iff,
     Prod.exists, walking, signRows_iff, assess_iff, pure, Except.pure, Except.ok.injEq, unit_exists]
   constructor
   · rintro ⟨f,⟨ctx,sel,funding,cut⟩,epoch,t,loaded,rs,u,walked,ss,signed,econ,done,rfl⟩

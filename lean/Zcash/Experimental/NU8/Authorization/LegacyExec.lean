@@ -43,7 +43,7 @@ structure Coverage where
   legacy : List Record
 
 inductive Error where
-  | source (reason : String)
+  | source (cause : Coins.ResolverError)
   | association
   | mismatch (reason : VM.Mismatch)
   | script (occurrence index : Nat) (reason : VM.Failure)

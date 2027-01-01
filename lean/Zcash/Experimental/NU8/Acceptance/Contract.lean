@@ -73,6 +73,7 @@ inductive HistoryRule where
 inductive WireFailure where
   | block (cause : Block.Wire.Error)
   | v7Payload (ordinal : Nat) (cause : Zcash.Transaction.Digest.V7.SourceError)
+  | resolverFrame (ordinal : Nat) (cause : Coins.FrameError)
   deriving DecidableEq
 
 deriving instance DecidableEq for Zcash.Primitives.Groth16.CheckError
@@ -81,6 +82,7 @@ deriving instance DecidableEq for Zcash.Primitives.Groth16.CheckError
 Indices are zero-based in the original block and the named input/bundle. -/
 inductive Rule where
   | policy (cause : Policy.Failure)
+  | resolver (cause : Coins.ResolverRule)
   | header (cause : HeaderRule)
   | fdldfOpening | payout
   | legacyScript (ordinal input : Nat) (cause : Zcash.Pools.Transparent.Script.VM.Failure)
@@ -113,9 +115,8 @@ def Rule.code : Rule → String
   | .policy (.header .merkle) => "merkle"
   | .policy (.header .commitment) => "commitment"
   | .policy (.header .branch) => "branch"
-  | .policy .duplicate => "duplicate"
-  | .policy (.resolver _) => "resolution"
   | .policy _ => "policy"
+  | .resolver cause => cause.code
   | .header .solutionLength => "equihash solution length"
   | .header (.context (.rejected _ .headerVersion)) => "header-version"
   | .header (.context (.rejected _ .headerTime)) => "header-time"
@@ -156,6 +157,7 @@ def Rule.code : Rule → String
   | .comparedRedPallas _ => "RedPallas signature"
 
 def Rule.occurrence : Rule → Option Nat
+  | .resolver cause => cause.occurrence
   | .policy (.preflight (.onTransaction tx _)) | .policy (.preflight (.oldPayload tx _))
   | .policy (.authorization (.legacyScript tx ..)) | .policy (.authorization (.pqScript tx ..))
   | .legacyScript tx .. | .orchardRestriction tx | .shieldedAuthorization tx
@@ -169,6 +171,7 @@ def Rule.occurrence : Rule → Option Nat
   | _ => none
 
 def Rule.site : Rule → Option Nat
+  | .resolver cause => cause.site
   | .policy (.authorization (.legacyScript _ i _)) | .policy (.authorization (.pqScript _ i _))
   | .legacyScript _ i _ | .saplingSpend _ i | .saplingProof _ _ i _
   | .actionSpend _ _ i | .recovery i _
@@ -191,7 +194,7 @@ def Rule.diagnostic : Rule → String
   | .header (.context _) => "header context"
   | .saplingProof .. => "local-sapling-proof"
   | .legacyScript tx i _ => s!"legacy script {tx}:{i}"
-  | .policy (.resolver detail) => detail
+  | .resolver cause => cause.diagnostic
   | r => r.code
 
 def quotaDiagnostic (q : Outcome.Quota) : String :=
@@ -211,6 +214,7 @@ instance : Repr WireFailure where
   reprPrec
     | .block cause, _ => repr cause
     | .v7Payload ordinal _, _ => repr ("V7 payload", ordinal)
+    | .resolverFrame ordinal cause, _ => repr ("resolver frame", ordinal, cause)
 
 inductive DeploymentFailure where
   | unscheduled | equihashParameters | parameters | historicalWindow | height | successor

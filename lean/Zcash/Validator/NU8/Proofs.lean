@@ -5,8 +5,9 @@ import Zcash.Runtime.NU8SessionMoneyAcceptanceOwner
 import Zcash.Runtime.NU8SessionMoneySelected
 import Zcash.Runtime.NU8SessionMoneySelectedOwner
 import Zcash.Runtime.NU8LateCharges
-import Zcash.Runtime.NU8LateHost
+import Zcash.Runtime.NU8LateActionWindow
 import Zcash.Runtime.NU8LateConditional
+import Zcash.Experimental.NU8.Acceptance.LateInventorySites
 import Zcash.Experimental.NU8.Acceptance.LateActionFormal
 import Zcash.Validation.Historical.ExperimentalReservation
 
@@ -58,7 +59,8 @@ theorem edge_complete {p residual parent generation raw i session live s determi
 
 export NU8SourceSupply.ConcreteCandidate (ofSourceRows)
 export NU8AcceptanceSession (runWorker_original_complete late_refuses_recorded
-  saplingSlotRefuses actionSlotRefuses ordinaryBundlesRefuse batchPayoutInputs batchCollectorOfLocalVisit)
+  saplingGateRefuses actionGateRefuses recoveryGateRefuses ordinaryBundlesRefuse
+  batchPayoutInputs batchCollectorOfLocalVisit owner_quota_worker)
 export Zcash.Runtime.NU8Capacity.Selection (selector_worker_original_source_session
   selector_worker_original_recorded_source_session selector_worker_concrete_source_session
   selector_worker_concrete_recorded_source_session)

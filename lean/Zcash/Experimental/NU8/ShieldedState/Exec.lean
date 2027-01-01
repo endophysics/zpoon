@@ -19,7 +19,7 @@ inductive Error where
   | block (reason : Block.Error)
   | header (reason : Block.HeaderError)
   | manifest (reason : Block.Resolver.Error)
-  | economic (reason : String)
+  | economic (cause : Coins.ResolverError)
   | orchard
   | inventory (reason : Inventory.Error)
   | trees (reason : Trees.Error)

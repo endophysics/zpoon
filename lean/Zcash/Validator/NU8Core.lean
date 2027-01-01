@@ -262,9 +262,10 @@ private def Live.stop (live : Live) : IO Unit := do
 
 private def openCheckedGenesis (c : Config) (raw : ByteArray) : Except Error
     (NU8Prefix.LocalReplayOpening c.execution) := do
+  unless raw.size ≤ Zcash.Types.maxBlockBytes do throw (.malformed .caller "genesis bytes")
   let admission ← (NU8Prefix.admitReplayTyped c.profile c.legacyH600 (some 0)).mapError fun reason =>
     match reason with
-    | .malformed detail => .malformed .caller detail
+    | .malformed detail => .malformed .transport detail
     | .deployment .parameters => .malformed .caller "deployment parameters"
     | .deployment cause => .unsupported .deployment cause.code
   let checked ← (NU8Prefix.checkLocalReplay c.execution admission).mapError

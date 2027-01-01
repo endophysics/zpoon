@@ -2,9 +2,10 @@ module
 
 public import Zcash.Runtime.NU8CapacityCharged
 public import Zcash.Runtime.NU8HistoricalDelivery
-public import Zcash.Runtime.NU8LateSource
+public import Zcash.Runtime.NU8LateHost
 public import Zcash.Runtime.NU8SelectionSessionHistoricalFailure
 import all Zcash.Runtime.NU8CapacityCharged
+import Zcash.Runtime.NU8WorkerCapacity
 import all Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8RouteCapacity
 import all Zcash.Experimental.NU8.Selection.Path
@@ -226,8 +227,9 @@ diagnostic was appended in the same call that refused the candidate. -/
 inductive SelectorStopCause where
   | route (reason : Refusal)
   | modernQuota (job limit : Nat)
+  | ownerQuota (requested available issued : Nat)
   | early (reason : Failure)
-  | late (reason : Failure)
+  | late (meaning : Meaning) (authority : NU8AcceptanceSession.LateAuthority) (reason : Failure)
   | historicalAction (check : Zcash.Primitives.Ironwood.Input → Validation.Historical.Ironwood.LocalAuthorization.Verdict)
       (scope : Validation.Historical.MixedBlockValidation.Prepared)
       (negative : Zcash.Primitives.Historical.Job → Validation.Historical.Ironwood.LocalAuthorization.Error → Prop)
@@ -237,8 +239,9 @@ inductive SelectorStopCause where
 def SelectorStopCause.reason : SelectorStopCause → Refusal
   | .route reason => reason
   | .modernQuota job limit => .modern (attemptQuota job limit)
+  | .ownerQuota requested available spent => .modern (NU8BatchOwner.lifetimeQuota requested available spent)
   | .early reason => .modern reason
-  | .late reason => .modern reason
+  | .late _ _ reason => .modern reason
   | .historicalAction _ _ _ reason => .historical (.localAction reason)
   | .historicalQuota => .historical .attemptBudget
 
@@ -250,18 +253,33 @@ inductive SelectorStopCause.Reached (e : Endpoint) (limit : Nat) (c : Controller
       Zcash.Experimental.NU8.Selection.route c.active.image = .ok .modern)
       (short : limit ≤ c.generation) :
       SelectorStopCause.Reached e limit c x s s (.modernQuota (modernScope c x).input.job limit)
-  | early {why : Failure} (source :
+  | ownerQuota {requested available issued : Nat} {check} {live : World → Prop}
+      (lane : Zcash.Experimental.NU8.Selection.route c.active.image = .ok .activation ∨
+        Zcash.Experimental.NU8.Selection.route c.active.image = .ok .modern)
+      (empty : x.block.receipts.isEmpty = true)
+      (chosen : e.action = some check)
+      (entered : ∃ start, ModernStart s start ∧ live start ∧
+        NU8AcceptanceSession.OwnerQuotaWorkerServices e.providers check (modernScope c x) c.session live start
+          (NU8BatchOwner.lifetimeQuota requested available issued)) :
+      SelectorStopCause.Reached e limit c x s t (.ownerQuota requested available issued)
+  | early {why : Failure}
+      (lane : Zcash.Experimental.NU8.Selection.route c.active.image = .ok .activation ∨
+        Zcash.Experimental.NU8.Selection.route c.active.image = .ok .modern)
+      (empty : x.block.receipts.isEmpty = true)
+      (source :
       (¬ Supported (modernScope c x) ∧ why = domainFailure (modernScope c x)) ∨
       (Supported (modernScope c x) ∧ Economics.staged (Digest.send Digest.sha) (modernScope c x) = .error why) ∨
       (Supported (modernScope c x) ∧ ∃ candidate,
         Economics.staged (Digest.send Digest.sha) (modernScope c x) = .ok candidate ∧
         Header.prepare (modernScope c x) candidate.prepared.block = .error why)) :
       SelectorStopCause.Reached e limit c x s t (.early why)
-  | late {why : Failure} (lane : Zcash.Experimental.NU8.Selection.route c.active.image = .ok .activation ∨
+  | late {m check why} {authority : NU8AcceptanceSession.LateAuthority} (lane : Zcash.Experimental.NU8.Selection.route c.active.image = .ok .activation ∨
       Zcash.Experimental.NU8.Selection.route c.active.image = .ok .modern)
       (empty : x.block.receipts.isEmpty = true)
-      (source : NU8AcceptanceSession.LateRefusal (modernScope c x) why) :
-      SelectorStopCause.Reached e limit c x s t (.late why)
+      (chosen : e.action = some check) (selected : authority.Selected e.providers check)
+      (interprets : authority.Interprets m)
+      (source : NU8AcceptanceSession.LateRefusal authority (modernScope c x) why) :
+      SelectorStopCause.Reached e limit c x s t (.late m authority why)
   | historicalAction {m check scope negative why}
       (lane : Zcash.Experimental.NU8.Selection.route c.active.image = .ok .historical)
       (source : SourceHistorical.ActionRefusal m (historicalParent c) x.block check scope negative why) :

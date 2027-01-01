@@ -2,7 +2,9 @@ module
 
 public import Zcash.Experimental.NU8.Acceptance.LocalActionCheck
 public import Zcash.Primitives.RedPallas.Proofs
+import Zcash.Encoding.Fields.CompositionProofs
 import all Zcash.Experimental.NU8.Acceptance.LocalActionCheck
+import all Zcash.Validation.Historical.ActionAuthorizationExec
 import all Zcash.Validation.Historical.Ironwood.LocalAuthorization
 import all Zcash.Validation.Historical.RedPallas.PlanCheck
 
@@ -11,9 +13,215 @@ import all Zcash.Validation.Historical.RedPallas.PlanCheck
 namespace Zcash.Experimental.NU8.Acceptance.LocalActionCheck
 open Zcash.Encoding.Fields Zcash.Types Zcash.Pools.Orchard.Statement
 open Zcash.Validation.Historical
-open Zcash.Validation.Historical.ActionAuthorization (ActionUse SourceRows)
+open Zcash.Validation.Historical.ActionAuthorization
+  (ActionUse ActionDomain SourceAction SourceRows buildRows buildResolvedPlan)
 open Zcash.Primitives.Ironwood (Input Supported)
 open Zcash.Validation.Historical.Ironwood
+open Zcash.Transaction.V7.Shielded
+
+/-- Bad original flags or anchor width, as distinct from failure to
+    associate the site or support its selected signature variant. -/
+inductive InvalidWireFields : Site → Prop where
+  | oldFlags (region : view.region pool = some component) (tailAt : component.tail = some tail)
+      (lengths : component.actions.length = tail.actionSigs.length)
+      (invalid : ¬ tail.flags.toNat < pool.rawFlagsBound) :
+      InvalidWireFields (.old i view previous message pool)
+  | v7MissingFlags (protocol : job.bundle = .protocol p)
+      (variants : (p.source.owner.key.typeId == p.pool.typeId && p.source.owner.key.variant == 0 &&
+        p.actions.all (fun a => variant0 a.auth) && variant0 p.binding) = true)
+      (missing : p.source.body.effects.flags = none) : InvalidWireFields (.v7 job)
+  | v7Flags (protocol : job.bundle = .protocol p)
+      (variants : (p.source.owner.key.typeId == p.pool.typeId && p.source.owner.key.variant == 0 &&
+        p.actions.all (fun a => variant0 a.auth) && variant0 p.binding) = true)
+      (flagsAt : p.source.body.effects.flags = some flags)
+      (invalid : ¬ Protocol.FlagsShape p.pool flags) : InvalidWireFields (.v7 job)
+  | v7AnchorWidth (protocol : job.bundle = .protocol p)
+      (variants : (p.source.owner.key.typeId == p.pool.typeId && p.source.owner.key.variant == 0 &&
+        p.actions.all (fun a => variant0 a.auth) && variant0 p.binding) = true)
+      (flagsAt : p.source.body.effects.flags = some flags) (shape : Protocol.FlagsShape p.pool flags)
+      (invalid : (p.source.body.auth.anchor.extract p.source.owner.authCursor.bytes).size ≠ 32) :
+      InvalidWireFields (.v7 job)
+
+private theorem InvalidWireFields.wire {site : Site} (h : InvalidWireFields site) :
+    site.wire = .error .fields := by
+  cases h with
+  | oldFlags region tail lengths invalid =>
+    simp only [Site.wire, oldRegion]
+    split
+    · rename_i h
+      rw [region] at h
+      cases h
+    · rename_i c atC
+      have same := Option.some.inj (atC.symm.trans region)
+      subst c
+      split
+      · rename_i h
+        rw [tail] at h
+        cases h
+      · rename_i t atT
+        have same := Option.some.inj (atT.symm.trans tail)
+        subst t
+        simp [lengths, invalid, Except.map]
+  | v7MissingFlags protocol variants missing =>
+    simp [Site.wire, protocol, variants, missing, throwThe, throw,
+      MonadExcept.throw, MonadExceptOf.throw]
+  | v7Flags protocol variants flagsAt invalid =>
+    simp [Site.wire, protocol, variants, flagsAt, invalid, bind, Except.bind, throwThe, throw,
+      MonadExcept.throw, MonadExceptOf.throw]
+  | v7AnchorWidth protocol variants flagsAt shape invalid =>
+    simp [Site.wire, protocol, variants, flagsAt, shape, invalid, Hash32.ofWireBytes,
+      throwThe, throw, MonadExcept.throw, MonadExceptOf.throw]
+
+/-- A framed V7 protocol body already owns the flag and anchor-width
+    obligations. This does not imply a canonical field value or any
+    canonical points in the Action rows. -/
+theorem InvalidWireFields.notV7Framed {j : Authorization.Shielded.Job} {p : Authorization.Shielded.ActionPlan}
+    (bundle : j.bundle = .protocol p)
+    (framed : Protocol.BodySpec p.pool p.source.owner.effectCursor p.source.owner.authCursor p.source.body) :
+    ¬ InvalidWireFields (.v7 j) := by
+  intro bad
+  cases bad with
+  | v7MissingFlags protocol _ missing =>
+    cases Authorization.Shielded.Bundle.protocol.inj (protocol.symm.trans bundle)
+    have present := framed.2.1
+    simp [Protocol.Present, missing] at present
+  | v7Flags protocol _ flags invalid =>
+    cases Authorization.Shielded.Bundle.protocol.inj (protocol.symm.trans bundle)
+    have present := framed.2.1
+    simp only [Protocol.Present, flags] at present
+    exact invalid present.2
+  | v7AnchorWidth protocol _ _ _ invalid =>
+    cases Authorization.Shielded.Bundle.protocol.inj (protocol.symm.trans bundle)
+    have auth := framed.2.2.1
+    unfold Exact Protocol.AuthSpec at auth
+    obtain ⟨_, _, _, anchor, _, _, _⟩ := auth
+    exact invalid ((Span.extract_size (bytesSpec_span_valid anchor)).trans (bytesSpec_length anchor))
+
+/-- The legacy shape witness has an admitted flag byte on the same region
+    and tail; bytes inside its encoded point fields still need decoding. -/
+theorem InvalidWireFields.notOldFramed {i tx prev msg pool} (framed : OldRegion tx pool) :
+    ¬ InvalidWireFields (.old i tx prev msg pool) := by
+  intro bad
+  cases bad with
+  | oldFlags region tail _ invalid =>
+    cases Option.some.inj (region.symm.trans framed.atRegion)
+    cases Option.some.inj (tail.symm.trans framed.atTail)
+    exact invalid framed.flagsAt
+
+/-- These defects concern the original encoded fields, not a local service
+    reporting an error. An Action defect carries its physical position even
+    though the executable's `.fields` result does not distinguish rows. -/
+inductive InvalidFields (site : Site) : Prop where
+  | wire (bad : InvalidWireFields site) : InvalidFields site
+  | anchor (original : site.wire = .ok w) (invalid : ¬ w.anchor.value < pallasQ) : InvalidFields site
+  | action {w : Wire} {i : Nat} {a : ActionSite} (original : site.wire = .ok w) (atAction : w.actions[i]? = some a)
+      (invalid : ¬ ActionDomain a.effect) : InvalidFields site
+
+private theorem domain_of_row {anchor flags cross a s u}
+    (row : SourceAction anchor flags cross a s u) : ActionDomain a :=
+  ⟨((decodeBase_eq_some_iff _ _).mp row.nullifier).symm ▸ u.inputs.nullifier.isLt,
+    ((decodeBase_eq_some_iff _ _).mp row.cmx).symm ▸ u.inputs.cmx.isLt,
+    ⟨_, row.cv⟩, ⟨_, row.rk, row.rkNonidentity⟩, ⟨_, row.ephemeral, row.ephemeralNonidentity⟩⟩
+
+private theorem domain_of_rows {anchor flags cross actions sigs uses}
+    (rows : SourceRows anchor flags cross actions sigs uses)
+    {i : Nat} {a} (atAction : actions[i]? = some a) : ActionDomain a := by
+  have within : i < uses.length := by simpa [rows.lengths.1] using (List.getElem?_eq_some_iff.mp atAction).1
+  obtain ⟨_, _, atSource, _, row⟩ := rows.atIndex (List.getElem?_eq_getElem within)
+  rw [atAction] at atSource
+  cases atSource
+  exact domain_of_row row
+
+/-- Original field defects exclude preparation independently of all proof
+    and signature verdicts. -/
+theorem InvalidFields.notPrepared {site : Site} (bad : InvalidFields site) (p : Prepared site) : False := by
+  cases bad with
+  | wire bad => cases p.original.symm.trans bad.wire
+  | anchor original invalid =>
+    rw [Except.ok.inj (original.symm.trans p.original)] at invalid
+    exact invalid (((decodeBase_eq_some_iff _ _).mp p.anchorAt).symm ▸ p.anchor.isLt)
+  | @action w i a original atAction invalid =>
+    rw [Except.ok.inj (original.symm.trans p.original)] at atAction
+    exact invalid (domain_of_rows p.rows (i := i)
+      (by simpa only [List.getElem?_map, Option.map_some] using congrArg (Option.map ActionSite.effect) atAction))
+
+private theorem prepareModern_badWire {job} (bad : InvalidWireFields (.v7 job)) :
+    prepareModern job = .error .fields := by
+  unfold prepareModern
+  dsimp only
+  split
+  · rename_i e h
+    rw [bad.wire] at h
+    cases h
+    rfl
+  · rename_i w h
+    rw [bad.wire] at h
+    cases h
+
+private theorem prepareModern_badFields {job w} (original : (Site.v7 job).wire = .ok w)
+    (bad : InvalidFields (.v7 job)) : prepareModern job = .error .fields := by
+  unfold prepareModern
+  dsimp only
+  split
+  · rename_i e h
+    rw [original] at h
+    cases h
+  · rename_i actual h
+    have same := Except.ok.inj (h.symm.trans original)
+    subst actual
+    split
+    · rfl
+    · rename_i anchor ha
+      cases hr : buildRows Pallas.decoder anchor w.flags (some w.cross)
+          (w.actions.map (·.effect)) (w.actions.map (·.signature)) with
+      | error error => simp [Except.mapError, bind, Except.bind]
+      | ok rows =>
+        exact (bad.notPrepared ⟨w, original, anchor, ha, rows.val, rows.property,
+          _, rfl, _, rfl⟩).elim
+
+private theorem InvalidFields.prepareOld {i view previous message pool}
+    (bad : InvalidFields (.old i view previous message pool)) :
+    prepareOld i view previous message pool = .error .fields := by
+  cases ran : LocalActionCheck.prepareOld i view previous message pool with
+  | ok prepared => exact (bad.notPrepared prepared.prepared).elim
+  | error err =>
+    unfold LocalActionCheck.prepareOld at ran
+    split at ran
+    · rename_i e region
+      have wire : (Site.old i view previous message pool).wire = .error e := by
+        simp [Site.wire, region, Except.map]
+      cases bad with
+      | wire bad =>
+        cases Except.error.inj (bad.wire.symm.trans wire)
+        simpa [throwThe, throw, MonadExcept.throw, MonadExceptOf.throw] using ran.symm
+      | anchor original _ => cases wire.symm.trans original
+      | action original _ _ => cases wire.symm.trans original
+    · rename_i r hr
+      cases built : buildResolvedPlan Zcash.Primitives.Pallas.group Pallas.decoder
+          ⟨pool, .postNu63, view, r.component, r.tail⟩ (fun () => .ok message) with
+      | error error => simpa [built, Except.mapError, bind, Except.bind] using ran.symm
+      | ok result => simp [built, Except.mapError, bind, Except.bind, pure, Except.pure] at ran
+
+private theorem InvalidFields.checkSite {verify full who site} (bad : InvalidFields site) :
+    checkSite full verify who site = .error .fields := by
+  cases site with
+  | v7 job =>
+    have failed : prepareModern job = .error .fields := by
+      cases bad with
+      | wire malformed => exact prepareModern_badWire malformed
+      | anchor original invalid => exact prepareModern_badFields original (.anchor original invalid)
+      | action original atAction invalid => exact prepareModern_badFields original (.action original atAction invalid)
+    simp [LocalActionCheck.checkSite, checkModern, failed, bind, Except.bind]
+  | old i view previous message pool =>
+    simp [LocalActionCheck.checkSite, checkOld, bad.prepareOld, bind, Except.bind]
+
+theorem InvalidFields.individual {verify who job site} (bad : InvalidFields site)
+    (selected : select job = .ok (some site)) : run verify who job = .error .fields := by
+  simp [run, selected, bad.checkSite, bind, Except.bind]
+
+theorem InvalidFields.residual {verify who job site} (bad : InvalidFields site)
+    (selected : select job = .ok (some site)) : runResidual verify who job = .error .fields := by
+  simp [runResidual, selected, bad.checkSite, bind, Except.bind]
 
 abbrev Signed (a : ActionSite) : Prop :=
   Zcash.Primitives.RedPallas.Valid .spendAuth a.effect.rk.toWireBytes a.message.val (a.signature.extract a.raw)

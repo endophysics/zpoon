@@ -10605,6 +10605,32 @@
     ],
     [
       "executable",
+      "Zcash.Validation.Historical.SaplingAuthorization.Error.ctorIdx",
+      "Zcash.Validation.Historical.SaplingAuthorizationExec",
+      "Zcash.Validation.Historical.SaplingAuthorization.Error.ctorIdx._impl",
+      null,
+      null,
+      null,
+      null,
+      false,
+      false,
+      true
+    ],
+    [
+      "executable",
+      "Zcash.Validation.Historical.SaplingAuthorization.Error.ctorIdx._impl",
+      "Zcash.Validation.Historical.SaplingAuthorizationExec",
+      null,
+      null,
+      null,
+      null,
+      null,
+      true,
+      false,
+      true
+    ],
+    [
+      "executable",
       "Zcash.Validation.Historical.ScriptDigest.TxView.ctorIdx",
       "Zcash.Validation.Historical.ScriptDigestSpec",
       "Zcash.Validation.Historical.ScriptDigest.TxView.ctorIdx._impl",
@@ -10857,19 +10883,19 @@
     ]
   ],
   "override": {
-    "count": 224,
-    "sha256": "09b6c220a630e7b748676d3aa81c058ff4d2c9a3b27f05d23a78cc7e9a5d739a"
+    "count": 226,
+    "sha256": "6d982bd7c3c8b860f6b94cc3160644d913d56caa3d614b7feb097edf32b55578"
   },
   "packageConfig": "23303127385bf70a7f4d2768f57b1872b9685646358f6f00ed3599ecd00a7f50",
   "packageManifest": "c28b76ee92faea0176a3490949070faf16f1ec38a0865643152452041f9970b4",
   "runtime": {
-    "count": 18589,
-    "sha256": "8804e30818ad5e0fb668906ff780dedd76e35b581cc421138faa5bf8a5e347e6"
+    "count": 18610,
+    "sha256": "1a626a66cd6540abf6e54ea7b5457f7d3a9280531b4452bfa672ebf0b848fb82"
   },
   "schema": "zcash.ironwood.closure.v1",
   "sources": {
     "count": 1214,
-    "sha256": "c912e55ac199ee8ae0d255528a146fcdb2d79b2eeefcab2b851fe2e006224da1"
+    "sha256": "c0a4a0d6b6a8061e3929fb0f2c099849ab0f99ee499768d957e56cde14124736"
   },
   "statements": {
     "count": 41,

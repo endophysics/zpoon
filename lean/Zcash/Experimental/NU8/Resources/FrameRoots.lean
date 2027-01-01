@@ -52,7 +52,7 @@ theorem old_actual (node : Zcash.Transaction.Digest.V5.Node) :
     OldDigest.actualLengths Zcash.Primitives.Blake2b256.hash node = OldDigest.lengths node :=
   OldDigest.actualLengths_eq _ _
 
-def read (p : Coins.Parameters) (x : Coins.Occurrence) : Run String Coins.Frame :=
+def read (p : Coins.Parameters) (x : Coins.Occurrence) : Run Coins.FrameError Coins.Frame :=
   let result := Coins.readFrame p x
   ⟨result, match result with | .error _ => [] | .ok _ => lengths p x, lengths p x⟩
 
@@ -150,14 +150,14 @@ def request (b : Block.Result) (ctx : Block.Context) (parent : Coins.Parent)
     ⟨r.result.map (fun _ => ⟨parent, p, funding, Block.Resolver.manifest b⟩), r.spent, limit⟩
 
 def walk (co : Consensus) (h : Nat) (p : Coins.Parameters) (parent : Coins.Ids) :
-    Nat → Coins.Ids → Coins.Table → List Coins.Occurrence → Run String (List Coins.Resolved × Coins.Table)
+    Nat → Coins.Ids → Coins.Table → List Coins.Occurrence → Run Coins.ResolverError (List Coins.Resolved × Coins.Table)
   | _, _, t, [] => ⟨.ok ([],t), [], []⟩
   | i, seen, t, x :: xs =>
     let limit := schedules p (x :: xs)
-    if x.ordinal ≠ i then ⟨.error "ordinal", [], limit⟩ else
+    if x.ordinal ≠ i then ⟨.error (.order i x.ordinal), [], limit⟩ else
     let a := read p x
     match a.result with
-    | .error e => ⟨.error e, a.spent, limit⟩
+    | .error e => ⟨.error (.frame i e), a.spent, limit⟩
     | .ok f =>
       let step := LookupWork.frame co h i parent seen t f
       match step.result with
@@ -166,7 +166,7 @@ def walk (co : Consensus) (h : Nat) (p : Coins.Parameters) (parent : Coins.Ids) 
         let b := walk co h p parent (i+1) (seen.insert f.txid) u xs
         ⟨b.result.map (fun (rows,last) => (row :: rows,last)), a.spent ++ b.spent, limit⟩
 
-def loaded (co : Consensus) (q : Coins.Request) : Run String (List Coins.Resolved × Coins.Table) :=
+def loaded (co : Consensus) (q : Coins.Request) : Run Coins.ResolverError (List Coins.Resolved × Coins.Table) :=
   let limit := schedules q.parameters q.transactions
   match Coins.load co q.parent.economics.cut q.parent.entries with
   | .error e => ⟨.error e, [], limit⟩

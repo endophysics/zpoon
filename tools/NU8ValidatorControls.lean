@@ -147,6 +147,22 @@ private def published (h : Handle) (t : Ticket) (winner : Retained) : IO Observa
   return p.installed
 
 private def smoke (config : Config) (raw : ByteArray) (root : System.FilePath) : IO Unit := do
+  let project := Zcash.Runtime.NU8Acceptance.modernCause
+  let wire := project (.malformed (.block (.transaction 3 (.v7 ⟨.field .nonCanonical, 25⟩))))
+  let duplicate := project (.rejected (.inventory (.duplicate .ironwood)))
+  let missing := project (.rejected (.resolver (.input 2 1 .missing)))
+  let subsidy := project (.rejected (.resolver (.coinbase 0 .subsidy)))
+  ensure "malformed transaction ordinal" ((wire.getObjValAs? Nat "txIndex").toOption = some 3)
+  ensure "duplicate nullifier pool" ((duplicate.getObjValAs? String "pool").toOption = some "ironwood" ∧
+    (duplicate.getObjVal? "revision").toOption.isNone)
+  ensure "resolution site" ((missing.getObjValAs? String "code").toOption = some "missing-input" ∧
+    (missing.getObjValAs? Nat "txIndex").toOption = some 2 ∧
+    (missing.getObjValAs? Nat "itemIndex").toOption = some 1 ∧
+    (subsidy.getObjValAs? String "code").toOption = some "subsidy")
+  refused "malformed profile bytes" (fun | .malformed .transport _ => true | _ => false)
+    (openGenesis {config with profile := ByteArray.empty} raw)
+  let oversize := ByteArray.mk (Array.replicate (Zcash.Types.maxBlockBytes + 1) 0)
+  refused "oversize genesis" (fun | .malformed .caller _ => true | _ => false) (openGenesis config oversize)
   refused "truncated genesis" (fun | .genesis _ => true | _ => false)
     (openGenesis config (raw.extract 0 (raw.size - 1)))
   let (x1, x2) ← IO.FS.withFile (root / "replay.jsonl") .read fun file =>
@@ -157,6 +173,10 @@ private def smoke (config : Config) (raw : ByteArray) (root : System.FilePath) :
     ensure "cold start" (initial.rank = 0 ∧ phaseAt initial.state 0 false)
     refused "unrepresentable original H1 receipt time" (fun | .receivedAtOutOfRange => true | _ => false)
       (receive h genesis ⟨x1.raw, 2^64⟩)
+    let unfunded ← submit h genesis x1
+    refused "zero historical attempt budget" (fun
+      | .quota ⟨.attemptBudget, some 1, some 0, _⟩ => true
+      | _ => false) (validate h unfunded 0)
     let malformed ← submit h genesis {x1 with raw := x1.raw.extract 0 (x1.raw.size - 1)}
     refused "truncated historical transaction" (fun | .wire (.historical _) => true | _ => false) (validate h malformed)
     let wrongParent ← submit h genesis x2

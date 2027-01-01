@@ -106,25 +106,64 @@ private theorem completed_record_size {r : ReservedChunk} {done : Completed r.op
       cases row
       simp_all
 
+private theorem complete_audit {r : ReservedChunk} {seq : Nat} {i : ChunkInput r history seq}
+    (audit : r.mode = .strict) :
+    ∃ done, (i.compute left).2 = .ok done ∧ ChunkClean done.answer ∧
+      done.bytes = history ++ i.bytes ∧ done.answer.entry? = none := by
+  classical
+  let o := r.opportunity
+  let raw := o.rawOfAllocation i.bytes i.extent
+  let reply := evaluateLocalCore o.members o.drawCount o.prior (localDraws i.bytes o.drawCount i.extent) exactOps
+  have semantics : reply = o.evaluate raw exactOps := o.evaluateLocal_eq_evaluate raw exactOps
+  have screen : Admitted o.prior.values raw := i.screen
+  have extent : 16 * r.opportunity.drawCount = i.bytes.size := i.extent
+  have decided : reply.verdict = .ok (decide (o.idealEquation raw)) := by
+    rw [semantics]
+    simp [Opportunity.evaluate,exactOps,screen]
+  simp only [ChunkInput.compute,complete,Id.run]
+  rw [dite_eq_left extent]
+  split
+  · rename_i result
+    change reply.verdict = .error _ at result
+    rw [decided] at result
+    cases result
+  · split <;> rename_i selected
+    · exact ⟨_,rfl,ChunkClean.cast selected.symm trivial,rfl,ChunkAnswer.entry?_cast selected.symm _⟩
+    · cases audit.symm.trans selected
+
 private theorem LocalOperations.chunk {live : World → Prop} {h : Handle} {lock : LockModel h}
     {t : Token p} (io : LocalOperations live lock t) {r : ReservedChunk}
     (opened : OpenGroup lock t r.mode s) (hs : live s) (room : (lock.state s).owner.issued.size < h.cap)
     (audit : ¬ (lock.state s).auditShort r)
-    (valid : r.opportunity.members.all Member.individual = true)
+    (valid : r.mode = .conditional → r.opportunity.members.all Member.individual = true)
     (wire : r.requestBytes = ByteArray.empty) (prior : history.size = 16 * r.opportunity.prior.size) :
     At (runChunk h t r left history) s (fun a z => live z ∧ OpenGroup lock t r.mode z ∧
       (lock.state z).owner.issued.size = (lock.state s).owner.issued.size + 1 ∧
       ∃ done, a = .ok done ∧ ChunkClean done.answer ∧ done.bytes.size = 16 * done.next.size ∧
         ∀ e, done.answer.entry? = some e →
           batchEntryBytes e + 1 ≤ chunkRecordNeed (lock.state s).owner.issued.size r.opportunity.members) := by
-  have resolves (i : ChunkInput r history (lock.state s).owner.issued.size) :=
-    complete_valid (left := left) (row := i.row) (history := history) i.extent i.screen valid
-  apply (io.chunkResolved opened hs room audit (fun i => (resolves i).imp fun _ h => h.1)).weaken
-  rintro a z ⟨hz,active,count,i,done,returned,computed,_⟩
-  obtain ⟨_,checked,clean⟩ := resolves i
-  have same := Except.ok.inj (checked.symm.trans computed)
-  have priced := completed_record_size wire i.members i.canonical i.notRun i.checkpoint prior i.extent i.screen valid computed
-  exact ⟨hz,active,count,done,returned,same ▸ clean,priced.1,by simpa only [i.number] using priced.2⟩
+  by_cases strict : r.mode = .strict
+  · have resolves (i : ChunkInput r history (lock.state s).owner.issued.size) :=
+      complete_audit (i := i) (left := left) strict
+    apply (io.chunkResolved opened hs room audit (fun i => (resolves i).imp fun _ h => h.1)).weaken
+    rintro a z ⟨hz,active,count,i,done,returned,computed,_⟩
+    obtain ⟨chosen,checked,clean,bytes,entries⟩ := resolves i
+    obtain rfl := Except.ok.inj (checked.symm.trans computed)
+    refine ⟨hz,active,count,chosen,returned,clean,?_,?_⟩
+    · simp only [bytes,ByteArray.size_append,prior,← i.extent,chosen.grows]; omega
+    · intro e found
+      rw [entries] at found
+      cases found
+  · have conditional : r.mode = .conditional := by cases found : r.mode <;> simp_all
+    have accepted := valid conditional
+    have resolves (i : ChunkInput r history (lock.state s).owner.issued.size) :=
+      complete_valid (left := left) (row := i.row) (history := history) i.extent i.screen accepted
+    apply (io.chunkResolved opened hs room audit (fun i => (resolves i).imp fun _ h => h.1)).weaken
+    rintro a z ⟨hz,active,count,i,done,returned,computed,_⟩
+    obtain ⟨_,checked,clean⟩ := resolves i
+    have same := Except.ok.inj (checked.symm.trans computed)
+    have priced := completed_record_size wire i.members i.canonical i.notRun i.checkpoint prior i.extent i.screen accepted computed
+    exact ⟨hz,active,count,done,returned,same ▸ clean,priced.1,by simpa only [i.number] using priced.2⟩
 
 private def NoFallback {g : Parallel.SpendBatch.Group p} {mode : Mode} (out : Collected g mode chunks) : Prop :=
   match mode with
@@ -168,7 +207,7 @@ private theorem LocalOperations.walk {live : World → Prop} {h : Handle} {lock 
     {mode invocation funded before chunks exact prior fits history left s}
     (opened : OpenGroup lock t mode s) (hs : live s)
     (room : (lock.state s).owner.issued.size + chunks.length ≤ h.cap)
-    (valid : g.members.all Member.individual = true) (historySize : history.size = 16 * prior.size) :
+    (valid : mode = .conditional → g.members.all Member.individual = true) (historySize : history.size = 16 * prior.size) :
     At (walk h t g admitted mode invocation funded before chunks exact prior fits history left) s
       (fun a z => live z ∧ OpenGroup lock t mode z ∧
         (lock.state z).owner.issued.size = (lock.state s).owner.issued.size + chunks.length ∧
@@ -185,10 +224,11 @@ private theorem LocalOperations.walk {live : World → Prop} {h : Handle} {lock 
     let o : Opportunity := ⟨p,g,h.config.width,before,head,rest,exact,admitted.withinWorker,
       admitted.admittedKeys,prior,fits⟩
     let r : ReservedChunk := ⟨o,mode,h.config.quota,.local,invocation,ByteArray.empty,admitted,funded⟩
-    have headValid : head.all Member.individual = true := by
+    have headValid : mode = .conditional → head.all Member.individual = true := by
+      intro conditional
       apply List.all_eq_true.mpr
       intro m hm
-      apply List.all_eq_true.mp valid
+      apply List.all_eq_true.mp (valid conditional)
       rw [← partition_exact h.config.width g.members, show partition h.config.width g.members = before ++ head :: rest from exact]
       exact List.mem_flatten.mpr ⟨head,by simp,hm⟩
     have enough : (lock.state s).owner.issued.size < h.cap := by simp at room; omega
@@ -242,12 +282,12 @@ private theorem selected_result_records {h : Handle} {g : Parallel.SpendBatch.Gr
     | ok => exact ⟨_,rfl,trivial,records⟩
 
 set_option maxHeartbeats 600000 in
-theorem LocalOperations.group_records {live : World → Prop} {h : Handle} {lock : LockModel h} {mode : Mode}
+private theorem LocalOperations.groupRecords {live : World → Prop} {h : Handle} {lock : LockModel h} {mode : Mode}
     {t : Token p} (io : LocalOperations live lock t) {g : Parallel.SpendBatch.Group p}
     (session : p.owner.session = h.session) (opened : Idle lock t mode s) (hs : live s)
     (room : (lock.state s).owner.issued.size + h.auditAttempts g ≤ h.cap)
     (quota : g.members.length ≤ h.groupQuota) (admitted : g.WorkerAdmitted)
-    (valid : g.members.all Member.individual = true) :
+    (valid : mode = .conditional → g.members.all Member.individual = true) :
     At (runChecked h t g) s (fun a z => live z ∧ Idle lock t mode z ∧
       (lock.state z).owner.issued.size = (lock.state s).owner.issued.size + h.auditAttempts g ∧
       ∃ owned, a = .ok owned ∧ SelectedSpends mode owned ∧
@@ -289,6 +329,35 @@ theorem LocalOperations.group_records {live : World → Prop} {h : Handle} {lock
     apply bind_run collected
     exact bind_run finished rfl
   · rfl
+
+theorem LocalOperations.group_records {live : World → Prop} {h : Handle} {lock : LockModel h} {mode : Mode}
+    {t : Token p} (io : LocalOperations live lock t) {g : Parallel.SpendBatch.Group p}
+    (session : p.owner.session = h.session) (opened : Idle lock t mode s) (hs : live s)
+    (room : (lock.state s).owner.issued.size + h.auditAttempts g ≤ h.cap)
+    (quota : g.members.length ≤ h.groupQuota) (admitted : g.WorkerAdmitted)
+    (valid : g.members.all Member.individual = true) :
+    At (runChecked h t g) s (fun a z => live z ∧ Idle lock t mode z ∧
+      (lock.state z).owner.issued.size = (lock.state s).owner.issued.size + h.auditAttempts g ∧
+      ∃ owned, a = .ok owned ∧ SelectedSpends mode owned ∧
+        checkedJournalBytes owned ≤ h.groupRecordNeed mode g (lock.state s).owner.issued.size) :=
+  io.groupRecords session opened hs room quota admitted (fun _ => valid)
+
+/-- A funded audit completes with the genuine, ordered individual decisions,
+including false decisions. Admitted entropy is an availability prerequisite;
+no aggregate bit or SpendAuth validity is required. -/
+theorem LocalOperations.strict_group {live : World → Prop} {h : Handle} {lock : LockModel h}
+    {t : Token p} (io : LocalOperations live lock t) {g : Parallel.SpendBatch.Group p}
+    (session : p.owner.session = h.session) (opened : Idle lock t .strict s) (hs : live s)
+    (room : (lock.state s).owner.issued.size + h.auditAttempts g ≤ h.cap)
+    (quota : g.members.length ≤ h.groupQuota) (admitted : g.WorkerAdmitted) :
+    At (runChecked h t g) s (fun a z => live z ∧ Idle lock t .strict z ∧
+      (lock.state z).owner.issued.size = (lock.state s).owner.issued.size + h.auditAttempts g ∧
+      ∃ rs : AuditSpends g, a = .ok (.inl rs)) := by
+  apply (io.groupRecords session opened hs room quota admitted (fun h => nomatch h)).weaken
+  rintro a z ⟨hz,idle,paid,owned,rfl,selected,_⟩
+  cases owned with
+  | inl rs => exact ⟨hz,idle,paid,rs,rfl⟩
+  | inr _ => exact (show False from selected).elim
 
 theorem LocalOperations.group {live : World → Prop} {h : Handle} {lock : LockModel h} {mode : Mode}
     {t : Token p} (io : LocalOperations live lock t) {g : Parallel.SpendBatch.Group p}

@@ -2426,6 +2426,7 @@ import all Zcash.Experimental.NU8.Coins.EconomicsExec
 import all Zcash.Experimental.NU8.Coins.EconomicsProofs
 import all Zcash.Experimental.NU8.Coins.EconomicsSpec
 import all Zcash.Experimental.NU8.Coins.Exec
+import all Zcash.Experimental.NU8.Coins.Failure
 import all Zcash.Experimental.NU8.Coins.FrameExec
 import all Zcash.Experimental.NU8.Coins.FrameProofs
 import all Zcash.Experimental.NU8.Coins.FrameSpec

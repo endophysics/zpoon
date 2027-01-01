@@ -40,20 +40,22 @@ def modernName : NoteTreeOccurrences.Pool → String
 def atPool (code category : String) (p : String) : Failure :=
   { mk (code ++ ":" ++ p) category "trees" with pool := some p }
 
-/-- FrameExec names the digest budget and reply association failures. These
-can reach both the manifest inspection and the economic resolver. -/
-def frameCategory : String → String
-  | "budget" => "resource"
-  | "selection" => "request"
-  | "unsupported" => "unsupported"
-  | "transport" | "wrongCardinality" | "requestMismatch" | "digestWidth" => "provider"
+/-- These are the existing positional state probe's categories, not the
+dedicated acceptance outcome vocabulary. -/
+def frameCategory : Coins.FrameError → String
+  | .budget | .modern (.source .budget) | .modern (.provider .budget)
+  | .modern (.provider (.batch .inputLimit)) => "resource"
+  | .selection => "request"
+  | .modern (.source (.unsupported _)) => "unsupported"
+  | .modern (.provider _) => "provider"
   | _ => "rule"
 
-def economicCategory : String → String
-  | "parent" => "parent"
-  | "context" | "invalidDeployment" | "unresolvedCandidate" | "epoch" => "request"
-  | "inactive" => "unsupported"
-  | s => frameCategory s
+def economicCategory : Coins.ResolverError → String
+  | .parent => "parent"
+  | .funding .inactive => "unsupported"
+  | .funding _ | .epoch => "request"
+  | .frame _ cause => frameCategory cause
+  | _ => "rule"
 
 def wire (e : Block.Wire.Error) : Failure :=
   match e with
@@ -158,11 +160,13 @@ def classify : ShieldedState.Error → Failure
   | .manifest (.unsupported i) => { mk "unsupported" "unsupported" "manifest" with ordinal := some i }
   | .manifest (.order i) => { mk "manifest" "provider" "manifest" with ordinal := some i, reason := some "order" }
   | .manifest (.identity i) => { mk "manifest" "provider" "manifest" with ordinal := some i, reason := some "identity" }
-  | .manifest (.frame i e) =>
-      { mk (if e == "budget" then "limit" else "manifest")
-          (frameCategory e) "manifest" with
-        ordinal := some i, reason := some e }
-  | .economic e => { mk ("economic:" ++ e) (economicCategory e) "economic" with reason := some e }
+  | .manifest (.frame i cause) =>
+      let category := frameCategory cause
+      { mk (if category == "resource" then "limit" else "manifest") category "manifest" with
+        ordinal := some i, reason := some cause.diagnostic }
+  | .economic cause =>
+      let reason := cause.diagnostic
+      { mk ("economic:" ++ reason) (economicCategory cause) "economic" with reason := some reason }
   | .orchard => mk "orchard" "rule" "orchard"
   | .inventory (.anchor p) => { mk ("anchor:" ++ poolName p) "rule" "inventory" with pool := some (poolName p) }
   | .inventory (.duplicate p) => { mk ("duplicate:" ++ poolName p) "rule" "inventory" with pool := some (poolName p) }
@@ -194,11 +198,13 @@ theorem unsupported_detail (i typ variant : Nat) :
 theorem mode_detail : (classify (.header .unsupportedMode)).json =
     Json.mkObj [("category", .str "unsupported"), ("stage", .str "header")] := rfl
 
-example : (classify (.manifest (.frame 1 "requestMismatch"))).category = "provider" := by decide
-example : (classify (.manifest (.frame 1 "unsupported"))).category = "unsupported" := by decide
+example : (classify (.manifest (.frame 1 (.modern (.provider (.batch .requestMismatch)))))).category =
+    "provider" := by decide
+example : (classify (.manifest (.frame 1 (.modern (.source (.unsupported ⟨9, 0⟩)))))).category =
+    "unsupported" := by decide
 example : (classify (.schedule "inventory")).category = "provider" := by decide
 example : (classify (.schedule "count")).category = "rule" := by decide
-example : (classify (.manifest (.frame 1 "budget"))).category = "resource" := by decide
+example : (classify (.manifest (.frame 1 .budget))).category = "resource" := by decide
 example : (classify (.block (.wire .resourceRefused))).code = "limit" := by decide
 example : (classify (.header .unsupportedMode)).category = "unsupported" := by decide
 example : (classify (.trees (.modern (.commitmentEncoding .ironwood 9 2)))).json =
@@ -215,8 +221,8 @@ example : (classify (.authorization .association)).json =
 example : (classify (.authorization .invalid)).json =
     Json.mkObj [("category", toJson ("invalid" : String)), ("stage", toJson ("authorization" : String))] := rfl
 example : (classify (.verifier "representation")).category = "rule" := by decide
-example : (classify (.economic "budget")).category = "resource" := by decide
-example : (classify (.economic "bundleRange")).category = "rule" := by decide
+example : (classify (.economic (.frame 1 .budget))).category = "resource" := by decide
+example : (classify (.economic (.rule (.economics 1 .bundleRange)))).category = "rule" := by decide
 example : (classify (.schedule "coinbaseShielded")).category = "rule" := by decide
 example : (classify (.block (.oldProvider 7 (.batch .inputLimit)))).json =
     Json.mkObj [("category", toJson ("resource" : String)), ("stage", toJson ("block" : String)),

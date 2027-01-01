@@ -77,7 +77,7 @@ def response (id : String) (parent : Coins.Parent) (attempt : Attempt)
   let common := [("id", toJson id), ("parent", TypedCoinReport.renderParent parent)]
   let refuse := fun e => Json.mkObj (("error", Json.str e) :: common)
   match checked with
-  | .error (.source reason) => return refuse reason
+  | .error (.source cause) => return refuse cause.diagnostic
   | .error .association => return refuse "association"
   | .error (.mismatch e) =>
     return Json.mkObj (common ++ [("error", .str "replay"),

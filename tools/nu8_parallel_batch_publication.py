@@ -22,6 +22,7 @@ import sys
 from tempfile import TemporaryDirectory
 from bonsai_session import Session
 from nu8_reports import array, canonical_sha, captured, iter_wire
+from report_transport import cause_schema
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -396,6 +397,8 @@ class Attempt:
     reason: str = ''
     groups: tuple[Group, ...] = ()
     omitted: bool = False  # residual proof and Binding request in place of full SpendAuth
+    code: str | None = None
+    category: str = 'rejected'
 
 
 @dataclass(frozen=True)
@@ -435,8 +438,8 @@ LANES = {
 }
 
 
-def attempt(name, *, status='ok', reason='', groups=(), omitted=False):
-    return Attempt(name, status, reason, groups, omitted or bool(groups))
+def attempt(name, *, status='ok', reason='', groups=(), omitted=False, code=None, category='rejected'):
+    return Attempt(name, status, reason, groups, omitted or bool(groups), code, category)
 
 
 def positive(name='h601', *, audit=False):
@@ -463,9 +466,10 @@ def acceptance_script(name):
     elif name == 'mixed':
         for label, size in (('invalid', 2), ('malformed', 1)):
             negative = attempt(label, status='rejected', reason='Ironwood SpendAuth Action 3:1',
+                               code='local-action-spend',
                                groups=(Group(aggregate=False, prefix=size, individuals=(True, False)),))
             yield switch('reject-' + label, 'root', (h600, negative), status='rejected', reason=negative.reason)
-        early = attempt('h602-wrong-subsidy', status='rejected', reason='funding')
+        early = attempt('h602-wrong-subsidy', status='rejected', reason='funding', code='subsidy')
         yield switch('late-abort', 'root', (h600, positive(), early), status='rejected', reason=early.reason)
         yield switch('activation', 'h600', (h600,))
         yield switch('last-but-two-positive', 'h601', (positive(),))
@@ -473,18 +477,21 @@ def acceptance_script(name):
         yield switch('rechecked-strict', 'h601', (positive(audit=True),), 1)
         yield mode('opt-back-in', 'conditional', 'h601')
         recoverable = positive('h602')
-        refused = attempt('h602', status='provider', reason=RECOVERY_ERROR, groups=recoverable.groups)
+        refused = attempt('h602', status='provider', reason=RECOVERY_ERROR,
+                          code='provider', category='operational', groups=recoverable.groups)
         yield switch('conditional-recovery-refusal', 'h601', (refused,), status='provider', reason=RECOVERY_ERROR)
         yield switch('conditional-recovery-continuation', 'h602', (recoverable,))
         yield switch('last-slot-positive', 'h601', (positive(),), 2)
-        spent = attempt('h601', status='operational', reason=CAP, omitted=True)
+        spent = attempt('h601', status='operational', reason=CAP,
+                        code='spend-auth-lifetime', category='quota', omitted=True)
         yield switch('exhausted-replacement', 'h601', (spent,), 1, status='operational', reason=CAP)
         yield mode('default-keeps-prior-risk', 'individual', 'h601')
         yield switch('healthy-after-exhaustion', 'h602', (h602,))
     elif name.startswith('strict-cap-'):
         strict = attempt('h601', groups=(Group((0,), prefix=1, individuals=(True,)),
                                          Group((1,), prefix=1, individuals=(True,))))
-        refuse = attempt('h601', status='operational', reason=CAP, omitted=True)
+        refuse = attempt('h601', status='operational', reason=CAP,
+                         code='spend-auth-lifetime', category='quota', omitted=True)
         yield switch('activation', 'h600', (h600,))
         if name != 'strict-cap-initial':
             yield switch('funded-two-chunk-audit', 'h601', (strict,))
@@ -497,13 +504,15 @@ def acceptance_script(name):
             yield switch('healthy-after-cap-refusal', 'h601', (h601,), int(depleted))
     else:
         reason = AUDIT_QUOTA if name == 'quota' else CAP
-        refuse = attempt('h601', status='operational', reason=reason, omitted=True)
+        code = 'spend-auth-strict-audit' if name == 'quota' else 'spend-auth-lifetime'
+        refuse = attempt('h601', status='operational', reason=reason, code=code, category='quota', omitted=True)
         yield switch('preflight-refusal', 'root', (h600, refuse), status='operational', reason=reason)
         if name == 'quota':
             yield mode('conditional-after-audit-refusal', 'conditional', 'root')
             # A funded rejection must not mask a later operational refusal.
             chunks = (Group((0,), False, 1, (False,)), Group((1,), False, 1))
-            late = attempt('double', status='operational', reason=FALLBACK_QUOTA, groups=chunks)
+            late = attempt('double', status='operational', reason=FALLBACK_QUOTA,
+                           code='spend-auth-fallback', category='quota', groups=chunks)
             yield switch('late-fallback-refusal', 'root', (h600, late), status='operational', reason=late.reason)
         yield mode('deterministic-continuation', 'individual', 'root')
         yield switch('healthy-activation-and-spend', 'h601', (h600, h601))
@@ -1044,19 +1053,44 @@ def check_recovery_control(receipt, trace, raw):
     return original
 
 
-def check_failure(row, legacy, code, label, *, tx=None, item=None):
-    # Archived packets predate causeSchema. Never infer a typed rule from their prose.
-    if 'cause' not in row:
-        equal(row['reason'], legacy, label + ' legacy diagnostic')
+def check_failure(row, legacy, code, label, *, schema, category='rejected', tx=None, item=None, pool=None):
+    """Check a reached outcome in the enclosing report's declared vocabulary."""
+    if schema == 0:
+        require('cause' not in row, label + ' unversioned cause')
+        equal(row.get('reason', ''), legacy, label + ' legacy diagnostic')
         return
-    cause = row['cause']
-    equal(cause['code'], code, label + ' typed cause')
+    require(type(schema) is int and schema == 1, label + ' unsupported cause schema')
+    cause = row.get('cause')
+    if code is None:
+        equal(cause, None, label + ' unexpected failure cause')
+        return
+    require(type(cause) is dict, label + ' missing typed cause')
+    expected = dict(category=category, code=code)
     if tx is not None:
-        equal(cause.get('txIndex'), tx, label + ' transaction ordinal')
-        equal(cause.get('itemIndex'), item, label + ' member ordinal')
+        expected['txIndex'] = tx
+    if item is not None:
+        expected['itemIndex'] = item
+    if pool is not None:
+        expected['pool'] = pool
+        if code.startswith('local-action-'):
+            expected['revision'] = 'postNu63'
+    if category == 'quota':
+        for key in ('requested', 'available', 'reached'):
+            if key in cause:
+                count = cause[key]
+                require(type(count) is int and count >= 0, label + ' invalid quota coordinate')
+                expected[key] = count
+    equal(cause, expected, label + ' typed cause')
 
 
-def check_attempt(trace, expected, block, lane, session, generation, height, consensus, *, local_pallas=()):
+def check_attempt_identity(trace, fingerprint, session, *, phase='modern', block=None):
+    equal([trace.get('session'), trace.get('phase'), trace.get('raw')],
+          [session, phase, fingerprint], 'attempt session, phase or raw identity')
+    if block is not None:
+        equal(trace.get('block'), block, 'attempt block identity')
+
+
+def check_attempt(trace, expected, block, lane, session, generation, height, consensus, *, schema, local_pallas=()):
     from nu8_acceptance_scripts import charges, check_scripts
     from nu8_acceptance_stages import original_tx
     import nu8_acceptance_projection as projection
@@ -1070,32 +1104,37 @@ def check_attempt(trace, expected, block, lane, session, generation, height, con
     equal([trace[k] for k in fields.split()],
           [generation, height, parent, profile, block.clock, expected.status],
           name + ' attempted original parent, deployment, owner or outcome')
-    if 'cause' in trace:
-        fields += ' cause'
+    success = expected.status == 'ok'
+    code = expected.code
+    require(success == (code is None), name + ' missing or unexpected expected failure code')
     if height < 600:
-        keys(trace, fields + ' session raw', name + ' historical attempt')
-        equal([trace['session'], trace['raw']], [session, fingerprint], name + ' historical original')
+        fields += ' session raw'
+        if schema:
+            fields += ' phase cause'
+            check_attempt_identity(trace, fingerprint, session, phase='historical')
+            check_failure(trace, '', code, name, schema=schema, category=expected.category)
+        else:
+            equal([trace['session'], trace['raw']], [session, fingerprint], name + ' historical original')
+        keys(trace, fields, name + ' historical attempt')
         return
+    block_id = header(raw) if schema and success else None
+    if schema:
+        fields += ' session phase raw block' if success else ' session phase raw cause'
+        check_attempt_identity(trace, fingerprint, session, block=block_id)
     fields += ' treeJob stages sapling action'
     require(type(trace['treeJob']) is int and trace['treeJob'] > 0, name + ' allocated tree job')
     if 'batch' in trace:
         fields += ' batch redjubjub redpallas'
         equal([trace['redjubjub'], trace['redpallas']], [[], list(local_pallas)], name + ' local signature dispatch')
-    success = expected.status == 'ok'
-    refused_recovery = expected.reason == RECOVERY_ERROR
+    refused_recovery = code == 'provider'
     fields += ' charges history' if success else ' reason'
     if success or refused_recovery:
         fields += ' recovery'
-    if expected.reason:
-        if expected.name in ('invalid', 'malformed'):
-            check_failure(trace, expected.reason, 'local-action-spend', name, tx=3, item=1)
-        else:
-            code = {CAP: 'spend-auth-lifetime', AUDIT_QUOTA: 'spend-auth-strict-audit',
-                    FALLBACK_QUOTA: 'spend-auth-fallback', RECOVERY_ERROR: 'provider', 'funding': 'resolution'}
-            check_failure(trace, expected.reason, code[expected.reason], name)
+    site = {'tx': 3, 'item': 1, 'pool': 'ironwood'} if code == 'local-action-spend' else {'tx': 0} if code == 'subsidy' else {}
+    check_failure(trace, expected.reason, code, name, schema=schema, category=expected.category, **site)
     if not success:
         equal([trace['sapling'], trace['action']], [[], []], name + ' construction before authorization')
-    if expected.reason == 'funding':
+    if code == 'subsidy':
         keys(trace, fields + ' earlySource', name + ' economic refusal')
         equal([trace['earlySource'], trace['stages']], [fingerprint, ['admitted']], name + ' economic refusal stage')
         # The pinned control changes the H602 coinbase's subsidy, not the
@@ -1108,7 +1147,7 @@ def check_attempt(trace, expected, block, lane, session, generation, height, con
         return
     keys(trace, fields + ' scope resolution deferred fdldf revision equihash transparent old shielded',
          name + ' reached gate inventory')
-    scope = dict(block=header(raw), fingerprint=fingerprint, generation=generation, session=session)
+    scope = dict(block=block_id or header(raw), fingerprint=fingerprint, generation=generation, session=session)
     equal(trace['scope'], scope, name + ' prepared original bytes / owner')
     equal(trace['equihash'], {'request': {'job': generation, 'n': 200, 'k': 9, 'raw': raw[:1487].hex()}, 'valid': True},
           name + ' ordinary exact header gate')
@@ -1251,6 +1290,7 @@ class Replay:
     def __init__(self, lane, inputs, startup, images, *, streamed=False):
         self.lane, self.inputs, self.images = lane, inputs, images
         self.streamed = streamed
+        self.schema = cause_schema(startup, None)
         self.selection = lane.worker == 'selection'
         self.blocks, self.prefix = inputs[:2]
         self.root = len(self.prefix) - 1
@@ -1366,17 +1406,19 @@ class Replay:
         label = step.label
         equal([row['status'], row['progress'], len(row['attempts'])],
               [step.status, step.progress, len(step.attempts)], label + ' verdict/progress/extent')
+        schema = cause_schema(row, self.schema)
         if not self.selection:
-            if 'causeSchema' in row and step.attempts and step.attempts[-1].reason:
+            if schema and step.status != 'ok':
                 equal(row['cause'], row['attempts'][-1]['cause'], label + ' acceptance failure')
             else:
-                equal(row['reason'], step.reason, label + ' acceptance reason')
+                check_failure(row, step.reason, None, label, schema=schema)
         check_from = self.generation
         planned = []
         for i, (trace, expected) in enumerate(zip(row['attempts'], step.attempts, strict=True)):
             gen = check_from + i
             height = self.inputs[4][expected.name][0]
-            check_attempt(trace, expected, self.blocks[expected.name], self.lane, self.session, gen, height, self.inputs[3])
+            check_attempt(trace, expected, self.blocks[expected.name], self.lane, self.session, gen, height,
+                          self.inputs[3], schema=schema)
             if height >= 600:
                 self.tree_job += 1
                 equal(trace['treeJob'], self.tree_job, label + ' fresh tree job')

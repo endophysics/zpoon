@@ -12,6 +12,8 @@ import nu8_header_provider as headers
 import nu8_transition_anchor as anchor
 import nu8_suffix as suffix
 from nu8_funded_prefix_mine import decode
+from nu8_parallel_batch_publication import check_attempt_identity, check_failure
+from report_transport import cause_schema
 from review_transport import digest,load,require
 import v7_transparent_cases as transparent
 
@@ -122,6 +124,14 @@ def history(root,lane,height):
     return frontier.cache()
 
 
+def check_outcome(row, attempt, status, legacy, code, label, *, schema, **site):
+    exact(row['status'], status, label+' terminal status')
+    if attempt is not None:
+        exact(attempt['status'], status, label+' attempt status')
+        check_failure(attempt, legacy, code, label, schema=schema, **site)
+    check_failure(row, legacy, code, label+' terminal', schema=schema, **site)
+
+
 def check(root,lane,case,previous,now,job,transcript):
     initial = lane.activation-1
     profile = load(root / lane.profile)
@@ -133,7 +143,9 @@ def check(root,lane,case,previous,now,job,transcript):
     exact([now['basis'],now['announced'],now['phase']],
           ['funded-history' if lane.funded else 'historical',None,'historical' if now['height']==initial else 'modern'],
           'deployment basis')
+    schema = cause_schema(now, cause_schema(previous, None) if previous is not None else None)
     if case is None:
+        check_outcome(now, None, 'initialized', '', None, 'deployment bootstrap', schema=schema)
         parent = load(root / lane.prefix / 'parent.json')['state']
         exact(current['historical'],parent,'independently replayed cut')
         exact([now['height'],now['status'],now['issued'],now['generation'],now['attempts'],current['fdldf']],
@@ -150,14 +162,18 @@ def check(root,lane,case,previous,now,job,transcript):
     a, = now['attempts']
     exact([a['treeJob'],a['generation'],a['profile'],a['height'],a['parent'],a['receivedAt'],now['session'],now['generation']],
           [job+1,previous['generation'],pin,h,before['tip'],source['receivedAt'],previous['session'],previous['generation']+1],case+' ownership')
-    exact([a['status'],a.get('reason','')],[now['status'],now['reason']],case+' status')
+    fingerprint = sha256(raw).hexdigest()
+    if schema:
+        check_attempt_identity(a, fingerprint, previous['session'],
+                               block=work_hash[::-1].hex() if a['status']=='ok' else None)
     if case == anchor.NAME:
+        check_outcome(now, a, 'rejected',
+                      'Zcash.Experimental.NU8.ShieldedState.Inventory.Error.anchor (Zcash.Experimental.NU8.ShieldedState.Pool.sapling)',
+                      'shielded anchor', case, schema=schema, pool='sapling')
         exact([now['status'],now['issued'],now['progress'],a['stages'],a['earlySource']],
-              ['rejected',previous['issued'],0,MILESTONES[:2],sha256(raw).hexdigest()],case+' rejection stage')
+              ['rejected',previous['issued'],0,MILESTONES[:2],fingerprint],case+' rejection stage')
         exact(a['equihash'],{'request':{'job':previous['generation'],'raw':raw[:1487].hex(),'n':200,'k':9},'valid':True},
               'anchor header prerequisites')
-        exact(now['reason'],'Zcash.Experimental.NU8.ShieldedState.Inventory.Error.anchor (Zcash.Experimental.NU8.ShieldedState.Pool.sapling)',
-              'unknown Sapling anchor')
         exact(current,previous['observed'],case+' unchanged child')
         return job+1
     if case in (BITS,MEDIAN,FUTURE):
@@ -172,16 +188,21 @@ def check(root,lane,case,previous,now,job,transcript):
                 headers_ = projection._page_contents(previous['observed']['historical']['snapshot'])['headers']
                 require(int.from_bytes(raw[100:104],'little') <= sorted(r['time'] for r in headers_[-11:])[5],
                         'not a median-time violation')
-        status,reason = ('timeDeferred','local-future') if case == FUTURE else ('rejected','header context')
-        exact([now['status'],now['reason'],now['issued'],now['progress'],a['stages'],a['earlySource']],
-              [status,reason,previous['issued'],0,MILESTONES[:2],sha256(raw).hexdigest()],case+' rejection stage')
+        if case == FUTURE:
+            check_outcome(now, a, 'timeDeferred', 'local-future', 'time', case, schema=schema, category='deferred')
+        else:
+            check_outcome(now, a, 'rejected', 'header context', 'difficulty' if case == BITS else 'header-time',
+                          case, schema=schema)
+        exact([now['issued'],now['progress'],a['stages'],a['earlySource']],
+              [previous['issued'],0,MILESTONES[:2],fingerprint],case+' rejection stage')
         exact(current,previous['observed'],case+' unchanged child')
         return job+1
-    exact([now['status'],now['reason'],now['issued'],now['progress'],now['height'],a['status'],a['stages']],
-          ['ok','',[previous['generation'],*previous['issued']],1,h,'ok',MILESTONES],case+' accepted and published')
+    check_outcome(now, a, 'ok', '', None, case, schema=schema)
+    exact([now['issued'],now['progress'],now['height'],a['stages']],
+          [[previous['generation'],*previous['issued']],1,h,MILESTONES],case+' accepted and published')
     exact(a['equihash'],{'request':{'job':previous['generation'],'raw':raw[:1487].hex(),'n':200,'k':9},'valid':True},case+' header request')
     exact([a['old'],a['transparent'],a['shielded'],a['recovery']],[[],{'legacy':[],'pq':[]},[],[]],case+' coinbase-only domain')
-    exact(a['scope'],{'block':work_hash[::-1].hex(),'fingerprint':sha256(raw).hexdigest(),'generation':previous['generation'],
+    exact(a['scope'],{'block':work_hash[::-1].hex(),'fingerprint':fingerprint,'generation':previous['generation'],
                       'session':previous['session']},'owned original')
     parent = before['nsmValueBalance']
     additional = (parent*(6931680000//864)+9999999999)//10000000000
@@ -208,5 +229,5 @@ def check(root,lane,case,previous,now,job,transcript):
          'job': str(previous['generation']), 'budget': '2000000'}
     check_resolution(case, a['resolution'], previous['observed'], cut, parsed['occurrences'],
                      resolved, raw, q, (dict(deposits).get(0,0), dict(deposits).get(1,0)))
-    runtime.check(a,before,effects,work_hash[::-1].hex(),sha256(raw).hexdigest(),transcript)
+    runtime.check(a,before,effects,work_hash[::-1].hex(),fingerprint,transcript)
     return job+1

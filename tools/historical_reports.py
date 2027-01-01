@@ -2,7 +2,7 @@
 from hashlib import sha256
 
 from report_transport import (FRAME_BYTES, READ_BYTES, UNBOUND_REQUEST, IncompleteReport, ProtocolError,
-                              cause_schema, check_cause,
+                              cause_schema, check_historical_cause,
                               Report, WorkerExit, array, decode_frame, identical, nat, read_report, require)
 
 PROTOCOL = 'historical-report-v1'
@@ -204,7 +204,8 @@ def _check_evidence(body, outcome, request, planned):
             require(i == 0 and op in SUBMISSION, 'misordered historical submission')
             submission = row
         elif kind == 'attempt':
-            failed_cause = check_cause(row, 'causeSchema' in body and row.get('status') == 'refused')
+            failed_cause = check_historical_cause(
+                row, 'causeSchema' in body and row.get('status') == 'refused', row.get('reason'))
             require(op in (*REPLAY, 'workCheck', 'workPublish') and refusal is None
                     and identical(row.get('generation'), before + checked)
                     and nat(row.get('height')) and type(row.get('parent')) is str

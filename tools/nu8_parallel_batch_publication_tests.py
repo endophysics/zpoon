@@ -5,6 +5,8 @@ Usage: python3 tools/nu8_parallel_batch_publication_tests.py PACKET
 Default: apply local semantic overlays to complete captures without running actors.
 The separate actor subcommand runs original and deliberately altered provider
 exchanges in one real worker session with local RedPallas comparison.
+Set NU8_TRANSITION_PACKET and select TypedTransitionReadback to exercise
+schema-1 overlays on the original transition-query captures.
 """
 import argparse
 from copy import deepcopy
@@ -20,10 +22,11 @@ from bonsai_session import Session
 from nu8_acceptance_projection import _patch
 from nu8_reports import captured, iter_wire
 from nu8_parallel_batch_publication import (
-    LOCK, Group, LANES, RECOVERY_CONTROL, RECOVERY_REFUSAL, ROOT, attempt, batch_report,
+    LOCK, Block, Group, LANES, RECOVERY_CONTROL, RECOVERY_REFUSAL, ROOT, attempt, batch_report,
     check_attempt, check_failure, check_lane, check_publication_ticket, check_recovery_control, checked_inputs,
-    decode, equal, positive, read_report, recovery, seal, state_check, steps, wire,
+    decode, equal, header, hx, positive, read_report, recovery, seal, state_check, steps, wire,
 )
+from report_transport import cause_schema
 
 
 def lane_reports(packet, lane):
@@ -44,19 +47,29 @@ class PublicationReadback(unittest.TestCase):
             if step.label == 'late-abort':
                 cls.positive_step = step
                 cls.residual = body['attempts'][1]
+                cls.residual_schema = cause_schema(body, None)
             elif step.label == 'exhausted-replacement':
                 cls.exhausted, = body['attempts']
                 cls.exhausted_expectation, = step.attempts
+                cls.exhausted_schema = cause_schema(body, None)
         for step, body in lane_reports(PACKET, 'serial'):
             if step.label == 'original-h601':
                 cls.original, = body['attempts']
             elif step.label == 'healthy-h602':
                 cls.pq, = body['attempts']
+                cls.pq_schema = cause_schema(body, None)
 
     def read_attempt(self, observed, genuine, expected):
         blocks, _, _, consensus, ancestry = self.inputs['legacy']
+        if genuine is self.exhausted:
+            schema = self.exhausted_schema
+        elif genuine is self.pq:
+            schema = self.pq_schema
+        else:
+            schema = self.residual_schema
         check_attempt(observed, expected, blocks[expected.name], LANES['mixed'],
-                      genuine['scope']['session'], genuine['generation'], ancestry[expected.name][0], consensus)
+                      genuine['scope']['session'], genuine['generation'], ancestry[expected.name][0],
+                      consensus, schema=schema)
 
     def reject(self, genuine, expected, mutate, reason):
         with self.assertRaisesRegex(ValueError, reason):
@@ -228,6 +241,166 @@ class PublicationReadback(unittest.TestCase):
                          'replacing a count with a boolean')
         with self.assertRaisesRegex(ValueError, 'duplicate JSON key'):
             decode(b'{"attempts":2,"attempts":0}\n')
+
+
+@unittest.skipUnless(os.environ.get('NU8_TRANSITION_PACKET'), 'requires the recorded transition packet')
+class TypedTransitionReadback(unittest.TestCase):
+    """Reuse the original block and stage records; overlay only new wire coordinates."""
+    root = Path(os.environ.get('NU8_TRANSITION_PACKET', ''))
+
+    def recorded(self, stem):
+        return decode((self.root / 'Campaign' / (stem + '.json')).read_bytes())
+
+    def typed(self, body, raw, cause):
+        row, = body['attempts']
+        trace = dict(row, raw=hx(raw), phase='modern', session=body['session'])
+        if cause is None:
+            trace['block'] = header(raw)
+        else:
+            trace.update(cause=cause, reason='diagnostic intentionally rewritten')
+        return dict(body, causeSchema=1, cause=cause, reason='different terminal diagnostic', attempts=[trace])
+
+    def test_full_batch_attempt_success_and_subsidy_refusal(self):
+        co = decode((ROOT / 'profiles/configured-regtest-nu7.json').read_bytes())['consensus']
+        co['activations']['nu8'] = 600
+        for stem, name, parent, cause in (
+            ('cold-01-h601', 'h601', 'h600', None),
+            ('expired-10-h602-wrong-subsidy', 'h602-wrong-subsidy', 'h601',
+             dict(category='rejected', code='subsidy', txIndex=0)),
+        ):
+            original = self.recorded(stem)
+            raw = (self.root / 'MixedFixtures' / (name + '.raw')).read_bytes()
+            row, = original['attempts']
+            specimen = Block(raw, row['receivedAt'], parent)
+            expected = attempt(name, status='ok' if cause is None else 'rejected',
+                               reason='' if cause is None else 'funding', code=cause and cause['code'])
+            session, generation, height = original['session'], row['generation'], row['height']
+            check_attempt(row, expected, specimen, LANES['serial'], session, generation, height, co, schema=0)
+            typed, = self.typed(original, raw, cause)['attempts']
+            check_attempt(typed, expected, specimen, LANES['serial'], session, generation, height, co, schema=1)
+            for key, value in (('session', session + 1), ('phase', 'historical'), ('raw', '00' * 32),
+                               ('block', '00' * 32) if cause is None else
+                               ('cause', dict(cause, code='coinbase-deposits'))):
+                with self.subTest(case=name, key=key), self.assertRaisesRegex(ValueError, 'identity|typed cause'):
+                    check_attempt(dict(typed, **{key: value}), expected, specimen, LANES['serial'],
+                                  session, generation, height, co, schema=1)
+            if cause is not None:
+                for wrong in (dict(cause, txIndex=1), dict(cause, category='operational'), None):
+                    with self.assertRaisesRegex(ValueError, 'typed cause'):
+                        check_attempt(dict(typed, cause=wrong, reason='funding'), expected, specimen,
+                                      LANES['serial'], session, generation, height, co, schema=1)
+
+    def test_historical_phase_is_bound_to_the_original_occurrence(self):
+        selector = self.root / 'Proofs/Selector'
+        cases = {
+            'timeDeferred': (attempt('light506', status='local-future', code='time', category='deferred'),
+                             dict(category='deferred', code='time')),
+            'checked': (attempt('light506'), None),
+        }
+        with (selector / 'replies.jsonl').open('rb') as replies, (selector / 'requests.jsonl').open('rb') as sent:
+            next(replies)  # startup is not a request
+            for line, reply in zip(sent, replies):
+                report = decode(reply)
+                if not report['attempts'] or report['status'] not in cases:
+                    continue
+                want, cause = cases.pop(report['status'])
+                row, = report['attempts']
+                frame = decode(line)['block']
+                block = Block(bytes.fromhex(frame['request']['sourceHex']), frame['receivedAt'])
+                args = (want, block, LANES['fork'], report['owner'][0], row['generation'], 506, {})
+                check_attempt(row, *args, schema=0)
+                typed = dict(row, phase='historical', cause=cause)
+                check_attempt(typed, *args, schema=1)
+                with self.assertRaisesRegex(ValueError, 'attempt session, phase or raw identity'):
+                    check_attempt(dict(typed, phase='modern'), *args, schema=1)
+                with self.assertRaisesRegex(ValueError, 'historical attempt fields'):
+                    check_attempt(typed, *args, schema=0)
+                if cause is not None:
+                    with self.assertRaisesRegex(ValueError, 'typed cause'):
+                        check_attempt(dict(typed, cause=dict(category='operational', code='provider')), *args, schema=1)
+                if not cases:
+                    break
+        self.assertFalse(cases, 'missing historical selector attempts')
+
+    def test_sapling_binding_and_lifetime_distinguish_typed_refusals(self):
+        import nu8_local_sapling_cases as sapling
+
+        original = self.recorded('cold-03-h603')
+        raw = (self.root / 'MixedFixtures/h603.raw').read_bytes()
+        original_attempt, = original['attempts']
+        target = next(r for r in sapling.original_rows(raw, 603) if r['spends'])['ordinal']
+        # Reuse the original source and owner; the local refusal observations
+        # are controlled overlays, not a claim that this accepted block failed.
+        local = dict(original_attempt, stages=sapling.FINAL_STAGES[:3], sapling=[], action=[], shielded=[],
+                     saplingProofMode='local-sapling', localSapling=[dict(transaction=target, role='binding', accepted=False)])
+        session, generation = original['session'], original_attempt['generation']
+        binding = dict(category='rejected', code='local-sapling-binding', txIndex=target)
+        lifetime = dict(category='quota', code='spend-auth-lifetime', requested=1, available=0, reached=2)
+        for status, cause, legacy, site, wrong in (
+            ('rejected', binding, 'local-sapling-binding', ('binding', None),
+             [dict(binding, txIndex=target + 1), dict(binding, code='local-sapling-spend')]),
+            ('operational', lifetime, sapling.CAP, None,
+             [dict(lifetime, code='spend-auth-fallback'), dict(lifetime, category='operational')]),
+        ):
+            body = dict(original, attempts=[dict(local, status=status, reason=legacy)])
+            sapling.attempt(body['attempts'][0], raw, 603, generation, 'local', schema=0, session=session,
+                            status=status, reason=legacy, failure_site=site)
+            typed, = self.typed(body, raw, cause)['attempts']
+            sapling.attempt(typed, raw, 603, generation, 'local', schema=1, session=session,
+                            status=status, reason=legacy, failure_site=site)
+            for other in wrong:
+                with self.assertRaisesRegex(ValueError, 'typed cause'):
+                    sapling.attempt(dict(typed, cause=other, reason=legacy), raw, 603, generation, 'local',
+                                    schema=1, session=session, status=status, reason=legacy, failure_site=site)
+
+    def test_recovery_refusal_binds_the_original_note(self):
+        import nu8_transition as transition
+        from nu8_transition_reader import candidate
+
+        lane = next(l for l in transition.ALL if l.name == 'funded')
+        case = 'live-h602-invalid-note'
+        previous = self.recorded('funded-02-live-h601')
+        original = self.recorded('funded-03-' + case)
+        raw = (self.root / 'MixedFixtures' / (case + '.raw')).read_bytes()
+        job = original['attempts'][0]['treeJob'] - 1
+        self.assertEqual(candidate(self.root, lane, case, previous, original, job, None), job + 1)
+        previous = dict(previous, causeSchema=1, cause=None)
+        recovery = dict(category='rejected', code='invalid-note', txIndex=0, itemIndex=0)
+        typed = self.typed(original, raw, recovery)
+        self.assertEqual(candidate(self.root, lane, case, previous, typed, job, None), job + 1)
+        for cause in (dict(recovery, itemIndex=1), dict(category='operational', code='provider')):
+            with self.assertRaisesRegex(ValueError, 'typed cause'):
+                candidate(self.root, lane, case, previous, self.typed(original, raw, cause), job, None)
+
+    def test_sapling_anchor_deployment_and_ironwood_freshness(self):
+        import nu8_transition as transition
+        from nu8_transition_reader import candidate
+        from nu8_v7_freshness import check_duplicate
+
+        lane = next(l for l in transition.ALL if l.name == 'a500')
+        case, = lane.cases[:1]
+        previous = self.recorded('a500-boot')
+        original = self.recorded('a500-00-a500-unknown-anchors')
+        raw = (self.root / 'MixedFixtures/a500-unknown-anchors.raw').read_bytes()
+        self.assertEqual(candidate(self.root, lane, case, previous, original, 0, None), 1)
+        previous = dict(previous, causeSchema=1, cause=None)
+        anchor = dict(category='rejected', code='shielded anchor', pool='sapling')
+        typed = self.typed(original, raw, anchor)
+        self.assertEqual(candidate(self.root, lane, case, previous, typed, 0, None), 1)
+        for cause in (dict(anchor, pool='orchard'), dict(anchor, code='duplicate nullifier'),
+                      dict(anchor, revision='postNu63')):
+            with self.assertRaisesRegex(ValueError, 'typed cause'):
+                candidate(self.root, lane, case, previous, self.typed(original, raw, cause), 0, None)
+
+        original = self.recorded('expired-13-h602-reused-nullifier')
+        raw = (self.root / 'MixedFixtures/h602-reused-nullifier.raw').read_bytes()
+        owner = [original['session'], original['attempts'][0]['generation']]
+        duplicate = dict(category='rejected', code='duplicate nullifier', pool='ironwood')
+        check_duplicate(original, owner, hx(raw), 'legacy original nullifier')
+        check_duplicate(self.typed(original, raw, duplicate), owner, hx(raw), 'typed original nullifier')
+        for cause in (dict(duplicate, pool='sapling'), dict(duplicate, code='shielded anchor')):
+            with self.assertRaisesRegex(ValueError, 'typed cause'):
+                check_duplicate(self.typed(original, raw, cause), owner, hx(raw), 'wrong freshness cause')
 
 
 class JointObservationReadback(unittest.TestCase):
@@ -425,9 +598,10 @@ def run_worker_controls(args):
                     reports = captured(original)
                     next(reports)
                     next(reports)
-                    valid = next(reports).body['attempts'][0]
+                    body = next(reports).body
+                    valid = body['attempts'][0]
                 check_attempt(valid, attempt('h601'), blocks['h601'], LANES['serial'],
-                              valid['scope']['session'], valid['generation'], 601, inputs[3])
+                              valid['scope']['session'], valid['generation'], 601, inputs[3], schema=cause_schema(body, None))
                 binding = valid['shielded'][0]['response']['calls'][-1]['args']
                 expected = dict(job=0, transaction=3, pool='ironwood', version=7, role='binding',
                                 index=None, accepted=True, key=binding['key'], message=binding['message'],
@@ -441,32 +615,42 @@ def run_worker_controls(args):
                 for mutation, (status, reason) in FAULTS.items():
                     mode.write_text(mutation)
                     current = extend(current, 'h601')
-                    equal([current['status'], current['reason'], current['progress'], current['height'],
+                    equal([current['status'], current['progress'], current['height'],
                            current['batch']['attempts'], current['observed']],
-                          [status, reason, 0, 600, 0, active], mutation + ' no authorization or publication')
+                          [status, 0, 600, 0, active], mutation + ' no authorization or publication')
                     failure, = current['attempts']
+                    schema = cause_schema(current, None)
+                    category, code = ('ownership', 'stale') if status == 'stale' else ('operational', 'provider')
+                    check_failure(current, reason, code, mutation, schema=schema, category=category)
+                    check_failure(failure, reason, code, mutation, schema=schema, category=category)
                     equal(failure['stages'], ['admitted', 'prepared', 'planned'], mutation + ' reached collector')
                 mode.write_text('binding-bit')
                 for name in ('conditional', 'audit'):
                     if name == 'audit':
                         current = select(current, name)
                     current = extend(current, 'h601')
-                    equal([current['status'], current['reason'], current['progress'], current['height'],
+                    equal([current['status'], current['progress'], current['height'],
                            current['batch']['attempts'], current['observed']],
-                          ['provider', 'RedPallas disagreement', 0, 600, 0, active], name + ' Binding comparison')
+                          ['provider', 0, 600, 0, active], name + ' Binding comparison')
                     failure, = current['attempts']
+                    schema = cause_schema(current, None)
+                    for row in (current, failure):
+                        check_failure(row, 'RedPallas disagreement', 'provider', name + ' Binding comparison',
+                                      schema=schema, category='operational')
                     equal([failure['stages'], failure['redpallas']],
                           [['admitted', 'prepared', 'planned'], [dict(expected, native=False, variant=variant)]],
                           name + ' exact reached Binding and zero eligible individual work')
 
                 mode.write_text('')
                 strict = extend(current, 'invalid')
-                check_failure(strict, 'shielded authorization', 'shielded authorization', 'strict', tx=3)
+                check_failure(strict, 'shielded authorization', 'local-action-spend', 'strict',
+                              schema=cause_schema(strict, None), tx=3, item=1, pool='ironwood')
                 equal([strict['status'], strict['height'], strict['observed'],
                        strict['batch']['attempts'], strict['batch']['rows'][0]['individual']],
                       ['rejected', 600, active, 1, [True, False]], 'strict reached negative')
                 serial = extend(select(strict, 'individual'), 'invalid')
-                check_failure(serial, 'RedPallas signature', 'RedPallas signature', 'individual', tx=3)
+                check_failure(serial, 'RedPallas signature', 'RedPallas signature', 'individual',
+                              schema=cause_schema(serial, None), tx=3)
                 equal([serial['status'], serial['height'], serial['observed'],
                        serial['batch']['rows']],
                       ['rejected', 600, active, strict['batch']['rows']],
@@ -485,6 +669,7 @@ def run_worker_controls(args):
                     trace, = healthy['attempts']
                     check_attempt(trace, positive(audit=name == 'audit'), blocks['h601'], LANES['mixed'],
                                   healthy['session'], current['generation'], 601, inputs[3],
+                                  schema=cause_schema(healthy, None),
                                   local_pallas=[dict(expected, native=True, variant=variant)])
                     state_check(healthy['observed'], LANES['mixed'], inputs, 'h601', states)
                     current = healthy

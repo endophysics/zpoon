@@ -109,11 +109,23 @@ private def ordered : List ShieldedState.Events → List Coins.Resolved → Bool
     decide (r.sapling = s.sapling ∧ r.orchard = s.orchard ∧ r.ironwood = s.ironwood) && ordered rs rest
   | _, _ => false
 
-private def finishPrepared (p : Policy.Prepared) (effect : ShieldedState.Prepared)
-    (build : PQ.Build) (answers : Policy.Answers) : Except Policy.Failure Policy.PolicyChecked := do
-  unless ordered effect.rows p.proposal.rows do
-    throw (Policy.Failure.resource "stateEvents")
-  Policy.finish p build answers
+private inductive JoinFailure where
+  | stateEvents
+  | policy (cause : Policy.Failure)
+
+private def finishPrepared (q : Policy.Request) (p : Policy.Prepared) (effect : ShieldedState.Prepared)
+    (build : PQ.Build) (answers : Policy.Answers) :
+    Coins.Parent × Except JoinFailure Policy.PolicyChecked :=
+  if ordered effect.rows p.proposal.rows then
+    let (parent, outcome) := Policy.retain q (Policy.finish p build answers)
+    (parent, outcome.mapError .policy)
+  else (q.parent, .error .stateEvents)
+
+private theorem finishPrepared_retained (q : Policy.Request) (p : Policy.Prepared)
+    (effect : ShieldedState.Prepared) (build : PQ.Build) (answers : Policy.Answers) :
+    (finishPrepared q p effect build answers).1 = q.parent := by
+  unfold finishPrepared
+  split <;> rfl
 
 private def exercise (base : Zcash.Network.Historical.Consensus) (j : Json) : Except String String := do
   let id ← j.getObjValAs? String "id"
@@ -163,11 +175,11 @@ private def exercise (base : Zcash.Network.Historical.Consensus) (j : Json) : Ex
   let some actions := cb.ironwood | throw "missing coinbase actions"
   let altered := fun commitments => { effect with rows :=
     {cb with ironwood := some {actions with commitments}} :: rest }
-  let .error (.resource "stateEvents") :=
-      finishPrepared p (altered actions.commitments.tail) buildId answers
+  let .error .stateEvents :=
+      (finishPrepared q p (altered actions.commitments.tail) buildId answers).2
     | throw "omitted event admitted"
-  let .error (.resource "stateEvents") :=
-      finishPrepared p (altered actions.commitments.reverse) buildId answers
+  let .error .stateEvents :=
+      (finishPrepared q p (altered actions.commitments.reverse) buildId answers).2
     | throw "wrong event order admitted"
   let values := fun pick pool => (pick pool effect.rows).map fun site =>
     encodeHex site.field.value.toWireBytes
@@ -200,13 +212,14 @@ private def exercise (base : Zcash.Network.Historical.Consensus) (j : Json) : Ex
     throw "disabled old actions omitted"
   unless (ShieldedState.commitments .ironwood (effect.rows.take 1)).length == 2 do
     throw "coinbase event omitted"
-  let outcome := finishPrepared p effect buildId answers
+  let outcome := (finishPrepared q p effect buildId answers).2
+  have _retained : (finishPrepared q p effect buildId answers).1 = r.parent :=
+    finishPrepared_retained q p effect buildId answers
   if id == "j-late-20001" then
-    let .error (.resource "sigops") := outcome | throw "late limit not refused"
+    let .error (.policy (.resource .sigops)) := outcome | throw "late limit not refused"
   else
     let .ok checked := outcome | throw "completion failed"
     unless checked.charges.total == 1 do throw "wrong completed charge"
-  have _retained : (Policy.retain q outcome).1 = r.parent := rfl
   return s!"joined {id} rows=4 commitments=2,2,3 fields=matched activation=prior-history retained=nonempty completion={(if id == "j-late-20001" then "refused" else "ok")} epoch=refused history=refused pool=refused frontier=refused anchor=refused omission=refused order=refused"
 
 #eval show IO Unit from do

@@ -19,7 +19,7 @@ def evaluate (backend : Backend) (base : Consensus) (request : Json) : IO Json :
   let refuse := fun e => Json.mkObj (("error", Json.str e) :: common)
   if TypedCoinInput.overLimit q then return refuse "limit"
   let out ← match (Authorization.submit p q).2 with
-    | .error e => return refuse e
+    | .error e => return refuse e.diagnostic
     | .ok out => pure out
   if !supported out then return refuse "unsupported"
   let session : Session := ⟨Authorization.Legacy.binding p q, backend.identity⟩
@@ -29,7 +29,7 @@ def evaluate (backend : Backend) (base : Consensus) (request : Json) : IO Json :
     match finish session out ⟨session, attempt.records⟩ with
     | .error .association => return refuse "association"
     | .error .unsupported => return refuse "unsupported"
-    | .error (.source reason) => return refuse reason
+    | .error (.source cause) => return refuse cause.diagnostic
     | .error (.script j i reason) =>
       if attempt.failure != some (j, i, reason) then return refuse "driver"
       return Json.mkObj (common ++ [("error", .str "script"), ("attempts", .arr attempt.observations)])

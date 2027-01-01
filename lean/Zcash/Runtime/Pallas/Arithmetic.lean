@@ -92,15 +92,19 @@ private structure Work where
 private def Work.tsv (work : Work) : String :=
   s!"{work.fields}\t{work.points}\t{work.additions}\t{work.negations}\t{work.scales}"
 
+private def planDiagnostic : PlanError → Except String String
+  | .point role => .ok ("point:" ++ pointRole role)
+  | .pointIdentity role => .ok ("identity:" ++ pointRole role)
+  | .field role => .ok ("field:" ++ fieldRole role)
+  | .pointMismatch role => .ok ("readback-mismatch:" ++ pointRole role)
+  | .atAction _ cause => planDiagnostic cause
+  | e => .error s!"unexpected plan infrastructure result: {reprStr e}"
+
 private def planObservation (occurrence : Occurrence) : Except String (String × Work) := do
   let n := occurrence.component.actions.length
   let slots : Work := { fields := 1 + 2*n, points := 3*n }
   match buildPlan Zcash.Primitives.Pallas.group Zcash.Validation.Historical.Pallas.decoder Zcash.Primitives.Blake2b256.hash occurrence with
-  | .error (.point role) => return ("point:" ++ pointRole role, slots)
-  | .error (.pointIdentity role) => return ("identity:" ++ pointRole role, slots)
-  | .error (.field role) => return ("field:" ++ fieldRole role, slots)
-  | .error (.pointMismatch role) => return ("readback-mismatch:" ++ pointRole role, slots)
-  | .error e => throw s!"unexpected plan infrastructure result: {reprStr e}"
+  | .error error => return (← planDiagnostic error, slots)
   | .ok admitted =>
     let plan := admitted.val
     let rows := plan.actions.zipWith (rowWitness occurrence.transaction.bytes) plan.instances

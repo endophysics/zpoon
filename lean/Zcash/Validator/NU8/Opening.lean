@@ -96,7 +96,7 @@ private theorem checkedGenesis {sdk c raw}
   obtain ⟨_,_,_,_,_,origin,_⟩ := source.original
   have initialized' : NU8Prefix.localGenesis deployment.admission raw = .ok genesis := initialized
   refine ⟨⟨deployment.admission,check.down,genesis⟩,?_,rfl,source⟩
-  simp [NU8Core.openCheckedGenesis,deployment.admittedTyped,supported,initialized',origin.1,Except.mapError,
+  simp [NU8Core.openCheckedGenesis,deployment.genesis.genesis.size,deployment.admittedTyped,supported,initialized',origin.1,Except.mapError,
     bind,Except.bind,pure,Except.pure]
   rfl
 

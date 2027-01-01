@@ -27,7 +27,8 @@ from bonsai_session import Session
 from nu8_reports import canonical_sha
 import nu8_local_sapling_fixtures as f
 from nu8_parallel_batch_publication import (ACTOR_NAMES, CAP, FINAL_STAGES, Group,
-    LOCK, STATE_SEALS, check_group, seal, stream_sources, wire, work)
+    LOCK, STATE_SEALS, check_attempt_identity, check_failure, check_group, seal, stream_sources, wire, work)
+from report_transport import cause_schema
 import nu8_sapling_lifecycle_issue as l
 from nu8_sapling_lifecycle_read import build_history
 from nu8_sapling_lifecycle_reference import frame, header, need, original_rows, same, sha
@@ -112,26 +113,47 @@ def ancestry(history, expected, raw, name):
     return answer
 
 
-def attempt(trace, raw, height, owner, mode, *, status='ok', reason='', failure_site=None):
+def attempt(trace, raw, height, owner, mode, *, schema, session, status='ok', reason='',
+            failure_site=None, pool=None):
     # These are observed publication and authorization gates, not an execute-only helper.
-    same((trace['status'], trace.get('reason', '')), (status, reason), 'candidate attempt reason')
-    same((trace['height'], trace['parent'], trace['generation']), (height, raw[4:36][::-1].hex(), owner), 'original attempt context')
+    same(trace['status'], status, 'candidate attempt status')
+    fingerprint = sha(raw)
     scope = trace.get('scope')
+    block_id = tip(raw) if scope is not None or (schema and status == 'ok' and height >= 600) else None
+    if schema:
+        check_attempt_identity(trace, fingerprint, session, phase='historical' if height < 600 else 'modern',
+                               block=block_id if status == 'ok' and height >= 600 else None)
+    same((trace['height'], trace['parent'], trace['generation']), (height, raw[4:36][::-1].hex(), owner), 'original attempt context')
     if scope is not None:
-        same((scope['block'], scope['fingerprint'], scope['generation']), (tip(raw), sha(raw), owner), 'original attempt bytes')
+        same((scope['block'], scope['fingerprint'], scope['generation']), (block_id, fingerprint, owner), 'original attempt bytes')
     else:
-        same(trace.get('earlySource', trace.get('raw')), sha(raw), 'early original attempt bytes')
+        same(trace.get('earlySource', trace.get('raw')), fingerprint, 'early original attempt bytes')
     if 'stages' not in trace:
         need(height < 600, 'missing modern stages')
         same(trace['saplingProofMode'], 'local-sapling', 'historical recheck used a different authorization mode')
-        return {'height': height, 'source': sha(raw), 'status': status}
+        if not schema or status == 'ok':
+            check_failure(trace, reason, None, 'historical Sapling attempt', schema=schema)
+        return {'height': height, 'source': fingerprint, 'status': status}
     if status == 'ok':
         same(trace['stages'], FINAL_STAGES, 'complete modern candidate barriers')
-    elif reason.startswith('local-sapling-'):
+    elif failure_site is not None:
         same(trace['stages'], FINAL_STAGES[:3], 'local refusal did not precede construction')
         same((trace['sapling'], trace['action']), ([], []), 'failed local gate constructed trees')
     original = original_rows(raw, height)
     targets = [r for r in original if r['spends'] or r['outputs']]
+    if failure_site is not None:
+        role, index = failure_site
+        code = {'binding': 'local-sapling-binding', 'spendProof': 'local-sapling-spend-proof',
+                'outputProof': 'local-sapling-output-proof', 'spendSignature': 'local-sapling-spend'}[role]
+        check_failure(trace, reason, code, 'local Sapling rejection', schema=schema,
+                      tx=targets[-1]['ordinal'], item=index)
+    elif pool is not None:
+        check_failure(trace, reason, 'duplicate nullifier', 'Sapling inventory refusal', schema=schema, pool=pool)
+    elif status == 'operational':
+        check_failure(trace, reason, 'spend-auth-lifetime', 'SpendAuth lifetime', schema=schema, category='quota')
+    else:
+        same(status, 'ok', 'unclassified Sapling attempt status')
+        check_failure(trace, reason, None, 'successful Sapling attempt', schema=schema)
     native = [p for p in trace.get('shielded', []) if p['request']['pool'] == 'sapling']
     if mode == 'local':
         same(trace['saplingProofMode'], 'local-sapling', 'attempt used selected Sapling mode')
@@ -186,7 +208,7 @@ def attempt(trace, raw, height, owner, mode, *, status='ok', reason='', failure_
                          [(c['role'], c['index'], c['args']['key'], c['args']['message'], c['args']['signature'], True, True)
                           for c in calls if c['args']['kind'] == 'signature'], 'signature-only comparison over actual native jobs')
         rows = []
-    return dict(height=height, source=sha(raw), status=status, reason=reason, stages=trace['stages'],
+    return dict(height=height, source=fingerprint, status=status, reason=reason, stages=trace['stages'],
                 sapling=rows, proofJobs=len(native), charges=trace.get('charges'),
                 residual=[(p['request']['pool'], p['request'].get('skipSpendAuth', False),
                            [c['role'] for c in p['response'].get('residual', p['response']).get('calls', [])])
@@ -223,18 +245,23 @@ def acceptance(root, lane, exchange):
     history = None if lane in ('conditional', 'audit') else build_history(root)
     sibling_parent = None
 
-    def step(name, *, status='ok', reason='', detach=0, height=None, site=None, groups=(), label=None):
+    def step(name, *, status='ok', reason='', detach=0, height=None, site=None, pool=None, groups=(), label=None):
         nonlocal previous, history, sibling_parent
         raw = block(root, name)
         h = int(name[1:4]) if height is None else height
         request = dict(op='switch', session=previous['session'], generation=previous['generation'],
                        detach=previous['issued'][:detach], blocks=[frame(raw)])
         after = exchange(request)
-        same((after['session'], after['status'], after['reason'], after['progress']),
-             (previous['session'], status, reason, int(status == 'ok')),
-             (name, status, reason, after['status'], after['reason'], after['progress']))
+        schema = cause_schema(after, cause_schema(previous, None))
+        same((after['session'], after['status'], after['progress']),
+             (previous['session'], status, int(status == 'ok')), name + ': acceptance verdict')
         tr, = after['attempts']
-        observed = attempt(tr, raw, h, previous['generation'], mode, status=status, reason=reason, failure_site=site)
+        if schema:
+            same(after['cause'], tr.get('cause'), name + ': selected attempt cause')
+        else:
+            check_failure(after, reason, None, name, schema=schema)
+        observed = attempt(tr, raw, h, previous['generation'], mode, schema=schema, session=previous['session'],
+                           status=status, reason=reason, failure_site=site, pool=pool)
         if lane in ('conditional', 'audit'):
             observed['groups'] = check_batch(after, previous, tr, groups, lane)
             if groups:
@@ -290,7 +317,7 @@ def acceptance(root, lane, exchange):
             step('h604-' + label, status='rejected', reason=reason, site=ASSOCIATION[label])
     step(l.FIRST)
     step(l.NEXT)
-    step(l.REPEAT, status='rejected',
+    step(l.REPEAT, status='rejected', pool='sapling',
          reason='Zcash.Experimental.NU8.ShieldedState.Inventory.Error.duplicate (Zcash.Experimental.NU8.ShieldedState.Pool.sapling)')
     step(l.HEALTHY)
     return results
@@ -322,7 +349,7 @@ def selection(root, exchange):
         generation = pending['owner'][1]
         ok = send('check', 'checked', rank=rank, block=candidate, budget=1)
         row, = ok['attempts']
-        obs = attempt(row, raw, h, generation, 'local')
+        obs = attempt(row, raw, h, generation, 'local', schema=cause_schema(ok, None), session=ok['owner'][0])
         candidates[rank] = (name, raw, h, candidate['receivedAt'], obs)
         return rank
 
@@ -341,7 +368,8 @@ def selection(root, exchange):
                 n = send('receive', 'pending', parent=parent, notice=frame(early))
                 refusal = send('check', 'blocked', rank=n['rank'], block=frame(early), budget=1, observe=True)
                 tr, = refusal['attempts']
-                result[f.PRE_V7] = attempt(tr, early, 599, n['owner'][1], 'local', status='prepare')
+                result[f.PRE_V7] = attempt(tr, early, 599, n['owner'][1], 'local', schema=cause_schema(refusal, None),
+                                           session=n['owner'][0], status='prepare')
                 need(all(t['rank'] != n['rank'] for t in refusal['checked']), 'V7 admitted below activation')
             parent = admit(f'{family}{h}', raw, old, h, parent)
             path.append(parent)
@@ -367,7 +395,7 @@ def selection(root, exchange):
         for i, (rank, tra) in enumerate(zip(path[:budget], row['attempts'], strict=True)):
             _, raw, h, clock, staged = candidates[rank]
             same(tra['receivedAt'], clock, 'fork recheck received time')
-            seen = attempt(tra, raw, h, generation+i, 'local')
+            seen = attempt(tra, raw, h, generation+i, 'local', schema=cause_schema(row, None), session=row['owner'][0])
             same(seen, staged, 'retained recheck used different actual semantics from the same declared original')
             observed.append(seen)
         if stop:

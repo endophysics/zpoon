@@ -86,7 +86,7 @@ def Coverage.resources (c : Coverage) := c.records.map Record.resource
 def Coverage.creations (c : Coverage) := outputs c.proposal
 
 inductive Error where
-  | source (reason : String)
+  | source (cause : Coins.ResolverError)
   | unsupported
   | association
   | script (occurrence index : Nat) (reason : VM.Failure)

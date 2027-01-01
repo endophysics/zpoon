@@ -6,6 +6,7 @@ public import Zcash.Runtime.NU8AttemptCapacity
 import all Zcash.Runtime.NU8AttemptCapacity
 import all Zcash.Runtime.NU8Recovery
 import all Zcash.Experimental.NU8.Acceptance.Ready
+import all Zcash.Experimental.NU8.Acceptance.LateState
 import all Zcash.Runtime.NU8LocalAction
 import all Zcash.Runtime.NU8LocalSapling
 import all Init.System.IO
@@ -80,6 +81,37 @@ private theorem lateHistoryRefuses {live : World → Prop} {b : Backend IO} {q :
   apply (marks "built").bind
   rw [bad.check]
   exact Service.pure live (.error f : Except Failure (Ready q))
+
+/-- The selected finalizer can refuse inconsistent provider accounting even
+    after the original block's state commitments have passed. This is not
+    a consensus-negative candidate, and cannot produce a Ready ticket. -/
+private theorem lateLedgerDisagreement {live : World → Prop} {b : Backend IO} {q c w trees mmr a assurance}
+    {check : (c : Economics.Candidate) → Work → IO (Except Failure (Authorized × Assurance))}
+    (prior : LatePlan q c w) (send : b.send = Digest.send Digest.sha)
+    (marks : ∀ stage, Service live (b.milestone stage) ())
+    (header : Service live (Header.checkM b.header q c.prepared.block) (.ok w.header))
+    (authorized : Service live (check c w) (.ok (a, assurance)))
+    (built : Service live (ShieldedState.Trees.run b.sapling b.action (saplingContext q b.treeJob c)
+      (actionContext q b.treeJob c) w.effects.inputs) (.ok trees))
+    (history : historyFor q c w trees = .ok mmr)
+    (compared : Service live (b.compare mmr) (.ok none))
+    (different : q.before.sprout.valueBalance ≠ a.ledger.balances.physical.sprout) :
+    Service live (validateWithM b q check) (.error (.provider "Sprout ledger disagreement")) := by
+  simp only [validateWithM,admit,prior.header.supported,↓reduceIte,send,prior.header.prepared]
+  apply (marks "admitted").bind
+  apply (marks "prepared").bind
+  apply header.bind
+  rw [prior.planned]
+  apply (marks "planned").bind
+  apply authorized.bind
+  apply (marks "authorized").bind
+  apply built.bind
+  apply (marks "built").bind
+  rw [history]
+  apply (marks "constructed").bind
+  apply compared.bind
+  simp only [comparison, LateState.issue_disagreement different]
+  exact Service.pure live (.error (.provider "Sprout ledger disagreement") : Except Failure (Ready q))
 
 theorem lateOrdinaryCollector {live : World → Prop} {b : Backend IO} {q c w f}
     (preceding : LatePlan q c w) (send : b.send = Digest.send Digest.sha)

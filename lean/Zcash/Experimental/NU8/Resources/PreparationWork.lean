@@ -98,14 +98,14 @@ def inspected (b : Block.Result) (ctx : Block.Context) (q : Policy.Request) :
 theorem same_walk (co q) : (LookupWork.run co q).result = (FrameRoots.loaded co q).result :=
   (LookupWork.bound ..).1.trans (FrameRoots.loaded_bound ..).1.symm
 
-def lookups (p : Profile) (q : Coins.Request) : Run String (List Coins.Resolved × Coins.Table) :=
+def lookups (p : Profile) (q : Coins.Request) : Run Coins.ResolverError (List Coins.Resolved × Coins.Table) :=
   let r := LookupWork.run p.consensus q
   let f := FrameRoots.loaded p.consensus q
   ⟨r.result,account .resolution f.spent r.bits,account .resolution f.limit (LookupWork.budget q),
     account_bound _ (FrameRoots.loaded_bound p.consensus q).2.1 (LookupWork.bound p.consensus q).2⟩
 
 def signing (p : Coins.Parameters) (rs : List Coins.Resolved) :
-    Run String (List (Option Zcash.Transaction.Digest.V7.Computed)) :=
+    Run Coins.ResolverError (List (Option Zcash.Transaction.Digest.V7.Computed)) :=
   let r := SigningWork.scan p rs
   ⟨r.result,fun i => match i with | .signing u => r.spent u | _ => 0,
     fun i => match i with | .signing u => (rs.map fun x => (SigningWork.sign p x).limit u).sum | _ => 0,by
@@ -118,17 +118,17 @@ def signing (p : Coins.Parameters) (rs : List Coins.Resolved) :
         exact k
       | _ => exact Nat.le_refl _⟩
 
-def resolveCoins (p : Profile) (input : Coins.Request) : Run String Coins.Proposal :=
+def resolveCoins (p : Profile) (input : Coins.Request) : Run Coins.ResolverError Coins.Proposal :=
   if input.parameters.epoch = Zcash.Network.NU8.branchId.toNat ∧ Authorization.Registered then
     let q := Authorization.normalize input
     let base := q.parent.economics
-    chain (lift (Fees.selectFunding p base.cut q.funding)) fun funding =>
-    chain (lift (Fees.enforce (0 < q.parameters.epoch ∧ q.parameters.epoch < UInt32.size) "branch")) fun _ =>
+    chain (lift ((Fees.selectFunding p base.cut q.funding).mapError .funding)) fun funding =>
+    chain (lift (Fees.enforce (0 < q.parameters.epoch ∧ q.parameters.epoch < UInt32.size) .epoch)) fun _ =>
     chain (lookups p q) fun (rows,table) =>
     chain (signing q.parameters rows) fun signatures =>
       lift (do let economics ← Coins.assess p base funding rows
                return ⟨table,rows,signatures,economics⟩)
-  else lift (.error "epoch")
+  else lift (.error .epoch)
 
 theorem coins_result (p q) : (resolveCoins p q).result = (Authorization.submit p q).2 := by
   rw [← ResolutionRoute.coins_result]
@@ -137,7 +137,6 @@ theorem coins_result (p q) : (resolveCoins p q).result = (Authorization.submit p
     rw [ite_eq_left e,ite_eq_left e]
     simp only [chain_result,ResolutionRoute.bind_result,lift,ResolutionRoute.lift,lookups,signing,
       (LookupWork.bound ..).1,(SigningWork.scan_bound ..).1,bind,Except.bind]
-    repeat' first | rfl | split
   · simp [resolveCoins,ResolutionRoute.coins,e,lift,ResolutionRoute.lift]
 
 def flight (q : Policy.Request) : Run Policy.Failure Policy.Flight :=
@@ -153,9 +152,8 @@ def resolve (q : Policy.Request) (f : Policy.Flight) (send : Block.Staged.ShaExc
   chain (classify (built send q.input f.plan) (fun _ => .buildProvider)) fun b =>
   chain (lift ((Block.check Zcash.Primitives.Blake2b256.Model.hash f.context.block b).mapError
     Policy.Failure.header)) fun checked =>
-  chain (lift (if ¬(b.rows.map Block.Row.txid).Nodup then .error (.duplicate) else .ok ())) fun _ =>
-  chain (classify (inspected b f.context.block q)
-    (fun e => match e with | .context => .resolverContext | _ => .resolverInventory)) fun r =>
+  chain (lift (Policy.checkUnique b.rows)) fun _ =>
+  chain (classify (inspected b f.context.block q) .resolverRequest) fun r =>
   chain (classify (resolveCoins f.context.profile r) .resolver) fun out =>
     lift (.ok ⟨f,b,checked,r,out⟩)
 
@@ -165,7 +163,6 @@ theorem resolve_result (q f send) :
   simp only [resolve,chain_result,lift,classify,coins_result,built,inspected,
     (BlockRoots.build_bound ..).1,(FrameRoots.request_bound ..).1,ResolutionRoute.resolve,
     ResolutionRoute.bind_result,ResolutionRoute.lift,ResolutionRoute.mapError,ResolutionRoute.coins_result]
-  rfl
 
 @[no_expose] def run (send : Block.Staged.ShaExchange) (q : Acceptance.Scope) :
     Run Acceptance.Failure Economics.Candidate :=

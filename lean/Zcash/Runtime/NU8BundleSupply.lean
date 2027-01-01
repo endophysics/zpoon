@@ -554,7 +554,8 @@ theorem serial_selected {live limits native observe sapling action compareSaplin
   rw [selected_packets] at guards
   have admitted := funded.guards.1
   rw [NU8ParallelWire.admitFrom_eq,selected_packets,← NU8ParallelWire.admitFrom_eq] at admitted
-  simpa only [NU8LocalSapling.runSelected,schedule,admitted,↓reduceIte,selectedRows] using
+  simpa only [NU8LocalSapling.runSelected,schedule,NU8ParallelWire.withAdmittedRequests,
+    admitted,↓reduceIte,selectedRows] using
     joinSelected obs traceWrite witness guards (.serial trivial)
 
 /-- Slot-order witness for both the lazy request plan and source-selected
@@ -1518,15 +1519,16 @@ theorem pooledBundle_complete {live pool limits native observe trace session pla
       exact fun q mem => (guards.1 q mem).1
     have run := parallelJoin wave requests (fun dir =>
       let h := (selected dir).extent
-      ⟨h.1,permits_mono guards.2 h.2⟩) (.error (NU8LocalSapling.wireFailure "limit"))
-      (.error (.operational "parallel shielded"))
+      ⟨h.1,permits_mono guards.2 h.2⟩) (.error NU8ParallelWire.spoolFailure)
+      (.error NU8ParallelWire.spoolFailure)
       (fun _ packets => NU8LocalSapling.joinSelected observe localSapling localAction compare limits native trace slots (some packets)) _
       (fun dir => by
         have deliver := joinSelected (observers dir) (write dir) (selected dir).assemble guards (.parallel (reads dir))
         simpa only [(witnessGates dir).1,(witnessGates dir).2,selectedRows] using deliver)
     have selectedMode : Service live (NU8LocalSapling.runSelected session (some pool) observe
         localSapling localAction compare limits native plan trace) (.ok (es,selectedRows slots raw)) := by
-      simp only [NU8LocalSapling.runSelected,schedule',admitted,↓reduceIte]
+      simp only [NU8LocalSapling.runSelected,schedule',NU8ParallelWire.withAdmittedRequests,admitted,
+        ↓reduceIte,NU8ParallelWire.withShieldedSpool]
       exact run
     cases ha : action with
     | some action =>

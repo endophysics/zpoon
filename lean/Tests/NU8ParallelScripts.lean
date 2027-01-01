@@ -25,7 +25,7 @@ private def evaluate (parallel legacy : Bool) (script : ScriptBackend.Backend) (
     (base : Consensus) (request : Json) : IO Json := do
   let (id, p, q) ← unwrap "typed-coin transport" (TypedCoinInput.decodeRequest base request)
   if TypedCoinInput.overLimit q then throw (IO.userError s!"{id}: source limit")
-  let out ← IO.ofExcept ((Authorization.submit p q).2.mapError IO.userError)
+  let out ← IO.ofExcept ((Authorization.submit p q).2.mapError fun e => IO.userError (reprStr e))
   let binding := Legacy.binding p q
   if legacy then
     let attempt ← if parallel then do

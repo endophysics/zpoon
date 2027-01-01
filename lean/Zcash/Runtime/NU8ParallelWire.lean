@@ -104,7 +104,7 @@ def DiskPacket.load : DiskPacket → IO Packet
   | .error e => pure (.error e)
   | .ok f => do
     let s ← IO.FS.readFile f.path
-    return if s.utf8ByteSize == f.bytes then .ok s else .error "limit"
+    return if s.utf8ByteSize == f.bytes then .ok s else .error "operational"
 
 def dispatch (dir : System.FilePath) (pool : Pool) (limits : Limits) (native : String) (sends : List LazySend) :
     IO (Except String (List DiskPacket)) :=
@@ -245,8 +245,22 @@ theorem admitFrom_eq (cap : Nat) (project : α → Option Json) (jobs : List α)
   · subst cap; exact (admit_zero _ _).symm
   · exact admitMapped_eq _ _ _ _
 
+def requestQuota (cap : Nat) : Failure :=
+  .quota {resource := .checkerBudget, available := some cap}
+
+/-- Refuse the selected request bytes before entering the collector or its spool. -/
+def withAdmittedRequests (cap : Nat) (project : α → Option Json) (jobs : List α)
+    (act : IO (Except Failure β)) : IO (Except Failure β) :=
+  if admitFrom cap project jobs then act else pure (.error (requestQuota cap))
+
+def spoolFailure : Failure :=
+  .operation .spool "parallel shielded spool"
+
 def withSpool (refusal : α) (act : System.FilePath → IO α) : IO α :=
   tryCatch (IO.FS.withTempDir act) (fun _ => pure refusal)
+
+def withShieldedSpool (act : System.FilePath → IO (Except Failure α)) : IO (Except Failure α) :=
+  withSpool (.error spoolFailure) act
 
 theorem withTempDir_returned {act : System.FilePath → IO α} {s a t}
     (ran : IO.FS.withTempDir act s = .ok a t) :

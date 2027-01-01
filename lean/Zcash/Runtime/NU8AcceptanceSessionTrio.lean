@@ -126,7 +126,7 @@ theorem lastScript {initial a x y} (ok : FirstReady initial a) :
 
 private theorem acceptsOnly {m build plan raw i} {c : Retained.Controller}
     (planned : plan c.active.state.view c.generation raw = .accept i) :
-    ∀ result, expected m build plan c.active.state.view c.generation raw result → result.isOk = true := by
+    ∀ result, expected m build none plan c.active.state.view c.generation raw result → result.isOk = true := by
   intro result source
   obtain ⟨_,_,_,same⟩ := expected_success source planned
   rw [same]
@@ -138,25 +138,25 @@ inductive Trace (cfg : Context) (m : Meaning) (x y : SourceHistory.Input)
     {initial a b} (wire : TrioWire initial a b) (cell : InstallCell) (origin : World) : Cursor → World → Prop where
   | start : Trace cfg m x y wire cell origin wire.start origin
   | first {ok : FirstReady initial a}
-      (turn : RecordedTurn cfg (expected m cfg.providers.scripts.pq.identity (script initial x y)) cell
+      (turn : RecordedTurn cfg (expected m cfg.providers.scripts.pq.identity none (script initial x y)) cell
         wire.start (wire.accepted ok) origin t)
       (result : turn.result = switched [] [a] none ⟨RetainedCore.install ok,none,1⟩)
-      (checked : Verdict (expected m cfg.providers.scripts.pq.identity (script initial x y)) initial a (.ok ok))
+      (checked : Verdict (expected m cfg.providers.scripts.pq.identity none (script initial x y)) initial a (.ok ok))
       (one : turn.visits.length = 1) : Trace cfg m x y wire cell origin (wire.accepted ok) t
   | skip {ok : FirstReady initial a}
       (prior : Trace cfg m x y wire cell origin (wire.accepted ok) s)
-      (turn : RecordedTurn cfg (expected m cfg.providers.scripts.pq.identity (script initial x y)) cell
+      (turn : RecordedTurn cfg (expected m cfg.providers.scripts.pq.identity none (script initial x y)) cell
         (wire.accepted ok) (wire.continued ok) s t)
       (result : turn.result = refused (RetainedCore.install ok) none (.stale "session/generation"))
       (empty : turn.visits = [])
-      (checked : Verdict (expected m cfg.providers.scripts.pq.identity (script initial x y)) initial a (.ok ok)) :
+      (checked : Verdict (expected m cfg.providers.scripts.pq.identity none (script initial x y)) initial a (.ok ok)) :
       Trace cfg m x y wire cell origin (wire.continued ok) t
   | last {ok : FirstReady initial a} {last : LastReady b ok}
       (prior : Trace cfg m x y wire cell origin (wire.continued ok) s)
-      (turn : RecordedTurn cfg (expected m cfg.providers.scripts.pq.identity (script initial x y)) cell
+      (turn : RecordedTurn cfg (expected m cfg.providers.scripts.pq.identity none (script initial x y)) cell
         (wire.continued ok) (wire.finished last) s t)
       (result : turn.result = switched [] [b] none ⟨RetainedCore.install last,none,1⟩)
-      (checked : Verdict (expected m cfg.providers.scripts.pq.identity (script initial x y))
+      (checked : Verdict (expected m cfg.providers.scripts.pq.identity none (script initial x y))
         (RetainedCore.install ok) b (.ok last))
       (one : turn.visits.length = 1) : Trace cfg m x y wire cell origin (wire.finished last) t
 
@@ -174,7 +174,7 @@ private theorem errorTurn {judge check batch c pending s why r t visits}
   exact ⟨rfl,rfl⟩
 
 theorem classify {cfg m x y initial a b cell origin before s} {wire : TrioWire initial a b}
-    (history : RecordedPrefix cfg (expected m cfg.providers.scripts.pq.identity (script initial x y)) cell
+    (history : RecordedPrefix cfg (expected m cfg.providers.scripts.pq.identity none (script initial x y)) cell
       wire.start origin before s) : Trace cfg m x y wire cell origin before s := by
   induction history with
   | start => exact .start
@@ -218,7 +218,7 @@ theorem classify {cfg m x y initial a b cell origin before s} {wire : TrioWire i
     The trace exposes both single checker visits and the intervening stale
     invocation with no check and no change of controller. -/
 theorem completed {cfg m x y initial a b origin returned t} (wire : TrioWire initial a b)
-    (record : RecordedSession cfg (expected m cfg.providers.scripts.pq.identity (script initial x y))
+    (record : RecordedSession cfg (expected m cfg.providers.scripts.pq.identity none (script initial x y))
       wire.start origin returned t) :
     ∃ (first : FirstReady initial a) (last : LastReady b first) (cell : InstallCell) (entered eof : World),
       Trace cfg m x y wire cell entered (wire.finished last) eof ∧ returned = RetainedCore.install last := by

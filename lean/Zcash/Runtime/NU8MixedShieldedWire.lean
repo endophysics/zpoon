@@ -161,7 +161,7 @@ private def processRecord (limits : Limits) (native input : String) (need : Nat)
       match ← supervise (command limits native need path output) with
       | .error e => return .error e
       | .ok () => return .ok (← IO.FS.readFile output)
-  catch _ => return .error "limit"
+  catch _ => return .error "operational"
 
 /-- One independently sized physical reply. Guard both native bytes (before
 the file write) and the UTF-8 bytes observed by Lean (after file decoding). -/
@@ -916,7 +916,7 @@ def encode (limits : Limits) (p : Plan) : Except String (List Json) :=
 
 def frameStatus (e : String) : String :=
   if e == "limit" || e == "timeout" || e == "capability" || e == "foreign" ||
-    e == "cancelled" || e == "retirement" || e == "unsupported" then e else "provider"
+    e == "cancelled" || e == "retirement" || e == "unsupported" || e == "operational" then e else "provider"
 
 def decodeStatus (e : String) : String :=
   if e == "invalid" || e == "unsupported" || e == "operational" then e else "provider"

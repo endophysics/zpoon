@@ -61,11 +61,11 @@ theorem entered_bound (scope cached s) : Below (entered scope cached s) (cap s) 
   exact Nat.add_le_add (Nat.add_le_add (append_bound _) (append_bound _)) (append_bound _)
 
 structure Run (α : Type) where
-  result : Except String α
+  result : Except Coins.ResolverError α
   spent : Cost
   limit : Cost
 
-def stop (r : Except String α) : Run α := ⟨r,zero,zero⟩
+def stop (r : Except Coins.ResolverError α) : Run α := ⟨r,zero,zero⟩
 
 /-- Every branch agrees with `Coins.sign`, including a selection failure
 before any plan has been formed. Both sides share the selected signing plan. -/
@@ -76,12 +76,12 @@ def sign (p : Coins.Parameters) (r : Coins.Resolved) : Run (Option Computed) :=
     let q := Coins.signingQuery p r
     if Agrees q.branch view.envelope.header.branch then
       match Zcash.Transaction.Digest.V7.select view q.scope.occurrence (Coins.signingCoins r) r.frame.request.selection with
-      | .error e => stop (.error (Coins.signingError e))
+      | .error e => stop (.error (.signing q.scope.occurrence e))
       | .ok rows =>
         let s := Build.sign (Coins.signingCoins r) rows
         ⟨.ok (some ⟨q,view,some (Coins.signingCoins r,rows),Coins.signCached q.scope cached s⟩),
           entered q.scope cached s,cap s⟩
-    else stop (.error "branch")
+    else stop (.error (.rule (.transaction q.scope.occurrence .branch)))
 
 theorem sign_result (p r) : (sign p r).result = Coins.sign p r := by
   simp only [sign,Coins.sign,bind,Except.bind,Except.mapError]

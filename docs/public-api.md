@@ -170,6 +170,13 @@ the original lifetime qualifications for soundness. A rejected or private
 branch supplies no additional installed backing. The external
 `lateRefusalThenCheck` example checks a healthy submission under a fresh
 capability on the returned handle.
+
+The continuation is conditional on the actual installed owner returned by
+reception, not success from every possible world. `retryQuotaAfterOne`
+continues from an interrupted private suffix under the stated lock and host
+operations. The typed resolver carries the selected rule, transaction and
+optional input or output index. An oversized genesis is malformed caller
+input; an undecodable deployment document is malformed transport input.
 See [source sessions](nu8-consumers.md#one-selection-from-genesis-through-activation)
 and [operating conditions](nu8-resources.md#capacity-on-the-streamed-workers).
 

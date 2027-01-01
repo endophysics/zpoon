@@ -252,4 +252,16 @@ theorem install_staleNomination {check} {h : NU8Core.Handle check} {before : Liv
     exact stopped
   exact ⟨p,withLive_success access turn release,rfl,rfl,rfl,rfl,rfl⟩
 
+/-- Disabling batches on an attached owner changes its mode and retires the
+    selector ordinal. It does not allocate another owner or change the path. -/
+theorem setIndividual_owned {check} {h : NU8Core.Handle check} {before : Live} {batch : NU8BatchOwner.Handle}
+    {s a b t} (access : TurnAccess h before s a) (attached : before.session.batch = some batch)
+    (mode : NU8BatchOwner.setMode batch none a = .ok () b)
+    (release : TurnRelease h (installedLive before (attempted before.session.book)) b t) :
+    NU8Core.setAuthorization h .individual s = .ok (.ok ()) t := by
+  unfold NU8Core.setAuthorization
+  refine withLive_success access ?_ release
+  simp only [attached,NU8Core.Authorization.mode]
+  exact bind_run mode rfl
+
 end Zcash.Validator.NU8.Proofs

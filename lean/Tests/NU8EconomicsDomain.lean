@@ -106,25 +106,30 @@ private def ordinary (c : Coins.Coin) (output : Int) : Except String ByteArray :
     [item 0 t.effect,item 2 sp.effect,item 4 iron.effect]
     ((t.auth.toList.map (item 0)) ++ [item 2 sp.auth,item 4 iron.auth])
 
-private def coinbase (f : Fees.Funding) (collection : Int) : Except String ByteArray := do
+private def coinbase (f : Fees.Funding) (collection : Int) (declaredSubsidyOffset : Int) :
+    Except String ByteArray := do
   let allowance := f.subsidy - f.total - 4 -- floor(60% * (2+3+2)), not a sum of per-row floors
   let paid := allowance + collection - 5
   let t ← needWire <| Transparent.encode ⟨[],[⟨paid,opTrue⟩],[],[],none,none⟩
-  let economics := Coinbase.appendView .empty .empty ⟨height,f.subsidy,f.deposits,⟨0,0⟩,[],none⟩
+  let economics := Coinbase.appendView .empty .empty
+    ⟨height,f.subsidy + declaredSubsidyOffset,f.deposits,⟨0,0⟩,[],none⟩
   v7 [item 0 (-paid),item 1 allowance,item 5 collection,item 6 (-5)]
     [item 0 t.effect,item 1 economics] []
 
-private def candidates (turnover output collection : Int) : Except String Coins.EconomicProposal := do
+private def candidates (turnover output collection : Int) (declaredSubsidyOffset : Int := 0)
+    (parentTransparent : Int := 30) :
+    Except Coins.ResolverError Coins.EconomicProposal := do
   let first := donor 10 9
   let second := donor 11 10
   let third := donor 12 turnover
   let entries := [first,second,third].map fun c => (c.point,c)
-  let base : Fees.Parent := ⟨cut,⟨⟨30,0,6,0,0⟩,13,19⟩,20001⟩
+  let base : Fees.Parent := ⟨cut,⟨⟨parentTransparent,0,6,0,0⟩,13,19⟩,20001⟩
   -- Deliberately supplied obligations: this case tests assessment and both
   -- installed lockbox coordinates, not selection of a funding deployment.
   let f : Fees.Funding := ⟨cut,sourceTotalBlockSubsidy co height base.reserve,[(0,11),(1,7)]⟩
-  let reward ← coinbase f collection
-  let spend ← ordinary third output
+  let reward ← (coinbase f collection declaredSubsidyOffset).mapError
+    fun _ => .frame 0 .framing
+  let spend ← (ordinary third output).mapError fun _ => .frame 3 .framing
   let txs := ([reward,legacy false first.point [7],legacy true second.point [7],spend].zipIdx).map
     fun (bytes,i) => (⟨i,scope bytes,.all⟩ : Coins.Occurrence)
   let parent : Coins.Parent := ⟨base,entries⟩
@@ -158,15 +163,33 @@ private def candidates (turnover output collection : Int) : Except String Coins.
 example : (donor 12 m).payload.value > 30 := by decide
 
 #guard match candidates m (m + 1) 7 with
-  | .error "output" => true
+  | .error (.rule (.output 3 none)) => true
   | _ => false
 
 #guard match candidates (m + 1) (m + 1) 7 with
-  | .error "parent" => true
+  | .error .parent => true
   | _ => false
 
 #guard match candidates 7 7 6 with
-  | .error "collection" => true
+  | .error (.rule (.coinbase 0 .collection)) => true
+  | _ => false
+
+#guard match candidates 7 7 7 1 with
+  | .error (.rule (.coinbase 0 .subsidy)) => true
+  | _ => false
+
+#guard match candidates 7 7 7 0 (-1) with
+  | .error .parent => true
+  | _ => false
+
+-- The first input consumes its own live coin; the missing second input must
+-- retain both its original index and the transaction's nonzero ordinal.
+#guard
+  let live := donor 10 5
+  let missing := donor 11 5
+  let table := (∅ : Coins.Table).insert live.point live
+  match Coins.consume co height 3 0 table [⟨live.point,.legacy,0⟩, ⟨missing.point,.legacy,0⟩] with
+  | .error (.rule (.input 3 1 .missing)) => true
   | _ => false
 
 -- Individually bounded old outputs totaling MAX_MONEY+1 still fail the

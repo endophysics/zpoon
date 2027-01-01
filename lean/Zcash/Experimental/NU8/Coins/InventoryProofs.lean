@@ -1,20 +1,21 @@
 module
 
 public import Zcash.Experimental.NU8.Coins.InventoryExec
+import Zcash.Experimental.NU8.Fees.BatchProofs
 
 @[expose] public section
 
 namespace Zcash.Experimental.NU8.Coins
 open Zcash.Types Zcash.Network.Historical
 
-theorem bind_success (x : Except String α) (f : α → Except String β) (z : β) :
+theorem bind_success (x : Except ε α) (f : α → Except ε β) (z : β) :
     (x >>= f) = .ok z ↔ ∃ y, x = .ok y ∧ f y = .ok z := by
   cases x <;> simp [bind, Except.bind]
 
-theorem guard_success (p : Prop) [Decidable p] (e : String) (u : Unit) :
+theorem guard_success (p : Prop) [Decidable p] (e : ε) (u : Unit) :
     Fees.enforce p e = .ok u ↔ p := by cases u; by_cases h : p <;> simp [Fees.enforce,h]
 
-private theorem need_success (e : String) (x : Option α) (y : α) :
+private theorem need_success (e : ε) (x : Option α) (y : α) :
     Fees.need e x = .ok y ↔ x = some y := by cases x <;> simp [Fees.need]
 
 theorem unit_exists (p : Prop) : (∃ _ : Unit, p) ↔ p := ⟨fun ⟨_,h⟩ => h, fun h => ⟨(),h⟩⟩
@@ -59,9 +60,9 @@ theorem Imported.valid {co cut xs t} (a : Imported co cut xs t) {k c}
     · cases e; exact valid
     · exact ih mem
 
-theorem consume_iff (co h t is u cs) : consume co h t is = .ok (u,cs) ↔
+theorem consume_iff (co h tx index t is u cs) : consume co h tx index t is = .ok (u,cs) ↔
     Consumption co h t is u cs := by
-  induction is generalizing t u cs with
+  induction is generalizing index t u cs with
   | nil =>
     constructor
     · intro ok; cases ok; exact .nil _
@@ -121,7 +122,7 @@ theorem walk_iff (co h read original parent i seen t xs rs u)
   induction xs generalizing i seen t rs u with
   | nil => constructor <;> intro ok <;> cases ok <;> constructor
   | cons x xs ih =>
-    simp only [walk, bind_success, guard_success, frames, Prod.exists, consume_iff, install_iff, ih,
+    simp only [walk, bind_success, Fees.mapError_success, guard_success, frames, Prod.exists, consume_iff, install_iff, ih,
       pure, Except.pure, Except.ok.injEq, Prod.mk.injEq, unit_exists]
     constructor
     · rintro ⟨ord,f,src,fresh,vacant,cb,outputs,mid,cs,used,policy,next,adds,rows,last,tail,rfl,rfl⟩

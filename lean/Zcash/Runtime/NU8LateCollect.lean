@@ -40,9 +40,10 @@ abbrev scriptDecision (p : Providers) (c : Economics.Candidate) (scripts : NU8Tr
 
 inductive LateBundleTail {live a p check session c plan entry}
     (openAt : CollectorOpening live a p check session c plan entry) : Failure → Prop where
-  | bundle (bundle : ∀ pool limits trace u,
+  | bundle (localAction : check = some verify)
+      (bundle : ∀ pool limits trace u,
         BundleAt a p check session c plan entry pool openAt.coins openAt.scripts limits trace u → live u →
-          At (a.bundles p check session pool limits plan trace) u (fun out t => out = .error why ∧ live t)) :
+          OrdinaryBundleRefusal live a p verify session plan pool limits why) :
       LateBundleTail openAt why
   | recovery (localAction : ∃ verify, check = some verify)
       (bundle : ∀ pool limits trace u,
@@ -60,7 +61,7 @@ inductive LateBundleTail {live a p check session c plan entry}
     decision is separate from the real IO acts that delivered its inputs. -/
 inductive OrdinaryCollectorStop {live a p check session c plan entry}
     (openAt : CollectorOpening live a p check session c plan entry) : Failure → Prop where
-  | script (invalid : LateTransparent.Refuses c.prepared p.scripts.pq.identity openAt.scripts.answers
+  | script (invalid : LateTransparent.Refuses LateAuthority.transparent c.prepared p.scripts.pq.identity openAt.scripts.answers
         openAt.scripts.old why)
       (readback : Transparent.scriptCheck p.scripts.legacy.script openAt.scripts.answers openAt.scripts.old = true) :
       OrdinaryCollectorStop openAt why
@@ -125,8 +126,9 @@ private theorem OrdinaryCollectorStop.body {live a p check session c plan entry 
       unfold noteBuffered
       split <;> first | exact refs.modify _ _ writes.fields s hs | exact At.pure hs
     cases stops with
-    | bundle bundle =>
-      apply (bundle pool limits trace a₃ bundleAt h₃).bind
+    | bundle selected bundle =>
+      subst check
+      apply ((bundle pool limits trace a₃ bundleAt h₃).deliver refs writes a₃ h₃).bind
       intro answer a₄ ⟨refused,h₄⟩
       subst answer
       apply (refs.read trace a₄ h₄).bind

@@ -20,7 +20,7 @@ def evaluate (backend : ScriptBackend.Backend) (base : Consensus) (request : Jso
   let refuse := fun e => Json.mkObj (("error", Json.str e) :: common)
   if TypedCoinInput.overLimit q then return refuse "limit"
   let out ← match (Authorization.submit p q).2 with
-    | .error e => return refuse e
+    | .error e => return refuse e.diagnostic
     | .ok out => pure out
   let some attempt ← collect backend id q.parameters.job out | return refuse "limit"
   let t : Transcript := ⟨binding p q, attempt.records⟩
