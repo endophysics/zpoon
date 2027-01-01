@@ -7,7 +7,7 @@ import Zcash.Runtime.Historical.BranchDiagnostics
 import Zcash.Runtime.Historical.AuthorizationMode
 import Zcash.Runtime.Historical.BranchReplay
 public import Zcash.Runtime.Historical.SelectionProbe
-import Zcash.Runtime.Historical.WitnessProbe
+public import Zcash.Runtime.Historical.WitnessProbe
 import all Zcash.Runtime.Historical.RedJubjub.Gate
 
 namespace Zcash.Runtime.Historical.BranchProbe
@@ -284,7 +284,7 @@ private def protocolOperation (op : String) : Bool :=
     "witness", "witnessSource", "seedAudit", "reportStatus", "workOpen", "workAnnounce", "workPolicy",
     "workReceive", "workRewind", "workPlan", "workCheck", "workPublish"].contains op
 
-private def historicalOutcome (invocation : Nat) (owner : List Nat) (op : Option String)
+@[no_expose] public def historicalOutcome (invocation : Nat) (owner : List Nat) (op : Option String)
     (status : String) (progress : Nat) (committed : Bool) : Report.Outcome :=
   { invocation, owner, status, progress, committed, operation := op.filter protocolOperation,
     protocol := "historical-report-v1" }
@@ -294,7 +294,7 @@ private def outcomeFields (o : Report.Outcome) : List (String × Json) :=
     ("progress", toJson o.progress), ("committed", toJson o.committed)] ++
     o.operation.toList.map (fun op => ("operation", toJson op))
 
-private structure Delivery where
+public structure Delivery where
   outcome : Report.Outcome
   complete : Bool
   generation : Nat
@@ -304,13 +304,13 @@ private def deliveryDocument (delivery : Option Delivery) : Document :=
   (delivery.map fun d => object (fields (outcomeFields d.outcome) ++ [
     ("complete", value d.complete), ("generation", value d.generation), ("publication", d.publication)])).getD null
 
-private structure Actor where
+public structure Actor where
   controller : Controller
   pending : Option Pending := none
   stage : Option WorkerStage.Stage := none
   selection : Option SelectionProbe.Session := none
   witness : Option WitnessProbe.Publication := none
-  latestPublication : Document := null
+  latestPublication : Document := text "null"
   last : Option Delivery := none
   incomplete : Option Delivery := none
 
@@ -336,26 +336,36 @@ controller and outcome, not from operation-specific observations. -/
       ("status", value o.status), ("progress", value o.progress), ("generation", value generation),
       ("publication", publication), ("attempts", attempts), ("diagnostics", diagnostics)])) write
 
+/-- The state cells and publication document prepared for the *same* actor
+that will be passed to the report callback. -/
+@[expose] public def Actor.publication (actor : Actor) (o : Report.Outcome) : Document :=
+  if o.committed then identity o.invocation actor.controller else text "null"
+
+@[expose] public def Actor.installed (actor : Actor) (o : Report.Outcome) : Actor :=
+  if o.committed then { actor with latestPublication := actor.publication o } else actor
+
+@[expose] public def Actor.delivered (actor : Actor) (o : Report.Outcome) (complete : Bool) : Actor :=
+  let installed := actor.installed o
+  let delivery := some ⟨o, complete, installed.controller.generation, actor.publication o⟩
+  { installed with last := delivery, incomplete := if complete then installed.incomplete else delivery }
+
 /-- Store the immutable command result before attempting output. An output
 failure leaves an observable result; it is not a checker or publication failure.
 The latest undelivered outcome is retained independently of subsequent reports. -/
-private def present (svc : Service) (ref : IO.Ref Actor) (actor : Actor) (o : Report.Outcome) (width : Nat)
-    (attempts : Report.Document := Report.emptyAttempts) (diagnostics : Report.Document := Report.emptyDiagnostics)
+@[no_expose] public def present (sink : String → IO Unit) (ref : IO.Ref Actor) (actor : Actor)
+    (o : Report.Outcome) (width : Nat) (attempts : Document := Report.emptyAttempts)
+    (diagnostics : Document := Report.emptyDiagnostics)
     (body : IO (List (String × Document))) : IO Unit := do
-  let publication := if o.committed then identity o.invocation actor.controller else null
-  let installed := if o.committed then { actor with latestPublication := publication } else actor
-  let complete ← installAndReport ref installed fun chosen => do
+  let complete ← installAndReport ref (actor.installed o) fun chosen => do
     try
-      discard <| Report.emit svc.sink o width
-        (reportDocument o chosen.controller.generation publication attempts diagnostics body)
+      discard <| Report.emit sink o width
+        (reportDocument o chosen.controller.generation (actor.publication o) attempts diagnostics body)
       pure true
     catch _ =>
-      -- The outcome may already be visible. Never manufacture a completion
-      -- frame for a report which did not finish, or rerun the state operation.
-      try svc.sink (frameError o) catch _ => pure ()
+      -- Do not manufacture a completion after a torn frame or rerun the state operation.
+      try sink (frameError o) catch _ => pure ()
       pure false
-  let delivery := some ⟨o, complete, installed.controller.generation, publication⟩
-  ref.set { installed with last := delivery, incomplete := if complete then installed.incomplete else delivery }
+  ref.set (actor.delivered o complete)
 
 private def modeDocument (p : Providers) : Document :=
   object (fields (stateFields p.state ++ JoinSplitProofs.fields p.sproutGroth16.mode) ++ [
@@ -399,6 +409,58 @@ attempted generations and the saved ticket. -/
   ⟨(next.map (·.book.current)).getD before, next,
     if saved then SelectionProbe.label step.status else "report", saved && step.committed⟩
 
+/-- The selected outcome, observation and store all use one projection of
+one sealed step. The actor keeps the witness only for that published state. -/
+@[expose] public def Actor.afterSelection (actor : Actor) (step : SelectionProbe.Transition)
+    (installed : SelectedInstall) : Actor :=
+  let c := installed.controller
+  let witness := if installed.committed then some ⟨actor.controller, ⟨c, none, step.progress⟩⟩
+    else if c.generation != actor.controller.generation then none else actor.witness
+  {actor with controller := c, selection := installed.selection, witness}
+
+@[expose] public def selectionOutcome (context : AttemptContext)
+    (step : SelectionProbe.Transition) (installed : SelectedInstall) : Report.Outcome :=
+  historicalOutcome context.invocation context.owner context.operation installed.status step.progress installed.committed
+
+@[no_expose] public def selectedBody (snapshot : State → IO Document) (actor : Actor)
+    (context : AttemptContext) (full : Bool) (step : SelectionProbe.Transition) (saved : Bool) :
+    IO (List (String × Document)) := do
+  let book := (actor.selection.map (·.book)).getD (Selection.start actor.controller ⟨.missing, 0, none⟩)
+  let fields ← SelectionProbe.observation snapshot book step full (!saved)
+  return fields ++ (← context.failedAttempt.get).toList.map ("spoolFailure", ·)
+
+/-- The worker's selected command continuation. The spool is frozen only
+after the mandatory decision; both the body and store use its chosen actor. -/
+@[no_expose] public def presentSelected (sink : String → IO Unit) (snapshot : State → IO Document)
+    (ref : IO.Ref Actor) (actor : Actor) (context : AttemptContext) (spool : Report.Attempts)
+    (width : Nat) (full : Bool) (sealed : SelectionProbe.Transition × Bool) : IO Unit := do
+  let (step,saved) := sealed
+  let installed := selectedInstall actor.controller actor.selection step saved
+  let updated := actor.afterSelection step installed
+  let (attempts,diagnostics) ← spool.snapshot
+  present sink ref updated (selectionOutcome context step installed) width attempts diagnostics
+    (selectedBody snapshot updated context full step saved)
+
+/-- Run once. A missing final acknowledgement installs the rollback, never
+an unchecked prefix. The observer cannot supply a different chosen book. -/
+@[no_expose] public def selectedCommand (sink : String → IO Unit) (snapshot : State → IO Document)
+    (ref : IO.Ref Actor) (actor : Actor) (context : AttemptContext) (spool : Report.Attempts)
+    (failed : IO.Ref Bool) (width : Nat) (full : Bool) (select : IO SelectionProbe.Transition) : IO Unit :=
+  sealSelected spool failed select (selectionEvidence actor.controller actor.selection context.operation
+    (historicalOutcome context.invocation context.owner context.operation)) >>=
+    presentSelected sink snapshot ref actor context spool width full
+
+/-- The non-selection branch's final gate, after all private checker rows.
+If the decision cannot be flushed, retire every attempted generation and
+keep the old path. An observer can never install the unpublished result. -/
+@[expose] public def afterDecision (before : Controller) (result : Outcome) (saved : Bool) : Outcome :=
+  if saved then result else {result with published := rollback before result.published, failure := some .resource}
+
+@[no_expose] public def sealDecision (persist : Document → IO Bool) (before : Controller)
+    (result : Outcome) (changed : Bool) (evidence : Unit → Document) : IO (Outcome × Bool) := do
+  let saved ← if changed then persist (evidence ()) else pure true
+  return (afterDecision before result saved, saved)
+
 private def saveSubmission (persist : Document → IO Bool) (context : AttemptContext) (c : Controller)
     (owner : Option Nat) (input : Candidate) : IO Bool := do
   let identity := [("kind", value "submission"), ("invocation", value context.invocation),
@@ -428,24 +490,24 @@ private def runCommand (svc : Service) (ref : IO.Ref Actor) (invocation width : 
   let outcome := historicalOutcome invocation owner op
   if op == some "reportStatus" then
     let status := if frame.getObj?.toOption.any (·.size == 1) then "ok" else "refused"
-    return ← present svc ref actor (outcome status 0 false) width (body := pure [
+    return ← present svc.sink ref actor (outcome status 0 false) width (body := pure [
       ("outcome", deliveryDocument actor.last), ("incomplete", deliveryDocument actor.incomplete),
       ("latestPublication", actor.latestPublication), ("height", value c.active.state.height),
       ("revision", value (actor.selection.map (·.book.revision))), ("tip", hash c.active.state.tip),
       ("pending", value (actor.pending.map Pending.generation)), ("stage", stageDocument actor.stage)])
   if op == some "witnessSource" || op == some "witness" then
     return ← WitnessProbe.withObservation svc.provider.note.path c actor.witness frame fun status body =>
-      present svc ref actor (outcome status 0 false) width (body := pure body)
+      present svc.sink ref actor (outcome status 0 false) width (body := pure body)
   if op == some "seedAudit" then
     if let .ok k := frame.getObjValAs? Nat "checkpoint" then
       if k ≤ c.active.state.height && frame.getObj?.toOption.any (·.size == 2) then
-        return ← present svc ref actor (outcome "ok" 0 false) width (body := pure (auditFields c k (Seed.audit c k).2))
-    return ← present svc ref actor (outcome "refused" 0 false) width (body := pure [("error", value "invalid checkpoint")])
+        return ← present svc.sink ref actor (outcome "ok" 0 false) width (body := pure (auditFields c k (Seed.audit c k).2))
+    return ← present svc.sink ref actor (outcome "refused" 0 false) width (body := pure [("error", value "invalid checkpoint")])
   let p := svc.provider
   let unchanged : Outcome := ⟨c, none, 0⟩
   if !selecting && op == some "snapshot" && frame.getObj?.toOption.any (·.size == 2) &&
       (frame.getObjValAs? Bool "observe").isOk then
-    return ← present svc ref actor (outcome "ok" 0 false) width
+    return ← present svc.sink ref actor (outcome "ok" 0 false) width
       (body := observation p svc.snapshot unchanged full actor.pending actor.stage "ok" false)
   Report.withAttempts (optionalBytes := 0) fun spool => do
     let failed ← IO.mkRef false
@@ -461,16 +523,7 @@ private def runCommand (svc : Service) (ref : IO.Ref Actor) (invocation width : 
         | .error e => pure (SelectionProbe.Transition.mk actor.selection .blocked none 0 false (some e))
         | .ok _ => SelectionProbe.operate (candidateWith p.joinSplitSignatures) check
           (chooseRetained p svc.realize wrap) c actor.selection frame
-      let (step, saved) ← sealSelected spool failed select (selectionEvidence c actor.selection op outcome)
-      let installed := selectedInstall c actor.selection step saved
-      let selected := installed.controller
-      let witness := if installed.committed then some ⟨c, ⟨selected, none, step.progress⟩⟩
-        else if selected.generation != c.generation then none else actor.witness
-      let updated := {actor with controller := selected, selection := installed.selection, witness}
-      let book := (installed.selection.map (·.book)).getD (Selection.start selected ⟨.missing, 0, none⟩)
-      let (attempts, diagnostics) ← spool.snapshot
-      return ← present svc ref updated (outcome installed.status step.progress installed.committed) width attempts diagnostics
-        (do return (← SelectionProbe.observation svc.snapshot book step full (!saved)) ++ (← observeFailure))
+      return ← selectedCommand svc.sink svc.snapshot ref actor context spool failed width full select
     let trial := op == some "trial" && actor.stage.isNone
     if trial then svc.capture.set {}
     let (result, pending, stage) ← match incoming with
@@ -492,21 +545,20 @@ private def runCommand (svc : Service) (ref : IO.Ref Actor) (invocation width : 
     let status := if result.failure.isNone then "ok" else "refused"
     let changed := result.published.generation != c.generation ||
       op == some "prepare" || op == some "resume" || op == some "deliver"
-    let saved ← if changed then
-        let preparation := (pending.map fun item => object (pendingEvidence p item)).getD null
-        let captured := (log.plan.map fun item => object (pendingEvidence p item)).getD null
-        persist (decisionEvidence (outcome status result.progress committed) result.published
-          ((result.failure.map code).getD "ok") [("pending", preparation), ("captured", captured)])
-      else pure true
-    let (result, pending, status, log) ← if saved then pure (result, pending, status, log)
+    let (result, saved) ← sealDecision persist c result changed fun _ =>
+      let preparation := (pending.map fun item => object (pendingEvidence p item)).getD null
+      let captured := (log.plan.map fun item => object (pendingEvidence p item)).getD null
+      decisionEvidence (outcome status result.progress committed) result.published
+        ((result.failure.map code).getD "ok") [("pending", preparation), ("captured", captured)]
+    let (pending, status, log) ← if saved then pure (pending, status, log)
       else do
         svc.capture.set {}
-        pure ({result with published := rollback c result.published, failure := some .resource}, none, "report", {})
+        pure (none, "report", {})
     let committed := saved && committed
     let witness := if changed then some ⟨c, result⟩ else actor.witness
     let updated := {actor with controller := result.published, pending, stage, witness}
     let (attempts, diagnostics) ← spool.snapshot
-    present svc ref updated (outcome status result.progress committed) width attempts diagnostics
+    present svc.sink ref updated (outcome status result.progress committed) width attempts diagnostics
       (do return (← observation p svc.snapshot result full pending stage status (!saved) log) ++ (← observeFailure))
 
 private def serve (p : Providers) (path : System.FilePath) (original : Option System.FilePath)
@@ -530,7 +582,7 @@ private def serve (p : Providers) (path : System.FilePath) (original : Option Sy
   let out ← IO.getStdout
   let svc : Service := ⟨p, observeDocument initial consensus, realize, ← IO.mkRef {},
     fun line => do out.putStr line; out.flush⟩
-  present svc ref actor (historicalOutcome 0 [0] none "initialized" 0 false) 0
+  present svc.sink ref actor (historicalOutcome 0 [0] none "initialized" 0 false) 0
     (body := observation p svc.snapshot ⟨c, none, 0⟩ true none none "initialized" false)
   let reader ← Frames.Reader.ofStream (← IO.getStdin) frameBytes
   let mut invocation := 1

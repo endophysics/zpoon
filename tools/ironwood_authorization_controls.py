@@ -16,7 +16,8 @@ if sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from historical_difficulty_vectors import decode_compact
-from branch_sessions import HistoricalTranscript
+from branch_sessions import HistoricalTranscript, iter_reports, iter_rows
+from historical_reports import checked_attempts
 from ironwood_comparison_controls import (FLAGS, PURE_OK, SNAPSHOT, STATES, Wire, bind_mutation,
                                           causal_context, installed, negative_template, route, select, supply)
 from ironwood_local_controls import (BOUNDARY, FIXTURES, FULL, GATE, GUARD, INDEX_SHA, NEW, PROFILE,
@@ -566,19 +567,31 @@ def retained(channel, init, originals, healthy, alternative, bad):
     return trace, replaced['tip']
 
 
-def check_trace(path, expected):
+def check_trace(folder, expected):
     seen = set()
-    for row in records(path):
-        issuance = row.get('issued')
-        if issuance not in expected:
-            require(issuance is None, 'unexpected successful retained authorization')
-            continue
-        require(issuance not in seen, 'duplicate retained authorization occurrence')
-        seen.add(issuance)
-        original, frame, jobs = expected[issuance]
-        equal([row['height'], row['finished']], [jobs[0]['height'], True], 'retained authorization trace owner')
-        exact_full_sites(original, frame, jobs, row)
-    equal(sorted(seen), sorted(expected), 'every checked and freshly rechecked retained occurrence observed')
+    reports = iter_reports(folder / 'stdout.jsonl', iter_rows(folder / 'stdin.jsonl'))
+    for report in reports:
+        for row in checked_attempts(report.body):
+            issuance = row['generation'] + 1
+            require(issuance in expected and issuance not in seen, 'unexpected successful retained authorization')
+            seen.add(issuance)
+            original, frame, jobs = expected[issuance]
+            equal([row['height'], row['sourceHex'], row['receivedAt']],
+                  [jobs[0]['height'], frame['request']['sourceHex'], frame['receivedAt']],
+                  'exact retained authorization occurrence')
+            mode, local = row['mode'], row['localAuthorization']
+            equal([mode['action'], mode['localSapling'], mode.get('treeOperations'), mode.get('coinbaseRecovery')],
+                  [FULL_FLAG[2:], True, 'local', 'local'], 'joint local authorization and state operations')
+            receipts = [r['job'] for r in row['normalized']]
+            want = [j for j in jobs if j['kind'] not in FULL and j['kind'] != SAPLING]
+            equal(receipts, want, 'normalized source-order receipt inventory')
+            residual = [r['job'] for r in row['supplied'] if r['job']['kind'] not in STATE_JOBS]
+            forbid_authorization(residual)
+            equal(residual, [j for j in jobs if not removed(j)], 'fresh external residual job inventory')
+            check_action_sites(frame, local['action']['sites'], original,
+                               [j for j in jobs if j['kind'] in FULL], signaturePolicy='local-redpallas')
+            sapling_sites(frame, original, local['sapling'])
+    require(len(seen) == len(expected), 'every checked and freshly rechecked retained occurrence observed')
 
 
 def exercise(args, init, originals, proof, full_fixtures):
@@ -635,7 +648,7 @@ def exercise(args, init, originals, proof, full_fixtures):
         with HistoricalTranscript(out / 'retained-full', [*branch, *LOCAL_FLAGS],
                                   env=env | {'ZPOON_ACTION_GATE_LOG': str(local_ops)}, timeout=args.timeout).open() as channel:
             trace, retained_tip = retained(channel, init, originals, healthy, alternative, bad)
-        check_trace(out / 'retained-full' / 'stderr', trace)
+        check_trace(out / 'retained-full', trace)
         require(not local_ops.exists() or set(local_ops.read_text().splitlines()) <= {'--script-primitive-lines'},
                 'local state route called a native tree provider')
         result.update(historicalTip=full[LAST]['modern']['tip'], retainedTip=retained_tip, retainedCut=START - 1)

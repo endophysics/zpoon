@@ -24,7 +24,7 @@ if sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from branch_sessions import iter_reports, iter_rows
-from historical_reports import HistoricalReader
+from historical_reports import HistoricalReader, checked_attempts
 from report_transport import wire_equal
 from sapling_lifecycle_witness import (
     add, compress, enc, fixture_draws, fixture_key, incoming, le, nfp,
@@ -655,31 +655,39 @@ def expected_authorization(frame, height, init, profile):
 
 def check_trace(schedule, init, profile, output):
     seen = set()
+    reports = iter_reports(output / 'branch.stdout.jsonl', iter_rows(output / 'branch.stdin.jsonl'))
+    for report in reports:
+        for row in checked_attempts(report.body):
+            issued = row['generation'] + 1
+            require(issued in schedule.accepted and issued not in seen, 'unassociated successful private edge')
+            seen.add(issued)
+            source = schedule.accepted[issued]
+            equal([row['height'], row['sourceHex'], row['receivedAt']],
+                  [source.height, source.frame['request']['sourceHex'], source.frame['receivedAt']],
+                  'exact private edge source')
+            jobs = job_list(source.frame)
+            equal([r['job'] for r in row['normalized']], [j for j in jobs if j['kind'] != SAPLING],
+                  'private edge residual jobs')
+            sapling = row['localAuthorization']['sapling']
+            require(sapling is not None, 'missing local Sapling inventory')
+            equal([r['job'] for r in sapling], [j for j in jobs if j['kind'] == SAPLING],
+                  'ordered locally checked jobs (not receipt inventory)')
+            if source.height in OBSERVE:
+                equal(sapling, expected_authorization(source.frame, source.height, init, profile),
+                      f'H{source.height} independently computed policy, source, digest, proofs and inputs')
+    require(len(seen) == len(schedule.accepted), 'every successful private edge must have a mandatory trace')
+
+    # Only the separate Pedersen/recovery control still uses its diagnostics.
     recovery = {}
     pedersen = set()
     for row in records(output / 'branch.stderr.jsonl'):
-        # The Pedersen stage emits its existing tree/recovery rows separately.
-        if 'issued' not in row:
-            for site in row['recoveryKeysLocal']:
-                if site['pool'] != 'sapling':
-                    continue
-                require(site['match'] is True, 'concrete recovery disagreement')
-                recovery.setdefault(site['rawSha256'], set()).add(site['role'])
-            for call in row['saplingTreeTrace']:
-                pedersen.add(call['request']['rawSha256'])
-            continue
-        issued = row['issued']
-        require(issued in schedule.accepted and issued not in seen, 'unassociated successful private edge')
-        seen.add(issued)
-        source = schedule.accepted[issued]
-        equal(row['height'], source.height, 'private edge height')
-        equal(row['receiptJobs'], [j for j in job_list(source.frame) if j['kind'] != SAPLING], 'private edge residual jobs')
-        equal([r['job'] for r in row['localSapling']], [j for j in job_list(source.frame) if j['kind'] == SAPLING],
-              'ordered locally checked jobs (not receipt inventory)')
-        if source.height in OBSERVE:
-            equal(row['localSapling'], expected_authorization(source.frame, source.height, init, profile),
-                  f'H{source.height} independently computed policy, source, digest, proofs and inputs')
-    equal(sorted(seen), sorted(schedule.accepted), 'every successful private edge must have a trace')
+        for site in row.get('recoveryKeysLocal', ()):
+            if site['pool'] != 'sapling':
+                continue
+            require(site['match'] is True, 'concrete recovery disagreement')
+            recovery.setdefault(site['rawSha256'], set()).add(site['role'])
+        for call in row.get('saplingTreeTrace', ()):
+            pedersen.add(call['request']['rawSha256'])
     for source in schedule.accepted.values():
         if source.height in (108, 412):
             require({'pkd', 'shared', 'epk'} <= recovery.get(source.sha, set()),

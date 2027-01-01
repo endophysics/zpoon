@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Runtime.Historical.BranchReport
+public import Zcash.Runtime.Historical.BranchAttemptReport
 public import Zcash.Runtime.Historical.BranchReplay
 public import Zcash.Runtime.Report
 
@@ -35,16 +36,17 @@ private def attemptIdentity (context : AttemptContext) (c : Controller) (input :
     ("profileSha256", value c.active.state.profile.profileSha256), ("receivedAt", value input.source.receivedAt)]
 
 /-- Record authorization against the exact entered parent, original bytes,
-received time and caller receipts. A successful row contains the exact
-finisher receipts, including any locally generated ones. -/
+received time and caller receipts. A successful row contains both the exact
+finisher receipts and the local authorizations absent from that schedule. -/
 @[no_expose] def attemptDocument (context : AttemptContext) (c : Controller) (input : Candidate)
     (answer : Except Failure (Checked c input)) : Document :=
-  let (status, reason, normalized) := match answer with
-    | .error e => ("refused", code e, text "null")
-    | .ok ok => ("checked", "ok", Protocol.encodeReceiptsDocument ok.result.receipts)
+  let (status, reason, normalized, localAuthorization) := match answer with
+    | .error e => ("refused", code e, text "null", text "null")
+    | .ok ok => ("checked", "ok", Protocol.encodeReceiptsDocument ok.result.receipts,
+        localAuthorizationDocument ok)
   object (attemptIdentity context c input ++ [("kind", value "attempt"), ("sourceHex", hex input.source.raw),
     ("supplied", Protocol.encodeReceiptsDocument input.receipts), ("normalized", normalized),
-    ("status", value status), ("reason", value reason)])
+    ("localAuthorization", localAuthorization), ("status", value status), ("reason", value reason)])
 
 /-- The wrapper cannot return the checker's successful result before its
 mandatory record is acknowledged. On spool failure retain small identifying

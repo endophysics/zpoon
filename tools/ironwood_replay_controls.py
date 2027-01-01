@@ -20,6 +20,7 @@ if sys.flags.isolated:
 
 from branch_reference import normalized
 from branch_sessions import HistoricalTranscript
+from historical_reports import checked_attempts
 from report_transport import canonical_sha
 from delivery_local import BINARIES, MAIN_WORKERS, launch_path
 from ironwood_local_controls import PROFILE, digest, equal, frame_with, raw, records, require, rows, wire
@@ -143,11 +144,15 @@ def exercise(folder, cli=None, *, env=None, timeout=None):
         require(state['maps']['sproutNullifiers'] != opened['state']['maps']['sproutNullifiers'],
                 'installed child must change Sprout nullifiers')
 
-    completed = [row for row in records(folder / 'branch/stderr') if row.get('height') == PREFIX + 1]
     wire_jobs = [r['job'] for r in rows(residual)]
-    equal([(r['issued'], r['finished'], r['ironwoodProofMode'], r['receiptJobs']) for r in completed],
-          [(issued, True, 'local-ironwood', wire_jobs) for issued in (generation, generation + 1)],
-          'only wire jobs requested on both checks, in source order')
+    for reply, issued in ((checked, generation), (published, generation + 1)):
+        attempt, = checked_attempts(reply)
+        equal([attempt['generation'] + 1, attempt['height'], attempt['mode']['action'], attempt['sourceHex']],
+              [issued, PREFIX + 1, 'local-ironwood', original_check['request']['sourceHex']],
+              'exact original bound to each fresh check')
+        equal([r['job'] for r in attempt['normalized']], wanted_jobs, 'normalized source-order receipt inventory')
+        equal([r['job'] for r in attempt['supplied'] if r['job']['kind'] != SIGNATURE], wire_jobs,
+              'only residual jobs on both checks, in source order')
     return dict(prefixHeight=PREFIX, height=PREFIX + 1, tip=child, work=str(child_work),
                 activeBefore=state_digest(opened['state']), published=state_digest(state),
                 externalSurplus=refused['failure'], issued=[generation, generation + 1],

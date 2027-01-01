@@ -24,7 +24,8 @@ if sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from branch_reference import normalized
-from branch_sessions import HistoricalTranscript
+from branch_sessions import HistoricalTranscript, iter_reports, iter_rows
+from historical_reports import checked_attempts
 from report_transport import iter_wire, logical_file
 from historical_difficulty_vectors import Header, Selector, Vector, encode_compact, source_bits
 from historical_nu63_evidence import BRANCH, HistoryEpoch, HistoryFrontier, history_source
@@ -568,32 +569,33 @@ def sapling_sites(frame, original, sites):
     equal([site['job'] for site in sites], want, 'local Sapling original job inventory')
  
  
-def check_branch_trace(path, expected, frames, selected):
-    seen = set()
+def check_branch_trace(folder, expected, frames, selected):
     observed = {}
-    for line in path.read_text().splitlines():
-        # Include only the checked branch authorization events; tree/recovery
-        # diagnostics from the same process have no `issued` key.
-        row = json.loads(line)
-        if 'issued' not in row:
-            continue
-        issued = row['issued']
-        if issued not in expected:
-            require(row['height'] < BOUNDARY, 'foreign or failed Action trace')
-            continue
-        require(issued not in seen, 'duplicate acceptance occurrence by issuance')
-        label = expected[issued]
-        frame = selected[label]
-        original = frames['h' + label[4:]] if label.startswith('fast') else frames[label]
-        equal([row['height'], row['finished'], row['ironwoodProofMode'], row['saplingProofMode']],
-              [rows(frame)[0]['job']['height'], True, 'local-ironwood', 'local-sapling'], 'accepted route and occurrence height')
-        equal(row['receiptJobs'], [r['job'] for r in rows(frame)], 'branch residual job inventory')
-        local_sites(frame, row['localAction'], original)
-        sapling_sites(frame, original, row['localSapling'])
-        observed[str(issued)] = dict(label=label, localAction=row['localAction'], localSapling=row['localSapling'],
-                                     receiptJobs=row['receiptJobs'])
-        seen.add(issued)
-    require(seen == set(expected), 'not every selected post-activation check was observed')
+    reports = iter_reports(folder / 'stdout.jsonl', iter_rows(folder / 'stdin.jsonl'))
+    for report in reports:
+        for row in checked_attempts(report.body):
+            issued = row['generation'] + 1
+            if issued not in expected:
+                require(row['height'] < BOUNDARY, 'foreign or failed Action trace')
+                continue
+            key = str(issued)
+            require(key not in observed, 'duplicate acceptance occurrence by issuance')
+            label = expected[issued]
+            frame = selected[label]
+            original = frames['h' + label[4:]] if label.startswith('fast') else frames[label]
+            equal([row['height'], row['sourceHex'], row['receivedAt']],
+                  [rows(frame)[0]['job']['height'], frame['request']['sourceHex'], frame['receivedAt']],
+                  'exact accepted branch occurrence')
+            equal(row['mode']['action'], 'local-ironwood', 'accepted proof-only Action route')
+            jobs = [r['job'] for r in row['normalized']]
+            equal(jobs, [r['job'] for r in rows(frame)], 'branch residual job inventory')
+            local = row['localAuthorization']
+            require(local['sapling'] is not None and local['action'] is not None, 'missing branch authorization')
+            action = local['action']['sites']
+            local_sites(frame, action, original)
+            sapling_sites(frame, original, local['sapling'])
+            observed[key] = dict(label=label, localAction=action, localSapling=local['sapling'], receiptJobs=jobs)
+    require(len(observed) == len(expected), 'not every selected post-activation check was observed')
     return observed
  
  
@@ -920,7 +922,7 @@ def exercise(output, root, actors=None, *, timeout=None, native_only=False, mine
         cuts, trace = branch(channel, frames, replies, init)
     result['branch'] = {name: normalized(cut) if isinstance(cut, dict) and name not in SIGNATURE_CONTROLS else cut
                         for name, cut in cuts.items()}
-    result['branchTrace'] = check_branch_trace(output / 'branch/stderr', trace, frames, replies)
+    result['branchTrace'] = check_branch_trace(output / 'branch', trace, frames, replies)
     result['rejectedProofCases'] = proof_poisons
     operations = (output / 'native-operations.txt').read_text().splitlines()
     require(bool(operations) and set(operations) <= {'--script-primitive-lines', '--note-tree-lines', '--sapling-tree-lines'}, 'actor launched forbidden provider')
