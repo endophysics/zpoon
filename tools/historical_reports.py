@@ -6,7 +6,7 @@ from typing import NamedTuple
 from joinsplit_reference import BRANCHES, branch_at, transaction
 from mixed_block_reference import original_transactions
 from report_transport import (FRAME_BYTES, READ_BYTES, UNBOUND_REQUEST, IncompleteReport, ProtocolError,
-                              cause_schema, check_cause,
+                              cause_schema, check_historical_cause, loads,
                               Report, WorkerExit, array, decode_frame, identical, iter_wire, nat, read_report, require)
 
 PROTOCOL = 'historical-report-v1'
@@ -21,7 +21,7 @@ SELECTION = {
     'workOpen': ('checked', 'wrongContext'),
     'workAnnounce': ('announced',),
     'workPolicy': ('checked',),
-    'workReceive': ('pending', 'duplicate', 'unknownParent', 'unsupported'),
+    'workReceive': ('pending', 'duplicate', 'unknownParent', 'unsupported', 'wrongContext'),
     'workRewind': ('checked', 'unknownParent', 'activeExcluded', 'missingAnchor', 'outsideAnchor',
                    'pruned', 'horizon', 'wrongContext', 'mismatch'),
     'workPlan': ('checked', 'empty', 'activeExcluded'),
@@ -200,20 +200,25 @@ class _Deployment(NamedTuple):
         consensus = profile.get('consensus') if isinstance(profile, dict) else None
         active = consensus.get('activations') if isinstance(consensus, dict) else None
         signatures = body.get('joinSplitSignatureMode')
-        require(isinstance(active, dict) and type(profile.get('profileSha256')) is str
+        deployment = cls.configured(profile.get('profileSha256') if isinstance(profile, dict) else None,
+                                    active, signatures, body.get('executionProfile'),
+                                    body.get('joinSplitSignatureDeployment'))
+        deployment.check_mode(body)
+        return deployment
+
+    @classmethod
+    def configured(cls, digest, active, signatures, execution, sdk):
+        require(isinstance(active, dict) and type(digest) is str
                 and signatures in (None, 'local'), 'missing local historical genesis profile')
         # Retain only the schedule inputs. Earlier profiles can omit NU6.3.
         heights = {k: active[k] if k in ('overwinter', 'sapling', 'blossom', 'heartwood', 'canopy', 'nu5')
                    else active.get(k) for k, _ in BRANCHES}
         require(all(h is None or nat(h) for h in heights.values()), 'invalid historical activation')
-        execution, sdk = body.get('executionProfile'), body.get('joinSplitSignatureDeployment')
         require((execution is None and sdk is None) or
                 (execution in ('local', 'hybrid') and signatures == 'local' and sdk in ('modern', 'legacy')),
                 'incomplete historical execution profile')
-        deployment = cls(profile['profileSha256'], heights, signatures, execution, sdk)
-        deployment.check_mode(body)
         require(sdk != 'legacy' or branch_at(heights, 0)[1] == 'pre-canopy', 'unsupported genesis signature authority')
-        return deployment
+        return cls(digest, heights, signatures, execution, sdk)
 
 
 def _check_action_site(site, index, pool, actions):
@@ -556,7 +561,8 @@ def _check_evidence(body, outcome, request, planned, deployment, bindings):
             require(i == 0 and op in SUBMISSION, 'misordered historical submission')
             submission = row
         elif kind == 'attempt':
-            failed_cause = check_cause(row, 'causeSchema' in body and row.get('status') == 'refused')
+            failed_cause = check_historical_cause(
+                row, 'causeSchema' in body and row.get('status') == 'refused', row.get('reason'))
             require(op in (*REPLAY, 'workCheck', 'workPublish') and refusal is None
                     and identical(row.get('generation'), before + checked)
                     and nat(row.get('height')) and type(row.get('parent')) is str
@@ -726,6 +732,26 @@ def _check_evidence(body, outcome, request, planned, deployment, bindings):
 
 
 class HistoricalReader:
+    @classmethod
+    def typed_sink(cls, profile_bytes, *, execution, sdk):
+        """Consume a contiguous sink on a fresh typed handle, not a CLI startup.
+
+        Use exactly the profile bytes and the local or hybrid authority passed
+        to Config.ofProfile. No genesis acknowledgement is emitted by openGenesis.
+        """
+        doc = loads(profile_bytes)
+        require(isinstance(doc, dict) and doc.get('schemaVersion') == 2 and 'profileSha256' not in doc
+                and isinstance(doc.get('consensus'), dict) and execution in ('local', 'hybrid')
+                and sdk in ('legacy', 'modern'), 'invalid typed historical configuration')
+        reader = cls()
+        reader.invocation = 1
+        reader.height = reader.revision = 0
+        reader.cause_schema = 1
+        reader.deployment = _Deployment.configured(sha256(profile_bytes).hexdigest(),
+                                                  doc['consensus'].get('activations'), 'local', execution, sdk)
+        reader.bindings = _Bindings()
+        return reader
+
     def __init__(self):
         self.invocation = self.generation = 0
         self.cause_schema = None

@@ -381,9 +381,11 @@ public def code : Failure → String
   | .finish _ => "finish"
   | .localSapling _ .association => "local-sapling-association"
   | .localSapling _ .source => "local-sapling-source"
+  | .localSapling _ (.point ..) => "local-sapling-point"
   | .localSapling _ (.signature none) => "local-sapling-binding"
   | .localSapling _ (.signature (some _)) => "local-sapling-spend"
   | .localSapling _ (.inventory ..) => "local-sapling-inventory"
+  | .localSapling _ (.proof _ _ (.key _)) => "local-sapling-key"
   | .localSapling _ (.proof ..) => "local-sapling-proof"
   | .localAction error => Zcash.Runtime.Historical.Ironwood.branchCode error
   | .localRecovery _ => BranchDiagnostics.recoveryCode
@@ -392,6 +394,8 @@ public def code : Failure → String
 public def localSaplingDetail (job : Job) (error : SaplingFailure) : Json :=
   Json.mkObj <| ("txIndex", toJson job.txIndex) :: match error with
   | .association | .source => []
+  | .point role ordinal issue =>
+    [("role", toJson (reprStr role)), ("ordinal", toJson ordinal), ("fieldError", toJson (reprStr issue))]
   | .signature spend => [("spend", toJson spend)]
   | .inventory circuit ordinal => [("role", toJson (RedJubjub.role circuit)), ("ordinal", toJson ordinal)]
   | .proof circuit ordinal error =>

@@ -21,6 +21,123 @@ local macro "sessionPrivate%" n:ident : term =>
 local notation "handleCell" => (historical% Handle.cell)
 local notation "handleKey" => (historical% Handle.key)
 
+/-- First failed check for a same-handle retained rewind target. The target
+is not declared invalid when selection or ancestor policy denies the undo. -/
+inductive RewindDenial (book : Selection.Book) (rank : Nat) (path : Path) : Selection.Status → Prop
+  | incumbent : Selection.assess book.limits book.current.active book.current.active ≠ .checked →
+      RewindDenial book rank path .activeExcluded
+  | target {reason} : Selection.assess book.limits book.current.active book.current.active = .checked →
+      Selection.assess book.limits book.current.active path = reason → reason ≠ .checked →
+      RewindDenial book rank path reason
+  | nonAncestor : Selection.assess book.limits book.current.active book.current.active = .checked →
+      Selection.assess book.limits book.current.active path = .checked →
+      Selection.cut book.current.active path ≠ path.records.length →
+      RewindDenial book rank path .wrongContext
+  | unavailable {reason} :
+      Selection.assess book.limits book.current.active book.current.active = .checked →
+      Selection.assess book.limits book.current.active path = .checked →
+      Selection.cut book.current.active path = path.records.length →
+      Branch.rewind book.current.generation book.current.active
+        (Selection.handles book ⟨rank,path⟩) = .error reason → RewindDenial book rank path .pruned
+  | mismatch {base} :
+      Selection.assess book.limits book.current.active book.current.active = .checked →
+      Selection.assess book.limits book.current.active path = .checked →
+      Selection.cut book.current.active path = path.records.length →
+      Branch.rewind book.current.generation book.current.active
+        (Selection.handles book ⟨rank,path⟩) = .ok base →
+      ¬ Selection.Matches base path → RewindDenial book rank path .mismatch
+
+private theorem RewindDenial.reached {book path status rank}
+    (known : Selection.findTip book rank = some ⟨rank,path⟩) (denial : RewindDenial book rank path status) :
+    Selection.rewindKnown book rank = .error status := by
+  cases denial with
+  | incumbent failed => simp [Selection.rewindKnown,known,failed]; rfl
+  | target incumbent target failed =>
+    simp [Selection.rewindKnown,known,incumbent,target,failed]; rfl
+  | nonAncestor incumbent target failed =>
+    simp [Selection.rewindKnown,known,incumbent,target,failed]; rfl
+  | unavailable incumbent target ancestor failed =>
+    simp [Selection.rewindKnown,known,incumbent,target,ancestor,failed]; rfl
+  | mismatch incumbent target ancestor reached failed =>
+    simp [Selection.rewindKnown,known,incumbent,target,ancestor,reached,failed]; rfl
+
+/-- A rejected same-owner rewind is a normal returned publication value,
+with no commit and no generation or revision retirement. It still reports
+this invocation, and a returning sink can mark the report incomplete. -/
+theorem rewind_refused {memory sdk root h i s target path status}
+    (current : LiveAt memory sdk root h i s) (targetAt : RetainedAt h i target path)
+    (denial : RewindDenial i.book target.rank path status)
+    (flag : FlagRead memory h i (.rewind target.rank))
+    (finalize : Finalize memory h i (.rewind target.rank)) :
+    At (rewind h target) s (fun out t => ∃ result j,
+      out = .ok result ∧ LiveAt memory sdk root h j t ∧ j.run = i.run ∧ j.rank = i.rank ∧
+      result.committed = false ∧ result.refusal = some (refusal status) ∧ result.progress = 0 ∧
+      result.installed = j.observation ∧ ReportedAt i j (.rewind target.rank) false 0 result.delivery) := by
+  obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
+  have old : SelectedAt i live := ⟨coordinates,session,controller⟩
+  let cmd : SelectionProbe.Command := .rewind target.rank
+  let step : SelectionProbe.Transition := ⟨some i.run,status,none,0,false,none⟩
+  let facts := fun (result : Publication) (j : Index) =>
+    j.run = i.run ∧ j.rank = i.rank ∧ result.committed = false ∧
+      result.refusal = some (refusal status) ∧ result.progress = 0 ∧
+      result.installed = j.observation ∧ ReportedAt i j cmd false 0 result.delivery
+  let post := fun (out : Except Error Publication) (t : World) => ∃ result j,
+    out = .ok result ∧ LiveAt memory sdk root h j t ∧ facts result j
+  change At _ s post
+  unfold rewind
+  refine (withLive_at (post := fun out _ t => post out t) cell session ?_).weaken
+    (by rintro _ _ ⟨_,_,cert⟩; exact cert)
+  intro u lock ready
+  obtain ⟨v,key,transfer⟩ := memory.sameKey (handleKey h) ready
+  have same : ((handleKey h).ptrEq ((historical% Retained.key) target) : IO Bool) u = .ok true v := by
+    rw [targetAt.key]; exact lifted key
+  apply bind_at same
+  simp only [↓reduceIte]
+  unfoldHistorical publish
+  let meaning := fun (pair : RawLive × Except Error Publication) => ∃ result j,
+    pair.2 = .ok result ∧ SelectedAt j pair.1 ∧ Retains i j ∧ facts result j
+  have ran := perform_at (m := (handleCell h).mutex) (post := meaning) (memory.available_of transfer ready)
+    session controller (command := cmd)
+    (answer := fun after next step saved delivery =>
+      .ok ((historical% publicationResult) cmd after next step saved delivery))
+    (fun spool failed ctx t started => ?_)
+  · refine ran.weaken ?_
+    rintro ⟨after,out⟩ _ ⟨held,result,j,ret,index,kept,info⟩
+    exact ⟨held,fun _ stored _ => ⟨result,j,ret,(sessionPrivate% LiveAt.mk) ⟨after,stored,index⟩
+      (kept.provider.symm ▸ current.selection) (current.registry.ofRetains kept),info⟩⟩
+  · have provider : i.provider = RawLive.provider live := congrArg Index.provider coordinates
+    have invocation : i.invocation = RawLive.invocation live := congrArg Index.invocation coordinates
+    have physical : Started v i.provider i.invocation [i.generation,i.revision] cmd spool failed ctx t := by
+      simpa only [provider,invocation] using started
+    have atLock := memory.held_of transfer lock
+    have refused := denial.reached targetAt.hit
+    have executed : TypedSelection.execute i.provider ctx spool failed i.run cmd t = .ok step t := by
+      simp [cmd,step,TypedSelection.execute,SelectionProbe.perform,refused,pureIO]
+    obtain ⟨_,_,_,_,_,_,contextEq⟩ := physical.allocated
+    have op : ctx.operation = some cmd.name := congrArg AttemptContext.operation contextEq
+    have noRow : selectionEvidence i.book.current (some i.run) ctx.operation
+        (historicalOutcome ctx.invocation ctx.owner ctx.operation) step = none := by
+      have rewindOp : ctx.operation = some "workRewind" := op
+      simp [selectionEvidence,rewindOp,step]
+    obtain ⟨w,clear⟩ := flag v spool failed ctx t atLock physical
+    have sealed := seal_unchanged executed noRow clear
+    obtain ⟨output,service⟩ := finalize live old v spool failed ctx t atLock physical (step,true) w sealed
+    let j := indexOf (finishCommand live cmd ctx step true output) i.run
+    have coords := finishCoordinates (command := cmd) (context := ctx) (output := output)
+      (acknowledgedSelection (live := live) (show step.next = some i.run from rfl))
+    have kept : Retains i j := ⟨provider.symm,rfl,rfl,rfl,rfl,(congrArg Index.rank coordinates).symm⟩
+    let result : Publication := ⟨false,some (refusal status),0,j.observation,outputDelivery output⟩
+    have report := finishReported old coords op (congrArg AttemptContext.invocation contextEq)
+    refine ⟨(step,true),w,?_,output,service,i.run,rfl,result,j,?_,coords,kept,
+      rfl,kept.rank,rfl,rfl,rfl,rfl,report⟩
+    · simpa only [provider] using sealed
+    · have notChecked : status ≠ .checked := by
+        cases denial with
+        | target _ _ failed => exact failed
+        | _ => decide
+      unfoldHistorical publicationResult
+      cases status <;> first | contradiction | rfl
+
 /-- The spool was healthy up to the reached decision. Its mandatory storage
 operation reports a failed append or flush and the failure bit is written.
 This service says nothing about the selected result or public installation. -/

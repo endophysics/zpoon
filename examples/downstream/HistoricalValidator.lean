@@ -106,7 +106,7 @@ theorem firstOriginal_complete {memory : Memory} {sdk} {cfg : Config} {genesis} 
       r.state = child ∧ r.source = some input ∧ LiveAt memory sdk root h j t) := by
   unfold firstOriginal
   apply (openGenesis_complete genesisSource execution keys refs physical allocation).bind
-  rintro _ u ⟨h,i,root,rfl,_,_,_,opened,_,represented,fresh,live⟩
+  rintro _ u ⟨h,i,root,rfl,_,_,_,opened,_,represented,fresh,_,live⟩
   obtain ⟨wire,cleanup,spool⟩ := services h i root u live
   have edge := source root opened
   have checked : At (atRank h 0 input) u (fun out t => ∃ r k,
@@ -163,9 +163,9 @@ theorem publishAndResume_complete {memory sdk root h i s}
   rintro _ v ⟨result,k,rfl,after,installed,_,_⟩
   simp only [installed.refusal]
   apply (checkpoint_complete after).bind
-  rintro _ w ⟨cut,l,rfl,book,rank,_,cutAt,_,_⟩
+  rintro _ w ⟨cut,l,rfl,book,rank,_,cutAt,_,_,_⟩
   apply (openCut_complete cutAt).bind
-  rintro _ _ ⟨h',rfl,resumed,_⟩
+  rintro _ _ ⟨h',rfl,resumed,_,_⟩
   exact At.pure ⟨result,h',l,k,j,winner,rfl,resumed,book,
     rank.trans (installed.indexRank.trans installed.installedRank.symm),installed⟩
 
@@ -189,7 +189,7 @@ theorem resumeOriginal_complete {memory sdk root cut i s rank path input child}
       LiveAt memory sdk root h j t ∧ CheckedOriginalPhgr j path.state input) := by
   unfold resumeOriginal
   apply (openCut_complete cutAt).bind
-  rintro _ u ⟨h,rfl,live,_⟩
+  rintro _ u ⟨h,rfl,live,_,_⟩
   obtain ⟨wire,cleanup,spool⟩ := services h u live
   apply (atRank_complete live represented edge original clock fresh wire cleanup spool).bind
   rintro _ _ ⟨r,j,rfl,state,bytes,after,proof⟩
@@ -262,6 +262,110 @@ theorem prefixRefuseContinue_complete {memory sdk root h i s earlier bad good ca
   apply (checkRetained_complete remaining healthy).bind
   rintro _ _ ⟨r,k,rfl,continuation⟩
   exact At.pure ⟨rs,r,checked,accepted,j,k,x,rfl,proof,stopped,continuation⟩
+
+/-- After a refusal such as time deferral or checker budget exhaustion, the
+later eligible original uses the same notice but never the spent submission. -/
+theorem checkAgain_complete {memory sdk root h i j s x path budget f parent input child}
+    (after : LiveAt memory sdk root h j s) (received : ReceivedAt h i x path)
+    (refused : RefusedAt i j x budget f) (parentAt : RetainedAt h j parent path)
+    (rank : parent.rank = x.parent) (source : Valid sdk path.state input child)
+    (bytes : input.raw = x.source.raw) (later : x.source.receivedAt ≤ input.receivedAt)
+    (clock : input.receivedAt < 2 ^ 64)
+    (flag : FlagRead memory h j (.receive ⟨parent.rank,input⟩ wireRefusal))
+    (finalize : Finalize memory h j (.receive ⟨parent.rank,input⟩ wireRefusal))
+    (supply : CheckSupply memory sdk root h path input child) :
+    At (checkOriginal h parent input) s (fun out t => ∃ r k,
+      out = .ok r ∧ r.rank = x.rank ∧ r.source = some input ∧ r.state = child ∧
+      LiveAt memory sdk root h k t) := by
+  unfold checkOriginal
+  apply (receive_retry_after_refusal after received refused parentAt rank (frameOfSource source)
+    bytes later clock flag finalize).bind
+  rintro _ u ⟨submitted,k,rfl,original,_,sameRank,_,ready,fresh,_,_⟩
+  have valid : Valid sdk path.state submitted.source child := original.symm ▸ source
+  obtain ⟨host,cleanup⟩ := supply submitted k u original ready fresh valid
+  refine (validate_complete ready fresh valid host cleanup).weaken ?_
+  rintro _ _ ⟨r,l,out,⟨_,_,ranked,_,sourceEq,state,_,live,_⟩⟩
+  exact ⟨r,l,out,ranked.trans sameRank,sourceEq.trans (congrArg some original),state,live⟩
+
+private def checkAfterDeferred (h : Handle) (first : Submission) (parent : Retained) (later : Input) :
+    IO (Except Error Retained) := do
+  match ← validate h first with
+  | .error (.deferred .time) => checkOriginal h parent later
+  | other => return other
+
+/-- The actual public time deferral, followed by reception and validation
+from its returned world, checks the same registered bytes at the later clock. -/
+theorem checkAfterDeferred_complete {memory sdk root h i s x path parent input child}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (deferred : ReachedHeader sdk path.state x.source BranchProbe.LocalSource.headerClockCause)
+    (host : RefusalHost memory h i x path BranchProbe.LocalSource.headerClockCause)
+    (finish : Finalize memory h i (checkCommand x)) (rank : parent.rank = x.parent)
+    (source : Valid sdk path.state input child) (bytes : input.raw = x.source.raw)
+    (later : x.source.receivedAt ≤ input.receivedAt) (clock : input.receivedAt < 2 ^ 64)
+    (supply : CheckSupply memory sdk root h path input child)
+    (retry : ∀ j t, LiveAt memory sdk root h j t →
+      RefusedAt i j x 1 BranchProbe.LocalSource.headerClockCause →
+      RetainedAt h j parent path ∧ FlagRead memory h j (.receive ⟨parent.rank,input⟩ wireRefusal) ∧
+        Finalize memory h j (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+    At (checkAfterDeferred h x parent input) s (fun out t => ∃ r k,
+      out = .ok r ∧ r.rank = x.rank ∧ r.source = some input ∧ r.state = child ∧
+        LiveAt memory sdk root h k t) := by
+  unfold checkAfterDeferred
+  apply (validate_reached_header current received deferred host finish).bind
+  rintro _ u ⟨j,rfl,ready,stopped⟩
+  obtain ⟨parentAt,flag,finalize⟩ := retry j u ready stopped
+  exact checkAgain_complete ready received stopped parentAt rank source bytes later clock flag finalize supply
+
+private def rewindAndObserve (h : Handle) (target : Retained) : IO (Except Error (Publication × Observation)) := do
+  match ← rewind h target with
+  | .error e => return .error e
+  | .ok result => return (← observe h).map (result, ·)
+
+/-- A retained contender from this owner can be a checked candidate yet
+not an ancestor; the refused rewind is observable without changing the
+incumbent or treating the contender as invalid. -/
+theorem rewindNonAncestor_observed {memory sdk root h i s target path}
+    (current : LiveAt memory sdk root h i s) (targetAt : RetainedAt h i target path)
+    (allowedIncumbent : Selection.assess i.book.limits i.book.current.active i.book.current.active = .checked)
+    (allowedTarget : Selection.assess i.book.limits i.book.current.active path = .checked)
+    (notAncestor : Selection.cut i.book.current.active path ≠ path.records.length)
+    (flag : FlagRead memory h i (.rewind target.rank))
+    (finalize : Finalize memory h i (.rewind target.rank)) :
+    At (rewindAndObserve h target) s (fun out t => ∃ result j,
+      out = .ok (result,j.observation) ∧ result.refusal = some (.selection .wrongContext) ∧
+        result.committed = false ∧ j.book = i.book ∧ LiveAt memory sdk root h j t) := by
+  unfold rewindAndObserve
+  apply (rewind_refused current targetAt (.nonAncestor allowedIncumbent allowedTarget notAncestor) flag finalize).bind
+  rintro _ u ⟨result,j,rfl,ready,run,_,commit,reason,_,_,_⟩
+  apply (observe_complete ready).bind
+  rintro _ _ ⟨rfl,after⟩
+  exact At.pure ⟨result,j,rfl,reason,commit,congrArg SelectionProbe.Session.book run,after⟩
+
+private def moveAndTryOld (h : Handle) (previous : Retained) : IO (Except Error (Handle × Except Error Publication)) := do
+  match ← checkpoint h with
+  | .error e => return .error e
+  | .ok cut =>
+    match ← openCut cut with
+    | .error e => return .error e
+    | .ok next => return .ok (next, ← rewind next previous)
+
+/-- The stale result comes from a distinct freshly allocated capability
+key, not from changing the target's rank or its historical meaning. -/
+theorem moveAndTryOld_refuses {memory sdk root h i s previous path}
+    (current : LiveAt memory sdk root h i s) (prior : RetainedAt h i previous path)
+    (allocator : ∀ cut, ReopenKeySupply memory cut h) :
+    At (moveAndTryOld h previous) s (fun out t => ∃ h' j,
+      out = .ok (h',.error .stale) ∧ SeparateOwners h' h ∧ j.book = i.book ∧ j.sink = i.sink ∧
+      LiveAt memory sdk root h' j t) := by
+  unfold moveAndTryOld
+  apply (checkpoint_complete current).bind
+  rintro _ u ⟨cut,j,rfl,book,_,_,sealed,_,_,sameSink⟩
+  apply (openCut_complete sealed).bind
+  rintro _ v ⟨h',rfl,live,_,fresh⟩
+  have different := fresh h (allocator cut)
+  apply (rewind_foreign live (ForeignRetained.ofSeparateOwners different prior)).bind
+  rintro _ _ ⟨rfl,same⟩
+  exact At.pure ⟨h',j,rfl,different,book,sameSink,same⟩
 
 theorem submitted_original_iff {memory sdk root h i s x path child}
     (live : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)

@@ -35,30 +35,35 @@ def point (raw : Hash32) : Except SaplingAuthorization.Error {p : Point // Sapli
     if h : group.nonSmall p.val.val = true then .ok ⟨p.val.val, p.property, p.val.property, h⟩
     else .error .smallOrder
 
+def locatePoint (role : PointRole) (ordinal : Option Nat) : SaplingAuthorization.Error → SaplingAuthorization.Error
+  | .point => ordinal.elim .point (fun i => .pointAt role i .invalidEncoding)
+  | .smallOrder => ordinal.elim .smallOrder (fun i => .pointAt role i .smallOrder)
+  | other => other
+
 @[no_expose]
-def spend (anchor : Option Hash32) (s : WireV5.Spend.View) :
+def spend (anchor : Option Hash32) (s : WireV5.Spend.View) (ordinal : Option Nat := none) :
     Except SaplingAuthorization.Error {i : SpendInputs // SpendSource group anchor s i} := do
-  let cv ← point s.cv
-  let rk ← point s.rk
+  let cv ← (point s.cv).mapError (locatePoint .spendCv ordinal)
+  let rk ← (point s.rk).mapError (locatePoint .spendKey ordinal)
   match shared : anchor.bind decodeBase with
   | none => throw .field
   | some a => return ⟨⟨a, cv.val, s.nullifier, rk.val⟩, shared, cv.property, rfl, rk.property⟩
 
 @[no_expose]
-def output (o : WireV5.Output.View) :
+def output (o : WireV5.Output.View) (ordinal : Option Nat := none) :
     Except SaplingAuthorization.Error {i : OutputInputs // OutputSource group o i} := do
-  let cv ← point o.cv
-  let epk ← point o.ephemeralKey
+  let cv ← (point o.cv).mapError (locatePoint .outputCv ordinal)
+  let epk ← (point o.ephemeralKey).mapError (locatePoint .ephemeralKey ordinal)
   match hc : decodeBase o.cmu with
   | none => throw .field
   | some cmu => return ⟨⟨cv.val, cmu, epk.val⟩, cv.property, hc, epk.property⟩
 
-private def collect {R : α → β → Prop} (read : (x : α) → Except ε {y : β // R x y}) :
-    (xs : List α) → Except ε {ys : List β // Rows R xs ys}
+private def collect {R : α → β → Prop} (read : Nat → (x : α) → Except ε {y : β // R x y})
+    (index : Nat) : (xs : List α) → Except ε {ys : List β // Rows R xs ys}
   | [] => .ok ⟨[], .nil⟩
   | x :: xs => do
-    let y ← read x
-    let ys ← collect read xs
+    let y ← read index x
+    let ys ← collect read (index + 1) xs
     return ⟨y.val :: ys.val, .cons y.property ys.property⟩
 
 /-- The selected common message depends on the original transaction and its
@@ -66,8 +71,8 @@ launder-free ordered previous-output vector, not a native message or key. -/
 @[no_expose]
 def build (source : Occurrence) : Except SaplingAuthorization.Error {p : Plan // SourceFields group source p.toFields ∧
     ∃ tree, signingTree source = .ok tree ∧ tree.eval Blake2b256.hash = p.message} := do
-  let ss ← collect (spend (source.component.anchor.map Prod.fst)) source.component.spends
-  let os ← collect output source.component.outputs
+  let ss ← collect (fun i row => spend (source.component.anchor.map Prod.fst) row (some i)) 0 source.component.spends
+  let os ← collect (fun i row => output row (some i)) 0 source.component.outputs
   let key := group.bindingKey (ss.val.map (·.cv)) (os.val.map (·.cv)) source.balance
   match ht : signingTree source with
   | .error e => throw e

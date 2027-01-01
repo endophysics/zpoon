@@ -124,10 +124,11 @@ theorem finishActor_has_delivery (actor : Actor) (context : AttemptContext)
 
 theorem newHandle_at {memory : Memory} {s} (ready : memory.available s) (live : RawLive) :
     ∃ h t, (historical% newHandle) live s = .ok h t ∧ memory.cell (handleCell h) (some live) t ∧
-      memory.unchanged s t ∧ ∀ other, memory.held other s → (handleCell h).mutex ≠ other := by
+      memory.unchanged s t ∧ (∀ other, memory.held other s → (handleCell h).mutex ≠ other) ∧
+      ∃ u, IO.mkRef () s = .mk (handleKey h) u := by
   obtain ⟨key,u,keyAt,frame⟩ := memory.allocate ready ()
   obtain ⟨m,t,make,stored,transfer,fresh⟩ := Memory.new_at (memory.available_of frame ready) (some live)
-  refine ⟨(historical% Handle.mk) key m,t,?_,stored,memory.trans frame transfer,?_⟩
+  refine ⟨(historical% Handle.mk) key m,t,?_,stored,memory.trans frame transfer,?_,u,keyAt⟩
   · unfoldHistorical newHandle
     simp only [bindIO, EST.bind, lifted keyAt, lifted make, pureIO]
   · exact fun other held => fresh other (memory.held_of frame held)

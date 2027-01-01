@@ -78,11 +78,12 @@ theorem selected_completion_error_at {p b c x scope ready token calls s t v w z 
   rfl
 
 open WorkerScriptReplay WorkerScriptCapture in
-/-- A final sigop refusal does not consume any Script replay replies. The
-actual inspector reads the clean mismatch flag from this capture. -/
-theorem sigops_inspected {p fallback capture rounds noteJob rows live s}
+/-- A final state-rule refusal checks the actual clean mismatch flag but,
+unlike a successful validator or a Script fault, does not ask for a second
+replay-cursor read or consume a history-service refusal. -/
+theorem completion_inspected {p fallback capture rounds noteJob rows live s reason}
     (cells : HistoricalCaptureCells live) (entry : Indexed cells capture capture.replies.size s) :
-    TransportAt ((callsFor p fallback capture rounds noteJob rows).inspect (.error (.completion .sigops))) () s live := by
+    TransportAt ((callsFor p fallback capture rounds noteJob rows).inspect (.error (.completion reason))) () s live := by
   obtain ⟨bad, t, readFlag, rfl, ready, _⟩ := WorkerScriptReplay.inspect cells entry
   refine ⟨t, ?_, ready⟩
   unfold callsFor authorizeExchanges

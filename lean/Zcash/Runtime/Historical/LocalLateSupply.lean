@@ -92,16 +92,16 @@ theorem FinishCapture.authorize {p b scope original s entry replay} {rows : Loca
       simp [enabled, stateExchanges, trees, bundle, callsFor, authorizeExchanges]
   exact ⟨base,route,supplied,receipts,identifier⟩
 
-theorem FinishCapture.inspectSigops {p s base w} {rows : List Receipt} {finished : List Receipt}
+theorem FinishCapture.inspectCompletion {p s base w reason} {rows : List Receipt} {finished : List Receipt}
     (physical : FinishCapture p s) (trees : p.state.trees = true) (verdicts : p.state.verdicts = true)
     (captured : Indexed physical.cells (physical.capture rows) 0 w) :
     TransportAt ((completedCalls p.state
       (callsFor p base (physical.capture rows) physical.rounds physical.identifier rows) finished).inspect
-      (.error (.completion .sigops))) () w physical.live := by
+      (.error (.completion reason))) () w physical.live := by
   have enabled : p.state.enabled = true := by simp [LocalState.Mode.enabled, trees]
   have exhausted : Indexed physical.cells (physical.capture rows) (physical.capture rows).replies.size w := captured
   simpa only [completedCalls, enabled, stateExchanges, trees, verdicts, ↓reduceIte] using
-    sigops_inspected (p := p) (fallback := base) (rounds := physical.rounds)
+    completion_inspected (p := p) (fallback := base) (rounds := physical.rounds) (reason := reason)
       (noteJob := physical.identifier) (rows := rows) physical.cells exhausted
 
 theorem realizedNoSproutRefusal {p scope} (rows : LocalOriginalRows.Realization p scope) :

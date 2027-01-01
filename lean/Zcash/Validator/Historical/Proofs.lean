@@ -65,8 +65,8 @@ def CheckHost (memory : Memory) (sdk : Deployment) (h : Handle) (i : Index) (x :
 theorem checkedContext {h i x path} (received : ReceivedAt h i x path) :
     Selection.checkedAt i.book x.rank (BranchProbe.LocalSource.candidate x.source) =
       .ok (parentController i path, BranchProbe.LocalSource.candidate x.source) := by
-  have associated : Selection.AttemptFor ⟨x.parent,x.source⟩ x.source := ⟨rfl,Nat.le_refl _,received.clock⟩
-  simp [Selection.checkedAt, received.pending, received.registered, associated, received.parent,
+  obtain ⟨original,registered,associated⟩ := received.registered
+  simp [Selection.checkedAt, received.pending, registered, associated, received.parent,
     BranchProbe.LocalSource.candidate, pure, Except.pure]
 
 private theorem newPathEvidence {sdk p root path input child gen}
@@ -237,7 +237,8 @@ theorem validate_complete {memory sdk root h i s x path child}
         simp [j,indexOf,next,Selection.findTip]
       have parentEq : (j.book.notices.lookup x.rank).map (·.parent) = some x.parent := by
         change (i.book.notices.lookup x.rank).map (·.parent) = _
-        rw [received.registered]; rfl
+        obtain ⟨_,registered,_⟩ := received.registered
+        rw [registered]; rfl
       let r : Retained := (historical% Retained.mk) (handleKey h) x.rank nextPath.state (some x.source) (some x.parent)
       have readBack : (historical% atRank) h j.book x.rank = .ok r := by
         unfoldHistorical atRank
@@ -325,6 +326,30 @@ private theorem rewind_keeps {generation : Nat} {path base : Path} {keys : List 
           · cases h
       exact fun _ mem => undone _ (keeps _ mem)
 
+/-- The measured private replay and the acknowledged selection start in
+the same world with the same context. Output cannot change this witness. -/
+def PublishedReplay (i j : Index) (winner : Selection.Tip) : Prop :=
+  ∃ (ctx : AttemptContext) (spool : Report.Attempts) (failed : IO.Ref Bool) (chosen : Selection.Result)
+    (entry picked sealed : World),
+    ctx.invocation = i.invocation ∧ chosen.status = .published ∧ chosen.book = j.book ∧
+    chosen.progress = (Selection.replacement i.book winner).length ∧
+    chooseRetained i.provider (configured i.provider false false) (persistAttempt ctx spool failed)
+      (i.generation + (Selection.replacement i.book winner).length) i.book (Selection.ticket i.book winner)
+      entry = .ok chosen picked ∧
+    TypedSelection.runSealed i.provider ctx spool failed i.run (publicationCommand i winner) entry =
+      .ok (publishTransition (Selection.ticket i.book winner) chosen,true) sealed
+
+/-- This is the reached replay premise of `LocalHistory.opened_of_publication`.
+The caller still supplies the chosen openings, certified cut, and extraction
+and security hypotheses. -/
+theorem PublishedReplay.forOpenings {i j winner} (replay : PublishedReplay i j winner) :
+    ∃ (ctx : AttemptContext) (spool : Report.Attempts) (failed : IO.Ref Bool) (chosen : Selection.Result),
+      ctx.invocation = i.invocation ∧ chosen.book = j.book ∧ chosen.status = .published ∧
+      Returned (chooseRetained i.provider (configured i.provider false false) (persistAttempt ctx spool failed)
+        (i.generation + (Selection.replacement i.book winner).length) i.book (Selection.ticket i.book winner)) chosen := by
+  obtain ⟨ctx,spool,failed,chosen,entry,picked,_,invocation,published,book,_,actual,_⟩ := replay
+  exact ⟨ctx,spool,failed,chosen,invocation,book,published,entry,picked,actual⟩
+
 /-- Publication guarantees on the exact returned observation and the
 newly installed (not the formerly retained) state. Replayed occurrences
 retain the original source order and get fresh observed edge evidence. -/
@@ -347,6 +372,58 @@ structure InstalledAt (i j : Index) (winner : Selection.Tip) (result : Publicati
     Suffix base edges j.book.current.active ∧
     edges.map Edge.source = (Selection.replacement i.book winner).map Candidate.source ∧
     ∀ edge ∈ edges, Evidence j.provider edge
+  replay : PublishedReplay i j winner
+
+section Openings
+open Zcash.Chain.Historical.Monetary Zcash.Primitives Zcash.Pools.Sprout.Statement
+
+private abbrev Concrete := WorkerLocalExecution.interpretations
+
+/-- Eliminate an actual installed-and-reported replay into the independently
+chosen opening family. `result.delivery` is irrelevant to the exact replay
+witness; complete and incomplete reports use the same theorem. -/
+theorem InstalledAt.opened {i j winner result sdk base primitives notes witnesses subsequent keys
+    priorEdges priorInventory native circuit initialSprout cutOpenings incumbentSprout}
+    (installed : InstalledAt i j winner result)
+    (selected : BranchProbe.LocalSelection LocalDecision.check (.local sdk) i.provider)
+    (keysSelected : i.provider.localSapling = some keys)
+    (cut : CertifiedCut Concrete primitives base notes witnesses)
+    (incumbent : ExtractedSuffix Concrete primitives (cutAuthority notes witnesses subsequent)
+      base (Inventory.initial notes) i.book.current.active priorEdges priorInventory)
+    (old : ∀ block ∈ incumbent.trace, ReplaySelected block.selected)
+    (before : RetainedProofs Concrete LocalDecision.check .fullLocal i.provider.localSapling i.book.current.active)
+    (contenders : ∀ tip ∈ Selection.eligible i.book,
+      RetainedProofs Concrete LocalDecision.check .fullLocal i.provider.localSapling tip.path)
+    (withinCut : i.book.current.active.records.length - (Selection.ticket i.book winner).ancestor ≤ priorEdges.length)
+    (extract : ∀ chosen : Selection.Result, ∀ e,
+      ReplayScope i.book (Selection.ticket i.book winner) chosen e → FullLocalOpeningSecurity keys primitives e)
+    (family : ∀ chosen, ExtractionChoice Concrete primitives (FullLocalReplay (extract chosen)))
+    (security : ∀ chosen e, ReplayScope i.book (Selection.ticket i.book winner) chosen e →
+      ReplayEdgeSecurity cut incumbent (Selection.ticket i.book winner) chosen (family chosen) e)
+    {ctx : SproutInventoryContext Concrete i.provider.script native circuit Ed25519.concreteSha512 i.book.current.active}
+    (sprout : SproutInventory.History ctx base initialSprout cutOpenings i.book.current.active incumbentSprout)
+    (sproutExtract : ∀ chosen : Selection.Result, ∀ {a b}
+      (call : SproutProofAt Concrete.blake chosen.book.current.active a b),
+        ReplayScope i.book (Selection.ticket i.book winner) chosen call.edge →
+          LocalSproutExtraction (p := Concrete) circuit call)
+    (sproutSecurity : ∀ chosen, ∀ route : SproutReplayRoute Concrete i.provider.script native circuit
+      Ed25519.concreteSha512 i.book (Selection.ticket i.book winner) chosen,
+        ReplaySproutSecurity ctx route base initialSprout cutOpenings) :
+    ∃ (chosen : Selection.Result), chosen.book = j.book ∧ chosen.status = .published ∧
+      ∃ route : SproutReplayRoute Concrete i.provider.script native circuit
+        Ed25519.concreteSha512 i.book (Selection.ticket i.book winner) chosen,
+        PublishedOpened (Selection.ticket i.book winner) chosen incumbent sprout route ReplaySelected (family chosen).Chosen := by
+  obtain ⟨context,spool,failed,chosen,_,book,published,s,t,replay⟩ := installed.replay.forOpenings
+  let checker := chooseRetained i.provider (configured i.provider false false) (persistAttempt context spool failed)
+    (i.generation + (Selection.replacement i.book winner).length) i.book (Selection.ticket i.book winner)
+  have reached : At (pure ()) t (fun _ _ => True ∧ chosen.status = .published ∧ Returned checker chosen) :=
+    At.pure ⟨True.intro,published,s,t,replay⟩
+  obtain ⟨_,_,_,_,opening⟩ := LocalHistory.opened_of_publication selected keysSelected reached cut incumbent old
+    before contenders withinCut (extract chosen) (family chosen) (security chosen) sprout (sproutExtract chosen)
+    (sproutSecurity chosen)
+  exact ⟨chosen,book,published,opening⟩
+
+end Openings
 
 /-- `install` consumes the still-live nomination, revalidates the
 source-measured suffix and publishes the very book used for continuation.
@@ -461,10 +538,12 @@ theorem install_complete {memory sdk root h i s ticket winner}
           Bool.true_and,quote,LocalHistory.RetainedMeasurement.result]
         rfl
       · refine ⟨rfl,rfl,rfl,rfl,reported,rfl,rank,rank,rfl,rfl,retired,matchesTip,greatest,invariant,
-          quote.base,edges,quote.restored,suffix,originals,?_⟩
-        intro e mem
-        rw [sameProvider]
-        exact observed e mem
+          ⟨quote.base,edges,quote.restored,suffix,originals,?_⟩,?_⟩
+        · intro e mem
+          rw [sameProvider]
+          exact observed e mem
+        · exact ⟨ctx,spool,failed,quote.result,t,z,w,congrArg AttemptContext.invocation contextEq,
+            published,rfl,rfl,checked,sealed⟩
   · rintro _ _ ⟨_,_,cert⟩
     exact cert
 

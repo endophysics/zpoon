@@ -28,7 +28,9 @@ PALLAS_PORT = frozenset({
     'CompElliptic.Isogenies.Homomorphism', 'CompElliptic.Isogenies.VeluCertificates',
 })
 IRONWOOD_LEGACY = frozenset({
+    'Zcash.Runtime.Historical.LocalHeaderRefusal',
     'Zcash.Runtime.Historical.LocalHistory',
+    'Zcash.Runtime.Historical.LocalHistoryInterrupted',
     'Zcash.Runtime.Historical.LocalHistoryAssurance',
     'Zcash.Runtime.Historical.LocalHistoryGenesis',
     'Zcash.Runtime.Historical.LocalHistoryReadback',
@@ -51,6 +53,8 @@ IRONWOOD_LEGACY = frozenset({
     'Zcash.Runtime.Historical.WorkerExperimentalReservation',
     'Zcash.Validator.Historical.FacadeSession',
     'Zcash.Validator.Historical.FacadeTransport',
+    'Zcash.Validator.Historical.HeaderOutcomes',
+    'Zcash.Validator.Historical.Interrupted',
     'Zcash.Validator.Historical.Outcomes',
     'Zcash.Validator.Historical.RetainedPrefix',
     'Zcash.Validator.Historical.PublicationOutcomes',

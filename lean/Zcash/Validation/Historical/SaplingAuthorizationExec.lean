@@ -18,8 +18,17 @@ open Zcash.Transaction.Digest.V5.Staged (Scope runSelectedM)
 
 /-- A mismatch against a purportedly successful native call is a provider
 failure. It is not a new negative consensus verdict. -/
+inductive PointRole where
+  | spendCv | spendKey | outputCv | ephemeralKey
+  deriving DecidableEq, Repr
+
+inductive PointIssue where
+  | invalidEncoding | smallOrder
+  deriving DecidableEq, Repr
+
 inductive Error where
   | shape | field | point | smallOrder | association | message | discrepancy
+  | pointAt (role : PointRole) (ordinal : Nat) (issue : PointIssue)
   | schedule (error : Zcash.Transaction.Digest.V5.Staged.Error)
   deriving DecidableEq, Repr
 

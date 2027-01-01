@@ -65,6 +65,8 @@ structure Memory where
     IO.mkRef x s = .mk r t → Std.BaseMutex.new t = .mk m u → held other s → m ≠ other
   sameKey : ∀ {s} (r : IO.Ref Unit), available s → ∃ t,
     r.ptrEq (m := BaseIO) r s = .mk true t ∧ unchanged s t
+  differentKey : ∀ {s} {a b : IO.Ref Unit}, a ≠ b → available s → ∃ t,
+    a.ptrEq (m := BaseIO) b s = .mk false t ∧ unchanged s t
 
 /-- Primitive cleanup of this particular spool at its reached exit. The
 optional file is read and detached by the production `swap`; if present it

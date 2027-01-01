@@ -81,6 +81,10 @@ private def signatureDetail (job : Job) : Zcash.Validation.Historical.RedPallas.
 @[no_expose]
 def failure : LocalAuthorization.Error → String × String × Json
   | .source job => ("source", "local-ironwood-source", atJob job)
+  | .plan job cause =>
+    (if cause.invalidField then "field-invalid" else if cause.providerFailure then "provider" else "source",
+      if cause.invalidField then "local-action-field-invalid" else "local-ironwood-source",
+      atJob job [("ordinal", toJson cause.ordinal), ("fieldError", toJson (reprStr cause))])
   | .unsupported job => ("capability", "local-ironwood-unsupported", atJob job)
   | .invalid job => ("proof-invalid", "local-ironwood-invalid", atJob job)
   | .invalidSignature job error => ("signature-invalid", "local-action-signature-invalid", signatureDetail job error)
@@ -88,6 +92,7 @@ def failure : LocalAuthorization.Error → String × String × Json
 
 def branchCode : LocalAuthorization.Error → String
   | .source _ => "local-ironwood-source"
+  | .plan _ cause => if cause.invalidField then "local-action-field-invalid" else "local-ironwood-source"
   | .unsupported _ => "local-ironwood-unsupported"
   | .invalid _ => "local-ironwood-invalid"
   | .invalidSignature .. => "local-action-signature-invalid"

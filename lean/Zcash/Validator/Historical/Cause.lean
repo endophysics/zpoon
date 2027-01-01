@@ -75,8 +75,9 @@ def branchSite : Branch.Failure → Site
   | .finish (.sproutConstruction (.anchorCapacity tx ix)) => ⟨.joinSplit, some tx, some ix⟩
   | .finish (.joinSplitInputs _) | .signatureDeployment => {stage := .joinSplit}
   | .localSapling job (.signature ix) => ⟨.sapling, some job.txIndex, ix⟩
-  | .localSapling job (.proof _ ix _) | .localSapling job (.inventory _ ix) => ⟨.sapling, some job.txIndex, some ix⟩
+  | .localSapling job (.point _ ix _) | .localSapling job (.proof _ ix _) | .localSapling job (.inventory _ ix) => ⟨.sapling, some job.txIndex, some ix⟩
   | .localSapling job _ => ⟨.sapling, some job.txIndex, none⟩
+  | .localAction (.plan job cause) => ⟨.action, some job.txIndex, cause.ordinal⟩
   | .localAction (.invalidSignature job (.spend ix)) => ⟨.action, some job.txIndex, some ix⟩
   | .localAction (.source job) | .localAction (.invalid job) | .localAction (.invalidSignature job .binding)
   | .localAction (.unsupported job) | .localAction (.disagreement job)
@@ -102,8 +103,10 @@ def branchRuleCode : Branch.Failure → String
   | .finish (.joinSplitInputs (.localPhgrInvalid ..)) => "sprout-phgr"
   | .finish (.sproutConstruction (.unknownAnchor ..)) => "sprout-anchor"
   | .localSapling _ (.signature _) => "sapling-signature"
+  | .localSapling _ (.point ..) => "sapling-point"
   | .localSapling _ (.proof ..) => "sapling-proof"
   | .localAction (.invalid _) => "action-proof"
+  | .localAction (.plan ..) => "action-field"
   | .localAction (.invalidSignature ..) | .nativeActionSignature _ => "action-signature"
   | .localRecovery _ => "coinbase-recovery"
   | .prepare _ => "historical-prepare"
@@ -243,6 +246,10 @@ def branchError (e : Branch.Failure) : Error :=
   | .localSapling _ .source | .localSapling _ .association | .localSapling _ (.inventory ..) =>
     .operational .association "historical checker association"
   | .localAction (.unsupported _) => .unsupported .mode "local Action checker"
+  | .localAction (.plan _ reason) =>
+    if reason.invalidField then .rejected e
+    else if reason.providerFailure then .operational .provider "Action point decoder"
+    else .operational .association "Action plan association"
   | .finish (.joinSplitInputs (.localGroth16Invalid _ _ error)) =>
     if error.isInvalidProof then .rejected e else .operational .provider "Sprout Groth16 authority or plan"
   | .finish (.joinSplitInputs (.localPhgrInvalid _ _ error)) =>
@@ -282,6 +289,7 @@ theorem rejected_site {e cause : Branch.Failure} (kept : branchError e = .reject
       · exact (Error.rejected.inj kept).symm
       · first
         | contradiction
+        | split at kept <;> contradiction
         | have cleared := congrArg Error.rejection kept
           change (statusError _).rejection = some cause at cleared
           rw [statusError_noRejection] at cleared

@@ -569,6 +569,7 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
             "Zcash.Validator.Historical.FacadeSession",
             "Zcash.Validator.Historical.FacadeTransport",
             "Zcash.Validator.Historical.FacadeOutput",
+            "Zcash.Validator.Historical.Interrupted",
             "Zcash.Validator.Historical.PublicationOutcomes",
             "Zcash.Validator.Historical.Proofs",
             "Zcash.Validation.Historical.ActionFailureOrder",

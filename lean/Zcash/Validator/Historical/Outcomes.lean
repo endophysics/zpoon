@@ -1,6 +1,8 @@
-import Zcash.Validator.Historical.PublicationOutcomes
+import Zcash.Validator.Historical.Interrupted
+import Zcash.Validation.Historical.AuthorizationFieldFailure
 import Zcash.Validator.Historical.RetainedPrefix
 import Zcash.Runtime.Historical.LocalSourceFailure
+import Zcash.Runtime.Historical.LocalHeaderRefusal
 import Zcash.Runtime.Historical.LocalSourceLateFailure
 import Zcash.Runtime.Historical.LocalSourceChecked
 
@@ -8,7 +10,7 @@ namespace Zcash.Validator.Historical.Proofs
 
 open Zcash.Chain.Historical Zcash.Chain.Historical.Branch
 open Zcash.Runtime Zcash.Runtime.Historical Zcash.Runtime.Historical.BranchProbe
-open Zcash.Validation.Historical
+open Zcash.Validation.Historical Zcash.Primitives
 open Zcash.Header.Historical (medianTimePast)
 open WorkerReplay WorkerPublication WorkerAttempt WorkerDocument WorkerAuthorization
 open Zcash.Runtime.Report
@@ -75,21 +77,29 @@ structure RefusedAt (i j : Index) (x : Submission) (budget : Nat) (f : Failure) 
 private theorem notCheckedBool {status : Selection.Status} (no : status ≠ .checked) :
     (status == .checked) = false := by cases status <;> first | contradiction | rfl
 
-private def checkError (budget : Nat) (f : Failure) : Error :=
+def checkError (budget : Nat) (f : Failure) : Error :=
   match f with
-  | .attemptBudget => .quota ⟨.checkerBudget,some 1,some budget,some 0⟩
+  | .attemptBudget => .quota ⟨.attemptBudget,some 1,some budget,some 0⟩
   | other => refusal (Selection.classify other) (some other)
+
+private theorem completionPublicError {reason}
+    (consensus : Selection.classify (.finish (.completion reason)) = .rejected) :
+    checkError 1 (.finish (.completion reason)) = .rejected (.finish (.completion reason)) := by
+  cases reason <;> first | rfl | cases consensus
 
 private theorem saplingPublicError {job error}
     (consensus : Selection.classify (localSaplingFailure (.authorization (.authorization job error))) = .rejected) :
     let cause := localSaplingFailure (.authorization (.authorization job error))
     checkError 1 cause = .rejected cause := by
   cases error with
-  | signature failure => cases failure <;> first | rfl | cases consensus
+  | signature failure =>
+    cases failure with
+    | fields _ issue => cases issue <;> first | rfl | cases consensus
+    | _ => first | rfl | cases consensus
   | shape => cases consensus
   | proof _ _ failure => cases failure <;> first | rfl | cases consensus
 
-private theorem validatedStop {memory sdk root h i s x path budget} {reason : Failure → Prop}
+theorem validatedStop {memory sdk root h i s x path budget} {reason : Failure → Prop}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (host : ∀ s spool failed context t, memory.held (handleCell h).mutex s →
       Started s i.provider i.invocation [i.generation,i.revision] (checkWith x budget) spool failed context t →
@@ -352,7 +362,7 @@ theorem validate_late_invalid {memory sdk root h i s x path f}
     all_goals rw [consensus]; decide
   · rintro _ _ ⟨j,e,ret,live,stopped,rfl,consensus⟩
     refine ⟨j,ret.trans (congrArg Except.error ?_),live,stopped⟩
-    cases source <;> first | rfl | exact saplingPublicError consensus
+    cases source <;> first | rfl | exact saplingPublicError consensus | exact completionPublicError consensus
 
 /-- With a zero budget the genuine checker stops before entering the
 validator, but the normal invocation and mandatory report still occur. -/
@@ -362,7 +372,7 @@ theorem validate_zero_budget {memory sdk root h i s x path}
       Started s i.provider i.invocation [i.generation,i.revision] (checkWith x 0) spool failed context t →
       RefusalRows i x path .attemptBudget context spool failed t)
     (finalize : Finalize memory h i (checkWith x 0)) :
-    At (validate h x 0) s (fun out t => ∃ j, out = .error (.quota ⟨.checkerBudget,some 1,some 0,some 0⟩) ∧
+    At (validate h x 0) s (fun out t => ∃ j, out = .error (.quota ⟨.attemptBudget,some 1,some 0,some 0⟩) ∧
       LiveAt memory sdk root h j t ∧ RefusedAt i j x 0 .attemptBudget) := by
   refine (validatedStop (reason := (· = Failure.attemptBudget)) current received ?_ finalize).weaken ?_
   · intro u spool failed ctx t lock started
@@ -398,6 +408,45 @@ theorem wrongParent_context {state : State} {block : Zcash.Primitives.Historical
   refine ⟨?_,rfl⟩
   simp [headerChecks,require,mismatch,bind,Except.bind]
 
+/-- The selected deployment and original projected header are independent
+of both the reached pre-check stop and the host's issuance/storage service. -/
+def ReachedHeader (sdk : Deployment) (parent : State) (input : Input) (f : Failure) : Prop :=
+  ∃ (era : Zcash.Upgrades.Historical.Era) (commitments : MixedBlockCommitments.Result),
+    BranchProbe.LocalSource.SupportedDeployment sdk parent era ∧
+    BranchProbe.LocalSource.HeaderPrefix parent input era commitments ∧
+    BranchProbe.LocalSource.HeaderStop parent input commitments.projection.block f
+
+theorem validate_reached_header {memory sdk root h i s x path f}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (source : ReachedHeader sdk path.state x.source f) (host : RefusalHost memory h i x path f)
+    (finalize : Finalize memory h i (checkCommand x)) :
+    At (validate h x) s (fun out t => ∃ j,
+      out = .error (checkError 1 f) ∧ LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 f) := by
+  obtain ⟨selected⟩ := current.selection
+  obtain ⟨era,commitments,deployment,reached,cause⟩ := source
+  have invariant := (current.registry.tips _ (findTip_member received.parent)).invariant current.registry.invariant
+  refine (validatedStop (reason := (· = f)) current received ?_ finalize).weaken ?_
+  · intro u spool failed ctx t lock started
+    obtain ⟨⟨job,issue⟩,rows⟩ := host u spool failed ctx t lock started
+    obtain ⟨_,v,ran,rfl⟩ := BranchProbe.LocalSource.header_attempt_at
+      (c := parentController i path) (x := BranchProbe.LocalSource.candidate x.source) (replay := false)
+      selected invariant deployment reached cause (Nat.lt_succ_self _) issue
+    exact ⟨f,v,ran,rows v ran,rfl,cause.notStale,cause.notChecked⟩
+  · rintro _ _ ⟨j,_,ret,live,stopped,rfl⟩
+    exact ⟨j,ret,live,stopped⟩
+
+/-- Neither the local clock nor a different selected parent is a
+consensus-invalid original. These are separate reached header exits. -/
+def HeaderUnavailable (sdk : Deployment) (parent : State) (input : Input) (f : Failure) : Prop :=
+  ReachedHeader sdk parent input f ∧
+    (f = BranchProbe.LocalSource.headerClockCause ∨ f = BranchProbe.LocalSource.headerParentCause)
+
+theorem HeaderUnavailable.boundary {sdk parent input f} (unavailable : HeaderUnavailable sdk parent input f) :
+    checkError 1 f = .deferred .time ∨ checkError 1 f = .selection .wrongContext := by
+  rcases unavailable.2 with rfl | rfl
+  · exact .inl rfl
+  · exact .inr rfl
+
 theorem validate_stale_generation {memory sdk root h i j s x path}
     (current : LiveAt memory sdk root h j s) (received : ReceivedAt h i x path)
     (retired : i.generation ≠ j.generation) (budget : Nat := 1) :
@@ -420,6 +469,35 @@ theorem validate_stale_generation {memory sdk root h i j s x path}
   exact At.pure ⟨memory.held_of transfer locked,fun _ stored _ =>
     ⟨rfl,(sessionPrivate% LiveAt.mk) ⟨live,stored,coordinates,session,controller⟩
       current.selection current.registry⟩⟩
+
+/-- Refusal retires the submission, not its notice. A fresh reception with
+the same original bytes and a later clock gets the same rank, using the
+actual current generation and revision. -/
+theorem receive_retry_after_refusal {memory sdk root h i j s x path budget f parent input}
+    (after : LiveAt memory sdk root h j s) (received : ReceivedAt h i x path)
+    (refused : RefusedAt i j x budget f) (parentAt : RetainedAt h j parent path)
+    (rank : parent.rank = x.parent) (framed : Framed input) (bytes : input.raw = x.source.raw)
+    (later : x.source.receivedAt ≤ input.receivedAt) (clock : input.receivedAt < 2 ^ 64)
+    (flag : FlagRead memory h j (.receive ⟨parent.rank,input⟩ wireRefusal))
+    (finalize : Finalize memory h j (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+    At (receive h parent input) s (fun out t => ∃ submitted k,
+      out = .ok submitted ∧ submitted.source = input ∧ submitted.parent = parent.rank ∧
+      submitted.rank = x.rank ∧ k.book = j.book ∧ LiveAt memory sdk root h k t ∧
+      ReceivedAt h k submitted path ∧ k.provider = j.provider ∧
+      ∃ delivery, ReportedAt j k (.receive ⟨parent.rank,input⟩ wireRefusal) false 0 delivery) := by
+  obtain ⟨original,registered,associated⟩ := received.registered
+  have registration : j.book.notices.lookup x.rank = some ⟨parent.rank,original⟩ := by
+    rw [refused.retained.notices,rank,registered]
+  have first : Selection.first j.book ⟨parent.rank,input⟩ = some x.rank := by
+    have same : (⟨parent.rank,input⟩ : Selection.Notice).key = (⟨x.parent,x.source⟩ : Selection.Notice).key :=
+      congrArg₂ Prod.mk rank bytes
+    rw [Selection.first,refused.retained.notices,same]
+    exact received.identity
+  have pending : Selection.findTip j.book x.rank = none := by
+    simpa only [Selection.findTip,refused.retained.tips] using received.pending
+  have bounded : x.rank ≤ j.book.notices.length := refused.retained.notices.symm ▸ received.position
+  exact receive_again after parentAt framed ⟨bytes.trans associated.1,associated.2.1.trans later,clock⟩
+    first registration pending bounded flag finalize
 
 theorem install_stale_after_refusal {memory sdk root h i j s x checkedBudget f ticket winner}
     (after : LiveAt memory sdk root h j s) (stopped : RefusedAt i j x checkedBudget f)
@@ -534,6 +612,20 @@ theorem validate_checked_original {memory sdk root h i s t x path r}
   obtain ⟨checked,ran⟩ := validate_worker_checked current received actual
   exact ⟨checked,BranchProbe.LocalSource.checked_original selected ran⟩
 
+/-- Invert an actual sealed public success to the receipt-free source
+judgment of its checked edge. Supplementary cache and authorization facts
+do not assert an accepted state or a successful checker equation. -/
+theorem validate_allowed_original {memory sdk root h i s t x path r}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (actual : validate h x 1 s = .ok (.ok r) t)
+    (independent : ∀ checked : Checked (parentController i path) (BranchProbe.LocalSource.candidate x.source),
+      BranchProbe.LocalSource.CheckedSourceFacts sdk (recorded checked)) :
+    ∃ checked : Checked (parentController i path) (BranchProbe.LocalSource.candidate x.source),
+      BranchProbe.LocalSource.CheckedOriginal i.provider (recorded checked) ∧
+      Valid sdk path.state x.source (recorded checked).after := by
+  obtain ⟨checked,readback⟩ := validate_checked_original current received actual
+  exact ⟨checked,readback,readback.allowed (independent checked)⟩
+
 /-- The selected source supports early local gates and standalone
 JoinSplit signatures at an exact original cause. No later state certificate
 is needed for either. Proof-check diagnostics themselves may be selected
@@ -542,6 +634,8 @@ inductive IssuedRefusal (sdk : Deployment) (providers : Providers) (parent : Sta
     Failure → Prop
   | early {f} : BranchProbe.LocalSource.Invalid sdk providers parent input f →
       IssuedRefusal sdk providers parent input f
+  | headerVersion : ReachedHeader sdk parent input BranchProbe.LocalSource.headerVersionCause →
+      IssuedRefusal sdk providers parent input BranchProbe.LocalSource.headerVersionCause
   | joinSplitSignature {scope proof call} :
       BranchProbe.LocalSource.AuthorizationPrefix sdk parent input scope →
       LocalOriginalGates.ActionSource scope →
@@ -578,6 +672,7 @@ theorem validate_refused_source {memory sdk root h i s x path f}
     have services := host.1 issued
     cases issued with
     | early reached => exact validate_invalid current received reached services finalize
+    | headerVersion reached => exact validate_reached_header current received reached services finalize
     | joinSplitSignature reached action state proofs signature =>
       exact validate_joinsplit_signature current received reached action state proofs signature services finalize
 
@@ -667,30 +762,37 @@ reach their respective public outcome under the stated physical service. -/
 theorem validate_public_outcomes {memory sdk root h i s x path}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (domain : SourceJudgment sdk i.provider path.state x.source ∨
-      JoinSplitProofSource sdk i.provider path.state x.source)
+      JoinSplitProofSource sdk i.provider path.state x.source ∨
+      ∃ f, HeaderUnavailable sdk path.state x.source f)
     (positive : ∀ child (source : Valid sdk path.state x.source child), CheckHost memory sdk h i x path child source)
     (negative : ∀ f, RefusedSource sdk i.provider path.state x.source f →
       RefusedSource.Support memory h i x path sdk f)
     (proofStorage : JoinSplitProofSource sdk i.provider path.state x.source → JoinSplitRejectionHost memory h i x path)
+    (boundary : ∀ f, HeaderUnavailable sdk path.state x.source f → RefusalHost memory h i x path f)
     (finalize : Finalize memory h i (checkCommand x)) :
     At (validate h x) s (fun out t =>
       (∃ child retained j, out = .ok retained ∧ Valid sdk path.state x.source child ∧
         ValidatedAt memory sdk root h i j x path child retained t) ∨
       (∃ f j, out = .error (.rejected f) ∧ ApplicableRejection sdk i.provider path.state x.source f ∧
+        LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 f) ∨
+      (∃ f j, out = .error (checkError 1 f) ∧ HeaderUnavailable sdk path.state x.source f ∧
         LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 f)) := by
-  rcases domain with known | proof
+  rcases domain with known | proof | ⟨f,unavailable⟩
   · cases known with
     | valid child edge =>
       exact (validate_complete current received edge (positive child edge) finalize).weaken
         (by rintro _ _ ⟨r,j,out,success⟩; exact .inl ⟨child,r,j,out,edge,success⟩)
     | invalid cause rejected =>
       exact (validate_refused_source current received rejected (negative cause rejected) finalize).weaken
-        (by rintro _ _ ⟨j,out,live,stopped⟩; exact .inr ⟨cause,j,out,.inl rejected,live,stopped⟩)
+        (by rintro _ _ ⟨j,out,live,stopped⟩; exact .inr (.inl ⟨cause,j,out,.inl rejected,live,stopped⟩))
   · have host := proofStorage proof
     obtain ⟨selected,scope,reached,action,state,failed⟩ := proof
     refine (validate_joinsplit_proof current received selected reached action state failed host finalize).weaken ?_
     rintro _ _ ⟨j,call,detail,out,original,matching,live,stopped⟩
-    exact .inr ⟨_,j,out,.inr ⟨selected,scope,reached,action,state,call,detail,original,matching,rfl⟩,live,stopped⟩
+    exact .inr (.inl ⟨_,j,out,.inr ⟨selected,scope,reached,action,state,call,detail,original,matching,rfl⟩,live,stopped⟩)
+  · refine (validate_reached_header current received unavailable.1 (boundary f unavailable) finalize).weaken ?_
+    rintro _ _ ⟨j,out,live,stopped⟩
+    exact .inr (.inr ⟨f,j,out,unavailable,live,stopped⟩)
 
 /-- The caller of the next operation gets the actual world returned after
 recording the refusal, delivering its report (if requested) and unlocking.

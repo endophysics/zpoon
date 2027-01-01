@@ -63,33 +63,33 @@ private theorem point_exact {raw p} (source : SaplingAuthorization.Represented R
     simp only [dite_eq_left present, Except.ok.injEq]
     exact Subtype.ext same
 
-private theorem collectExact {R : α → β → Prop} {read : (x : α) → Except ε {y : β // R x y}}
-    (each : ∀ x y (h : R x y), read x = .ok ⟨y,h⟩)
-    {xs ys} (rows : Rows R xs ys) : RedJubjub.collect read xs = .ok ⟨ys,rows⟩ := by
-  induction rows with
+private theorem collectExact {R : α → β → Prop} {read : Nat → (x : α) → Except ε {y : β // R x y}}
+    (each : ∀ i x y (h : R x y), read i x = .ok ⟨y,h⟩)
+    {xs ys} (rows : Rows R xs ys) (start : Nat := 0) : RedJubjub.collect read start xs = .ok ⟨ys,rows⟩ := by
+  induction rows generalizing start with
   | nil => rfl
-  | cons first _ ih => simp [RedJubjub.collect, each _ _ first, ih, bind, Except.bind, pure, Except.pure]
+  | cons first _ ih => simp [RedJubjub.collect, each _ _ _ first, ih, bind, Except.bind, pure, Except.pure]
 
 private theorem modernBuild {site : SaplingAuthorization.Occurrence} {fields : Fields}
     (source : SaplingAuthorization.SourceFields RedJubjub.group site fields) {tree}
     (message : SaplingAuthorization.signingTree site = .ok tree) :
     ∃ built, RedJubjub.build site = .ok built ∧ built.val = ⟨fields, tree.eval Blake2b256.hash⟩ := by
-  have spends := collectExact (read := RedJubjub.spend (site.component.anchor.map Prod.fst)) (by
-    intro x y h
+  have spends := collectExact (read := fun i row => RedJubjub.spend (site.component.anchor.map Prod.fst) row (some i)) (by
+    intro i x y h
     unfold RedJubjub.spend
     rw [point_exact h.cv, point_exact h.rk]
-    simp only [bind, Except.bind]
+    simp only [Except.mapError, bind, Except.bind]
     split
     · rename_i miss; rw [h.shared] at miss; cases miss
     · rename_i a picked
       have eq := Option.some.inj (picked.symm.trans h.shared)
       have n := h.nullifier
       cases y; simp_all [pure, Except.pure]) source.spends
-  have outputs := collectExact (read := RedJubjub.output) (by
-    intro x y h
+  have outputs := collectExact (read := fun i row => RedJubjub.output row (some i)) (by
+    intro i x y h
     unfold RedJubjub.output
     rw [point_exact h.cv, point_exact h.ephemeral]
-    simp only [bind, Except.bind]
+    simp only [Except.mapError, bind, Except.bind]
     split
     · rename_i miss; rw [h.cmu] at miss; cases miss
     · rename_i a picked
@@ -111,10 +111,10 @@ private theorem legacyBuild {site : SaplingV4.Occurrence} {fields : Fields}
     (source : SaplingV4.SourceFields RedJubjub.group site fields) :
     buildV4Fields site = .ok ⟨fields,source⟩ := by
   have spends := collectExact (read := readSpend) (by
-    intro x y h
+    intro i x y h
     unfold readSpend
     rw [point_exact h.cv, point_exact h.rk]
-    simp only [bind, Except.bind]
+    simp only [Except.mapError, bind, Except.bind]
     split
     · rename_i miss; rw [h.anchor] at miss; cases miss
     · rename_i a picked
@@ -122,10 +122,10 @@ private theorem legacyBuild {site : SaplingV4.Occurrence} {fields : Fields}
       have n := h.nullifier
       cases y; simp_all [pure, Except.pure]) source.spends
   have outputs := collectExact (read := readOutput) (by
-    intro x y h
+    intro i x y h
     unfold readOutput
     rw [point_exact h.cv, point_exact h.ephemeral]
-    simp only [bind, Except.bind]
+    simp only [Except.mapError, bind, Except.bind]
     split
     · rename_i miss; rw [h.cmu] at miss; cases miss
     · rename_i a picked

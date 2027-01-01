@@ -33,6 +33,27 @@ def ExcessSigops (p : Providers) (scope : MixedBlockValidation.Prepared) : Prop 
     ∃ completed, Nonempty (WorkerCompletion.SigopsPrefix Concrete p.receiptMode job noteJob scope
       rows.finishedRows ready completed) ∧ Zcash.Types.maxBlockSigops < completed.sigops
 
+/-- The selected exact completion, together with the strictly earlier
+original components at whichever installer/commitment rule fails. Reason
+membership is protocol-only, independently of any worker execution. -/
+structure FinalRefusal (p : Providers) (scope : MixedBlockValidation.Prepared) (reason : RejectReason) : Prop where
+  rule : reason = .commitment ∨ reason = .funding ∨ reason = .amount ∨ reason = .sigops
+  reached : ∀ (rows : LocalOriginalRows.Realization p scope) (ready : MixedBlockValidation.SproutReady scope)
+    (job noteJob : Nat), MixedBlockValidation.prepareSprout scope = .ok ready →
+    job < HistoryStaged.jobBound → noteJob < NoteTree.Wire.jobBound →
+    ∃ (completed : Completion) (prior : WorkerCompletion.BeforeHistory Concrete p.receiptMode job noteJob
+        scope rows.finishedRows ready completed), WorkerCompletion.FinalizationRefusal prior reason
+
+theorem FinalRefusal.consensus {p scope reason} (source : FinalRefusal p scope reason) :
+    classify (.finish (.completion reason)) = .rejected := by
+  rcases source.rule with rfl | rfl | rfl | rfl <;> rfl
+
+theorem ExcessSigops.finalRefusal {p scope} (source : ExcessSigops p scope) : FinalRefusal p scope .sigops := by
+  refine ⟨.inr (.inr (.inr rfl)), ?_⟩
+  intro rows ready job noteJob sprouted historyABI treeABI
+  obtain ⟨completed, ⟨prior⟩, excess⟩ := source rows ready job noteJob sprouted historyABI treeABI
+  exact ⟨completed, prior.toBeforeHistory, .install prior.history (.sigops excess)⟩
+
 /-- Independently reached negative facts for two late phases of the
 selected local worker. This relation requires no successful top verdict and
 makes no claims about stages downstream of its first fault. -/
@@ -43,12 +64,16 @@ inductive LateInvalid (sdk : Ed25519Deployment) (p : Providers) (parent : State)
   | sigops {scope keys phgr groth} : LatePrefix sdk p parent x scope phgr groth →
       p.localSapling = some keys → SaplingGroth16.Source keys scope → ExcessSigops p scope →
       LateInvalid sdk p parent x (.finish (.completion .sigops))
+  | finalization {scope keys phgr groth reason} : LatePrefix sdk p parent x scope phgr groth →
+      p.localSapling = some keys → SaplingGroth16.Source keys scope → FinalRefusal p scope reason →
+      LateInvalid sdk p parent x (.finish (.completion reason))
 
 theorem LateInvalid.consensus {sdk p parent x f} (source : LateInvalid sdk p parent x f) :
     classify f = .rejected := by
   cases source with
   | sapling _ _ bad => exact bad.consensus
   | sigops => rfl
+  | finalization _ _ _ bad => exact bad.consensus
 
 private theorem realize {sdk p parent x scope phgr groth}
     (selected : StartupSelection sdk p) (late : LatePrefix sdk p parent x scope phgr groth) :
@@ -103,8 +128,20 @@ theorem late_invalid_attempt_for {sdk providers} {c : Controller} {x : Candidate
       providers.rejectsNextEra c.active.state = false :=
     selected_era_from_preparation reached.preparation.prepare (reached.eraCheck selected)
   have consensus := source.consensus
-  cases source with
-  | @sapling scope keys phgr groth j error reached selectedKey bad =>
+  have ordered :
+      (∃ scope keys phgr groth j error, LatePrefix sdk providers c.active.state x.source scope phgr groth ∧
+        providers.localSapling = some keys ∧ SaplingGroth16.ReachedRefusal keys scope j error ∧
+        f = localSaplingFailure (.authorization (.authorization j error))) ∨
+      (∃ scope keys phgr groth reason, LatePrefix sdk providers c.active.state x.source scope phgr groth ∧
+        providers.localSapling = some keys ∧ SaplingGroth16.Source keys scope ∧
+        FinalRefusal providers scope reason ∧ f = .finish (.completion reason)) := by
+    cases source with
+    | sapling reached key bad => exact .inl ⟨_,_,_,_,_,_,reached,key,bad,rfl⟩
+    | sigops reached key signed bad => exact .inr ⟨_,_,_,_,_,reached,key,signed,bad.finalRefusal,rfl⟩
+    | finalization reached key signed bad => exact .inr ⟨_,_,_,_,_,reached,key,signed,bad,rfl⟩
+  rcases ordered with ⟨scope,keys,phgr,groth,j,error,reached,selectedKey,bad,rfl⟩ |
+    ⟨scope,keys,phgr,groth,reason,reached,selectedKey,authorizedSapling,bad,rfl⟩
+  ·
     obtain ⟨ready, sprouted⟩ := reached.prior.sproutCheck
     obtain ⟨token, authorized⟩ := action_at selected reached.prior reached.action
     obtain ⟨rows, base, route, real, receipts, id⟩ := readyToFinish selected reached issued physical noExternal
@@ -112,7 +149,7 @@ theorem late_invalid_attempt_for {sdk providers} {c : Controller} {x : Candidate
     have checked := selected_sapling_error_at selected.startup.action selected.startup.sprout selectedKey
       (prepared reached.prior) sprouted authorized real gate bad.checkLocal
     exact ⟨_,_,local_refusal_at room (era reached.prior) issued (.inr checked),rfl,consensus⟩
-  | @sigops scope keys phgr groth reached selectedKey authorizedSapling bad =>
+  ·
     obtain ⟨ready, sprouted⟩ := reached.prior.sproutCheck
     obtain ⟨token, authorized⟩ := action_at selected reached.prior reached.action
     obtain ⟨rows, base, route, real, receipts, id⟩ := readyToFinish selected reached issued physical noExternal
@@ -124,7 +161,8 @@ theorem late_invalid_attempt_for {sdk providers} {c : Controller} {x : Candidate
     have mode : providers.actionMode.receiptMode providers.localSapling.isSome = providers.receiptMode := by
       rw [selected.startup.action, selected.startup.receiptMode, selectedKey]; rfl
     have jobEq : live.job = job + 1 := (configured_job providers false replay b).trans issuedJob
-    obtain ⟨completed, ⟨prior⟩, excess⟩ := bad rows ready (job + 1) physical.identifier sprouted historyABI physical.note.abi
+    obtain ⟨completed, prior, refusal⟩ := bad.reached rows ready (job + 1) physical.identifier
+      sprouted historyABI physical.note.abi
     have script := WorkerScriptDelivery.Captured.ofLocalState (job := job + 1)
       (scope := scope) (fallback := base.blake) (rounds := physical.rounds) (noteJob := physical.identifier)
       verdicts rows.scriptCheck physical.cells capture rfl (fun _ h => h)
@@ -144,9 +182,9 @@ theorem late_invalid_attempt_for {sdk providers} {c : Controller} {x : Candidate
     have noRefusal : MixedBlockValidation.checkSproutRefusalFor providers.receiptMode scope calls.receipts = .ok () :=
       (congrArg (MixedBlockValidation.checkSproutRefusalFor providers.receiptMode scope) receiptEq).trans
         (realizedNoSproutRefusal rows)
-    have invalid := prior.refuses historyABI excess
+    have invalid := refusal.run historyABI
     have model : WorkerCompletion.boundModel Concrete providers.receiptMode (job + 1) calls.noteJob scope
-        calls.receipts (some ready) = .error (.completion .sigops) := by
+        calls.receipts (some ready) = .error (.completion reason) := by
       rwa [receiptEq, show calls.noteJob = physical.identifier from id]
     have beforeScript : ScriptExecution.checkM (m := Id) (Blake2b256.Batch.ideal Concrete.blake) (job+1)
         scope.commitments.projection scope.prepared calls.receipts = .ok () := by
@@ -156,8 +194,8 @@ theorem late_invalid_attempt_for {sdk providers} {c : Controller} {x : Candidate
       beforeScript noRefusal authorizedSapling.complete model
     have entry : Indexed physical.cells capture 0 physical.finalWorld := physical.ready
     obtain ⟨w, finalError, captured⟩ := alignedFinish physical.finalWorld entry
-    have inspected : TransportAt (calls.inspect (.error (.completion .sigops))) () w physical.live :=
-      physical.inspectSigops trees verdicts captured
+    have inspected : TransportAt (calls.inspect (.error (.completion reason))) () w physical.live :=
+      physical.inspectCompletion trees verdicts captured
     obtain ⟨u, inspection, _⟩ := inspected
     have checked := selected_completion_error_at selected.startup.action selected.startup.sprout
       (prepared reached.prior) sprouted authorized real ((congrArg providers.script.check receiptEq).trans rows.scriptCheck)

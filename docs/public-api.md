@@ -155,6 +155,20 @@ worker evidence independently of that case split. This does not classify
 every invalid input. `validate_zero_budget` and `validate_stale_generation`
 do not establish invalidity.
 
+`validate_reached_header` separates version rejection from deferral and
+wrong context. The late cases include computed commitment roots, the
+Heartwood sentinel, funding, ZIP 209 and reached amount bounds. Inspect
+`actionIdentity_public` and `saplingPoint_public` for the typed field
+payload. `validate_zero_budget` returns attempt quota, not checker quota.
+
+`install_interrupted` covers an attempted suffix stopped by a private
+budget or a mandatory spool operation. `install_interrupted_stale` retires
+the old ticket; `retryAfterInterruption_complete` nominates the same winner
+on the returned actor under the stated healthy retry conditions. Finalization
+uses the sink configured on the handle, including after a cut transfer.
+`InstalledAt.opened` applies the actual replay to the stated monetary and
+Sprout opening assumptions, independently of output delivery.
+
 `install_spool_denied` covers withheld publication. For a selected install,
 `observe_installed` reads back the installed state even if the requested
 output failed. This requires the stated returned sink and storage behavior,

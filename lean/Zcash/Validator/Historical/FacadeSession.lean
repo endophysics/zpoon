@@ -60,6 +60,7 @@ structure Index where
   nomination : Nat
   last : Option Delivered
   incomplete : Option Delivered
+  sink : Option (String → IO Unit)
 
 abbrev Index.book (i : Index) := i.run.book
 abbrev Index.state (i : Index) := i.book.current.active.state
@@ -97,7 +98,7 @@ theorem Registry.ofRetains {sdk root i j} (before : Registry sdk root i) (kept :
 
 def indexOf (live : RawLive) (run : SelectionProbe.Session) : Index :=
   ⟨live.provider,run,live.rank,live.invocation,live.nomination,live.last,
-    ((historical% observation) live run.book).incomplete⟩
+    ((historical% observation) live run.book).incomplete,live.sink⟩
 
 def SelectedAt (i : Index) (live : RawLive) : Prop :=
   i = indexOf live i.run ∧ live.actor.selection = some i.run ∧
@@ -128,18 +129,25 @@ structure RetainedAt (h : Handle) (i : Index) (value : Retained) (path : Path) :
   source : value.source = path.records.head?.map (·.source)
   parent : value.parent = (i.book.notices.lookup value.rank).map (·.parent)
 
-/-- The actual public submission at exactly the generation and revision
-at which its immutable notice was registered. -/
+/-- The actual public submission at its issued generation and revision.
+Its receipt time may be later than the immutable notice with the same
+parent and complete original bytes. -/
 structure ReceivedAt (h : Handle) (i : Index) (value : Submission) (path : Path) : Prop where
   private mk ::
   key : (historical% Submission.key) value = handleKey h
   generation : (historical% Submission.generation) value = i.generation
   revision : (historical% Submission.revision) value = i.revision
-  registered : i.book.notices.lookup value.rank = some ⟨value.parent,value.source⟩
+  registered : ∃ original, i.book.notices.lookup value.rank = some ⟨value.parent,original⟩ ∧
+    Selection.AttemptFor ⟨value.parent,original⟩ value.source
+  identity : Selection.first i.book ⟨value.parent,value.source⟩ = some value.rank
   pending : Selection.findTip i.book value.rank = none
   parent : Selection.findTip i.book value.parent = some ⟨value.parent,path⟩
   position : value.rank ≤ i.book.notices.length
-  clock : value.source.receivedAt < 2 ^ 64
+
+theorem ReceivedAt.clock {h i x p} (received : ReceivedAt h i x p) :
+    x.source.receivedAt < 2 ^ 64 := by
+  obtain ⟨_,_,attempt⟩ := received.registered
+  exact attempt.2.2
 
 /-- Reached output and cleanup service after the genuine sealed command,
 on either side of the spool gate. `none` is the absence of a sink while
@@ -150,6 +158,39 @@ def Finalize (memory : Memory) (h : Handle) (i : Index) (command : SelectionProb
     Started s i.provider i.invocation [i.generation,i.revision] command spool failed context t →
     ∀ result u, TypedSelection.runSealed i.provider context spool failed i.run command t = .ok result u →
       ∃ output, FinishHost memory (handleCell h).mutex live context spool result.1 result.2 u output
+
+/-- No output service is needed on a handle configured without a sink. -/
+theorem Finalize.noSink {memory h i command} (absent : i.sink = none)
+    (cleanup : ∀ s spool context failed t result u,
+      memory.held (handleCell h).mutex s →
+      Started s i.provider i.invocation [i.generation,i.revision] command spool failed context t →
+      TypedSelection.runSealed i.provider context spool failed i.run command t = .ok result u →
+      SpoolClose memory spool u ∧ memory.held (handleCell h).mutex u) :
+    Finalize memory h i command := by
+  intro live selected s spool failed context t held started result u ran
+  have mode : live.sink = none := (congrArg Index.sink selected.1).symm.trans absent
+  obtain ⟨close,owns⟩ := cleanup s spool context failed t result u held started ran
+  exact ⟨none,⟨u,by simp [mode],close,owns⟩⟩
+
+/-- Returning sink service concerns exactly the configured callback. The
+caller can supply either complete output or a caught delivery failure. -/
+theorem Finalize.withSink {memory h i command sink} (configured : i.sink = some sink)
+    (complete : Bool)
+    (supply : ∀ live, SelectedAt i live →
+      ∀ s spool failed context t, memory.held (handleCell h).mutex s →
+      Started s i.provider i.invocation [i.generation,i.revision] command spool failed context t →
+      ∀ result u, TypedSelection.runSealed i.provider context spool failed i.run command t = .ok result u →
+      ∃ (ref : IO.Ref Actor) (a b v : World), IO.mkRef live.actor u = .mk ref a ∧
+        OutputPrimitives sink publicSnapshot ref live.actor context spool result.1 result.2 complete a b ∧
+        (ref.get : IO Actor) b = .ok (finishActor live.actor context result.1 result.2 (some complete)) v ∧
+        SpoolClose memory spool v ∧ memory.held (handleCell h).mutex v) :
+    Finalize memory h i command := by
+  intro live selected s spool failed context t held started result u ran
+  have mode : live.sink = some sink := (congrArg Index.sink selected.1).symm.trans configured
+  obtain ⟨ref,a,b,v,allocate,report,read,close,owns⟩ := supply live selected s spool failed context t held started result u ran
+  refine ⟨some complete,⟨v,?_,close,owns⟩⟩
+  rw [mode]
+  exact ⟨ref,a,b,allocate,report,read⟩
 
 /-- Capacity and physical append at the initial cursor of a command with
 no attempts. The required bytes are measured from its deterministic row. -/
@@ -168,9 +209,9 @@ theorem findTip_rank {b rank t} (found : Selection.findTip b rank = some t) : t.
   have p := List.find?_some found
   exact Nat.beq_eq.mp p
 
-private theorem emptyRegistry {sdk p root limits} (valid : StateInvariant root)
+private theorem emptyRegistry {sdk p root limits sink} (valid : StateInvariant root)
     (work : Selection.GenesisWork root root.chainWork) :
-    Registry sdk root ⟨p,⟨Selection.start ⟨⟨root,[]⟩,0⟩ limits,none⟩,0,1,0,none,none⟩ := by
+    Registry sdk root ⟨p,⟨Selection.start ⟨⟨root,[]⟩,0⟩ limits,none⟩,0,1,0,none,none,sink⟩ := by
   let path : Path := ⟨root,[]⟩
   have empty : CheckedPath sdk p root path := ⟨⟨.here,by simp [path]⟩,by simp [path]⟩
   refine ⟨valid,work,empty,?_,?_,?_⟩
@@ -194,7 +235,7 @@ theorem openGenesis_complete {memory : Memory} {sdk cfg raw s}
       out = .ok h ∧ i.state = root ∧ i.rank = 0 ∧ i.generation = 0 ∧
       LocalHeader.GenesisSource cfg.profile raw root ∧ GenesisDerived cfg.profile root ∧
       Selection.findTip i.book 0 = some ⟨0,⟨root,[]⟩⟩ ∧ (∀ input, i.fresh 0 input) ∧
-      LiveAt memory sdk root h i t) := by
+      i.sink = cfg.sink ∧ LiveAt memory sdk root h i t) := by
   obtain ⟨p,root,u,opened,capability⟩ := RawLocalOpening.startLocal_complete source keys refs physical
   let c : Controller := ⟨⟨root,[]⟩,0⟩
   let run : SelectionProbe.Session := ⟨Selection.start c cfg.limits,none⟩
@@ -202,7 +243,7 @@ theorem openGenesis_complete {memory : Memory} {sdk cfg raw s}
   let live := RawLive.mk p actor 0 1 0 cfg.sink none
   obtain ⟨h,t,new,stored,_,_⟩ := newHandle_at (allocation p root u capability) live
   refine ⟨.ok h,t,?_,h,indexOf live run,root,rfl,rfl,rfl,rfl,capability.genesis,capability.derived,
-    rfl,(fun _ _ impossible => False.elim (List.not_mem_nil impossible)),
+    rfl,(fun _ _ impossible => False.elim (List.not_mem_nil impossible)),rfl,
     ⟨⟨live,stored,rfl,rfl,rfl⟩,⟨BranchProbe.LocalSource.StartupSelection.ofCapability capability.toCapability⟩,
       emptyRegistry capability.invariant capability.work⟩⟩
   have started : (liftM (BranchProbe.startLocal LocalDecision.check (.local sdk) cfg.profile raw).toBaseIO :
@@ -279,6 +320,7 @@ structure ReportedAt (i j : Index) (command : SelectionProbe.Command)
   invocation : j.invocation = i.invocation + 1
   last : j.last = some ⟨i.invocation,some command.name,j.generation,committed,progress,delivery⟩
   incomplete : j.incomplete = if delivery = .incomplete then j.last else i.incomplete
+  sink : j.sink = i.sink
 
 theorem finishReported {i live command context step saved output next}
     (old : SelectedAt i live)
@@ -292,7 +334,7 @@ theorem finishReported {i live command context step saved output next}
   have generation := congrArg Controller.generation chosen.2.2
   have previous : i.incomplete = ((historical% observation) live i.book).incomplete :=
     congrArg Index.incomplete old.1
-  refine ⟨congrArg (· + 1) inv,?_,?_⟩
+  refine ⟨congrArg (· + 1) inv,?_,?_,(congrArg Index.sink old.1).symm⟩
   · change some (⟨live.invocation,context.operation,
       (finishActor live.actor context step saved output).controller.generation,
       saved && step.committed,step.progress,outputDelivery output⟩ : Delivered) = _
@@ -338,6 +380,21 @@ private theorem seal_decision {memory h i command step s}
   let trace := SelectionDecisionTrace.canonical i.book.current o step
   obtain ⟨u,stored⟩ := space.record (fun w _ => selectionEvidence_append (trace := trace) recorded w)
   exact ⟨u,sealSelected_at execute recorded stored⟩
+
+/-- Physical read-only service when no attempt or decision row is needed. -/
+def FlagRead (memory : Memory) (h : Handle) (i : Index) (command : SelectionProbe.Command) : Prop :=
+  ∀ s spool failed context t, memory.held (handleCell h).mutex s →
+    Started s i.provider i.invocation [i.generation,i.revision] command spool failed context t →
+    ∃ u, (failed.get : IO Bool) t = .ok false u
+
+theorem seal_unchanged {i : Index} {command step spool failed ctx t u}
+    (executed : TypedSelection.execute i.provider ctx spool failed i.run command t = .ok step t)
+    (noRow : selectionEvidence i.book.current (some i.run) ctx.operation
+      (historicalOutcome ctx.invocation ctx.owner ctx.operation) step = none)
+    (clear : (failed.get : IO Bool) t = .ok false u) :
+    TypedSelection.runSealed i.provider ctx spool failed i.run command t = .ok (step,true) u := by
+  simp only [TypedSelection.runSealed,sealSelected,bindIO,EST.bind,executed,noRow,clear,pureIO]
+  rfl
 
 private def receiveBook (i : Index) (rank : Nat) (input : Input) : Selection.Book :=
   {i.book with
@@ -463,10 +520,13 @@ theorem receive_framed {memory sdk root h i s parent path input}
         · intro tip mem
           exact (current.registry.bounded tip mem).trans (Nat.le_succ _)
         · exact current.registry.unique
-      · refine ⟨rfl,rfl,rfl,?_,?_,parentAt.hit,show rank ≤ rank from Nat.le_refl _,clock⟩
+      · refine ⟨rfl,rfl,rfl,⟨input,?_,rfl,Nat.le_refl _,clock⟩,?_,?_,
+          parentAt.hit,show rank ≤ rank from Nat.le_refl _⟩
         · change List.lookup rank ((rank,⟨parent.rank,input⟩) :: i.book.notices) = _
           simp only [List.lookup_cons,beq_self_eq_true]
           rfl
+        · change Selection.first (receiveBook i parent.rank input) ⟨parent.rank,input⟩ = some rank
+          simp [receiveBook,Selection.first,rank]
         · exact lookupAbsent (fun tip mem => Nat.lt_succ_of_le (current.registry.bounded tip mem))
   · rintro _ _ ⟨_,_,cert⟩
     exact cert
@@ -484,6 +544,88 @@ theorem receive_complete {memory sdk root h i s parent path input child}
   (receive_framed current parentAt (frameOfSource source) clock fresh storage finalize).weaken
     (by rintro _ _ ⟨x,j,out,bytes,parent,stable,live,received,_⟩
         exact ⟨x,j,out,bytes,parent,stable,live,received⟩)
+
+/-- Re-reception names the same immutable notice, using a distinct, no
+earlier representable receipt time. The notice remains unchanged while the
+returned submission has the new time and current ownership coordinates. -/
+theorem receive_again {memory sdk root h i s parent path input original rank}
+    (current : LiveAt memory sdk root h i s) (parentAt : RetainedAt h i parent path)
+    (framed : Framed input) (attempt : Selection.AttemptFor ⟨parent.rank,original⟩ input)
+    (seen : Selection.first i.book ⟨parent.rank,input⟩ = some rank)
+    (registered : i.book.notices.lookup rank = some ⟨parent.rank,original⟩)
+    (pending : Selection.findTip i.book rank = none) (position : rank ≤ i.book.notices.length)
+    (flag : FlagRead memory h i (.receive ⟨parent.rank,input⟩ wireRefusal))
+    (finalize : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+    At (receive h parent input) s (fun out t => ∃ submitted j,
+      out = .ok submitted ∧ submitted.source = input ∧ submitted.parent = parent.rank ∧
+      submitted.rank = rank ∧ j.book = i.book ∧ LiveAt memory sdk root h j t ∧
+      ReceivedAt h j submitted path ∧ j.provider = i.provider ∧
+      ∃ delivery, ReportedAt i j (.receive ⟨parent.rank,input⟩ wireRefusal) false 0 delivery) := by
+  obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
+  obtain ⟨size,view,decode⟩ := framed
+  have below := current.registry.bounded _ (findTip_member parentAt.hit)
+  let cmd : SelectionProbe.Command := .receive ⟨parent.rank,input⟩ wireRefusal
+  let step : SelectionProbe.Transition := ⟨some i.run,.duplicate,some rank,0,false,none⟩
+  let submitted := (historical% Submission.mk) (handleKey h) i.generation i.revision rank parent.rank input
+  have provider : i.provider = RawLive.provider live := congrArg Index.provider coordinates
+  have invocation : i.invocation = RawLive.invocation live := congrArg Index.invocation coordinates
+  let post := fun (out : Except Error Submission) (t : World) => ∃ actual j,
+    out = .ok actual ∧ actual.source = input ∧ actual.parent = parent.rank ∧
+    actual.rank = rank ∧ j.book = i.book ∧ LiveAt memory sdk root h j t ∧
+    ReceivedAt h j actual path ∧ j.provider = i.provider ∧ ∃ delivery, ReportedAt i j cmd false 0 delivery
+  change At _ s post
+  unfold receive
+  refine (withLive_at (post := fun out _ t => post out t) cell session ?_).weaken
+    (by rintro _ _ ⟨_,_,accepted⟩; exact accepted)
+  intro u lock ready
+  obtain ⟨v,key,transfer⟩ := memory.sameKey (handleKey h) ready
+  have same : ((handleKey h).ptrEq ((historical% Retained.key) parent) : IO Bool) u = .ok true v := by
+    rw [parentAt.key]; exact lifted key
+  apply bind_at same
+  simp only [↓reduceIte,Nat.not_lt_of_ge size,Nat.not_le_of_lt attempt.2.2]
+  unfoldHistorical checked
+  let meaning := fun (pair : RawLive × Except Error Submission) =>
+    ∃ j, pair.2 = .ok submitted ∧ j.provider = i.provider ∧ j.book = i.book ∧ SelectedAt j pair.1 ∧
+      Registry sdk root j ∧ ReceivedAt h j submitted path ∧ ∃ delivery, ReportedAt i j cmd false 0 delivery
+  have did := perform_at (m := (handleCell h).mutex) (post := meaning) (memory.available_of transfer ready)
+    session controller (command := cmd)
+    (answer := fun _ selected step saved _ =>
+      if saved then (historical% receiveResult) h parent input selected step
+      else .error (.operational .spool "mandatory spool"))
+    (fun spool failed ctx t started => ?_)
+  · refine did.weaken ?_
+    rintro ⟨after,out⟩ _ ⟨held,j,ret,pEq,book,selected,registry,received,report⟩
+    exact ⟨held,fun _ stored _ => ⟨submitted,j,ret,rfl,rfl,rfl,book,
+      ⟨⟨after,stored,selected⟩,pEq.symm ▸ current.selection,registry⟩,received,pEq,report⟩⟩
+  · have physical : Started v i.provider i.invocation [i.generation,i.revision] cmd spool failed ctx t := by
+      simpa only [provider,invocation] using started
+    have atLock := memory.held_of transfer lock
+    have read : Selection.receiveExact i.book ⟨parent.rank,input⟩ = .ok (i.book,rank) := by
+      change Zcash.Block.Supported.decodeExact ⟨input.raw,0,input.raw.size⟩ = _ at decode
+      simp [Selection.receiveExact,Nat.not_lt_of_ge below,decode,Selection.register,seen,pure,Except.pure]
+    have executed : TypedSelection.execute i.provider ctx spool failed i.run cmd t = .ok step t := by
+      simp [cmd,step,TypedSelection.execute,SelectionProbe.perform,read,pureIO]
+    obtain ⟨_,_,_,_,_,_,contextEq⟩ := physical.allocated
+    have op : ctx.operation = some cmd.name := congrArg AttemptContext.operation contextEq
+    have noRow : selectionEvidence i.book.current (some i.run) ctx.operation
+        (historicalOutcome ctx.invocation ctx.owner ctx.operation) step = none := by
+      have receiveOp : ctx.operation = some "workReceive" := op
+      simp [selectionEvidence,receiveOp,step]
+    obtain ⟨w,clear⟩ := flag v spool failed ctx t atLock physical
+    have ran := seal_unchanged executed noRow clear
+    obtain ⟨output,service⟩ := finalize live ⟨coordinates,session,controller⟩
+      v spool failed ctx t atLock physical (step,true) w ran
+    let j := indexOf (finishCommand live cmd ctx step true output) i.run
+    have coords := finishCoordinates (command := cmd) (context := ctx) (output := output)
+      (acknowledgedSelection (live := live) (show step.next = some i.run from rfl))
+    have pEq : j.provider = i.provider := provider.symm
+    have registry : Registry sdk root j :=
+      current.registry.ofRetains ⟨pEq,rfl,rfl,rfl,rfl,(congrArg Index.rank coordinates).symm⟩
+    have report := finishReported (show SelectedAt i live from ⟨coordinates,session,controller⟩)
+      coords op (congrArg AttemptContext.invocation contextEq)
+    refine ⟨(step,true),w,?_,output,service,i.run,rfl,j,rfl,pEq,rfl,coords,registry,
+      ⟨rfl,rfl,rfl,⟨original,registered,attempt⟩,seen,pending,parentAt.hit,position⟩,outputDelivery output,report⟩
+    simpa only [provider] using ran
 
 theorem receive_clock_refused {memory sdk root h i s parent path input}
     (current : LiveAt memory sdk root h i s) (parentAt : RetainedAt h i parent path)
@@ -524,7 +666,8 @@ represented ranks, exact old records and evidence in the checked cut. -/
 theorem checkpoint_complete {memory sdk root h i s} (current : LiveAt memory sdk root h i s) :
     At (checkpoint h) s (fun out t => ∃ cut j,
       out = .ok cut ∧ j.book = i.book ∧ j.rank = i.rank ∧ j.provider = i.provider ∧
-      CutAt memory sdk root cut j t ∧ HandleSpent memory h t ∧ j.observation = i.observation) := by
+      CutAt memory sdk root cut j t ∧ HandleSpent memory h t ∧
+        j.observation = i.observation ∧ j.sink = i.sink) := by
   obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
   obtain ⟨u,v,lock,read,owns,ready⟩ := memory.enter cell
   let next : SelectionProbe.Session := ⟨i.book,none⟩
@@ -540,7 +683,7 @@ theorem checkpoint_complete {memory sdk root h i s} (current : LiveAt memory sdk
   have pEq : RawLive.provider live = i.provider := (congrArg Index.provider coordinates).symm
   have rEq : RawLive.rank live = i.rank := (congrArg Index.rank coordinates).symm
   refine ⟨.ok cut,t,?_,cut,indexOf after next,rfl,rfl,rEq,pEq,
-    ⟨⟨after,kept,rfl,rfl,controller⟩,?_,?_,rfl⟩,spent,?_⟩
+    ⟨⟨after,kept,rfl,rfl,controller⟩,?_,?_,rfl⟩,spent,?_,(congrArg Index.sink coordinates).symm⟩
   · unfold checkpoint
     rw [mutexAtomic]
     apply finallyIO _ (lifted unlock)
@@ -572,17 +715,29 @@ theorem checkpoint_complete {memory sdk root h i s} (current : LiveAt memory sdk
     rw [eq]
     rfl
 
+/-- The host's allocator gives a distinct reference while an older owner
+key is still held by the caller. Only allocation under this cut's lock is
+required; this says nothing about a particular returned handle. -/
+def ReopenKeySupply (memory : Memory) (cut : CheckedCut) (old : Handle) : Prop :=
+  ∀ s key u, memory.held (cutCell cut).mutex s → memory.available s →
+    IO.mkRef () s = .mk key u → key ≠ handleKey old
+
+def SeparateOwners (new old : Handle) : Prop :=
+  handleKey new ≠ handleKey old
+
 /-- The actual reopened handle owns the same certified index, with a new
 key. In particular subsequent proofs compose with `retained_complete` and
 the usual receive/validate path rather than assuming a reconstructed book. -/
 theorem openCut_complete {memory sdk root cut i s} (checked : CutAt memory sdk root cut i s) :
     At (openCut cut) s (fun out t => ∃ h,
-      out = .ok h ∧ LiveAt memory sdk root h i t ∧ CutSpent memory cut t) := by
+      out = .ok h ∧ LiveAt memory sdk root h i t ∧ CutSpent memory cut t ∧
+      ∀ old, ReopenKeySupply memory cut old → SeparateOwners h old) := by
   obtain ⟨live,cell,selected⟩ := checked.storage
   obtain ⟨u,v,lock,read,owns,ready⟩ := memory.enter cell
-  obtain ⟨h,w,opened,stored,frame,fresh⟩ := newHandle_at ready live
+  obtain ⟨h,w,opened,stored,frame,fresh,keyWorld,keyAt⟩ := newHandle_at ready live
   obtain ⟨x,t,clear,unlock,spent,_,preserve⟩ := memory.leave (m := cutCell cut) (memory.held_of frame owns) none
-  refine ⟨.ok h,t,?_,h,rfl,⟨⟨live,preserve (fresh _ owns) stored,selected⟩,checked.selection,checked.registry⟩,spent⟩
+  refine ⟨.ok h,t,?_,h,rfl,⟨⟨live,preserve (fresh _ owns) stored,selected⟩,checked.selection,checked.registry⟩,
+    spent,fun _ distinct => distinct v _ keyWorld owns ready keyAt⟩
   unfold openCut
   rw [mutexAtomic]
   apply finallyIO _ (lifted unlock)
@@ -614,6 +769,13 @@ def ForeignRetained (memory : Memory) (h : Handle) (target : Retained) : Prop :=
   ∀ u, memory.available u → ∃ v,
     ((handleKey h).ptrEq ((historical% Retained.key) target) : BaseIO Bool) u = .mk false v ∧
     memory.unchanged u v
+
+theorem ForeignRetained.ofSeparateOwners {memory h old i target path}
+    (different : SeparateOwners h old) (capability : RetainedAt old i target path) :
+    ForeignRetained memory h target := by
+  intro u ready
+  rw [capability.key]
+  exact memory.differentKey different ready
 
 theorem rewind_foreign {memory sdk root h i s target} (current : LiveAt memory sdk root h i s)
     (foreign : ForeignRetained memory h target) :
@@ -662,6 +824,27 @@ structure NominatedAt (h : Handle) (i : Index) (ticket : Ticket) (winner : Selec
   rank : ticket.rank = winner.rank
   cut : ticket.commonHeight = Selection.cut i.book.current.active winner.path
   suffix : ticket.required = (Selection.replacement i.book winner).length
+
+theorem install_foreign {memory sdk root h old i j s ticket winner}
+    (current : LiveAt memory sdk root h j s)
+    (different : SeparateOwners h old) (prior : NominatedAt old i ticket winner)
+    (budget : Option Nat := none) :
+    At (install h ticket budget) s (fun out t => out = .error .stale ∧ LiveAt memory sdk root h j t) := by
+  obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
+  unfold install
+  refine (withLive_at cell session ?_).weaken (by rintro _ _ ⟨_,_,cert⟩; exact cert)
+  intro u locked ready
+  have preserve : ∀ w, memory.cell (handleCell h) (some live) w → LiveAt memory sdk root h j w :=
+    fun _ stored => ⟨⟨live,stored,coordinates,session,controller⟩,current.selection,current.registry⟩
+  cases saved : j.run.saved with
+  | none => exact At.pure ⟨locked,fun w stored _ => ⟨rfl,preserve w stored⟩⟩
+  | some key =>
+    obtain ⟨v,other,transfer⟩ := memory.differentKey different ready
+    have ptr : ((handleKey h).ptrEq ((historical% Ticket.key) ticket) : IO Bool) u = .ok false v := by
+      rw [prior.owner]; exact lifted other
+    apply bind_at ptr
+    simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte]
+    exact At.pure ⟨memory.held_of transfer locked,fun w stored _ => ⟨rfl,preserve w stored⟩⟩
 
 theorem nominate_complete {memory sdk root h i s}
     (current : LiveAt memory sdk root h i s) (policy : SelectionReady i)

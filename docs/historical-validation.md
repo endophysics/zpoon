@@ -87,6 +87,20 @@ status fields are unchanged. Readers also accept unmarked legacy sessions,
 but not a schema switch, unknown typed code or incomplete frame sequence.
 Do not treat an interpretation failure as consensus rejection.
 
+A `quota/attempt-budget` refusal describes the command allowance, not a
+checker service limit. A `local-sapling-key` service failure is distinct
+from `local-sapling-proof` rejection. Source failures distinguish an
+Action field from a proof and a Sapling point from a signature; inspect
+the typed site for the field role and point error. A cause that contradicts
+the recorded historical reason is not a valid typed report.
+
+For a fresh historical `Handle` configured with a report sink, use
+`HistoricalReader.typed_sink(profile_bytes, execution="local", sdk="legacy")`
+with the **exact** profile bytes and the configured mode (`local` or `hybrid`)
+and deployment (`legacy` or `modern`). Feed this reader the contiguous sink
+from invocation one. `openGenesis` does not emit a startup report. Do not mix
+this mode with the CLI reader, start it at a cut or skip an incomplete report.
+
 Each checked attempt binds its own source, supplied and normalized receipts
 and `localAuthorization` (Sapling sites and Action sites/coverage; null for an
 unselected authorizer). These inventories come from the checked occurrence,

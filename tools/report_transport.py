@@ -90,7 +90,7 @@ _CAUSES = {
 HISTORICAL_RULES = {
     'equihash', 'proof-of-work', 'merkle', 'mutated-merkle', 'transaction-root', 'header-commitment',
     'header-time', 'difficulty', 'script', 'joinsplit-signature', 'sprout-groth16', 'sprout-phgr',
-    'sprout-anchor', 'sapling-signature', 'sapling-proof', 'action-proof', 'action-signature',
+    'sprout-anchor', 'sapling-point', 'action-field', 'sapling-signature', 'sapling-proof', 'action-proof', 'action-signature',
     'coinbase-recovery', 'historical-prepare', 'historical-finalize',
 }
 _CAUSE_FIELDS = {'category', 'code', 'txIndex', 'itemIndex', 'pool', 'revision', 'requested', 'available', 'reached'}
@@ -118,10 +118,63 @@ def check_cause(row, required, rules=HISTORICAL_RULES):
             require(nat(cause[key]) and (category == 'quota' or key in ('txIndex', 'itemIndex')),
                     'invalid cause occurrence or quota')
     require('itemIndex' not in cause or 'txIndex' in cause, 'cause item without transaction')
-    if 'pool' in cause or 'revision' in cause:
+    if code in ('shielded anchor', 'duplicate nullifier'):
+        require(cause.get('pool') in ('sapling', 'orchard', 'ironwood') and 'revision' not in cause,
+                'invalid inventory cause pool or revision')
+    elif 'pool' in cause or 'revision' in cause:
         require(category == 'rejected' and code.startswith('local-action-')
                 and cause.get('pool') in ('orchard', 'ironwood') and cause.get('revision') == 'postNu63',
                 'invalid cause pool or revision')
+    return cause
+
+
+# BranchProbe.code is a machine label, distinct from prose diagnostics. Some
+# old labels cover several rules; accept only the causes that can produce them.
+_HISTORICAL_CODES = {
+    'stale': {'stale'}, 'record': {'association'}, 'unavailable': {'pruned'},
+    'provider': {'provider'}, 'report': {'spool'}, 'resource': {'attempt-budget', 'checker-budget'},
+    'wire': {'wire', 'wire-count', 'transaction-version'}, 'capability': {'era'},
+    'local-future': {'time'}, 'header-time': {'header-time'},
+    'prepare': {'historical-prepare', 'transaction-root', 'header-commitment', 'difficulty',
+                'wire', 'wire-count', 'transaction-version', 'mode', 'era', 'deployment',
+                'checker-budget', 'wrong-context', 'incomplete'},
+    'receipt': {'association'}, 'script': {'script'}, 'script-association': {'association'},
+    'sapling-recovery-provider': {'incomplete'}, 'ironwood-recovery-provider': {'incomplete'},
+    'sprout-anchor': {'sprout-anchor'}, 'sprout-anchor-capacity': {'checker-budget'},
+    'sprout-capacity': {'checker-budget'}, 'sprout-source': {'incomplete'},
+    'sprout-cache-provider': {'incomplete'}, 'sprout-native-refusal': {'provider'},
+    'sprout-current-comparison': {'incomplete'}, 'sprout-trace-comparison': {'incomplete'},
+    'sapling-v4-inputs': {'incomplete'}, 'joinsplit-signature-unsupported': {'deployment'},
+    'joinsplit-signature': {'joinsplit-signature'}, 'joinsplit-signature-disagreement': {'provider'},
+    'sprout-groth16': {'sprout-groth16', 'provider'}, 'sprout-phgr': {'sprout-phgr', 'provider'},
+    'sprout-groth16-disagreement': {'provider'}, 'sprout-phgr-disagreement': {'provider'},
+    'joinsplit-inputs': {'incomplete'},
+    'finish': {'historical-finalize', 'action-signature', 'equihash', 'proof-of-work',
+               'merkle', 'mutated-merkle', 'provider', 'incomplete', 'wrong-context', 'deployment', 'association'},
+    'local-sapling-association': {'association'}, 'local-sapling-source': {'association'},
+    'local-sapling-binding': {'sapling-signature'}, 'local-sapling-spend': {'sapling-signature'},
+    'local-sapling-inventory': {'association'}, 'local-sapling-point': {'sapling-point'},
+    'local-sapling-proof': {'sapling-proof'}, 'local-sapling-key': {'provider'},
+    'local-ironwood-source': {'association', 'provider'}, 'local-ironwood-unsupported': {'mode'},
+    'local-ironwood-invalid': {'action-proof'}, 'local-action-field-invalid': {'action-field'},
+    'local-action-signature-invalid': {'action-signature'}, 'compare-ironwood-disagreement': {'provider'},
+    'local-coinbase-recovery': {'coinbase-recovery', 'incomplete'},
+}
+
+
+def check_historical_cause(row, required, reason):
+    cause = check_cause(row, required)
+    if cause is not None:
+        require(type(reason) is str and cause['code'] in _HISTORICAL_CODES.get(reason, ()),
+                'historical cause conflicts with attempt code')
+        if cause['code'] in ('script', 'sapling-point', 'sapling-proof', 'sprout-anchor', 'sprout-phgr',
+                             'sprout-groth16', 'coinbase-recovery') or reason == 'local-sapling-spend':
+            require('itemIndex' in cause, 'missing historical cause occurrence')
+        if cause['code'] in ('sapling-signature', 'action-proof', 'action-field', 'action-signature',
+                             'joinsplit-signature'):
+            require('txIndex' in cause, 'missing historical cause transaction')
+        if reason == 'local-sapling-binding':
+            require('itemIndex' not in cause, 'unexpected Binding cause item')
     return cause
 
 

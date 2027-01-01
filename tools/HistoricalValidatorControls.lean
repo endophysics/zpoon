@@ -77,8 +77,12 @@ def main (args : List String) : IO Unit := do
   let fail ← IO.mkRef false
   let frames ← IO.mkRef (0 : Nat)
   let terminal ← IO.mkRef ""
+  -- Preserve the contiguous prefix before the deliberate sink interruption.
+  let capture ← IO.mkRef (← (← IO.getEnv "ZPOON_CAPTURE_PREFIX").mapM fun file =>
+    IO.FS.Handle.mk file .write)
   let sink := fun line : String => do
     if ← fail.get then throw (IO.userError "unavailable output")
+    if let some file ← capture.get then file.putStr line
     frames.modify (· + 1)
     terminal.set line
   let policy : Limits := ⟨.research, 0, none⟩
@@ -95,8 +99,8 @@ def main (args : List String) : IO Unit := do
     | throw (IO.userError "framed block checked against the wrong parent did not refuse context")
   let first ← expect "receive" (receive old root one)
   let .error (.quota quota) ← validate old first 0 | throw (IO.userError "check quota")
-  require (quota.resource == .checkerBudget && quota.available == some 0 && quota.reached == some 0)
-    "wrong checker quota kind or counts"
+  require (quota.resource == .attemptBudget && quota.available == some 0 && quota.reached == some 0)
+    "wrong attempt quota kind or counts"
   let .error .stale ← validate old first | throw (IO.userError "consumed occurrence")
   let x ← expect "receive retry" (receive old root one)
   require (x.rank == first.rank) "receipt ordinal changed"
@@ -134,6 +138,8 @@ def main (args : List String) : IO Unit := do
     still.last.any (fun d => !d.committed && d.generation == still.generation)) "spool refusal lost or installed state"
   let .error .stale ← install old denied | throw (IO.userError "spool-refused ticket reused")
   let next ← expect "renominate" (nominate old)
+  if let some file ← capture.get then file.flush
+  capture.set none
   fail.set true
   let out ← expect "publication with torn output" (install old next)
   require (out.committed && out.refusal.isNone && out.delivery == .incomplete && out.progress == 2 &&

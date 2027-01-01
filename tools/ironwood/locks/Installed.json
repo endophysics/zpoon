@@ -15670,8 +15670,8 @@
     ]
   ],
   "override": {
-    "count": 187,
-    "sha256": "d647bee741a6ac806095531eefd37268762675d316ec6a33f259e38a5179d1d9"
+    "count": 189,
+    "sha256": "9394bebe7da3ceaf7f287d27fa8678f8e6c2df0b953e4cac1c3590028471f209"
   },
   "packageConfig": "eb5a5ac9fc7bf6c0a735dcacb8fedcf2efee75b2505a6542ed36440d23658781",
   "packageManifest": "c28b76ee92faea0176a3490949070faf16f1ec38a0865643152452041f9970b4",
@@ -15682,7 +15682,7 @@
   "schema": "zcash.ironwood.closure.v1",
   "sources": {
     "count": 1028,
-    "sha256": "4bdff382815e42c35ac025756bb8eb20ec954a4686a0663463ab0c5848a899a3"
+    "sha256": "8fbcd4cb43fd3c9d26ecb42f435a1a69898ba4af42544df219ab2c805807be83"
   },
   "statements": {
     "count": 24,

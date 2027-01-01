@@ -253,7 +253,7 @@ def residual (h : Handle) (x : Submission) : IO (Except Error (List Job)) :=
 private def checkResult (h : Handle) (x : Submission) (budget : Nat)
     (selected : SelectionProbe.Session) (step : SelectionProbe.Transition) : Except Error Retained := do
   match step.failure with
-  | some .attemptBudget => throw (.quota ⟨.checkerBudget, some 1, some budget, some 0⟩)
+  | some .attemptBudget => throw (.quota ⟨.attemptBudget, some 1, some budget, some 0⟩)
   | _ =>
     unless step.status == .checked do throw (refusal step.status step.failure)
     atRank h selected.book x.rank
