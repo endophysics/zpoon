@@ -2517,7 +2517,8 @@ import all Zcash.Runtime.NU8EconomicsProbe
 import all Zcash.Runtime.NU8Framing
 import all Zcash.Runtime.NU8Recovery
 import all Zcash.Runtime.NU8Report
-import all Zcash.Runtime.NU8ReportRefinementProducer
+import all Zcash.Runtime.Report
+import all Zcash.Runtime.ReportProducer
 import all Zcash.Runtime.TypedCoinInput
 import all Zcash.Runtime.WireV7.DigestObservation
 import all Zcash.Runtime.WireV7.Transport

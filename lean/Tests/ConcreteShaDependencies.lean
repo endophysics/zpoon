@@ -2392,6 +2392,8 @@ import all Zcash.Runtime.Historical.ScriptTrace
 import all Zcash.Runtime.Historical.StateOperations
 import all Zcash.Runtime.LegacyIdentity.Sha256
 import all Zcash.Runtime.NU8Compact
+import all Zcash.Runtime.Report
+import all Zcash.Runtime.ReportProducer
 import all Zcash.Runtime.SignatureDigest.Blake2b
 import all Zcash.Transaction.Identity.PreV5.Concrete
 import all Zcash.Validation.Historical.ConcreteBlakeExec

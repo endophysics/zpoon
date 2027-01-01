@@ -206,7 +206,8 @@ import all Zcash.Runtime.LegacyIdentity.Sha256
 import all Zcash.Runtime.NU8Compact
 import all Zcash.Runtime.NU8Framing
 import all Zcash.Runtime.NU8Report
-import all Zcash.Runtime.NU8ReportRefinementProducer
+import all Zcash.Runtime.Report
+import all Zcash.Runtime.ReportProducer
 import all Zcash.Runtime.TypedCoinInput
 import all Zcash.Runtime.TypedCoinReport
 import all Zcash.Runtime.V7PQDriver

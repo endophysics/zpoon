@@ -2560,7 +2560,8 @@ import all Zcash.Primitives.Transparent
 import all Zcash.Proofs
 import all Zcash.Runtime.LegacyIdentity.Sha256
 import all Zcash.Runtime.NU8Report
-import all Zcash.Runtime.NU8ReportRefinementProducer
+import all Zcash.Runtime.Report
+import all Zcash.Runtime.ReportProducer
 import all Zcash.Runtime.WireV7.DigestObservation
 import all Zcash.Runtime.WireV7.DigestProbe
 import all Zcash.Runtime.WireV7.Transport

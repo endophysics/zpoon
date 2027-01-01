@@ -2941,7 +2941,9 @@ import all Zcash.Primitives.Sinsemilla.Concrete
 import all Zcash.Primitives.Sinsemilla.Kernel
 import all Zcash.Runtime.FeesProfile
 import all Zcash.Runtime.Historical.AuthorizationMode
+import all Zcash.Runtime.Historical.BranchAttemptReport
 import all Zcash.Runtime.Historical.BranchDiagnostics
+import all Zcash.Runtime.Historical.BranchReport
 import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
@@ -3011,7 +3013,6 @@ import all Zcash.Runtime.NU8RedJubjubProofs
 import all Zcash.Runtime.NU8RedJubjubPublication
 import all Zcash.Runtime.NU8RedPallas
 import all Zcash.Runtime.NU8Report
-import all Zcash.Runtime.NU8ReportRefinementProducer
 import all Zcash.Runtime.NU8ScriptAcceptanceIO
 import all Zcash.Runtime.NU8ScriptBackend
 import all Zcash.Runtime.NU8ScriptBackendProofs
@@ -3024,6 +3025,8 @@ import all Zcash.Runtime.NU8ScriptReadbackWork
 import all Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8SpendBatch
 import all Zcash.Runtime.NU8Transparent
+import all Zcash.Runtime.Report
+import all Zcash.Runtime.ReportProducer
 import all Zcash.Runtime.SignatureDigest.Blake2b
 import all Zcash.Runtime.TypedCoinInput
 import all Zcash.Runtime.TypedCoinReport
