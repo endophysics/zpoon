@@ -3,9 +3,10 @@ from hashlib import sha256
 import re
 from typing import NamedTuple
 
+from joinsplit_reference import BRANCHES, branch_at
 from mixed_block_reference import original_transactions
 from report_transport import (FRAME_BYTES, READ_BYTES, UNBOUND_REQUEST, IncompleteReport, ProtocolError,
-                              Report, WorkerExit, array, decode_frame, identical, nat, read_report, require)
+                              Report, WorkerExit, array, decode_frame, identical, iter_wire, nat, read_report, require)
 
 PROTOCOL = 'historical-report-v1'
 REPORT_FIELDS = {'attempts', 'diagnostics', 'publication'}
@@ -190,8 +191,8 @@ class _Deployment(NamedTuple):
         require(isinstance(active, dict) and type(profile.get('profileSha256')) is str
                 and signatures in (None, 'local'), 'missing local historical genesis profile')
         # Retain only the schedule inputs. Earlier profiles can omit NU6.3.
-        heights = {k: active[k] for k in ('sapling', 'heartwood', 'canopy', 'nu5')}
-        heights['nu6_3'] = active.get('nu6_3')
+        heights = {k: active[k] if k in ('overwinter', 'sapling', 'blossom', 'heartwood', 'canopy', 'nu5')
+                   else active.get(k) for k, _ in BRANCHES}
         require(all(h is None or nat(h) for h in heights.values()), 'invalid historical activation')
         return cls(profile['profileSha256'], heights, signatures)
 
@@ -208,6 +209,15 @@ def _check_action_site(site, index, pool, actions):
                 'different original Orchard/Ironwood Action')
 
 
+class _Recovery(NamedTuple):
+    count: int
+    version: int
+    layout: int
+    branch: int
+    raw: bytes
+    start: int | None
+
+
 def _source_jobs(attempt, deployment):
     """Yield coordinates and payload constraints, one original transaction at a time."""
     def active(name):
@@ -215,13 +225,21 @@ def _source_jobs(attempt, deployment):
         return start is not None and start <= attempt['height']
 
     sapling, history, orchard, ironwood = map(active, ('sapling', 'heartwood', 'nu5', 'nu6_3'))
+    branch, _ = branch_at(deployment.activations, attempt['height'])
     local = attempt['localAuthorization']
     actions, proofs = iter(local['action']['sites']), iter(local['sapling'])
     has_joinsplits = False
     raw = bytes.fromhex(attempt['sourceHex'])
     yield (0, 0, 0), raw[36:68][::-1].hex()
     for index, tx in enumerate(original_transactions(raw)):
-        yield (1, index, 0), len(tx['inputs']) if index else 0
+        layout = tx['scriptVersion']
+        require(tx.get('consensusBranchId', branch) == branch, 'wrong original transaction branch')
+        if index == 0:
+            if 'orchard' in tx:
+                require(layout == 5 and orchard and not ironwood, 'ineligible local Orchard coinbase recovery')
+            if 'ironwood' in tx:
+                require(layout == 6 and ironwood, 'ineligible local Ironwood coinbase recovery')
+        yield (1, index, 0), (layout, branch, len(tx['inputs']) if index else 0)
         if tx['joinSplits']:
             has_joinsplits = True
             yield (2, index, 0), None
@@ -230,14 +248,17 @@ def _source_jobs(attempt, deployment):
         if tx['saplingSpends'] or tx['saplingCommitments']:
             site = next(proofs, None)
             require(site is not None and site['job']['txIndex'] == index, 'missing local Sapling occurrence')
-            if index == 0 and history:
-                yield (10, 0, 0), (len(tx['saplingCommitments']), 2 if active('canopy') else 1, tx['version'] != 4)
+            if index == 0:
+                require(history and not tx['saplingSpends'], 'ineligible local Sapling coinbase recovery')
+                yield (10, 0, 0), _Recovery(len(tx['saplingCommitments']), 2 if active('canopy') else 1,
+                                             layout, branch, raw, tx.get('saplingStart'))
         for pool, kind in (('orchard', 14), ('ironwood', 17)):
             if pool in tx:
                 original = tx[pool]['wireActions']
                 _check_action_site(next(actions, None), index, pool, original)
                 if index == 0:
-                    yield (kind, 0, 0), (len(original), 2 if kind == 14 else 3, True)
+                    yield (kind, 0, 0), _Recovery(len(original), 2 if kind == 14 else 3, layout, branch,
+                                                   raw, tx[pool].get('actionsStart'))
     require(next(actions, None) is None and next(proofs, None) is None, 'surplus local authorization occurrence')
     if has_joinsplits:
         yield (8, 0, 0), None
@@ -255,7 +276,8 @@ def _source_jobs(attempt, deployment):
 
 
 def _check_recovery(row, header, kind, expected):
-    count, version, has_notes = expected
+    count, version, layout, branch, raw, start = expected
+    has_notes = layout != 4
     outputs = row.get('recoveredOutputs')
     field = {10: 'saplingRecovery', 14: 'orchardPlaintexts', 17: 'ironwoodRecovery'}[kind]
     notes = row.get(field)
@@ -274,8 +296,16 @@ def _check_recovery(row, header, kind, expected):
         note = next(traces)
         if kind != 14:
             require(isinstance(note, dict) and note.get('rawSha256') == header['rawSha256']
+                    and identical(note.get('branchId'), branch) and array(note.get('calls'))
                     and identical(note.get('outputIndex' if kind == 10 else 'actionIndex'), i),
                     'misbound local recovery trace')
+            width = 756 if kind == 10 else 820
+            at = start + i * width
+            if kind == 10:
+                require(identical(note.get('format'), layout) and identical(note.get('start'), at),
+                        'misbound Sapling recovery span')
+            require(note.get('output' if kind == 10 else 'action') == memoryview(raw)[at:at + width].hex(),
+                    'different original recovery bytes')
             note = note.get('sdkPlaintext')
         require(type(note) is str and len(note) == 1128 and re.fullmatch('[0-9a-f]+', note)
                 and note[:2] == f'{version:02x}' and output['recipient'][:22] == note[2:24]
@@ -292,12 +322,8 @@ def _sent_receipt(receipt):
     return receipt
 
 
-def _check_fresh_input(attempt, request, ordinal):
-    # A staged commit carries only the stage owner. Random access is unbound:
-    # the original request was checked while constructing the index.
+def _check_direct_input(attempt, request, ordinal):
     op = attempt.get('operation')
-    if not isinstance(request, dict) or op in ('workPublish', 'switchCommit'):
-        return
     if op == 'workCheck':
         frame = request.get('block')
     elif op in LIVE_COMPLETION:
@@ -316,7 +342,11 @@ def _check_fresh_input(attempt, request, ordinal):
             'historical input differs from transmitted receipts')
 
 
-def _check_local_schedule(attempt, header, deployment, request, ordinal):
+_TRACE_OWNERS = {'scriptExecution': 1, 'saplingRecovery': 10, 'orchardPlaintexts': 14, 'ironwoodRecovery': 17,
+                 'blockCommitment': 13}
+
+
+def _check_local_schedule(attempt, header, deployment):
     mode = attempt['mode']
     if deployment is None and 'verdicts' not in mode and 'orchardRecovery' not in mode:
         return
@@ -345,13 +375,19 @@ def _check_local_schedule(attempt, header, deployment, request, ordinal):
                 'wrong original Script, recovery or commitment job schedule')
         if replay or kind in external:
             require(identical(next(supplied, None), row), 'missing or different historical input job')
+        outputs = row.get('recoveredOutputs')
+        require(all(field not in row or kind == owner for field, owner in _TRACE_OWNERS.items())
+                and (kind in (10, 14, 17) or 'recoveredOutputs' not in row or (array(outputs) and not len(outputs))),
+                'unexpected local evidence on a different job')
         if kind == 0:
             require(row.get('merkleRoot') == payload and row.get('mutated') is False,
                     'missing or different local transaction root')
         elif kind == 1:
             trace = row.get('scriptExecution')
+            layout, branch, spends = payload
             require(isinstance(trace, dict) and identical(trace.get('job'), job) and array(trace.get('inputs'))
-                    and array(job.get('previousOutputs')) and len(trace['inputs']) == len(job['previousOutputs']) == payload
+                    and identical(trace.get('version'), layout) and identical(trace.get('branch'), branch)
+                    and array(job.get('previousOutputs')) and len(trace['inputs']) == len(job['previousOutputs']) == spends
                     and all(isinstance(item, dict) and identical(item.get('inputIndex'), i)
                             and array(item.get('events')) and array(item.get('sha256d'))
                             for i, item in enumerate(trace['inputs'])), 'missing or misbound local Script execution')
@@ -361,7 +397,6 @@ def _check_local_schedule(attempt, header, deployment, request, ordinal):
             _check_recovery(row, header, kind, payload)
     require(next(expected, None) is None, 'incomplete original Script, recovery or commitment job schedule')
     require(next(supplied, UNBOUND_REQUEST) is UNBOUND_REQUEST, 'surplus historical input job')
-    _check_fresh_input(attempt, request, ordinal)
 
 
 def _source_sha256(source_hex):
@@ -371,7 +406,90 @@ def _source_sha256(source_hex):
     return digest.hexdigest()
 
 
-def _check_evidence(body, outcome, request, planned, deployment):
+def _receipt_digest(rows, *, sent=False):
+    """Hash one ordered JSONL stream, including all attachments, without copying a report."""
+    digest = sha256()
+    for row in rows:
+        for chunk in iter_wire(_sent_receipt(row) if sent else row):
+            digest.update(chunk)
+    return digest.digest()
+
+
+class _Candidate(NamedTuple):
+    source: str
+    time: int
+    receipts: bytes
+
+    @classmethod
+    def staged(cls, frame):
+        require(isinstance(frame, dict) and isinstance(frame.get('request'), dict)
+                and isinstance(frame['request'].get('sourceHex'), str) and nat(frame.get('receivedAt'))
+                and isinstance(frame.get('finalize'), dict) and array(frame['finalize'].get('receipts')),
+                'missing historical staged candidate')
+        return cls(_source_sha256(frame['request']['sourceHex']), frame['receivedAt'],
+                   _receipt_digest(frame['finalize']['receipts'], sent=True))
+
+
+class _Tip(NamedTuple):
+    parent: int
+    depth: int
+    candidate: _Candidate | None
+
+
+class _Bindings:
+    """Only live staged blocks and the selection book's per-rank identities, never decoded history."""
+
+    def __init__(self):
+        self.staged = []
+        self.pending = {}
+        self.tips = {0: _Tip(0, 0, None)}
+        self.active = 0
+
+    def replacement(self, rank):
+        require(nat(rank) and rank in self.tips, 'unknown historical replay rank')
+        # A rank uniquely identifies (parent, original bytes). Follow both
+        # parent chains to the common prefix, including after a rewind.
+        current = self.active
+        suffix = []
+        while current != rank:
+            tip = self.tips[rank]
+            if self.tips[current].depth > tip.depth:
+                current = self.tips[current].parent
+            else:
+                suffix.append(tip.candidate)
+                rank = tip.parent
+        suffix.reverse()
+        return suffix
+
+    def check_notice(self, rank, source, time):
+        require(nat(rank) and rank in self.pending, 'missing historical reception')
+        parent, digest, received = self.pending[rank]
+        require(parent in self.tips and digest == source and received <= time < 2**64,
+                'different historical reception')
+        return parent
+
+    def record(self, op, body, request, stage, checked_tip):
+        status, rank = body['status'], body.get('rank')
+        if stage is None or (op == 'switchBegin' and status == 'ok'):
+            self.staged.clear()
+        if op == 'switchAppend' and status == 'ok' and 'block' in request:
+            self.staged.append(_Candidate.staged(request['block']))
+        if op == 'workReceive' and status == 'pending':
+            parent, time = request.get('parent'), request.get('receivedAt')
+            require(nat(rank) and rank == len(self.pending) + len(self.tips)
+                    and nat(parent) and parent < rank and nat(time) and type(request.get('sourceHex')) is str,
+                    'invalid historical reception')
+            self.pending[rank] = parent, _source_sha256(request['sourceHex']), time
+        elif op == 'workCheck' and status == 'checked':
+            require(checked_tip is not None, 'missing historical checked tip')
+            self.tips[rank] = checked_tip
+            del self.pending[rank]
+        elif (op == 'workPublish' and status == 'published') or (op == 'workRewind' and status == 'checked'):
+            require(nat(rank) and rank in self.tips, 'unknown historical selected rank')
+            self.active = rank
+
+
+def _check_evidence(body, outcome, request, planned, deployment, bindings):
     owner = outcome['owner']
     before = owner[0]
     op, status = outcome.get('operation'), outcome['status']
@@ -381,6 +499,14 @@ def _check_evidence(body, outcome, request, planned, deployment):
     checked = 0
     last_tip = last_height = decision = selected = refusal = submission = None
     torn = False
+    checked_tip = expected = None
+    rank = body.get('rank')
+    if bindings is not None:
+        if op == 'switchCommit':
+            expected = bindings.staged
+        elif op == 'workPublish' and (rank is not None or progress or status in ('published', 'mismatch')):
+            require(identical(planned, (owner, rank)), 'missing or different historical replay plan')
+            expected = bindings.replacement(rank)
     for i, row in enumerate(body['attempts']):
         require(isinstance(row, dict) and decision is None and not torn, 'misordered historical attempt evidence')
         if row == {'incomplete': 'spool'}:
@@ -404,6 +530,8 @@ def _check_evidence(body, outcome, request, planned, deployment):
                     'historical attempts do not extend the same private path')
             require('localAuthorization' in row, 'missing historical local authorization')
             normalized = row.get('normalized')
+            ordinal = checked
+            source = _source_sha256(row['sourceHex']) if bindings is not None or row.get('status') == 'checked' else None
             if row.get('status') == 'checked':
                 require(array(normalized) and len(normalized) > 0 and row.get('reason') == 'ok',
                         'missing normalized historical receipts')
@@ -414,10 +542,9 @@ def _check_evidence(body, outcome, request, planned, deployment):
                         and job.get('profileSha256') == row['profileSha256']
                         and type(job.get('blockHash')) is str and type(job.get('rawSha256')) is str,
                         'historical receipts have a different block occurrence')
-                require(_source_sha256(row['sourceHex']) == job['rawSha256'],
-                        'historical receipts have different original bytes')
+                require(source == job['rawSha256'], 'historical receipts have different original bytes')
                 _check_local_sites(row, job)
-                _check_local_schedule(row, job, deployment, request, checked)
+                _check_local_schedule(row, job, deployment)
                 checked += 1
                 last_tip, last_height = job['blockHash'], row['height']
             else:
@@ -425,6 +552,18 @@ def _check_evidence(body, outcome, request, planned, deployment):
                         and row['localAuthorization'] is None, 'refused historical attempt claims successful authorization')
                 refusal = row.get('reason')
                 require(type(refusal) is str and refusal and refusal != 'ok', 'missing historical refusal reason')
+            if bindings is not None:
+                if op in ('switchCommit', 'workPublish'):
+                    require(expected is not None and ordinal < len(expected)
+                            and expected[ordinal] == _Candidate(source, row['receivedAt'], _receipt_digest(row['supplied'])),
+                            'different staged or selected historical candidate')
+                else:
+                    _check_direct_input(row, request, ordinal)
+                    if op == 'workCheck':
+                        parent = bindings.check_notice(rank, source, row['receivedAt'])
+                        if normalized is not None:
+                            candidate = _Candidate(source, row['receivedAt'], _receipt_digest(normalized))
+                            checked_tip = _Tip(parent, bindings.tips[parent].depth + 1, candidate)
         else:
             require(kind == 'decision' and all(identical(row.get(k), outcome[k])
                     for k in ('status', 'progress', 'committed')), 'invalid historical publication decision')
@@ -437,6 +576,8 @@ def _check_evidence(body, outcome, request, planned, deployment):
                     and (selected['head'] is None or nat(selected['head']))
                     and ('head' not in body or identical(selected['head'], body['head'])),
                     'historical publication decision selects a different controller')
+    if expected is not None and status in ('ok', 'published', 'mismatch'):
+        require(checked == len(expected), 'incomplete staged or selected historical path')
     diag = body['diagnostics']
     require(torn == (status == 'report') and diag['dropped'] == int(torn)
             and diag['retainedBytes'] == diag['spoolBytes'], 'missing historical spool failure evidence')
@@ -539,6 +680,7 @@ def _check_evidence(body, outcome, request, planned, deployment):
         if checked:
             require((last_height, last_tip, before + checked) == (selected['height'], selected['tip'], selected['head']),
                     'historical publication differs from its final checked attempt')
+    return checked_tip
 
 
 class HistoricalReader:
@@ -546,6 +688,7 @@ class HistoricalReader:
         self.invocation = self.generation = 0
         self.height = None
         self.deployment = None
+        self.bindings = None
         self.last = None
         self.interrupted = None
         self.stage = None
@@ -667,7 +810,10 @@ class HistoricalReader:
                         and ('head' not in body or identical(publication['head'], body['head'])),
                         'historical publication has a different identity')
                 require(array(body.get('attempts')) and 'diagnostics' in body, 'missing historical attempt evidence')
-                _check_evidence(body, outcome, request, self.planned, self.deployment)
+                # File-backed random access revisits an already validated capture
+                # without reconstructing the session or retaining request objects.
+                bindings = self.bindings if isinstance(request, dict) else None
+                checked_tip = _check_evidence(body, outcome, request, self.planned, self.deployment, bindings)
                 stage = body.get('stage', self.stage)
                 if 'stage' in body:
                     require(stage is None or (isinstance(stage, dict)
@@ -698,6 +844,9 @@ class HistoricalReader:
                         self.revision = body['revision']
                 if invocation == 0 and body.get('verdicts') == 'local':
                     self.deployment = _Deployment.from_startup(body)
+                    self.bindings = _Bindings()
+                if bindings is not None:
+                    bindings.record(op, body, request, stage, checked_tip)
                 self.stage = stage
             except BaseException:
                 owned.close()
@@ -712,7 +861,7 @@ class HistoricalReader:
         self.generation = body['generation']
         if outcome.get('operation') == 'workPlan':
             self.planned = (outcome['owner'], body['rank']) if outcome['status'] == 'checked' else None
-        elif outcome.get('operation') == 'workPublish' and outcome['status'] != 'stale':
+        elif outcome.get('operation') == 'workPublish' and (body.get('rank') is not None or outcome['status'] == 'report'):
             self.planned = None
         if outcome.get('operation') not in ('witness', 'witnessSource', 'seedAudit') and nat(body.get('height')):
             self.height = body['height']

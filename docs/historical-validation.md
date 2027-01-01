@@ -438,8 +438,13 @@ original prepared block, not a second caller-selected schedule. Inspect
 `verdicts`, `orchardRecovery`, the Script transcript and `orchardPlaintexts`
 on the appropriate rows. The stream reader checks their order and cardinality
 against the original transactions and the deployment retained at startup,
-including the last Script job, the selected commitment and every coinbase
-Action. It does not reverify the cryptography. Reapplication uses fresh
+including Script versions and branches, the selected commitment, recovery
+spans and every coinbase Action. With the command stream, the reader binds
+entered attempts (including refusals) to the direct or staged inputs and
+retained replay to the checked rank's original suffix. It retains compact
+input and receipt digests for the open stage and selection book, not decoded
+history. Indexed reads rely on the validated capture. The reader does not
+reverify the cryptography. Reapplication uses fresh
 owners and the rewound parent. A preparation or mandatory-spool failure cannot install a candidate;
 after publication, report delivery can fail without rollback. Consult
 `reportStatus` on the **same live worker**, not a restarted session.

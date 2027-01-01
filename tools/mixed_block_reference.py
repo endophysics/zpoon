@@ -326,17 +326,25 @@ def _skip_v6_component(reader: _Reader, component: zip229_reference.Component, l
     return flags_at
 
 
-def _v6_component_flags_offset(source: bytes, tx: zip229_reference.V6Transaction, pool: str) -> int:
+def _modern_outputs(source: bytes, tx: zip244_reference.V5Transaction | zip229_reference.V6Transaction) -> _Reader:
+    """Locate the original Sapling output vector in an already parsed V5/V6 interval."""
     reader = _Reader(source, tx.start + 20, tx.stop)
-    reader.compact("V6 transparent input")
-    for input_ in tx.inputs:
-        reader.take(36 + len(input_.script_sig_field) + 4, "V6 transparent input")
-    reader.compact("V6 transparent output")
+    reader.compact("transparent input")
+    for _ in tx.inputs:
+        reader.at += 36
+        size, _, _ = reader.compact("transparent input script")
+        reader.at += size + 4
+    reader.compact("transparent output")
     for output in tx.outputs:
-        reader.take(len(output.wire), "V6 transparent output")
-    reader.compact("V6 Sapling spend")
-    reader.take(96 * len(tx.sapling_spends), "V6 Sapling spends")
-    reader.compact("V6 Sapling output")
+        reader.at += len(output.wire)
+    reader.compact("Sapling spend")
+    reader.at += 96 * len(tx.sapling_spends)
+    reader.compact("Sapling output")
+    return reader
+
+
+def _v6_component_flags_offset(source: bytes, tx: zip229_reference.V6Transaction, pool: str) -> int:
+    reader = _modern_outputs(source, tx)
     reader.take(756 * len(tx.sapling_outputs), "V6 Sapling outputs")
     if tx.sapling_spends or tx.sapling_outputs:
         reader.take(8 + (32 if tx.sapling_spends else 0), "V6 Sapling balance and anchor")
@@ -360,19 +368,7 @@ def _admit_v6(tx: zip229_reference.V6Transaction) -> None:
 
 def _orchard_flags_offset(source: bytes, tx: zip244_reference.V5Transaction) -> int:
     """Rewalk a parsed V5 prefix solely to identify the admitted flag byte."""
-    reader = _Reader(source, tx.start + 20, tx.stop)
-    reader.compact("transparent input")
-    for input_ in tx.inputs:
-        reader.take(36, "transparent input outpoint")
-        _, _, _ = reader.compact("transparent input script")
-        reader.take(len(input_.script_sig), "transparent input script")
-        reader.take(4, "transparent input sequence")
-    reader.compact("transparent output")
-    for output in tx.outputs:
-        reader.take(len(output.wire), "transparent output")
-    reader.compact("Sapling spend")
-    reader.take(96 * len(tx.sapling_spends), "Sapling spends")
-    reader.compact("Sapling output")
+    reader = _modern_outputs(source, tx)
     reader.take(756 * len(tx.sapling_outputs), "Sapling outputs")
     if tx.sapling_spends or tx.sapling_outputs:
         reader.take(8, "Sapling value balance")
@@ -632,8 +628,12 @@ def original_transactions(source: bytes):
     count, _, at = _Reader(source, stop, len(source)).count("block transaction", 10)
     if not count:
         raise ReferenceError("authorization", "empty-leaves")
-    for _ in range(count):
-        _, at, dto, _, v5, v6 = _transaction(source, at, len(source))
+    for index in range(count):
+        layout, at, dto, _, v5, v6 = _transaction(source, at, len(source))
+        dto['scriptVersion'] = 2 if layout == 'effective-v2' else dto['version']
+        modern = v5 or v6
+        if index == 0 and modern is not None and modern.sapling_outputs:
+            dto['saplingStart'] = _modern_outputs(source, modern).at
         # The public block DTO has only display-order nullifiers and commitments.
         # Keep the parsed wire views here, not in evaluate()'s response.
         if v5 is not None and v5.orchard_actions:
@@ -642,6 +642,9 @@ def original_transactions(source: bytes):
             for pool, component in (('orchard', v6.orchard), ('ironwood', v6.ironwood)):
                 if component.actions:
                     dto[pool]['wireActions'] = component.actions
+            if index == 0 and v6.ironwood.actions:
+                end = _v6_component_flags_offset(source, v6, 'ironwood')
+                dto['ironwood']['actionsStart'] = end - 820 * len(v6.ironwood.actions)
         yield dto
     if at != len(source):
         raise ReferenceError("source", "trailing-bytes")

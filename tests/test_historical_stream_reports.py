@@ -36,7 +36,7 @@ def physical(invocation, owner, *, operation=None, generation=None, committed=Fa
     body = dict(status=status or ('initialized' if invocation == 0 else 'ok'), progress=progress,
                 generation=owner[0] if generation is None else generation, height=height,
                 head=owner[0] + progress if progress else None, tip=selected_tip if height else genesis_tip,
-                stage=stage, attempts=[], evidence=list(range(70)), unicode=selected_tip)
+                stage=stage, unicode=selected_tip, attempts=[], evidence=list(range(70)))
     selection = (operation or '').startswith('work')
     if selection:
         body.update(rank=rank, revision=owner[1] if revision is None else revision)
@@ -50,10 +50,11 @@ def physical(invocation, owner, *, operation=None, generation=None, committed=Fa
         command['operation'] = operation
     outcome = dict(command, protocol=PROTOCOL, status=body['status'], progress=progress, committed=committed)
     parent = genesis_tip
-    for offset in range(progress + (refusal is not None)):
-        checked = offset < progress
+    private = operation == 'workCheck' and status == 'checked'
+    for offset in range(progress + (refusal is not None) + private):
+        checked = offset < progress or private
         block_height = height - progress + offset + 1 if committed else offset + 1
-        tip = selected_tip if offset == progress - 1 else '11' * 32
+        tip = selected_tip if private or offset == progress - 1 else '11' * 32
         source = b'\xab'
         job = dict(kind=0, height=block_height, parentHash=parent, blockHash=tip, profileSha256='22' * 32,
                    rawSha256=sha256(source).hexdigest(), txIndex=0)
@@ -106,7 +107,8 @@ def physical(invocation, owner, *, operation=None, generation=None, committed=Fa
 def local_startup(*, modern=False, ironwood=False, activations=None, digest='22' * 32, signatures=None):
     if activations is None:
         start = 1 if modern else None
-        activations = dict(sapling=start, heartwood=start, canopy=start, nu5=start, nu6_3=1 if ironwood else None)
+        activations = dict(overwinter=start, sapling=start, blossom=start, heartwood=start, canopy=start,
+                           nu5=start, nu6_3=1 if ironwood else None)
 
     def configure(body):
         profile = dict(profileSha256=digest, consensus=dict(activations=activations))
@@ -131,8 +133,9 @@ def local_header(row, source):
     return header['job']
 
 
-def script_row(job, *inputs):
-    return dict(job=job, ok=True, code='ok', scriptExecution=dict(job=job, inputs=list(inputs)))
+def script_row(job, version, branch=0, *inputs):
+    return dict(job=job, ok=True, code='ok',
+                scriptExecution=dict(job=job, version=version, branch=branch, inputs=list(inputs)))
 
 
 def legacy_attempt(row):
@@ -144,28 +147,60 @@ def legacy_attempt(row):
     signature, proof = [dict(job=second | dict(kind=k), ok=True, code='ok') for k in (2, 3)]
     row['localAuthorization']['action']['sites'] = []
     row['localAuthorization']['sapling'] = []
-    row['normalized'].extend([script_row(job), script_row(second), signature, proof,
+    row['normalized'].extend([script_row(job, 1), script_row(second, 2), signature, proof,
                               *(dict(job=header | dict(kind=k), ok=True, code='ok') for k in (8, 4))])
     return [signature, proof]
 
 
-def covered_frames(prepare, replay, alter=None, generation=0):
-    owner = [generation, 0] if replay else [generation]
-    request = work('workPublish', generation, owner=owner) if replay else advance(generation)
+def candidate(row, receipts):
+    return dict(request=dict(sourceHex=row['sourceHex']), receivedAt=row['receivedAt'],
+                finalize=dict(receipts=deepcopy(receipts)))
+
+
+def selection_prefix(prepare):
+    receive = work('workReceive', parent=0, receivedAt=3)
+    check = work('workCheck', revision=1, rank=1)
+
+    def private(body):
+        row = body['attempts'][0]
+        row['supplied'] = prepare(row)
+        receive.update(sourceHex=row['sourceHex'])
+        check.update(block=candidate(row, row['supplied']))
+
+    frames = physical(1, [0, 0], operation='workOpen', status='checked', rank=0)
+    frames += physical(2, [0, 0], operation='workReceive', status='pending', revision=1, rank=1)
+    frames += physical(3, [0, 1], operation='workCheck', status='checked', revision=2, rank=1, generation=1,
+                       alter_body=private)
+    frames += physical(4, [1, 2], operation='workPlan', status='checked', rank=1)
+    return frames, [work('workOpen'), receive, check, work('workPlan', 1, 2)]
+
+
+def covered_frames(prepare, replay, alter=None):
+    owner = [1, 2] if replay else [0]
+    request = work('workPublish', *owner, owner=owner) if replay else advance()
 
     def amend(body):
         row = body['attempts'][0]
         residual = prepare(row)
         row['supplied'] = row['normalized'] if replay else deepcopy(residual)
         if not replay:
-            request['blocks'][0].update(request=dict(sourceHex=row['sourceHex']), receivedAt=row['receivedAt'],
-                                        finalize=dict(receipts=deepcopy(residual)))
+            request['blocks'][0] = candidate(row, residual)
         if alter:
             alter(row, request)
 
-    frames = physical(generation + 1, owner, operation=request['op'], generation=generation + 1,
+    frames = physical(5 if replay else 1, owner, operation=request['op'], generation=owner[0] + 1,
                       committed=True, alter_body=amend, **(dict(status='published', rank=1) if replay else {}))
     return frames, request
+
+
+def covered_reply(reader, prepare, replay, alter=None):
+    if replay:
+        prefix, requests = selection_prefix(prepare)
+        stream = io.BytesIO(b''.join(prefix))
+        for sent in requests:
+            reader.read(stream, sent)
+    frames, request = covered_frames(prepare, replay, alter)
+    return reader.read(io.BytesIO(b''.join(frames)), request)
 
 
 class HistoricalReports(unittest.TestCase):
@@ -354,6 +389,9 @@ class HistoricalReports(unittest.TestCase):
                 (False, None, None), (True, None, None), (False, 'empty-frontiers', None),
                 (False, 'native', 'historical input job'), (False, 'missing', 'historical input job'),
                 (True, 'missing', 'historical input job'), (False, 'trace', 'local Script execution'),
+                (False, 'no-version', 'local Script execution'), (False, 'extra-script', 'unexpected local evidence'),
+                (False, 'extra-note', 'unexpected local evidence'), (True, 'replay-time', 'selected historical candidate'),
+                (True, 'replay-payload', 'selected historical candidate'),
                 (False, 'negative', 'historical input job'), (False, 'result', 'occurrence or result'),
                 (False, 'mode', 'inconsistent local historical profile'), (False, 'root', 'transaction root'),
                 (False, 'mutated', 'transaction root'), (False, 'source', 'transmitted candidate'),
@@ -366,6 +404,16 @@ class HistoricalReports(unittest.TestCase):
                         row['supplied'] = []
                     elif mistake == 'trace':
                         row['normalized'][1]['scriptExecution'].update(job={})
+                    elif mistake == 'no-version':
+                        row['normalized'][1]['scriptExecution'].pop('version')
+                    elif mistake == 'extra-script':
+                        row['normalized'][0].update(scriptExecution=row['normalized'][1]['scriptExecution'])
+                    elif mistake == 'extra-note':
+                        row['normalized'][0].update(orchardPlaintexts=['02' + '00' * 563])
+                    elif mistake == 'replay-time':
+                        row['receivedAt'] += 1
+                    elif mistake == 'replay-payload':
+                        row['supplied'][3].update(sigops=3)
                     elif mistake == 'negative':
                         row['supplied'][0].update(ok=False, code='invalid')
                     elif mistake == 'result':
@@ -387,38 +435,108 @@ class HistoricalReports(unittest.TestCase):
                         request['blocks'][0]['finalize']['receipts'][0]['job'].update(
                             orchardFrontier='', ironwoodFrontier='')
 
-                frames, request = covered_frames(legacy_attempt, replay, alter)
-                stream = io.BytesIO(b''.join(frames))
                 reader = local_reader()
                 if error:
-                    with self.assertRaisesRegex(IncompleteReport, error):
-                        reader.read(stream, request)
+                    with self.assertRaisesRegex(IncompleteReport, error) as caught:
+                        covered_reply(reader, legacy_attempt, replay, alter)
+                    self.assertIsNone(caught.exception.committed)
                 else:
-                    self.assertTrue(reader.read(stream, request).commitment)
+                    self.assertTrue(covered_reply(reader, legacy_attempt, replay, alter).commitment)
 
     def test_file_backed_local_deployment_survives_index_slice_and_iteration(self):
         profile = Path(__file__).resolve().parents[1] / 'profiles/configured-regtest-nu61.json'
         active = json.loads(profile.read_text())['consensus']['activations']
         early = {k: v for k, v in active.items() if k != 'nu6_3'}
         fresh, advance_request = covered_frames(legacy_attempt, False)
-        replay, publish_request = covered_frames(legacy_attempt, True, generation=1)
+        prefix, commands = selection_prefix(legacy_attempt)
+        replay, publish_request = covered_frames(legacy_attempt, True)
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'capture.jsonl'
             for heights in (early, early | {'nu6_3': None}):
                 with self.subTest(activations=heights):
-                    path.write_bytes(b''.join(local_startup(activations=heights) + fresh + replay))
-                    rows = BranchRows(path, [advance_request, publish_request])
+                    startup = local_startup(activations=heights)
+                    path.write_bytes(b''.join(startup + fresh))
+                    rows = BranchRows(path, [advance_request])
                     self.assertEqual(rows[1]['generation'], 1)
-                    self.assertTrue(rows.report(2).commitment)
-                    self.assertEqual(rows[1:][1]['status'], 'published')
-                    self.assertEqual([r['generation'] for r in rows], [0, 1, 2])
-                    self.assertEqual([r['status'] for r in rows[1:]], ['ok', 'published'])
+                    self.assertTrue(rows.report(1).commitment)
+                    self.assertEqual([r['status'] for r in rows[1:]], ['ok'])
+                    path.write_bytes(b''.join(startup + prefix + replay))
+                    rows = BranchRows(path, [*commands, publish_request])
+                    self.assertTrue(rows.report(5).commitment)
+                    self.assertEqual(rows[4:][1]['status'], 'published')
+                    self.assertEqual([r['generation'] for r in rows], [0, 0, 0, 1, 1, 2])
+                    self.assertEqual([r['status'] for r in rows[4:]], ['checked', 'published'])
             path.write_bytes(b''.join(local_startup(activations=early, digest='33' * 32) + fresh))
             with self.assertRaisesRegex(IncompleteReport, 'mismatched local historical deployment'):
                 BranchRows(path, [advance_request])
-        for key in ('sapling', 'heartwood', 'canopy', 'nu5'):
+        for key in ('overwinter', 'sapling', 'blossom', 'heartwood', 'canopy', 'nu5'):
             with self.subTest(missing=key), self.assertRaisesRegex(IncompleteReport, key):
                 local_reader(activations={k: v for k, v in early.items() if k != key})
+
+    def test_staged_candidates_and_direct_refusals_bind_the_entered_input(self):
+        for staged, refused, mistake in (
+                (True, False, None), (True, True, None), (False, True, None),
+                (True, False, 'source'), (True, True, 'source'), (False, True, 'source'),
+                (True, False, 'time'), (True, False, 'order'), (False, True, 'order')):
+            with self.subTest(staged=staged, refused=refused, mistake=mistake):
+                owner = [0, 1] if staged else [0]
+                sent = {}
+
+                def prepare(body):
+                    row = body['attempts'][0]
+                    if refused:
+                        row['normalized'] = [dict(job=dict(kind=0))]
+                        row['localAuthorization'] = dict(action=dict(sites=[]), sapling=[])
+                    row['supplied'] = legacy_attempt(row)
+                    if refused:
+                        row.update(normalized=None, localAuthorization=None)
+                    sent.update(candidate(row, row['supplied']))
+                    if mistake == 'source':
+                        sent['request']['sourceHex'] = '01' + row['sourceHex'][2:]
+                    elif mistake == 'time':
+                        sent['receivedAt'] += 1
+                    elif mistake == 'order':
+                        sent['finalize']['receipts'].reverse()
+
+                op = 'switchCommit' if staged else 'advance'
+                frames = physical(3 if staged else 1, owner, operation=op, generation=1, committed=not refused,
+                                  status='refused' if refused else 'ok', code='finish' if refused else 'ok',
+                                  refusal='finish' if refused else None, progress=int(not refused), alter_body=prepare)
+                reader = local_reader()
+                request = advance()
+                request['blocks'][0] = sent
+                if staged:
+                    stage = dict(owner=owner, next=0, blockCount=1, undoCount=0)
+                    prefix = physical(1, owner, operation='switchBegin', stage=stage)
+                    prefix += physical(2, owner, operation='switchAppend', stage=dict(stage, next=1))
+                    stream = io.BytesIO(b''.join(prefix))
+                    reader.read(stream, dict(op='switchBegin', generation=0, blockCount=1, undoCount=0))
+                    reader.read(stream, dict(op='switchAppend', generation=0, owner=owner, ordinal=0, block=sent))
+                    request = dict(op=op, generation=0, owner=owner)
+                stream = io.BytesIO(b''.join(frames))
+                if mistake:
+                    with self.assertRaisesRegex(IncompleteReport, 'staged or selected|transmitted') as caught:
+                        reader.read(stream, request)
+                    self.assertIsNone(caught.exception.committed)
+                else:
+                    self.assertIs(reader.read(stream, request).commitment, not refused)
+
+    def test_selected_original_and_receipt_time_are_anchored_at_reception(self):
+        for changed in ('time', 'source'):
+            with self.subTest(changed=changed):
+                frames, requests = selection_prefix(legacy_attempt)
+                notice = requests[1]
+                if changed == 'time':
+                    notice['receivedAt'] = 5
+                else:
+                    notice['sourceHex'] = 'ff' + notice['sourceHex'][2:]
+                reader = local_reader()
+                stream = io.BytesIO(b''.join(frames))
+                for request in requests[:2]:
+                    reader.read(stream, request)
+                with self.assertRaisesRegex(IncompleteReport, 'different historical reception') as caught:
+                    reader.read(stream, requests[2])
+                self.assertIsNone(caught.exception.committed)
 
     def test_indexed_standalone_signatures_leave_only_phgr_on_the_wire(self):
         def standalone(row):
@@ -439,8 +557,10 @@ class HistoricalReports(unittest.TestCase):
             actions = b''.join(word + bytes(820 - len(word)) for word in words)
             bundle = b'\x02' + actions + b'\x02' + bytes(40 + 1 + 3 * 64)
             version = bytes.fromhex('0600008098b684d8' if ironwood else '050000800a27a726')
-            source = (bytes(36) + bytes(range(64)) + bytes(41) + b'\x02' + version + bytes(15)
-                      + b'\x01' + bytes(756 + 8 + 192 + 64) + (b'\x00' if ironwood else b'') + bundle
+            layout, branch = (6, 0x37a5165b) if ironwood else (5, 0xc2d6d0b4)
+            prefix = bytes(36) + bytes(range(64)) + bytes(41) + b'\x02' + version + branch.to_bytes(4, 'little')
+            prefix += bytes(11) + b'\x01'
+            source = (prefix + bytes(756 + 8 + 192 + 64) + (b'\x00' if ironwood else b'') + bundle
                       + b'\x01\x00\x00\x00\x01' + bytes(41 + 5))
             header = local_header(row, source)
             job = header | dict(kind=1)
@@ -454,19 +574,22 @@ class HistoricalReports(unittest.TestCase):
             note = '02' + 'ab' * 11 + '0100000000000000' + '00' * 544
             output = dict(outputIndex=0, plaintextVersion=2, recipient='ab' * 43, value=1)
             sapling = dict(job=header | dict(kind=10), ok=True, code='ok', recoveredOutputs=[output],
-                           saplingRecovery=[dict(rawSha256=header['rawSha256'], outputIndex=0, sdkPlaintext=note)])
+                           saplingRecovery=[dict(rawSha256=header['rawSha256'], outputIndex=0, sdkPlaintext=note,
+                                                 branchId=branch, format=layout, start=len(prefix),
+                                                 output='00' * 756, calls=[])])
             recovery = dict(job=header | dict(kind=17 if ironwood else 14), ok=True, code='ok',
                             recoveredOutputs=[dict(output, outputIndex=i, plaintextVersion=3 if ironwood else 2)
                                               for i in range(2)])
             if ironwood:
                 recovery.update(ironwoodRecovery=[dict(rawSha256=header['rawSha256'], actionIndex=i,
+                                                       branchId=branch, calls=[], action=actions[i*820:(i+1)*820].hex(),
                                                        sdkPlaintext='03' + note[2:]) for i in range(2)])
             else:
                 recovery.update(orchardPlaintexts=[note, note])
             spend = script_row(job | dict(txIndex=1, previousOutputs=[dict(value=1, scriptPubKey='')]),
-                               dict(inputIndex=0, events=[], sha256d=[]))
+                               1, branch, dict(inputIndex=0, events=[], sha256d=[]))
             suffix = (4, 7, 12, 16, 13, 9) if ironwood else (4, 7, 12, 13, 9)
-            row['normalized'].extend([script_row(job), sapling, recovery, spend,
+            row['normalized'].extend([script_row(job, layout, branch), sapling, recovery, spend,
                                       *(dict(job=header | dict(kind=k), ok=True, code='ok') for k in suffix)])
             row['normalized'][-2]['blockCommitment'] = source[68:100][::-1].hex()
             return []
@@ -501,6 +624,14 @@ class HistoricalReports(unittest.TestCase):
                 sapling['recoveredOutputs'].clear()
             elif mistake == 'sapling-trace':
                 sapling['saplingRecovery'][0].update(outputIndex=1)
+            elif mistake == 'span':
+                sapling['saplingRecovery'][0]['start'] += 1
+            elif mistake == 'output-bytes':
+                sapling['saplingRecovery'][0].update(output='01' * 756)
+            elif mistake == 'script-version':
+                rows[1]['scriptExecution']['version'] = 5 if ironwood else 6
+            elif mistake == 'script-branch':
+                rows[1]['scriptExecution']['branch'] += 1
             elif mistake == 'payout':
                 recovery['recoveredOutputs'][1].update(value=2)
             elif mistake == 'memo':
@@ -520,19 +651,61 @@ class HistoricalReports(unittest.TestCase):
                   'no-value': 'block commitment', 'orphan': 'Action inventory', 'ordinal': 'job schedule',
                   'count': 'Action inventory', 'sapling': 'recovery inventory', 'sapling-trace': 'recovery trace',
                   'payout': 'recovery plaintext', 'memo': 'recovery plaintext',
+                  'span': 'Sapling recovery span', 'output-bytes': 'original recovery bytes',
+                  'script-version': 'Script execution', 'script-branch': 'Script execution',
                   **dict.fromkeys(('cv', 'nullifier', 'rk', 'cmx', 'swap', 'repeat'), 'original Orchard/Ironwood Action')}
         for ironwood in (False, True):
             for replay in (False, True):
                 for mistake, error in errors.items():
                     with self.subTest(ironwood=ironwood, replay=replay, mistake=mistake):
                         reader = local_reader(modern=True, ironwood=ironwood)
-                        frames, request = covered_frames(prepare, replay, alter)
-                        stream = io.BytesIO(b''.join(frames))
                         if error:
                             with self.assertRaisesRegex(IncompleteReport, error):
-                                reader.read(stream, request)
+                                covered_reply(reader, prepare, replay, alter)
                         else:
-                            self.assertTrue(reader.read(stream, request).commitment)
+                            self.assertTrue(covered_reply(reader, prepare, replay, alter).commitment)
+
+    def test_orchard_coinbase_window_does_not_exclude_ordinary_orchard(self):
+        def prepare(row):
+            # One Orchard Action, either in the coinbase or in transaction 1.
+            version = bytes.fromhex('0600008098b684d8' if v6 else '050000800a27a726')
+            tx = (version + branch.to_bytes(4, 'little') + bytes(12) + b'\x01' + bytes(820)
+                  + b'\x02' + bytes(40 + 1 + 128) + (b'\x00' if v6 else b''))
+            source = bytes(141) + (b'\x02\x01' + bytes(9) if ordinary else b'\x01') + tx
+            header = local_header(row, source)
+            index = int(ordinary)
+            site, = row['localAuthorization']['action']['sites']
+            site.update(job=header | dict(kind=11, txIndex=index), txIndex=index, actionCount=1,
+                        rows=[dict(ordinal=0, cv='00' * 32, nullifier='00' * 32, rk='00' * 32, cmx='00' * 32)])
+            row['localAuthorization']['sapling'] = []
+            if ordinary:
+                row['normalized'].append(script_row(header | dict(kind=1), 1, branch))
+            row['normalized'].append(script_row(header | dict(kind=1, txIndex=index), 6 if v6 else 5, branch))
+            if not ordinary:
+                row['normalized'].append(dict(job=header | dict(kind=14), ok=True, code='ok',
+                                              recoveredOutputs=[dict(outputIndex=0, plaintextVersion=2,
+                                                                     recipient='00' * 43, value=0)],
+                                              orchardPlaintexts=['02' + '00' * 563]))
+            suffix = [4, 7] + ([12] if nu5 else []) + ([16] if cutoff else []) + ([13] if nu5 else []) + [9]
+            for kind in suffix:
+                receipt = dict(job=header | dict(kind=kind), ok=True, code='ok')
+                if kind == 13:
+                    receipt['blockCommitment'] = '00' * 32
+                row['normalized'].append(receipt)
+            return []
+
+        for nu5, cutoff, v6, ordinary in ((False, False, False, False), (True, True, False, False),
+                                          (True, True, True, False), (True, False, True, False),
+                                          (True, True, True, True)):
+            with self.subTest(nu5=nu5, cutoff=cutoff, v6=v6, ordinary=ordinary):
+                branch = 0x37a5165b if cutoff else 0xc2d6d0b4 if nu5 else 0xe9ff75a6
+                reader = local_reader(activations=dict(overwinter=1, sapling=1, blossom=1, heartwood=1, canopy=1,
+                                                       nu5=1 if nu5 else None, nu6_3=1 if cutoff else None))
+                if ordinary:
+                    self.assertTrue(covered_reply(reader, prepare, False).commitment)
+                else:
+                    with self.assertRaisesRegex(IncompleteReport, 'ineligible local Orchard coinbase'):
+                        covered_reply(reader, prepare, False)
 
     def test_noncommitting_replay_requires_its_refusal_and_associated_decision(self):
         for alter, message in (
