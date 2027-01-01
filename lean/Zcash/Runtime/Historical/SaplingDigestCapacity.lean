@@ -1,6 +1,9 @@
 module
 
 import all Init.System.ST
+import all Init.Control.Except
+import all Zcash.Transaction.Digest.V5.StagedProofs
+public import Zcash.Runtime.Historical.BranchIO
 public import Zcash.Runtime.Historical.ScriptSigningCapacity
 public import Zcash.Validation.Historical.SaplingOwnership
 public import Zcash.Validation.Historical.SaplingCheckProofs
@@ -49,10 +52,10 @@ private theorem scripts {previous : List Zcash.Validation.Historical.Output}
   exact prior p mem
 
 private theorem count5 {v : Zcash.Transaction.V5.View}
-    {previous : List Zcash.Validation.Historical.Output} {node}
-    (bound : v.inputs.length ≤ 2000000)
+    {previous : List Zcash.Validation.Historical.Output} {node limit}
+    (bound : v.inputs.length ≤ limit)
     (built : V5.tree v (V5SignatureDigest.shieldedContext previous) = .ok node) :
-    (V5SignatureDigest.shieldedContext previous).previousOutputs.length ≤ 2000000 := by
+    (V5SignatureDigest.shieldedContext previous).previousOutputs.length ≤ limit := by
   have checked : V5.checkContext v (V5SignatureDigest.shieldedContext previous) = .ok () := by
     cases check : V5.checkContext v (V5SignatureDigest.shieldedContext previous) with
     | error e => simp [V5.tree, check, bind, Except.bind] at built
@@ -60,14 +63,14 @@ private theorem count5 {v : Zcash.Transaction.V5.View}
   have valid := (V5.checkContext_valid_iff v _).mp checked
   change (if V5.isCoinbase v then _ = [] else _ = v.inputs.length ∧ _) at valid
   split at valid
-  · rw [valid]; decide
+  · simp [valid]
   · rw [valid.1]; exact bound
 
 private theorem count6 {v : Zcash.Transaction.V6.View}
-    {previous : List Zcash.Validation.Historical.Output} {node}
-    (bound : v.inputs.length ≤ 2000000)
+    {previous : List Zcash.Validation.Historical.Output} {node limit}
+    (bound : v.inputs.length ≤ limit)
     (built : V6.tree v (V6SignatureDigest.shieldedContext previous) = .ok node) :
-    (V6SignatureDigest.shieldedContext previous).previousOutputs.length ≤ 2000000 := by
+    (V6SignatureDigest.shieldedContext previous).previousOutputs.length ≤ limit := by
   have checked : V6.checkContext v (V6SignatureDigest.shieldedContext previous) = .ok () := by
     cases check : V6.checkContext v (V6SignatureDigest.shieldedContext previous) with
     | error e => simp [V6.tree, check, bind, Except.bind] at built
@@ -75,7 +78,7 @@ private theorem count6 {v : Zcash.Transaction.V6.View}
   have valid := (V6.checkContext_valid_iff v _).mp checked
   change (if V6.isCoinbase v then _ = [] else _ = v.inputs.length ∧ _) at valid
   split at valid
-  · rw [valid]; decide
+  · simp [valid]
   · rw [valid.1]; exact bound
 
 /-- The selected ZIP 244/229 frontier has a finite physical extent. The
@@ -134,22 +137,135 @@ theorem v4_within {sha raw projection prepared plan} {site : SaplingV4.Occurrenc
   V4.plan_noInputAll_within Model.hash original.wire
     (extent block shape original.indexed).2.1 built
 
-/-- One complete native realization of the same selected modern schedule.
-The transport contract is only for the existing physical frame or piece,
-not for a supplied digest, receipt result, or preimage limit. -/
-theorem native_tree {backend : ScriptBackend.Backend} (provider : ScriptBackend.BlakeProvider backend)
+/-- Budget the widest relevant leaf without constructing a maximal block or
+an enormous preimage. A transparent input needs at least 41 wire bytes.
+Its resolved spendable script contributes at most 10,003 bytes, including
+its own CompactSize prefix. This gives a 487,946,340 byte ceiling before
+subtracting the unavoidable header, coinbase and Sapling framing. -/
+theorem modern_script_preimage {sha raw projection prepared node}
+    {site : SaplingAuthorization.Occurrence}
+    (block : MixedBlockProjection.Source sha Model.hash ⟨raw, 0, raw.size⟩ projection)
+    (shape : SourceBlockShape projection.block) (original : site.Original prepared projection raw)
+    {initial} (resolved : UtxoProvenance.PreparedTrace initial prepared.before projection.block prepared)
+    (parent : ∀ origin, UtxoProvenance.Live initial origin → SourceSpendable origin.coin.output)
+    (built : SaplingAuthorization.signingTree site = .ok node) :
+    (V5.scriptPubKeysMessage (V5SignatureDigest.shieldedContext site.job.previousOutputs).previousOutputs).size
+      ≤ 10003 * (2000000 / 41) := by
+  obtain ⟨bytes, _, _⟩ := extent block shape original.original
+  let ctx := V5SignatureDigest.shieldedContext site.job.previousOutputs
+  have prior := scripts (ScriptSigningCapacity.selected_previous_scripts resolved original.context parent)
+  have count : ctx.previousOutputs.length ≤ 2000000 / 41 := by
+    cases transaction : site.transaction with
+    | v5 v =>
+      have wire : Zcash.Transaction.V5.ViewWireSpec v.cursor v v.next := by
+        simpa [transaction, ActionAuthorization.TxView.Wire] using original.wire
+      have raw : v.cursor.bytes.size ≤ 2000000 := by
+        simpa only [transaction, ActionAuthorization.TxView.supported, Zcash.Transaction.Supported.View.cursor] using bytes
+      have after := wire.advances.1.2
+      have remaining : v.cursor.remaining ≤ 2000000 := by unfold Cursor.remaining; omega
+      have success : (V5.tree v ctx).mapError (fun _ => SaplingAuthorization.Error.message) = .ok node := by
+        simpa only [SaplingAuthorization.signingTree, transaction] using built
+      cases tree : V5.tree v ctx with
+      | error e => simp [tree, Except.mapError] at success
+      | ok root =>
+        exact count5 (Nat.le_trans wire.defaultBudgetAdequate.1 (Nat.div_le_div_right remaining)) tree
+    | v6 v =>
+      have wire : Zcash.Transaction.V6.ViewWireSpec v.cursor v v.next := by
+        simpa [transaction, ActionAuthorization.TxView.Wire] using original.wire
+      have raw : v.cursor.bytes.size ≤ 2000000 := by
+        simpa only [transaction, ActionAuthorization.TxView.supported, Zcash.Transaction.Supported.View.cursor] using bytes
+      have after := wire.advances.1.2
+      have remaining : v.cursor.remaining ≤ 2000000 := by unfold Cursor.remaining; omega
+      let v6ctx := V6SignatureDigest.shieldedContext site.job.previousOutputs
+      have success : (V6.tree v v6ctx).mapError (fun _ => SaplingAuthorization.Error.message) = .ok node := by
+        simpa only [SaplingAuthorization.signingTree, transaction] using built
+      change v6ctx.previousOutputs.length ≤ _
+      cases tree : V6.tree v v6ctx with
+      | error e => simp [tree, Except.mapError] at success
+      | ok root =>
+        exact count6 (Nat.le_trans wire.defaultBudgetAdequate.1.1 (Nat.div_le_div_right remaining)) tree
+  have step (out : ByteArray) (o : V5.SpentOutput) (member : o ∈ ctx.previousOutputs) :
+      (appendVarBytes out o.scriptPubKey).size ≤ out.size + 10003 := by
+    have script := prior o member
+    have framing : compactSizeWidth o.scriptPubKey.size ≤ 3 := by
+      simp only [compactSizeWidth, ite_eq_left (show o.scriptPubKey.size ≤ 65535 by omega)]
+      split <;> decide
+    rw [appendVarBytes_size]
+    omega
+  unfold V5.scriptPubKeysMessage
+  let init := ByteArray.empty
+  have width := ScriptSigningSizes.fold_bytes _ 10003 ctx.previousOutputs step init
+  exact Nat.le_trans (by simpa only [show init.size = 0 from rfl, Nat.zero_add] using width)
+    (Nat.mul_le_mul_left 10003 count)
+open BranchProbe
+open Zcash.Transaction.Digest.V5.Staged in
+private theorem native_work {p trace live} (provider : SaplingNativeProvider p trace live)
+    (mode : p.localHash = false) {scope : Scope} (coordinates : ScopeFits scope)
+    (signing : scope.signingRequest = some 3) {limit : Nat} (storage : limit < 2 ^ 64)
+    (fuel : Nat) (work : Work) (enough : work.weight ≤ fuel) (fits : work.Fits limit) {w} (ready : live w) :
+    ∃ t, (runWorkM (blakeExchange p trace) scope limit fuel work).run w =
+      .ok (.ok (.ok (work.eval Model.hash))) t ∧ live t := by
+  induction fuel generalizing work w with
+  | zero =>
+    cases work with
+    | done => exact ⟨w, rfl, ready⟩
+    | hash => simp [Work.weight] at enough
+  | succ fuel ih =>
+    cases work with
+    | done => exact ⟨w, rfl, ready⟩
+    | hash stage person leading children suffix =>
+      let work := Work.hash stage person leading children suffix
+      obtain ⟨remaining, fill, value, weight, progress, fitted⟩ := layer_correct Model.hash scope limit work
+      obtain ⟨messages, nextFits⟩ := fitted fits
+      have positive : 0 < (work.layer scope).requests.length := progress (by simp [work, Work.weight])
+      have fewer : remaining.weight ≤ fuel := by change work.weight ≤ fuel + 1 at enough; omega
+      have planned := Batch.planWithin_ok (work.layer scope).requests messages
+      have legal := layer_fits Model.hash coordinates fits storage
+      have consumed := fill []
+      simp only [List.append_nil] at consumed
+      cases req : (work.layer scope).requests with
+      | nil => simp [req] at positive
+      | cons head tail =>
+        obtain ⟨_, _, headBound⟩ := layer_coordinates scope work head (by simp [req])
+        have site : saplingDigestBatch (head :: tail) = true := by
+          have tag : head.signingRequest = scope.signingRequest :=
+            congrArg Batch.Request.signingRequest headBound
+          simp [saplingDigestBatch, tag, signing]
+        rw [req] at legal consumed
+        obtain ⟨middle, delivered, nextReady⟩ := provider.exchange mode site legal ready
+        obtain ⟨t, finished, stillReady⟩ := ih remaining fewer nextFits nextReady
+        refine ⟨t, ?_, stillReady⟩
+        change (runWorkM (blakeExchange p trace) scope limit (fuel + 1) work).run w = _
+        unfold runWorkM
+        dsimp only
+        rw [planned, req]
+        change EST.bind (blakeExchange p trace (head :: tail)).run (ExceptT.bindCont _) w = _
+        simp only [EST.bind, delivered, ExceptT.bindCont,
+          Batch.check_truthful (ConcreteBlake.exchange_truth (head :: tail))]
+        rw [show (work.layer scope).fill ((head :: tail).map (fun r : Batch.Request =>
+          Model.hash r.personalization r.input)) = some (remaining, []) from consumed]
+        rw [value] at finished
+        exact finished
+
+/-- The selected source tree runs through the actual native dispatcher.
+Ordinary and streamed frontiers may alternate; only the reached physical
+provider services and process availability are assumed. -/
+theorem native_tree {p trace live} (provider : SaplingNativeProvider p trace live) (mode : p.localHash = false)
     {sha raw projection prepared job node} {site : SaplingAuthorization.Occurrence}
     (block : MixedBlockProjection.Source sha Model.hash ⟨raw, 0, raw.size⟩ projection)
     (shape : SourceBlockShape projection.block) (original : site.Original prepared projection raw)
     {initial} (resolved : UtxoProvenance.PreparedTrace initial prepared.before projection.block prepared)
     (parent : ∀ origin, UtxoProvenance.Live initial origin → SourceSpendable origin.coin.output)
     (jobBound : job < 2 ^ 64) (built : SaplingAuthorization.signingTree site = .ok node)
-    {w} (ready : provider.idle w) :
-    ∃ t, Zcash.Transaction.Digest.V5.Staged.runSelectedM backend.blake
-        (SaplingAuthorization.signingScope job site) node w = .ok (.ok (node.eval Model.hash)) t ∧
-      provider.idle t := by
+    {w} (ready : live w) :
+    ∃ t, (Zcash.Transaction.Digest.V5.Staged.runSelectedM (blakeExchange p trace)
+        (SaplingAuthorization.signingScope job site) node).run w = .ok (.ok (.ok (node.eval Model.hash))) t ∧ live t := by
+  open Zcash.Transaction.Digest.V5.Staged in
   obtain ⟨coords, storage⟩ := modern_extent block shape original resolved parent jobBound built
-  exact run_selected Model.hash ConcreteBlake.exchange ConcreteBlake.exchange_truth backend.blake
-    (fun _ fits _ ready => ScriptBackend.blake_complete provider fits ready) coords storage ready
+  have signing : (SaplingAuthorization.signingScope job site).signingRequest = some 3 := by
+    cases site.transaction <;> rfl
+  obtain ⟨t, ran, idle⟩ := native_work provider mode coords signing storage _ (compile node)
+    (Nat.le_refl _) (within_required node) ready
+  exact ⟨t, by simpa only [runSelectedM, required, compile_eval] using ran, idle⟩
 
 end Zcash.Runtime.Historical.SaplingDigestCapacity

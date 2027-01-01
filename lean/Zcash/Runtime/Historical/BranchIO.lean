@@ -81,6 +81,45 @@ theorem blakeExchange_sapling_native {p : Providers} {trace requests}
   rw [start]
   exact finished
 
+/-- Demand-local services for the two different native adapters. Ordinary
+frontiers retain the one-shot primitive and its audit. Wide frontiers open
+and retire an incremental provider whose contract is on physical frames. -/
+structure SaplingNativeProvider (p : Providers) (trace : IO.Ref (List Lean.Json))
+    (live : ST.Internal.Void IO.RealWorld → Prop) : Prop where
+  ordinary : ∀ requests, requests ≠ [] → saplingDigestBatch requests = true →
+    saplingPartition requests = false →
+    (∀ r ∈ requests, ScriptBackend.BlakeFits r ∧ r.input.size ≤ Zcash.Primitives.Blake2b256.Batch.maxInputBytes) →
+    ∀ w, live w → ∃ t,
+      (Zcash.Runtime.SignatureDigest.exchange p.blake trace requests).run w =
+        .ok (.ok (ConcreteBlake.exchange requests)) t ∧ live t
+  incremental : ∀ w, live w → ∃ backend opened,
+    ScriptBackend.Backend.create p.note.path w = .ok backend opened ∧
+    ∃ provider : ScriptBackend.BlakeProvider backend, provider.idle opened ∧
+      ∀ u, provider.idle u → ∃ t, backend.stop u = .ok () t ∧ live t
+
+/-- Dispatch each reached frontier separately, without a prior assumption
+that the tree stays on one adapter. -/
+theorem SaplingNativeProvider.exchange {p trace live} (provider : SaplingNativeProvider p trace live)
+    (mode : p.localHash = false) {requests} (site : saplingDigestBatch requests = true)
+    (legal : ∀ r ∈ requests, ScriptBackend.BlakeFits r) {w} (ready : live w) :
+    ∃ t, (blakeExchange p trace requests).run w = .ok (.ok (ConcreteBlake.exchange requests)) t ∧ live t := by
+  cases wide : saplingPartition requests with
+  | true =>
+    obtain ⟨backend, opened, start, stream, idle, stop⟩ := provider.incremental w ready
+    exact blakeExchange_sapling_native mode site wide legal start stream idle stop
+  | false =>
+    have nonempty : requests ≠ [] := by rintro rfl; cases site
+    have small : ∀ r ∈ requests, r.input.size ≤ Zcash.Primitives.Blake2b256.Batch.maxInputBytes := by
+      intro r mem
+      exact Nat.le_of_not_gt fun large => Bool.noConfusion (wide.symm.trans (saplingPartition_of_large mem large))
+    obtain ⟨t, ran, idle⟩ := provider.ordinary requests nonempty site wide (fun r mem =>
+      ⟨legal r mem, small r mem⟩) w ready
+    refine ⟨t, ?_, idle⟩
+    simp only [blakeExchange, site, mode, wide, Bool.false_eq_true, ↓reduceIte]
+    change EST.bind (Zcash.Runtime.SignatureDigest.exchange p.blake trace requests).run _ w = _
+    simp only [EST.bind, ran]
+    rfl
+
 /-- Both returned values came from one sequential IO execution. -/
 theorem returned_then {first : IO α} {next : α → IO β} {a b}
     (ran : Returned (do let x ← first; let y ← next x; pure (x,y)) (a,b)) :

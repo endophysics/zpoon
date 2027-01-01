@@ -156,27 +156,23 @@ public def saplingPartition (requests : List Blake2b256.Batch.Request) : Bool :=
 
 /-- Preserve the ordinary primitive and its audit. A larger Sapling frontier
 uses the existing ordered native partitioner/incremental hasher, never a
-local substitution. The explicitly selected concrete actor has no wire frame. -/
+local substitution. The explicitly selected concrete actor has no wire
+coordinates or frame to serialize; the callers still check their plans. -/
 public def blakeExchange (p : Providers) (trace : IO.Ref (List Json))
     (requests : List Blake2b256.Batch.Request) : Transport (List Blake2b256.Batch.Reply) := ExceptT.mk do
+  if p.localHash then return .ok (ConcreteBlake.exchange requests)
   if saplingDigestBatch requests then
-    if p.localHash then return .ok (ConcreteBlake.exchange requests)
     if saplingPartition requests then
       return ← streamDigest p.note.path requests
-  else if p.localHash then
-    if requests.isEmpty then return .ok []
-    if requests.any (fun r => r.input.size > Blake2b256.Batch.maxInputBytes) then return .error .resource
-    if let .error _ ← (SignatureDigest.envelope requests).run then return .error .resource
-    return .ok (ConcreteBlake.exchange requests)
   match ← (SignatureDigest.exchange p.blake trace requests).run with
   | .error .transportLimit | .error .requestLimit => return .error .resource
   | .error _ => return .error .provider
   | .ok replies => return .ok replies
 
-public theorem blakeExchange_sapling_concrete {p : Providers} {trace requests}
-    (mode : p.localHash = true) (site : saplingDigestBatch requests = true) :
+public theorem blakeExchange_concrete {p : Providers} {trace requests}
+    (mode : p.localHash = true) :
     (blakeExchange p trace requests).run = pure (.ok (ConcreteBlake.exchange requests)) := by
-  simp [blakeExchange, mode, site]
+  simp [blakeExchange, mode]
 
 private def backendCore (p : Providers) : IO (Backend Transport) := do
   let job ← p.sequence.modifyGet fun n => (n + 1, n + 1)
