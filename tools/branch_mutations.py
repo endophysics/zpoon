@@ -33,11 +33,27 @@ ACTOR_MUTANTS = {
         '  if !Sigops.agrees scope.commitments.projection scope.prepared receipts then throw .sigopsProvider\n',
         ''),
     'atomic-prefix': (EXEC,
-        '| .error e => return .error ⟨e, progress, work.generation⟩',
-        '| .error e => if progress > 0 then return .ok work else return .error ⟨e, progress, work.generation⟩'),
+        '    (blocks : List Candidate) : m Outcome :=\n'
+        '  Zcash.Chain.Retained.switchM Controller.generation Controller.active Controller.mk\n'
+        '    retire rewind (rebuildM check) settle c keys blocks',
+        '    (blocks : List Candidate) : m Outcome := do\n'
+        '  match rewind c.generation c.active keys with\n'
+        '  | .error reason => return ⟨retire c, some reason, 0⟩\n'
+        '  | .ok base =>\n'
+        '    let traced : Checker (StateT (Option Controller) m) := fun work input => do\n'
+        '      let checked ← liftM (check work input)\n'
+        '      if let .ok accepted := checked then set (some (install accepted))\n'
+        '      return checked\n'
+        '    let (result, saved) ← (rebuildM traced ⟨base, c.generation⟩ 0 blocks).run none\n'
+        '    let settled := settle c blocks.length result\n'
+        '    if let (.error _, some checked) := (result, saved) then\n'
+        '      return { settled with published := ⟨checked.active, settled.published.generation⟩ }\n'
+        '    return settled'),
     'old-retirement': (EXEC,
-        '⟨⟨original.active, stop.issued + 1⟩, some stop.reason, stop.progress⟩',
-        '⟨retire original, some stop.reason, stop.progress⟩'),
+        '  Zcash.Chain.Retained.settle (fun c generation => ⟨c.active, generation⟩) retire original count',
+        '  fun result => match result with\n'
+        '  | .error stop => ⟨retire original, some stop.reason, stop.progress⟩\n'
+        '  | .ok _ => Zcash.Chain.Retained.settle (fun c generation => ⟨c.active, generation⟩) retire original count result'),
 }
 NAMES = ('positive', 'profile', 'height', 'tip', 'work', 'headers', 'utxo-value',
          'sprout-anchor-value', 'sprout-nullifier', 'sapling-anchor',
@@ -257,7 +273,8 @@ def actor_outcomes(name, baseline, mutant=None):
                 first['state'] == failed['state'] == refused['state'], 'retirement baseline did not refuse delayed work')
         if mutant is not None:
             trial, delivered = mutant[2:]
-            require(mutant[:2] == baseline[:2] and trial['code'] == 'receipt' and trial['progress'] == 1 and
+            require(branch_sessions.same_rows(mutant[:2], baseline[:2]) and
+                    trial['code'] == 'receipt' and trial['progress'] == 1 and
                     trial['state'] == first['state'] and trial['issued'] == [1, 2] and trial['generation'] == 2 and
                     trial['captured'] == {**failed['captured'], 'current': True} and
                     delivered['status'] == 'ok' and delivered['height'] == 2 and delivered['progress'] == 1 and
@@ -274,7 +291,7 @@ def actor_outcomes(name, baseline, mutant=None):
                 len(prior) == 1 and len(spent) == 2 and prior[0] in spent, 'wrong Orchard rollback baseline')
         if mutant is not None:
             bad = mutant[-1]
-            require(mutant[:-1] == baseline[:-1] and bad['status'] == 'ok' and
+            require(branch_sessions.same_rows(mutant[:-1], baseline[:-1]) and bad['status'] == 'ok' and
                     bad['occurrence'] == common['occurrence'] and bad['tip'] == common['tip'] and
                     bad['state']['maps'] == {**common['state']['maps'], 'orchardNullifiers': spent},
                     'discarded Orchard spend not retained at intended cut')
@@ -293,9 +310,13 @@ def actor_outcomes(name, baseline, mutant=None):
                 mutant[1]['state'] == baseline[2]['state'],
                 'poisoned receipt did not bypass the finisher as intended')
     elif name == 'atomic-prefix':
-        require(len(mutant) == 5 and mutant[2]['status'] == 'ok' and
-                mutant[3]['status'] == 'ok' and mutant[3]['state'] == baseline[4]['state'],
-                'accepted speculative prefix was not published as intended')
+        require(len(mutant) == 5, 'wrong atomic-prefix reply count')
+        leaked = mutant[3]
+        require(branch_sessions.same_rows(mutant[:3], baseline[:3]) and
+                leaked['status'] == 'refused' and leaked['code'] == 'prepare' and
+                leaked['progress'] == 1 and leaked['publication'] is None and
+                leaked['state'] == baseline[4]['state'],
+                'accepted speculative prefix did not leak despite the switch refusal')
 
 
 def run(root: Path, output: Path, authority: Path):

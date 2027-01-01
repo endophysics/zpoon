@@ -132,6 +132,16 @@ def _strict_equal(actual: object, expected: object, path: str = "$") -> None:
         raise QualificationError(f"{path}: JSON value differs")
 
 
+def _strict_projection(record: Json, envelope: Json, path: str) -> Json:
+    """Check every envelope field, retaining all other fields for exact comparison."""
+    for key, expected in envelope.items():
+        field = f"{path}.{key}"
+        if key not in record:
+            raise QualificationError(f"{field}: missing envelope field")
+        _strict_equal(record[key], expected, field)
+    return {key: value for key, value in record.items() if key not in envelope}
+
+
 def _expect_refusal(action: Callable[[], None], label: str) -> str:
     try:
         action()

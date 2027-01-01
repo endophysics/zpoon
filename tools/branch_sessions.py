@@ -1,7 +1,7 @@
 """One original-byte actor process per history; retain exact requests and replies."""
 from array import array
 from collections.abc import Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from itertools import chain
 import json
 import os
@@ -10,7 +10,7 @@ import subprocess
 from threading import Timer
 import time
 
-from historical_reports import HistoricalReader
+from historical_reports import CaptureFailure, HistoricalReader
 from report_transport import UNBOUND_REQUEST, IncompleteReport, decode_frame, identical, iter_wire, require
 from review_transport import load, unique
 
@@ -111,6 +111,38 @@ class BranchRows(Sequence):
         return self.report(key).body
 
 
+def same_rows(left, right):
+    """Compare exact-length row views without collecting decoded reports."""
+    return len(left) == len(right) and all(identical(a, b) for a, b in zip(left, right))
+
+
+class RowOverlay(Sequence):
+    """Replace one decoded row while leaving the underlying capture untouched."""
+    def __init__(self, rows, index, replacement):
+        self.rows, self.index, self.replacement = rows, range(len(rows))[index], replacement
+
+    def __len__(self):
+        return len(self.rows)
+
+    def __iter__(self):
+        for i, row in enumerate(self.rows):
+            yield self.replacement if i == self.index else row
+
+    def __getitem__(self, key):
+        indices = range(len(self))
+        if isinstance(key, slice):
+            view = self.rows[key]
+            selected = indices[key]
+            return RowOverlay(view, selected.index(self.index), self.replacement) if self.index in selected else view
+        i = indices[key]
+        return self.replacement if i == self.index else self.rows[i]
+
+
+def empty_report_evidence():
+    return dict(publication=None, attempts=[],
+                diagnostics=dict(retained=0, dropped=0, retainedBytes=0, spoolBytes=0))
+
+
 def run(root, command, output, mode, initialize, commands, env=None, *, unavailable_sha=False):
     output.mkdir(parents=True, exist_ok=False)
     init, requests, replies = (output / name for name in ('initialize.jsonl', 'input.jsonl', 'output.jsonl'))
@@ -186,11 +218,21 @@ class HistoricalTranscript:
                 self.child.stdin.close()
                 self.reader.finish(self.replies, capture=self.capture)
                 self.reader.exited(self.child.wait())
+            except IncompleteReport:
+                # A buffered close must not mask a classified delivery/capture failure.
+                self._stop_capture()
+                raise
             finally:
                 if timer is not None:
                     timer.cancel()
                 if self.child.poll() is None:
                     self.child.kill()
+
+    def _stop_capture(self):
+        capture, self.capture = self.capture, None
+        if capture is not None:
+            with suppress(OSError):
+                capture.close()
 
     def ask(self, row=None):
         return self.report(row).body
@@ -209,7 +251,13 @@ class HistoricalTranscript:
                     self.child.stdin.flush()
                 except BrokenPipeError as error:
                     raise IncompleteReport(self.reader.invocation, None, error) from error
-        return self.reader.read(self.replies, row, capture=self.capture)
+        try:
+            return self.reader.read(self.replies, row, capture=self.capture)
+        except CaptureFailure:
+            # The validated report is in the exception and the reader has
+            # already advanced. A torn local tape must not capture later replies.
+            self._stop_capture()
+            raise
 
 
 def live(op, generation, owner, response):

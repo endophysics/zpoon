@@ -2,11 +2,13 @@
 from copy import deepcopy
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import shielded_witness_history as history
 from historical_note_tree_reference import EMPTY_ROOT
+from historical_reports import PROTOCOL
 
 
 def node(i):
@@ -110,6 +112,64 @@ class PublishedStateTests(unittest.TestCase):
             self.assertIs(empty(h)['pools'][pool]['active'], True)
         with self.assertRaisesRegex(ValueError, 'unavailable'):
             history.check_published(None, empty(107), 'missing')
+
+
+def framed_read(invocation, op, body):
+    common = dict(protocol=PROTOCOL, invocation=invocation)
+    outcome = dict(common, event='outcome', owner=[0], status=body['status'], progress=0, committed=False)
+    if op is not None:
+        outcome['operation'] = op
+    logical = history.encode(dict(body, progress=0, publication=None, attempts=[],
+                                  diagnostics=dict(retained=0, dropped=0, retainedBytes=0, spoolBytes=0)))[:-1]
+    chunk = history.encode(dict(common, event='chunk', offset=0, hex=logical.hex()))
+    complete = dict(common, event='complete', bytes=len(logical),
+                    highWater=dict(inputFrameBytes=0, outputFrameBytes=len(chunk), outputPayloadBytes=len(logical)))
+    return history.encode(outcome) + chunk + history.encode(complete)
+
+
+class WitnessReplyTests(unittest.TestCase):
+    def test_detached_source_witness_and_refusals_remain_exact(self):
+        scope = dict(generation=0, cut=0, tip=node(100))
+        request = dict(op='witness', generation=0, table=[], queries=[
+            dict(pool='orchard', position=0, cut=0, start=0, end=0, nullifier=history.ZERO)])
+        root = history.displayed(EMPTY_ROOT)
+        pools = {p: dict(root=root, events=[]) for p in history.POOLS}
+        cases = [
+            ('genesis', None, dict(status='initialized', generation=0)),
+            ('source', dict(op='witnessSource'), dict(scope, status='ok', pools=pools)),
+            ('stale', dict(request, generation=9), dict(scope, status='refused', code='stale')),
+            ('unavailable', request, dict(scope, status='refused', code='unavailable')),
+            ('success', request, dict(scope, status='ok', results=[dict(path=None, absence=dict(status='absent'))])),
+        ]
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            history.put_rows(path/'steps.jsonl', (dict(actor='branch', label=label) for label, _, _ in cases))
+            history.put_rows(path/'input.jsonl', (query for _, query, _ in cases if query is not None))
+            with (path/'output.jsonl').open('wb') as stream:
+                for invocation, (_, query, expected) in enumerate(cases):
+                    stream.write(framed_read(invocation, query['op'] if query is not None else None, expected))
+            for actor in ('native', 'sdk'):
+                for direction in ('input', 'output'):
+                    (path/f'{actor}.{direction}.jsonl').touch()
+
+            def consume(overrides=()):
+                replay = history.Replay(path, overrides)
+                for label, query, expected in cases:
+                    reply = replay.exchange('branch', label, query)
+                    if label == 'source':
+                        history.check_witness_source(reply, scope, {p: [root] for p in pools},
+                                                     {p: [] for p in pools}, label)
+                    elif query is not None:
+                        history.equal(reply, expected, label)
+                replay.finish()
+
+            consume()
+            for label, _, _ in cases[1:]:
+                with self.subTest(operation=label), self.assertRaisesRegex(ValueError, 'JSON key set differs'):
+                    consume([(('branch', label), lambda row: dict(row, extra=None))])
+            with self.assertRaisesRegex(ValueError, 'read-only envelope.diagnostics.spoolBytes'):
+                consume([(('branch', 'source'),
+                          lambda row: dict(row, diagnostics=dict(row['diagnostics'], spoolBytes=1)))])
 
 
 if __name__ == '__main__':
