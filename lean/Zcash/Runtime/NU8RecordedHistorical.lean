@@ -147,6 +147,96 @@ theorem prepared_local_historical {old : BranchProbe.Providers} {p : NU8Acceptan
   · intro result u ⟨hu,valid⟩
     exact (refs.read log u hu).bind fun _ _ h => At.pure ⟨h,valid⟩
 
+/-- The selected historical over-budget call still records the original
+source, parent and issued ordinal. It does not allocate a proof job. -/
+def historicalQuotaRow (old : BranchProbe.Providers) (p : NU8Acceptance.Providers)
+    (action : NU8AttemptCapacity.Action) (session : Nat) (c : Branch.Controller)
+    (x : Branch.Candidate) : Report.AttemptRecord :=
+  let extra := NU8Prefix.attemptFields old.execution ++ []
+  let sapling := if p.localSapling.isSome then ("saplingProofMode",.str "local-sapling") :: extra else extra
+  let authorization := match action.map NU8Acceptance.historicalAction with
+    | none => sapling
+    | some policy => ("ironwoodProofMode",.str policy.mode.name) :: sapling
+  let fields := if old.script.enabled then ("scriptMode",.str old.script.name) :: authorization else authorization
+  ⟨.mkObj ([("session",toJson session),("generation",toJson c.generation),
+    ("parent",.str c.active.state.tip.displayHex),("height",toJson (c.active.state.height + 1)),
+    ("receivedAt",toJson x.source.receivedAt),("profile",.str c.active.state.profile.profileSha256),
+    ("raw",.str (NU8Prefix.sourceDigest x.source.raw)),("phase",.str "historical"),
+    ("status",.str (BranchProbe.code .resource))] ++ fields), []⟩
+
+/-- Exclusive access to a fresh diagnostic cell, for one push followed by
+its read. This is a reference fact, not a worker result or a spool append. -/
+def FreshTraceRead (live : World → Prop) (s : World) : Prop :=
+  ∀ log u v row, (IO.mkRef (#[] : Array Json) : IO (IO.Ref (Array Json))) s = .ok log u →
+    (log.modify (·.push row) : IO Unit) u = .ok () v → live v →
+    At (log.get : IO (Array Json)) v (fun rows w => rows = #[row] ∧ live w)
+
+theorem prepared_local_historical_quota {old : BranchProbe.Providers} {p : NU8Acceptance.Providers} {action config}
+    {memo : Option (IO.Ref ProtocolSinsemilla.Memo)} {budget session c x s live}
+    (selected : old.execution = some config) (refs : NU8AttemptCapacity.References live)
+    (trace : FreshTraceRead live s) (short : budget ≤ c.generation) (initial : live s) :
+    At (historicalPreparation old p action memo budget session c x) s
+      (fun pair t => live t ∧ pair = (.error .resource,historicalQuotaRow old p action session c x)) := by
+  unfold historicalPreparation NU8Selection.observedHistoricalPrepare
+  apply (capture (refs.allocOwned (#[] : Array Json) s initial)).bind
+  intro log u ⟨allocated,owned,alive⟩
+  have stop : (BranchProbe.attemptWith old budget id true (action.map NU8Acceptance.historicalAction) c x) =
+      pure (.error .resource) := by
+    simp only [BranchProbe.attemptWith,short,↓reduceIte]
+  let row := historicalQuotaRow old p action session c x
+  apply At.bind (p := fun r v => r = .error .resource ∧ live v ∧
+    (log.modify (·.push row.fields) : IO Unit) u = .ok () v)
+  · simp only [NU8Selection.authorizedValidators,NU8Selection.validators,selected,NU8Selection.historicalLocal,stop]
+    apply At.bind (p := fun r t => r = .error .resource ∧ t = u) (At.pure ⟨rfl,rfl⟩)
+    intro result v ⟨refused,atU⟩
+    subst result v
+    have observed : At (do
+        log.modify (·.push row.fields)
+        return (.error .resource : Except Branch.Failure (Branch.Checked c x))) u
+        (fun r v => r = .error .resource ∧ live v ∧
+          (log.modify (·.push row.fields) : IO Unit) u = .ok () v) := by
+      apply (capture (refs.modify log (·.push row.fields) owned u alive)).bind
+      rintro _ _ ⟨wrote,active⟩
+      exact At.pure ⟨rfl,active,wrote⟩
+    cases action <;> cases script : old.script.enabled <;> cases sapling : p.localSapling.isSome <;>
+      simpa [row,historicalQuotaRow,selected,script,sapling] using observed
+  · rintro _ v ⟨rfl,active,wrote⟩
+    apply (trace log u v _ allocated wrote active).bind
+    rintro _ w ⟨rfl,alive⟩
+    exact At.pure ⟨alive,rfl⟩
+
+/-- A historical quota stop has a real, accepted mandatory row, unlike
+modern quota preflight. The row is for this exact reached original. -/
+def HistoricalQuotaRecorded (old : BranchProbe.Providers) (p : NU8Acceptance.Providers)
+    (action : NU8AttemptCapacity.Action) (attempts : Report.Attempts)
+    (memo : Option (IO.Ref ProtocolSinsemilla.Memo)) (budget session : Nat)
+    (c : Branch.Controller) (x : Branch.Candidate) (s t : World) : Prop :=
+  let row := historicalQuotaRow old p action session c x
+  ∃ u, historicalPreparation old p action memo budget session c x s =
+    .ok (.error .resource,row) u ∧ attempts.record row u = .ok true t
+
+theorem reached_historical_quota {old : BranchProbe.Providers} {p action attempts memo}
+    {config budget session c x s live} {host : Vector}
+    (selected : old.execution = some config) (refs : NU8AttemptCapacity.References live)
+    (trace : FreshTraceRead live s) (short : budget ≤ c.generation) (initial : live s)
+    (spool : ModernSpool live attempts
+      (historicalPreparation old p action memo budget session c x) s host) :
+    At ((recordedValidators old p action attempts id (fun _ => none) memo budget).historical session c x) s
+      (fun result t => live t ∧ result = .error .resource ∧
+        HistoricalQuotaRecorded old p action attempts memo budget session c x s t) := by
+  obtain ⟨_,u,reached,alive,same⟩ := prepared_local_historical_quota selected refs trace short initial
+  rw [same] at reached
+  let row := historicalQuotaRow old p action session c x
+  obtain ⟨cut,observed,bytes,read,measured,reserve⟩ := spool.reserve (.error .resource) row u reached alive
+  obtain ⟨t,wrote⟩ := attempts_record_available
+    (spool.append (.error .resource) row u reached alive cut observed bytes read measured reserve)
+  refine ⟨.error .resource,t,?_,spool.after _ row u t reached alive wrote,rfl,u,reached,wrote⟩
+  change EST.bind (historicalPreparation old p action memo budget session c x)
+    (fun pair => do
+      if ← attempts.record pair.2 then return pair.1
+      return .error .resource) s = _
+  exact bind_run reached (bind_run wrote rfl)
+
 /-- Charge the row cut that belongs to this historical owner. A missing
 spool append is never reinterpreted as a successful candidate. -/
 theorem reached_historical {old p action attempts memo budget session c x s host live}

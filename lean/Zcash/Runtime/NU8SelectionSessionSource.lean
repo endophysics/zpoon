@@ -1,8 +1,8 @@
 module
 
-public import Zcash.Runtime.NU8SelectionSessionWire
 public import Zcash.Runtime.NU8CapacityCharged
 public import Zcash.Runtime.NU8HistoricalDelivery
+import all Zcash.Runtime.NU8CapacityCharged
 import all Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8RouteCapacity
 import all Zcash.Experimental.NU8.Selection.Path
@@ -15,8 +15,27 @@ namespace Zcash.Runtime.NU8Capacity.Selection
 
 open Lean Zcash.Chain.Historical Zcash.Experimental.NU8 Acceptance Resources.RouteCapacity
 open Zcash.Experimental.NU8.Selection
+open Zcash.Chain.Historical.Selection (Status)
 open Zcash.Experimental.NU8.Parallel.SpendBatch (OwnedEntry)
-open Zcash.Runtime.Historical
+open Zcash.Runtime.Historical NU8BatchPublication NU8MonetaryPublication
+
+/-- Payment is derived from the exact selected inner worker and its actual
+owner retirement, never from a caller's classification of accepted rows. -/
+theorem recorded_local_modern_paid {e : Endpoint} {oldBook : Book} {c : Controller} {x : Request}
+    {d budget log check s t out}
+    (providers : e.providers = d.providers) (chosen : e.action = some check)
+    (ran : (e.validators (oldBook.current.generation + budget)).modern c.session (modernScope c x) s =
+      .ok (.ok out) t)
+    (retirement : ∀ observed :
+      (recordedSelector d ⟨e.historical,log,e.memo,budget⟩ (some check) e.attempts oldBook).modern
+        c.session (modernScope c x) s = .ok (.ok out) t,
+      ActionCallRetirement d ⟨e.historical,log,e.memo,budget⟩ check e.attempts oldBook
+        (.modern c.session (modernScope c x) out) s t observed) :
+    ∀ entry ∈ out.assurance.entries, d.Paid entry := by
+  have observed : (recordedSelector d ⟨e.historical,log,e.memo,budget⟩ (some check) e.attempts oldBook).modern
+      c.session (modernScope c x) s = .ok (.ok out) t := by
+    simpa only [Endpoint.validators,recordedSelector,recordedSelectionChecks,recordedValidators,providers,chosen] using ran
+  exact action_paid_call (call := .modern c.session (modernScope c x) out) (retirement observed)
 
 /-- Source at one reached contender or private replacement occurrence. The
 positive constructors take the same selected source/host supplies as the
@@ -107,6 +126,13 @@ theorem selector_route_refuses {v : Validators IO} {c x s why} (lane : route c.a
   simp only [checkM,lane]
   rfl
 
+theorem selector_historical_refuses {v : Validators IO} {c x s t why}
+    (lane : route c.active.image = .ok .historical)
+    (ran : v.historical c.session (historicalParent c) x.block s = .ok (.error why) t) :
+    checkM v c x s = .ok (.error (.historical why)) t := by
+  simp only [checkM,lane]
+  exact bind_run ran rfl
+
 theorem selector_modern_refuses {v : Validators IO} {c x s t why}
     (lane : route c.active.image = .ok .activation ∨ route c.active.image = .ok .modern)
     (empty : x.block.receipts.isEmpty = true)
@@ -120,6 +146,137 @@ theorem selector_rebuild_cons {v : Validators IO} {c x ok s t xs n out u}
     rebuildM v c n (x :: xs) s = .ok out u := by
   simp only [rebuildM,Zcash.Chain.Retained.rebuildM]
   exact bind_run first rest
+
+/-- Source outcome for the actual registry/validator return. Registry
+refusals never dispatch; a reached refusal retires the owner without
+adding a child; a checked contender retains its exact original and parent. -/
+inductive SelectorCompletionOutcome (e : Endpoint) (m : Meaning) (recipes : SourcePlan)
+    (root : Branch.Path) (paid : OwnedEntry → Prop) (book : Book) (key : Owner) (x : Request)
+    (budget : Nat) (s t : World) : Book × Status → Prop where
+  | registry (status : Status) (lookup : checkedAt book key x = .error status) (world : t = s) :
+      SelectorCompletionOutcome e m recipes root paid book key x budget s t (book,status)
+  | refused (parent : Tip) (reason : Refusal) (lookup : checkedAt book key x = .ok parent)
+      (ran : checkM (e.validators (book.current.generation + budget)) (parentAt book parent) x s =
+        .ok (.error reason) t) :
+      SelectorCompletionOutcome e m recipes root paid book key x budget s t (attempted book,classify reason)
+  | checked (parent : Tip) (ok : Checked (parentAt book parent) x) (lookup : checkedAt book key x = .ok parent)
+      (ran : checkM (e.validators (book.current.generation + budget)) (parentAt book parent) x s =
+        .ok (.ok ok) t)
+      (source : RetainedPath m recipes root paid book.current.session (install ok).active) :
+      SelectorCompletionOutcome e m recipes root paid book key x budget s t
+        ({attempted book with tips := ⟨x.rank,(install ok).active⟩ :: book.tips},.checked)
+
+/-- One source fingerprint in a diagnostic, with the original buffer
+retained. This is separate from the measured serialized spool row. -/
+def selectorDiagnosticNeed (raw : ByteArray) : Vector
+  | .inputBytes => raw.size
+  | .scratchBytes => 2 * raw.size + 512
+  | .work .rootCallsReserved => 1
+  | .work .rootBytesReserved => raw.size
+  | .work .rootBlocksReserved => (raw.size + 72) / 64
+  | _ => 0
+
+def historicalQuotaNeed (x : Request) (cut : ReportRefinement.AttemptCut) (width : Nat) : Vector :=
+  historicalEdgeNeed x cut width (selectorDiagnosticNeed x.block.source.raw)
+
+private def selectorEarlyTally (q : Scope) (ready : Bool) : Vector
+  | .stateCells => Resources.Attempt.stateSize q.before
+  | .work unit => Resources.Attempt.preparation q (Resources.ResolutionRoute.budget Digest.sha q) unit +
+      (if ready then Resources.Attempt.opening q 0 0 unit else 0)
+  | _ => 0
+
+/-- Prefix reservation even when no source successor exists. The existing
+meter prices resolution on failure; a reached header has the original
+prepared workspace but no authorization collector or header exchange. -/
+@[no_expose] def selectorEarlyWork (q : Scope) : Vector :=
+  let fuel := Resources.ResolutionRoute.budget Digest.sha q
+  let pre := Resources.Attempt.preparation q fuel
+  if Supported q then
+    let resolved := Economics.staged (Digest.send Digest.sha) q
+    let space := match resolved with
+      | .error _ => workspace (pre .materializationReserved + pre .rootBytesReserved) 0
+      | .ok candidate => Workspace.reserve candidate.prepared.flight candidate.prepared.proposal
+    schedule [space, selectorEarlyTally q resolved.isOk]
+  else zero
+
+theorem selectorEarlyWork_preparation {q host} (admitted : Supported q)
+    (room : Covers host (selectorEarlyWork q)) (unit : Resources.Attempt.UnitOfWork) :
+    (Resources.Attempt.prepare Digest.sha q).spent unit ≤ host (.work unit) := by
+  have reserved : Covers host (selectorEarlyTally q (Economics.staged (Digest.send Digest.sha) q).isOk) := by
+    apply room.trans
+    unfold selectorEarlyWork
+    rw [ite_eq_left admitted]
+    exact schedule_member (by simp)
+  exact ((Resources.Attempt.prepare_bound Digest.sha q unit).trans (Nat.le_add_right ..)).trans
+    (reserved (.work unit))
+
+theorem selectorEarlyWork_headerWorkspace {q host candidate} (admitted : Supported q)
+    (resolved : Economics.staged (Digest.send Digest.sha) q = .ok candidate)
+    (room : Covers host (selectorEarlyWork q)) :
+    Covers host (Workspace.reserve candidate.prepared.flight candidate.prepared.proposal) := by
+  apply room.trans
+  unfold selectorEarlyWork
+  rw [ite_eq_left admitted, resolved]
+  exact schedule_member (by simp)
+
+/-- Why the reached check stopped. In the historical quota arm the exact
+diagnostic was appended in the same call that refused the candidate. -/
+inductive SelectorStopCause where
+  | route (reason : Refusal)
+  | modernQuota
+  | early (reason : Failure)
+  | historicalQuota
+
+def SelectorStopCause.reason : SelectorStopCause → Refusal
+  | .route reason => reason
+  | .modernQuota => .modern (.operational "attempt budget")
+  | .early reason => .modern reason
+  | .historicalQuota => .historical .resource
+
+inductive SelectorStopCause.Reached (e : Endpoint) (limit : Nat) (c : Controller) (x : Request)
+    (s : World) : World → SelectorStopCause → Prop where
+  | route {why : Refusal} (bad : Zcash.Experimental.NU8.Selection.route c.active.image = .error why) :
+      SelectorStopCause.Reached e limit c x s s (.route why)
+  | modernQuota (lane : Zcash.Experimental.NU8.Selection.route c.active.image = .ok .activation ∨
+      Zcash.Experimental.NU8.Selection.route c.active.image = .ok .modern)
+      (short : limit ≤ c.generation) :
+      SelectorStopCause.Reached e limit c x s s .modernQuota
+  | early {why : Failure} (source :
+      (¬ Supported (modernScope c x) ∧ why = domainFailure (modernScope c x)) ∨
+      (Supported (modernScope c x) ∧ Economics.staged (Digest.send Digest.sha) (modernScope c x) = .error why) ∨
+      (Supported (modernScope c x) ∧ ∃ candidate,
+        Economics.staged (Digest.send Digest.sha) (modernScope c x) = .ok candidate ∧
+        Header.prepare (modernScope c x) candidate.prepared.block = .error why)) :
+      SelectorStopCause.Reached e limit c x s t (.early why)
+  | historicalQuota (lane : Zcash.Experimental.NU8.Selection.route c.active.image = .ok .historical)
+      (short : limit ≤ c.generation)
+      (row : HistoricalQuotaRecorded e.historical e.providers e.action e.attempts e.memo
+        limit c.session (historicalParent c) x.block s t) :
+      SelectorStopCause.Reached e limit c x s t .historicalQuota
+
+/-- The private work that actually ran, at each actual predecessor and
+world, followed by its source/operating cause, not a caller-chosen status. -/
+inductive SelectorInterruption (e : Endpoint) (limit : Nat) (m : Meaning) (recipes : SourcePlan)
+    (root : Branch.Path) (paid : OwnedEntry → Prop) :
+    Controller → List Request → World → World → SelectorStopCause → Nat → Prop where
+  | here (ran : checkM (e.validators limit) c x s = .ok (.error cause.reason) t)
+      (causeAt : cause.Reached e limit c x s t) :
+      SelectorInterruption e limit m recipes root paid c (x :: xs) s t cause 0
+  | next (ok : Checked c x) (ran : checkM (e.validators limit) c x s = .ok (.ok ok) u)
+      (source : RetainedPath m recipes root paid c.session (install ok).active)
+      (tail : SelectorInterruption e limit m recipes root paid (install ok) xs u t cause k) :
+      SelectorInterruption e limit m recipes root paid c (x :: xs) s t cause (k+1)
+
+theorem SelectorInterruption.stopped {e limit m recipes root paid c xs s t cause k}
+    (work : SelectorInterruption e limit m recipes root paid c xs s t cause k) (n : Nat) :
+    Stopped Controller.generation (checkM (e.validators limit)) (@install) c xs n s t
+      ⟨cause.reason,n + k,c.generation + k⟩ := by
+  induction work generalizing n with
+  | here ran _ => exact .here ran
+  | next ok ran _ _ ih =>
+    refine .next ok ran ?_
+    have rest := ih (n+1)
+    simpa only [install,Nat.add_assoc,Nat.add_comm 1] using rest
 
 /-- A receiving ordinal is checked only at its prior retained parent.
 Registry refusals are computed without any dispatch. On a real check, the
@@ -269,6 +426,51 @@ inductive SelectorPublicationOutcome (e : Endpoint) (m : Meaning) (recipes : Sou
       (originals : RegisteredInputs r.book 0 (sequence r.book.current.active))
       (keptTips : r.book.tips = book.tips) (keptJournal : r.book.journal = book.journal)
       (keptSession : r.book.current.session = book.current.session)
+      (progress : r.progress = (replacement book.current.active tip.path).length)
+      (fresh : ∃ (base : Path) (next : Controller),
+        rewind book.current.session book.current.generation book.current.active
+          (handles book.current.active tip.path) = .ok base ∧
+        sequence base = (sequence tip.path).take (cut book.current.active tip.path) ∧
+        Replayed (@install)
+          (fun c x ok => ObservedEdge (e.validators (book.current.generation + budget)) c x ok.image)
+          ⟨base,book.current.generation,book.current.session⟩ (replacement book.current.active tip.path) next ∧
+        r.book.current = (if (replacement book.current.active tip.path).isEmpty then retire next else next))
+
+theorem selector_stale_generation {v : Validators IO} {book : Book} {key : Ticket} {s : World}
+    (retired : key.owner.generation ≠ book.current.generation) :
+    publishM v book key s = .ok ⟨book,.stale,0⟩ s := by
+  cases picked : nominate book with
+  | error status => simp only [publishM,picked]; rfl
+  | ok other =>
+    have old : key ≠ ticket book other := fun eq => retired (congrArg (fun (t : Ticket) => t.owner.generation) eq)
+    simp only [publishM,picked,old,↓reduceIte]
+    rfl
+
+private theorem classify_ne_published (reason : Refusal) : classify reason ≠ .published := by
+  cases reason with
+  | historical why =>
+    unfold classify Chain.Historical.Selection.classify
+    repeat' first | decide | split
+  | modern why => cases why <;> simp [classify]
+  | context => decide
+
+theorem SelectorPublicationOutcome.winningTip {e m recipes root paid book key budget s t r}
+    (source : SelectorPublicationOutcome e m recipes root paid book key budget s t r)
+    (published : r.status = .published) :
+    ∃ tip, nominate book = .ok tip ∧ key = ticket book tip ∧
+      Chain.Historical.Selection.Best score Tip.rank (eligible book) tip ∧
+      Matches r.book.current.active tip.path ∧ r.book.current.active.image.phase = tip.path.image.phase ∧
+      RetainedPath m recipes root paid r.book.current.session r.book.current.active ∧
+      r.progress = (replacement book.current.active tip.path).length := by
+  cases source with
+  | stale same _ =>
+    rw [same] at published
+    contradiction
+  | stopped _ _ stop _ _ _ _ same =>
+    rw [same] at published
+    exact (classify_ne_published stop.reason published).elim
+  | published tip nominated current best _ found state source _ _ _ _ progress _ =>
+    exact ⟨tip,nominated,current,best,found,state,source,progress⟩
 
 /-- Re-evaluate the saved ticket against the actual book. Only an exact
 live ticket requires services at the old common ancestor. -/
@@ -324,10 +526,14 @@ theorem SelectorPublishSupply.run {e m recipes deterministic live host paid root
           change RetainedPath m recipes root paid out.published.session out.published.active
           rw [installed.1,installed.2.1,session]
           exact source
+        obtain ⟨winner,ancestor,fresh,winnerSelected,_,rewound,replayed,atController,_,progress⟩ :=
+          publishIO executed (show result.status = .published from rfl)
+        cases Except.ok.inj (winnerSelected.symm.trans nominated)
         exact ⟨result,t,executed,active,.published tip nominated exactTicket
           (Registry.winner_best (Registry.nomination nominated).1) rfl found
           (kept.spine.consensus settlement.selected found.1) kept
-          (RegisteredInputs.installed domain.history nominated found rfl rfl) rfl rfl (installed.2.1.trans session)⟩
+          (RegisteredInputs.installed domain.history nominated found rfl rfl) rfl rfl (installed.2.1.trans session)
+          progress ⟨ancestor,fresh,rewound,(settlement.rewind domain.history nominated rewound).2,replayed,atController⟩⟩
     · simp only [publishM,nominated,exactTicket,↓reduceIte]
       exact At.pure ⟨initial,.stale rfl rfl⟩
 

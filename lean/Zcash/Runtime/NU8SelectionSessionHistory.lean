@@ -68,6 +68,10 @@ theorem attempted {m recipes root paid book} (prior : SelectorHistory m recipes 
     SelectorHistory m recipes root paid (Selection.attempted book) :=
   prior.reframe rfl rfl rfl rfl
 
+theorem retireTo {m recipes root paid book} (prior : SelectorHistory m recipes root paid book) (n : Nat) :
+    SelectorHistory m recipes root paid {book with current := {book.current with generation := n}} :=
+  prior.reframe rfl rfl rfl rfl
+
 private theorem absentKey {book : Chain.Historical.Selection.Book} {n other : Notice} {rank : Nat}
     (absent : Chain.Historical.Selection.first book n = none) (seen : (rank,other) ∈ book.notices) :
     other.key ≠ n.key := by
@@ -166,16 +170,20 @@ theorem complete {e m recipes deterministic live host paid book key x budget s r
     (prior : SelectorHistory m recipes root paid book)
     (source : SelectorCompletionSupply e m recipes deterministic effects host paid book key x budget s)
     (initial : live s) : At (completeM (e.validators (book.current.generation + budget)) book key x) s
-      (fun r t => live t ∧ SelectorHistory m recipes root paid r.1) := by
+      (fun r t => live t ∧ SelectorHistory m recipes root paid r.1 ∧
+        SelectorCompletionOutcome e m recipes root paid book key x budget s t r) := by
   unfold completeM
   cases registry : checkedAt book key x with
-  | error status => exact At.pure ⟨initial,prior⟩
+  | error status => exact At.pure ⟨initial,prior,.registry status registry rfl⟩
   | ok parent =>
     obtain ⟨price,covered,supplied⟩ := source parent registry
     obtain ⟨r,t,ran,alive,landed⟩ := supplied.run (root := root) covered initial
     cases r with
-    | error reason => exact ⟨_,t,bind_run ran rfl,alive,prior.attempted⟩
-    | ok ok => exact ⟨_,t,bind_run ran rfl,alive,prior.checked registry landed⟩
+    | error reason => exact ⟨_,t,bind_run ran rfl,alive,prior.attempted,.refused parent reason registry ran⟩
+    | ok ok =>
+      obtain ⟨_,_,_,member,_,_⟩ := Registry.checkedAt_info registry
+      exact ⟨_,t,bind_run ran rfl,alive,prior.checked registry landed,
+        .checked parent ok registry ran (landed (prior.retained.valid parent member))⟩
 
 private theorem withCurrent {m recipes root paid book next} (prior : SelectorHistory m recipes root paid book)
     (journal : next.journal = book.journal) (tips : next.tips = book.tips)
@@ -231,7 +239,7 @@ theorem publication {e m recipes root paid book key budget s t result}
   cases out with
   | stale same _ => subst result; exact prior
   | stopped _ _ _ _ _ _ _ same => subst result; exact prior.reframe rfl rfl rfl rfl
-  | published _ _ _ _ _ _ _ source originals tips journal session =>
+  | published _ _ _ _ _ _ _ source originals tips journal session _ _ =>
     exact prior.withCurrent journal tips session source originals
 
 /-- The selected individual/strict source path can discharge payment by

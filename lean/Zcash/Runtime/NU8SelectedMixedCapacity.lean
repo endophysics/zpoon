@@ -109,7 +109,7 @@ def callRecordBytes (r : Authorization.Shielded.Receipt) : Nat :=
 def evidenceRecordBytes (e : MixedShielded.Evidence) : Nat :=
   1 + e.derived.toWireBytes.size + (e.receipts.map callRecordBytes).sum
 
-private def batchEntryBytes (e : Parallel.SpendBatch.OwnedEntry) : Nat :=
+def batchEntryBytes (e : Parallel.SpendBatch.OwnedEntry) : Nat :=
   let n := (toString e.row.sequence).utf8ByteSize
   let members := (e.row.members.map fun m => callRecordBytes ⟨m.call,true⟩).sum
   let memory := e.row.history.elim 0 ByteArray.size

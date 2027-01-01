@@ -1,4 +1,5 @@
 import Zcash.Runtime.NU8SelectionSessionStartup
+import Zcash.Runtime.NU8SelectionSessionQuota
 import Zcash.Runtime.NU8SourceOpening
 
 namespace Zcash.Runtime.NU8Capacity.Selection

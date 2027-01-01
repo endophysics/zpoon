@@ -46,9 +46,9 @@ theorem concreteMeaning.pq (keys : SaplingGroth16.Keys) (residual : Meaning) (bu
     PQ.Refines m.transparent.pq build m.transparent.bonsai m.sha :=
   ⟨PQ.Bonsai.verify_iff _,fun _ => rfl⟩
 
-theorem concreteMeaning.action {keys residual j} (encoding : NU8SourceAction.JobEncoding j)
-    (valid : NU8SourceAction.SourceValid j) : NU8SourceAction.ValidAt (concreteMeaning keys residual) j :=
-  NU8SourceAction.ValidAt.concrete _ _ encoding valid
+theorem concreteMeaning.action {keys residual j} (source : NU8SourceAction.OriginalSource j) :
+    NU8SourceAction.ValidAt (concreteMeaning keys residual) j :=
+  source.selected _ _
 
 theorem concreteMeaning.sapling (keys : SaplingGroth16.Keys) (residual : Meaning) :
     NU8SourceSapling.Compatible (concreteMeaning keys residual) keys :=
@@ -64,7 +64,7 @@ structure ConcreteShieldedSource (keys : SaplingGroth16.Keys) (plan : MixedShiel
     NU8SourceSapling.SelectedSource j ∧
       ∃ key calls, SourceArguments.Layout j key calls ∧ ∀ c ∈ calls, NU8SourceSapling.CallEquation keys c
   action : ∀ (i : Nat) j, (MixedShielded.jobs plan)[i]? = some j → LocalActionCheck.covers j = true →
-    NU8SourceAction.JobEncoding j ∧ NU8SourceAction.SourceValid j
+    NU8SourceAction.OriginalSource j
 
 theorem ConcreteShieldedSource.source {p} {profile : LocalProfile p LocalDecision.check} {plan}
     (proofs : ConcreteShieldedSource profile.keys plan) (residual : Meaning) :
@@ -74,8 +74,7 @@ theorem ConcreteShieldedSource.source {p} {profile : LocalProfile p LocalDecisio
     obtain ⟨selected,equations⟩ := proofs.sapling i j job pool
     exact ⟨selected,concreteMeaning.sapling profile.keys residual,equations⟩
   · intro i j job covered
-    obtain ⟨encoding,valid⟩ := proofs.action i j job covered
-    exact concreteMeaning.action encoding valid
+    exact concreteMeaning.action (proofs.action i j job covered)
 
 /-- Source candidate for the dedicated local executable. The Action and
 Sapling witnesses are the two independent source predicates, checked on the
