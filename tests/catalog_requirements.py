@@ -205,7 +205,20 @@ class CatalogRequirements(unittest.TestCase):
     def test_discrepancy_inventory_keeps_source_oracle_boundaries_explicit(self) -> None:
         discrepancies = {row["id"]: row for row in self.catalog["discrepancies"]}
         self.assertEqual(discrepancies["discrepancy:ironwood-coinbase-accounting"]["status"], "resolved")
-        self.assertEqual(discrepancies["discrepancy:historical-short-history-difficulty"]["status"], "unresolved")
+        for name in ("script-prohibited-message", "protocol-nu5-branch-literal",
+                     "historical-short-history-difficulty", "nu61-predecessor-debit-order",
+                     "nu7-short-window-threshold", "nu63-v5-input-output-presence"):
+            with self.subTest(discrepancy=name):
+                row = discrepancies[f"discrepancy:{name}"]
+                self.assertEqual(row["status"], "locally-resolved")
+                self.assertEqual(row["decision"]["path"], f"decisions/{name}.json")
+        short_history = discrepancies["discrepancy:historical-short-history-difficulty"]
+        self.assertEqual(short_history["issue"], "decisions/historical-short-window.json")
+        self.assertNotEqual(short_history["issue"], short_history["decision"]["path"])
+        funding = discrepancies["discrepancy:nu8-funding-removal-selection"]
+        self.assertEqual(funding["status"], "locally-resolved")
+        self.assertEqual(funding["decision"], {"id": "decision:nu8-conformance-2026-12-21",
+                                               "path": "decisions/modern-conformance.json"})
         self.assertIn("1456", discrepancies["discrepancy:ironwood-coinbase-accounting"]["issue"])
         self.assertIn("Canopy activation 10", discrepancies["discrepancy:historical-short-history-difficulty"]["scope"])
         self.assertIn("distinct matching output", discrepancies["discrepancy:nu6-direct-output-multiplicity"]["rationale"])
@@ -218,9 +231,17 @@ class CatalogRequirements(unittest.TestCase):
         self.assertIn("not ZIP 256 activation", pool_scope["rationale"])
         self.assertIn("no deferred payout", discrepancies["discrepancy:nu6-no-deferred-payout"]["rationale"])
         debit_order = discrepancies["discrepancy:nu61-predecessor-debit-order"]
-        self.assertEqual(debit_order["status"], "unresolved")
+        self.assertEqual(debit_order["issue"], "https://github.com/zcash/zips/issues/1418")
         self.assertIn("D=9, L=10, C=1", debit_order["rationale"])
         self.assertIn("not a public replay", debit_order["rationale"])
+
+    def test_local_decision_cannot_be_replaced_with_the_archived_observation(self) -> None:
+        def use_observation(model):
+            row = next(row for row in model["discrepancies"]
+                       if row["id"] == "discrepancy:historical-short-history-difficulty")
+            row["decision"]["path"] = row["source"]
+
+        self.mutated_model_rejects(use_observation, "local decision identity does not match")
 
     def test_discrepancy_issue_cannot_be_explanatory_text(self) -> None:
         def prose_issue(model):
