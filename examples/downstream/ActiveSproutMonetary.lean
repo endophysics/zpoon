@@ -151,12 +151,11 @@ theorem conservation_on_local_replay (c : CertifiedCircuit) : Conservation c := 
     by simpa only [history.pools.loss_zero, Int.add_zero] using history.conservation cut.openings.valid,
     history.absoluteBound cut⟩
 
-/-- Produce one dependent result offline. Its proof can be specialized repeatedly
-without loading files in an acceptance or publication turn. -/
-@[no_expose] def loadRetained (matrix params radix radixOne : System.FilePath)
-    (eval : Zcash.Pools.Sapling.Circuit.BellmanSetupPairing.Evaluator := .lean) :
+/-- Produce one dependent result offline using the Lean reference loader, not
+an accelerated execution receipt. Reuse it without reopening setup files. -/
+@[no_expose] def loadRetained (files : Zcash.Pools.SetupInputFiles) :
     IO (Except CertifiedCircuit.LoadError { c : CertifiedCircuit // Conservation c }) := do
-  return (← CertifiedCircuit.load matrix params radix radixOne eval).map fun c => ⟨c, conservation_on_local_replay c⟩
+  return (← CertifiedCircuit.loadReference files).map fun c => ⟨c, conservation_on_local_replay c⟩
 
 /-- A refused selection leaves a checked incumbent history for the next
 attempt. In particular its inherited authority remains the same indexed

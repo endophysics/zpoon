@@ -681,11 +681,73 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
             public_consumer.scan_target(source, package, "public_client")
         for imported, reason in ((f"import {worker}", "non-public dependency"),
                                  (f"import {bridge}\nimport {worker}", "non-public dependency"),
-                                 (f"import all {bridge}", "modified Lean import without module"),
-                                 (f"module\nimport {bridge}", "ordinary public imports")):
+                                 (f"import all {bridge}", "modified Lean import without module")):
             source.write_text(imported + "\n")
             with self.subTest(imported=imported), self.assertRaisesRegex(ValueError, reason):
                 public_consumer.scan_target(source, package, target)
+        source.write_text(f"module\nimport {bridge}\n")
+        with self.assertRaises(ValueError):
+            public_consumer.scan_target(source, package, target)
+
+    def test_registered_historical_proof_facades_scan_real_closures(self):
+        package = public_consumer.ROOT / "lean"
+        for target, dependency in (
+                ("HistoricalValidator", "Zcash.Runtime.Historical.CanonicalKeys"),
+                ("HistoricalCorrespondence", "Zcash.Runtime.Historical.LocalAuthorizedRead"),
+                ("HistoricalRejection", "Zcash.Runtime.Historical.LocalDecisionDomain"),
+                ("MonetaryPublication", "Zcash.Runtime.Historical.ReturnedOpeningFamily"),
+                ("ActionProducer", "Zcash.Validation.Historical.Ironwood.Producer")):
+            with self.subTest(target=target):
+                source = public_consumer.ROOT / "examples/downstream" / f"{target}.lean"
+                nodes = public_consumer.scan_target(source, package, target)
+                self.assertIn(dependency, nodes)
+                if target == "ActionProducer":
+                    self.assertFalse(any(name.startswith("Zcash.Runtime.") for name in nodes))
+                else:
+                    with self.assertRaisesRegex(ValueError, r"non-public dependency.*Zcash\.Runtime\."):
+                        public_consumer.scan_target(source, package, "public_client")
+
+    def test_historical_facade_runtime_entry_is_bound_to_edge_and_target(self):
+        package = self.consumer / "dependency"
+        source = self.consumer / "HistoricalValidator.lean"
+        canonical = "Zcash.Validator.Historical.Canonical"
+        correspondence = "Zcash.Validator.Historical.Correspondence"
+        transport = "Zcash.Validator.Historical.FacadeTransport"
+        keys = "Zcash.Runtime.Historical.CanonicalKeys"
+        unrelated = "Zcash.Runtime.Historical.BranchMain"
+
+        def put(module, text):
+            path = package.joinpath(*module.split(".")).with_suffix(".lean")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+        put(keys, "module\n")
+        put(unrelated, "module\n")
+        put(correspondence, f"import {canonical}\n")
+        put(transport, f"import {keys}\n")
+        source.write_text(f"import {canonical}\n")
+        for imports, denied in (
+                (f"import {keys}\nimport {unrelated}\n", unrelated),
+                (f"import {transport}\n", keys),
+                (f"module\npublic meta import {keys}\n", keys),
+                (f"module\nimport all {keys}\n", keys)):
+            with self.subTest(imports=imports), self.assertRaisesRegex(
+                    ValueError, f"non-public dependency.*{re.escape(denied)}"):
+                put(canonical, imports)
+                public_consumer.scan_target(source, package, "HistoricalValidator")
+
+        put(canonical, f"import {keys}\n")
+        source.write_text(f"import {correspondence}\n")
+        with self.assertRaisesRegex(ValueError, f"non-public dependency.*{re.escape(keys)}"):
+            public_consumer.scan_target(source, package, "HistoricalCorrespondence")
+
+        source.write_text(f"import {canonical}\nimport {transport}\n")
+        with self.assertRaisesRegex(ValueError, "unexpected legacy proof client import"):
+            public_consumer.scan_target(source, package, "HistoricalValidator")
+
+        source.write_text(f"import {keys}\n")
+        with self.assertRaisesRegex(ValueError, f"non-public dependency.*{re.escape(keys)}"):
+            public_consumer.scan_target(source, package, "Zcash.Runtime.FakeClient")
 
     def test_legacy_ironwood_local_client_requires_ordinary_legacy_header(self):
         target = "IronwoodLocalAcceptanceClient"

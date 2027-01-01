@@ -1,9 +1,24 @@
 module
 
 import Zcash.Pools.Sapling.Circuit.HistoricalSetup
+import Zcash.Pools.Sapling.Circuit.HistoricalSetupOffline
+import Zcash.Pools.Sprout.Circuit.HistoricalSetupOffline
 meta import Zcash.Pools.Sapling.Circuit.HistoricalSetup
 
 open Zcash.Pools.Sapling Zcash.Pools.Sapling.Circuit Zcash.Primitives.Groth16
+
+-- A reference evaluator and an empty control action must not acquire an FFI label.
+/-- error: Unknown identifier `Zcash.Pools.Sapling.Circuit.HistoricalSetup.Offline.runAccelerated` -/
+#guard_msgs in
+#check Zcash.Pools.Sapling.Circuit.HistoricalSetup.Offline.runAccelerated .lean (pure ()) ["--controls"]
+
+/-- error: Unknown identifier `Zcash.Pools.Sprout.Circuit.HistoricalSetup.Offline.runAccelerated` -/
+#guard_msgs in
+#check Zcash.Pools.Sprout.Circuit.HistoricalSetup.Offline.runAccelerated .lean (pure ()) ["--controls"]
+
+/-- error: Unknown identifier `BellmanSetupOffline.observeControls` -/
+#guard_msgs in
+#check BellmanSetupOffline.observeControls
 
 -- A client can combine newly checked public facts with the exact residual.
 -- It cannot derive setup association from the checked public facts alone.

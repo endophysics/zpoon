@@ -203,6 +203,12 @@ These results require sufficient work capacity, storage and reached memory,
 lock and spool operations. Output delivery is separate. See
 [covered historical validation](historical-validation.md#covered-historical-validation).
 
+`Proofs.openGenesis_returns` in `Zcash.Validator.Historical.Canonical`
+proves a successful public IO return from the configured genesis source
+alone, in every entry world. It uses no storage laws. The stronger
+`openGenesis_canonical` additionally supplies a usable live owner, conditional
+on the stated reference freshness, initialization and lock services.
+
 `Zcash.Validator.Historical.Session` composes finite sequential public IO
 programs. Use `Session.Ready.step` with a supplied command case, then use its
 returned value, postcondition and `Owns` certificate in the continuation.

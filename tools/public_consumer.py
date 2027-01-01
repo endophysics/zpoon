@@ -242,8 +242,15 @@ def _project(name: str) -> bool:
     return name == "Zcash" or name.startswith("Zcash.")
 
 
+def _runtime(name: str) -> bool:
+    return name == "Zcash.Runtime" or name.startswith("Zcash.Runtime.")
+
+
+_RuntimeEdge = tuple[str, str, bool, bool, bool]  # importer, dependency, meta, exported, import_all
+
+
 def _scan(source: Path, package: Path, *, client_module: str = "PublicClient",
-          runtime_bridges: frozenset[str] = frozenset()) -> dict:
+          runtime_entries: frozenset[_RuntimeEdge] = frozenset()) -> dict:
     """Read project and vendored sources, retaining every import phase and edge."""
     package = package.resolve()
     pending = [(client_module, source.resolve())]
@@ -266,21 +273,20 @@ def _scan(source: Path, package: Path, *, client_module: str = "PublicClient",
             edges.extend({"module": "Init", "phase": phase, "exported": True,
                           "import_all": False, "implicit": True}
                          for phase in ("ordinary", "meta"))
+        within_runtime = name != client_module and name.startswith("Zcash.Runtime.")
         for edge in header.imports:
             dependency = edge.module
             namespace = dependency.partition(".")[0]
             if namespace in RETIRED_MODULES:
                 raise ValueError(f"retired dependency in consumer closure: {dependency}")
-            forbidden = ("Tests", "Zcash.Meta")
-            if not (runtime_bridges and (name in runtime_bridges or name.startswith("Zcash.Runtime.") or
-                    (name == client_module and dependency in runtime_bridges))):
-                forbidden += ("Zcash.Runtime",)
-            if any(dependency == prefix or dependency.startswith(prefix + ".") for prefix in forbidden):
-                raise ValueError(f"non-public dependency in consumer closure: {dependency}")
+            if (any(dependency == prefix or dependency.startswith(prefix + ".")
+                    for prefix in ("Tests", "Zcash.Meta")) or
+                    (_runtime(dependency) and not within_runtime and
+                     (name, dependency, edge.meta, edge.exported, edge.import_all) not in runtime_entries)):
+                raise ValueError(f"non-public dependency in consumer closure: {dependency} (from {name})")
             edges.append({"module": dependency, "phase": "meta" if edge.meta else "ordinary",
                           "exported": edge.exported, "import_all": edge.import_all,
                           "implicit": False})
-            namespace = dependency.partition(".")[0]
             if _project(dependency) or namespace in VENDOR_ROOTS:
                 root = package / "vendor" if namespace in VENDOR_ROOTS else package
                 target = root.joinpath(*dependency.split('.')).with_suffix('.lean')
@@ -556,29 +562,62 @@ def local_targets(client: Path) -> tuple[str, ...]:
     return targets
 
 
+def _facade_entries(importer: str, *public: str, private_all: tuple[str, ...] = ()) -> frozenset[_RuntimeEdge]:
+    return frozenset(
+        (importer, f"Zcash.Runtime.{dependency}", False, not private, private)
+        for dependencies, private in ((public, False), (private_all, True))
+        for dependency in dependencies
+    )
+
+
+# Pin crossings into Runtime, not Runtime's own implementation imports. A
+# registered facade may enter Runtime only through the edges its root needs.
+_VALIDATOR = "Zcash.Validator.Historical"
+_VALIDATOR_ENTRIES = (
+    _facade_entries(_VALIDATOR, "Historical.TypedSelection")
+    | _facade_entries(f"{_VALIDATOR}.Types", "Historical.ExecutionConfig")
+    | _facade_entries(f"{_VALIDATOR}.FacadeOutput", "Historical.WorkerServed", private_all=(
+        "Historical.BranchProbe", "Historical.SelectionProbe", "Historical.WorkerActor", "ReportRefinement"))
+    | _facade_entries(f"{_VALIDATOR}.FacadeSession", "Historical.LocalHistoryReadback",
+                      "Historical.LocalSource", "Historical.LocalSourceStartupOpening", "Historical.TypedSelectionProofs")
+    | _facade_entries(f"{_VALIDATOR}.Physical", "Historical.WorkerWorld", "Report", private_all=("Report",))
+    | _facade_entries(f"{_VALIDATOR}.Proofs", "Historical.LocalHistoryAssurance", "Historical.LocalHistoryGenesis",
+                      "Historical.LocalHistoryRetained", "Historical.RedJubjub.LocalCompleteness",
+                      "Historical.WorkerExperimentalReservation")
+    | _facade_entries(f"{_VALIDATOR}.PublicationOutcomes", "Historical.WorkerActor")
+)
+_OUTCOME_ENTRIES = (
+    _VALIDATOR_ENTRIES
+    | _facade_entries(f"{_VALIDATOR}.Outcomes", "Historical.LocalHeaderRefusal", "Historical.LocalSourceChecked",
+                      "Historical.LocalSourceFailure", "Historical.LocalSourceLateFailure")
+    | _facade_entries(f"{_VALIDATOR}.Interrupted", "Historical.LocalHistoryInterrupted")
+    | _facade_entries("Zcash.Validation.Historical.ActionFailureOrder", "Historical.WorkerCompletionLocalAuthorizationSource",
+                      private_all=("Historical.WorkerCompletionLocalAuthorizationSource",))
+    | _facade_entries("Zcash.Validation.Historical.LocalOriginalFailuresState", "Historical.LocalOriginalRows")
+)
+_DECISION_ENTRIES = _OUTCOME_ENTRIES | _facade_entries(
+    f"{_VALIDATOR}.DecisionDomain", "Historical.LocalDecisionDomain", "Historical.LocalDecisionDomainSigops")
+_PROOF_FACADE_ENTRIES = {
+    f"{_VALIDATOR}.Outcomes": _OUTCOME_ENTRIES,
+    f"{_VALIDATOR}.Canonical": _DECISION_ENTRIES | _facade_entries(
+        f"{_VALIDATOR}.Canonical", "Historical.CanonicalKeys"),
+    f"{_VALIDATOR}.Correspondence": _OUTCOME_ENTRIES | _facade_entries(
+        f"{_VALIDATOR}.Correspondence", "Historical.LocalAuthorizedRead", "Historical.LocalRepresentedRead"),
+    f"{_VALIDATOR}.DecisionDomain": _DECISION_ENTRIES,
+    f"{_VALIDATOR}.CertifiedMonetary": _VALIDATOR_ENTRIES | _facade_entries(
+        f"{_VALIDATOR}.MonetaryPublication", "Historical.ReturnedOpeningFamily"),
+}
+
+
 def scan_target(source: Path, package: Path, target: str) -> dict:
     module, boundary = _PUBLIC_TARGETS.get(target, (target, ()))
     proof = _HISTORICAL_PROOFS.get(target, ())
     roots = (proof,) if isinstance(proof, str) else proof
     legacy = _PUBLIC_LEGACY_PROOFS.get(target, LEGACY_PROOF_CLIENTS.get(target))
-    if legacy == "Zcash.Validator.Historical.Outcomes":
-        bridges = frozenset((
-            legacy,
-            "Zcash.Validator.Historical",
-            "Zcash.Validator.Historical.Types",
-            "Zcash.Validator.Historical.FacadeSession",
-            "Zcash.Validator.Historical.FacadeTransport",
-            "Zcash.Validator.Historical.FacadeOutput",
-            "Zcash.Validator.Historical.Interrupted",
-            "Zcash.Validator.Historical.PublicationOutcomes",
-            "Zcash.Validator.Historical.Proofs",
-            "Zcash.Validation.Historical.ActionFailureOrder",
-            "Zcash.Validation.Historical.LocalOriginalFailuresState",
-            "Zcash.Validator.Historical.Physical",
-        ))
-    else:
-        bridges = frozenset(name for name in (*roots, legacy) if name and name.startswith("Zcash.Runtime."))
-    nodes = _scan(source, package, client_module=module, runtime_bridges=bridges)
+    runtime_entries = _PROOF_FACADE_ENTRIES.get(legacy, frozenset()) | frozenset(
+        (module, name, False, True, False) for name in (*roots, legacy) if name and _runtime(name)
+    )
+    nodes = _scan(source, package, client_module=module, runtime_entries=runtime_entries)
     if boundary:
         _check_focused(nodes, boundary)
     if target in _DOWNSTREAM_IMPORTS or target in _HISTORICAL_PROOFS:

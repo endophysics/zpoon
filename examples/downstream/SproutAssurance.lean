@@ -40,12 +40,11 @@ theorem installed (c : CertifiedCircuit) : Installed c := by
   exact ⟨source, equation, entry, rfl, adapter, sat, ports, projected, delta,
     entry.holds.spendAuthority, entry.holds.newCommitment⟩
 
-/-- Produce one dependent result offline. Its proof can be specialized repeatedly
-without loading files in an acceptance or publication turn. -/
-@[no_expose] def loadInstalled (matrix params radix radixOne : System.FilePath)
-    (eval : Zcash.Pools.Sapling.Circuit.BellmanSetupPairing.Evaluator := .lean) :
+/-- Produce one dependent result offline using the Lean reference loader, not
+an accelerated execution receipt. Reuse it without reopening setup files. -/
+@[no_expose] def loadInstalled (files : Zcash.Pools.SetupInputFiles) :
     IO (Except CertifiedCircuit.LoadError { c : CertifiedCircuit // Installed c }) := do
-  return (← CertifiedCircuit.load matrix params radix radixOne eval).map fun c => ⟨c, installed c⟩
+  return (← CertifiedCircuit.loadReference files).map fun c => ⟨c, installed c⟩
 
 #print axioms SproutProofAt.assignCertified
 #print axioms certifiedHolding

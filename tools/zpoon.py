@@ -109,6 +109,10 @@ def _certificate_claims(rules: list[dict], certificates: dict) -> dict:
     # A declaration lock alone must not grant a claim permission to depend
     # on native evaluation. Select both the claim and its exact endpoint.
     bridges = {
+        "claim:action-local:producer-alternatives": "Zcash.Validation.Historical.Ironwood.Finished.Source.producerAlternativesAt",
+        "claim:action-local:producer-witness": "Zcash.Validation.Historical.Ironwood.Finished.Source.producerExtractAt",
+        "claim:historical-inventory:certified-bound": "Zcash.Validator.Historical.Proofs.install_certified_monetary_bound",
+        "claim:historical-inventory:typed-observation": "Zcash.Validator.Historical.Proofs.install_monetary_observe",
         "claim:orchard:accepted-concrete-nullifier": "Zcash.Validation.Historical.Ironwood.FormalUse.poseidonAlternatives",
         "claim:orchard:installed-concrete-nullifier": "Zcash.Chain.Historical.Lifecycle.composePoseidon",
         "claim:historical-inventory:publication": "Zcash.Chain.Historical.Monetary.publishFullLocalState_of_authorizer",

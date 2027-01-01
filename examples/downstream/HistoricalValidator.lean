@@ -84,6 +84,14 @@ theorem atRank_complete {memory sdk root h i s rank path input child}
   exact checkOriginal_complete ready parentAt edge original clock (parentRank.symm ▸ fresh)
     (parentRank.symm ▸ receiveStorage) (parentRank.symm ▸ cleanup) validation
 
+/-- Even without assumptions about later reads, valid startup returns a
+handle, never a deployment refusal or a caught IO exception. -/
+example {sdk} {cfg : Config} {raw : ByteArray} (original : Opening sdk cfg.profile raw)
+    (localMode : cfg.execution = .local sdk) (s : World) :
+    ∃ h t, openGenesis cfg raw s = .ok (.ok h) t := by
+  obtain ⟨_,t,ran,h,rfl⟩ := openGenesis_returns original localMode s
+  exact ⟨h,t,ran⟩
+
 private def firstOriginal (cfg : Config) (genesis : ByteArray) (input : Input) : IO (Except Error (Handle × Retained)) := do
   match ← openGenesis cfg genesis with
   | .error e => return .error e

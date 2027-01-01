@@ -8,6 +8,47 @@ open Zcash.Runtime Zcash.Runtime.Historical Zcash.Runtime.Historical.BranchProbe
 open Zcash.Validation.Historical
 open WorkerReplay WorkerPublication
 
+local macro "historical%" n:ident : term =>
+  return Lean.mkIdent ((Lean.Name.num `_private.Zcash.Validator.Historical 0) ++
+    `Zcash.Validator.Historical ++ n.getId.eraseMacroScopes)
+
+local macro "unfoldHistorical " n:ident : tactic => do
+  let id := Lean.mkIdent ((Lean.Name.num `_private.Zcash.Validator.Historical 0) ++
+    `Zcash.Validator.Historical ++ n.getId.eraseMacroScopes)
+  `(tactic| unfold $id:ident)
+
+/-- A successful public opening at *every* entry world, before making any
+assumption about the host store. In particular a subsequent lock, read,
+identity comparison or close is not used to justify the returned handle. -/
+theorem openGenesis_returns {sdk cfg raw} (source : Opening sdk cfg.profile raw)
+    (execution : cfg.execution = .local sdk) (s : World) :
+    At (openGenesis cfg raw) s (fun out _ => ∃ h, out = .ok h) := by
+  obtain ⟨p,root,u,opened,_⟩ := RawLocalOpening.startLocal_returns_for s Ironwood.LocalDecision.check
+    source RawLocalOpening.canonicalKeys
+  let c : Controller := ⟨⟨root,[]⟩,0⟩
+  let actor : Actor := {controller := c, selection := some ⟨Selection.start c cfg.limits,none⟩}
+  let live := RawLive.mk p actor 0 1 0 cfg.sink none
+  have total {α : Type} (op : BaseIO α) (w : World) : ∃ a t, op w = .mk a t :=
+    ⟨(op w).val, (op w).state, rfl⟩
+  obtain ⟨key,v,token⟩ := total (IO.mkRef ()) u
+  obtain ⟨cell,t,allocated⟩ := total (Std.Mutex.new (some live)) v
+  let h := (historical% Handle.mk) key cell
+  have new : (historical% newHandle) live u = .ok h t := by
+    unfoldHistorical newHandle
+    simp only [bindIO, EST.bind, lifted token, lifted allocated, pureIO, h]
+  have started : (liftM (BranchProbe.startLocal Ironwood.LocalDecision.check (.local sdk) cfg.profile raw).toBaseIO :
+      IO (Except IO.Error (Except LocalStartupError (Providers × Controller)))) s = .ok (.ok (.ok (p,c))) u := by
+    apply lifted
+    unfold EIO.toBaseIO
+    rw [opened]
+  refine ⟨.ok h,t,?_,h,rfl⟩
+  unfold openGenesis
+  simp only [Nat.not_lt_of_ge source.genesis.size, ↓reduceIte, execution, bindIO, EST.bind, started]
+  change (match (historical% newHandle) live u with
+    | .ok a w => (pure (.ok a) : IO (Except Error Handle)) w
+    | .error e w => EST.Out.error e w) = _
+  simp only [new, pureIO]
+
 /-- Real local genesis opening at the selected artifact pins. The caller still
 supplies the original bytes, genesis meaning and primitive reference services. -/
 theorem openGenesis_canonical {memory : Memory} {sdk cfg raw s}

@@ -1,8 +1,9 @@
 module
 
-import Zcash.Pools.Sapling.Circuit.HistoricalSetupOffline
+import all Zcash.Pools.Sapling.Circuit.HistoricalSetupOffline
+import all Zcash.Pools.Sapling.Circuit.BellmanSetupOffline
 
-open Zcash.Pools.Sapling.Circuit
+open Zcash.Pools.Sapling.Circuit BellmanSetupOffline HistoricalSetup.Offline
 
 -- The fallback is the logical equation, not a proof about the linked C/Rust
 -- implementation. This entry point only emits an observation under its contract.
@@ -20,8 +21,18 @@ private def evaluator : BellmanSetupPairing.Evaluator :=
 
 -- The foreign primitive rejects a zero-length packet, but the Lean fallback
 -- deliberately returns true here. Do not report FFI success via the fallback.
-private def checkLinked : IO Unit := do
-  if evalNative .empty (fun _ => true) then
+private def checkLinked : IO ByteArray := do
+  let sample := ByteArray.empty
+  if evalNative sample (fun _ => true) then
     throw (IO.userError "Sapling setup FFI link control did not reach the foreign pairing primitive")
+  return sample
 
-public def main := HistoricalSetup.Offline.runAccelerated evaluator checkLinked
+private def runAccelerated (args : List String) : IO Unit := do
+  let help := usage .saplingFfi
+  if args == ["--help"] then IO.println help else
+    let job ← parseJob help args
+    let sample ← checkLinked
+    checkJob evaluator (loadWith evaluator) (subject .saplingFfi) job
+    reportJob .saplingFfi job (some sample)
+
+public def main := runAccelerated

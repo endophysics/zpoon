@@ -33,11 +33,12 @@ theorem ofFileCertificate_preserves {files : HistoricalSetup.FileCertificate} {c
   · exact (congrArg CertifiedCircuit.toFileCertificate (Except.ok.inj ok)).symm
   · contradiction
 
-/-- Check the pinned files and recognize their circuit once, offline. File IO
-exceptions are separate from negative verdicts. A successful result can be
-reused in installed-proof and inventory reasoning without opening any files
-again. A foreign evaluator must implement the exact pairing contract at runtime;
-the evaluator's Lean equation alone gives no such guarantee about compiled code. -/
+/-- Check the pinned files and recognize their circuit once, offline. This
+generic loader returns a certificate relation, not evidence of which execution
+mode produced it. File IO exceptions are separate from negative verdicts. A
+foreign evaluator must implement the exact pairing contract at runtime; its
+Lean equation alone gives no such guarantee about compiled code. Use
+`loadReference` when choosing the Lean reference implementation. -/
 @[no_expose] def load (matrix params radix radixOne : System.FilePath) (eval : Evaluator := .lean) :
     IO (Except LoadError CertifiedCircuit) := do
   let files ← HistoricalSetup.certifyFiles matrix params radix radixOne eval

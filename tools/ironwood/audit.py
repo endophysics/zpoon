@@ -326,9 +326,24 @@ def inventory(text, root, client, fixture, *, installed_prefix=None):
     return result, files
 
 
+def _recorded_input(root, selected, fixture, *, candidate=False):
+    # The privileged historical witness must not become a current qualification
+    # by silently dropping its old certificate or substituting a new input.
+    if not candidate:
+        require(selected['packageConfig'] == _sha(root / 'lean/lakefile.toml') and
+                all(owner in NATIVE_OWNERS and NATIVE_OWNERS[owner] == module
+                    for _, owner, module, _ in selected['certificates']),
+                'Recorded: archived closure only; use the matching historical reader for old evidence, '
+                'or audit the pinned fixture with --candidate for a new selection')
+    require(_sha(fixture) == selected['fixture'], 'Recorded: privileged fixture identity differs')
+
+
 def _match(root, client, locks, out, fixture):
+    selected = _json(locks / (client + '.json'))
+    if client == 'Recorded':
+        _recorded_input(root, selected, fixture)
     ledger, files = inventory(_file(out / (client + '.log')).read_text(encoding='utf-8'), root, client, fixture)
-    require(ledger == _json(locks / (client + '.json')), f'{client}: statement, source, axiom or runtime drift')
+    require(ledger == selected, f'{client}: statement, source, axiom or runtime drift')
     require(files == _json(out / (client + '.sources.json')), f'{client}: source association drift')
     return ledger, files
 
@@ -440,6 +455,8 @@ def main():
     _file(LEAN / BUILD / 'Zcash/Meta/IronwoodAudit.olean')
     fixture = LEAN / '.lake/h424.json'
     for client in clients:
+        if client == 'Recorded':
+            _recorded_input(ROOT, _json(locks / 'Recorded.json'), fixture, candidate=args.candidate)
         _, source = _entry(ROOT, client)
         log = out / (client + '.log')
         lean = [selected_lake(), 'env', 'lean', f'--root={ROOT}']

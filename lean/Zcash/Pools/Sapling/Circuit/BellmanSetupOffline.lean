@@ -13,14 +13,13 @@ open EthLib.Cryptography.Bls (G1 G2)
 open BellmanSetupPairing (Evaluator)
 open Lean (Json)
 
-/-- The CLI reports a compiled observation in every mode. FFI modes also
-require the corresponding foreign operations to implement their Lean contracts. -/
-inductive Mode where
+/-- Internal CLI metadata, not a way to select an implementation. -/
+private inductive Mode where
   | leanReference
   | saplingFfi
   | sproutFfi
 
-def Mode.label : Mode → String
+private def Mode.label : Mode → String
   | .leanReference => "lean-reference"
   | .saplingFfi | .sproutFfi => "ffi-accelerated"
 
@@ -31,7 +30,7 @@ private def Mode.contracts : Mode → Array String
       "sprout-subgroup-tests-equal-lean", "sprout-point-encoding-equals-lean",
       "sprout-sha256-equals-lean", "sprout-blake2b512-equals-lean"]
 
-def Mode.description (mode : Mode) : String :=
+private def Mode.description (mode : Mode) : String :=
   let ffi := mode.contracts
   if ffi.isEmpty then s!"{mode.label}: compiled observation using Lean pairing; no setup FFI substitution."
   else s!"{mode.label}: compiled observation assuming {String.intercalate ", " ffi.toList}."
@@ -43,13 +42,13 @@ private def header (mode : Mode) (check : String) : List (String × Json) :=
 
 /-- SHA-256 identities pinned and checked by the selected setup verifier.
 The report does not reread any input or turn a digest into a proof. -/
-structure InputDigests where
+private structure InputDigests where
   matrix : ByteArray
   parameters : ByteArray
   phase1Radix : ByteArray
   phase1RadixOne : ByteArray
 
-def observeAssociation (mode : Mode) (role : String) (files : SetupInputFiles)
+private def observeAssociation (mode : Mode) (role : String) (files : SetupInputFiles)
     (digests : InputDigests) (radixExponent : Nat) : IO Unit := do
   let describe (path : System.FilePath) (hash : ByteArray) (fields : List (String × Json) := []) :=
     Json.mkObj ([("path", .str path.toString),
@@ -88,7 +87,22 @@ def basisControls (eval : Evaluator) : IO Unit := do
   if BellmanSetupBasis.check bad sys eval then
     throw (IO.userError "setup basis control: changed finite alpha1[0] accepted")
 
-def observeControls (mode : Mode) (pool : String) : IO Unit :=
+/-- The generic checker does not choose or report an execution mode. -/
+private inductive Job (Role : Type) where
+  | controls
+  | association (role : Role) (files : SetupInputFiles)
+
+private def checkJob {Role Error : Type} {Cert : Role → Type} [Repr Error] (eval : Evaluator)
+    (load : (role : Role) → SetupInputFiles → IO (Except Error (Cert role)))
+    (subject : Role → String) (job : Job Role) : IO Unit := do
+  pairingControls eval
+  match job with
+  | .controls => basisControls eval
+  | .association role files =>
+    if let .error err ← load role files then
+      throw (IO.userError s!"{subject role} refused: {repr err}")
+
+private def observeControls (mode : Mode) (pool : String) (abiSample : Option ByteArray) : IO Unit :=
   IO.println <| Json.compress <| Json.mkObj <| header mode "bounded-controls" ++
     [("pool", .str pool), ("outcome", .str "passed"),
      ("pairing", .str "BLS12-381 generators, doubles and identities; finite and infinity true/false"),
@@ -97,9 +111,8 @@ def observeControls (mode : Mode) (pool : String) : IO Unit :=
        ("radix", Lean.toJson (2 : Nat)), ("tau", Lean.toJson (3 : Nat)),
        ("alpha", Lean.toJson (1 : Nat)), ("beta", Lean.toJson (1 : Nat)),
        ("negative", .str "alpha1[0]: 2*G1 -> G1")]),
-     ("abi_sample_hex", match mode with
-       | .saplingFfi => .str ""
-       | .sproutFfi => .str "00010280ff"
-       | .leanReference => .null)]
+     ("abi_sample_hex", match abiSample with
+       | some sample => .str ((EthLib.Base.hexString sample.toList).drop 2).toString
+       | none => .null)]
 
 end Zcash.Pools.Sapling.Circuit.BellmanSetupOffline

@@ -247,6 +247,42 @@ private theorem providers_at (check : ActionCheck) (deployment : Ed25519Deployme
   refine io_step seqRead ?_
   exact io_pure _ _
 
+private theorem genesis_at {deployment profile raw} (source : Source deployment profile raw) :
+    ∃ initial, LocalHeader.initializeGenesis profile raw = .ok initial ∧
+      initializeLocal (.local deployment) profile raw = .ok initial ∧ LocalHeader.GenesisSource profile raw initial := by
+  obtain ⟨initial, initialized, genesis⟩ := LocalHeader.initializeGenesis_complete source.genesis
+  refine ⟨initial, initialized, ?_, genesis⟩
+  simp only [initializeLocal, source.checkProfile, initialized, source.caches.sprout,
+    source.caches.sapling, Except.mapError, bind, Except.bind, ↓reduceIte, pure, Except.pure]
+
+/-- Bare startup only allocates references. As `BaseIO` has no exception
+constructor, this return needs no law about later reads or aliasing. -/
+theorem startLocal_returns_for {deployment profile raw} (s : World) (check : ActionCheck)
+    (source : Source deployment profile raw) (keys : KeySource) :
+    ∃ (p : Providers) (initial : State) (t : World),
+      startLocal check (.local deployment) profile raw s = .ok (.ok (p, ⟨⟨initial, []⟩, 0⟩)) t ∧
+      LocalHeader.GenesisSource profile raw initial := by
+  obtain ⟨initial, _, admitted, genesis⟩ := genesis_at source
+  have alloc {α : Type} (x : α) (u : World) : ∃ r v, IO.mkRef x u = .mk r v := by
+    exact ⟨(IO.mkRef x u).val, (IO.mkRef x u).state, rfl⟩
+  obtain ⟨_,s₁,a₁⟩ := alloc (none : Option History.Session) s
+  obtain ⟨_,s₂,a₂⟩ := alloc (1 : Nat) s₁
+  obtain ⟨_,s₃,a₃⟩ := alloc (none : Option NoteTree.Session) s₂
+  obtain ⟨_,s₄,a₄⟩ := alloc (1 : Nat) s₃
+  obtain ⟨_,s₅,a₅⟩ := alloc (none : Option Nat) s₄
+  obtain ⟨_,s₆,a₆⟩ := alloc (none : Option NoteTree.Session) s₅
+  obtain ⟨_,s₇,a₇⟩ := alloc (1 : Nat) s₆
+  obtain ⟨_,s₈,a₈⟩ := alloc (none : Option Nat) s₇
+  obtain ⟨_,t,a₉⟩ := alloc (0 : Nat) s₈
+  have created : ∃ p, createProviders check (.local deployment) s = .ok p t :=
+    ⟨_, providers_at check deployment (saplingKeys_at keys s) (groth16Route_at keys s) (phgrRoute_at keys s)
+      (history_at a₁ a₂) (note_at a₃ a₄ a₅) (saplingTree_at a₆ a₇ a₈) (refIO_at a₉)⟩
+  obtain ⟨p, ran⟩ := created
+  refine ⟨p, initial, t, ?_, genesis⟩
+  delta startLocal
+  rw [admitted]
+  exact io_step ran (io_pure _ _)
+
 private theorem create_at {host : ReferenceHost} {s : World} (check : ActionCheck) (keys : KeySource)
     (deployment : Ed25519Deployment) (ready : host.live 9 s) :
     ∃ (p : Providers) (t : World),
@@ -293,10 +329,7 @@ theorem startLocal_complete_for {deployment profile raw s} (check : ActionCheck)
     ∃ (p : Providers) (initial : State) (t : World),
       startLocal check (.local deployment) profile raw s = .ok (.ok (p, ⟨⟨initial, []⟩, 0⟩)) t ∧
       OpenedFor check host keys deployment profile raw p initial t := by
-  obtain ⟨initial, initialized, genesis⟩ := LocalHeader.initializeGenesis_complete source.genesis
-  have admitted : initializeLocal (.local deployment) profile raw = .ok initial := by
-    simp only [initializeLocal, source.checkProfile, initialized, source.caches.sprout,
-      source.caches.sapling, Except.mapError, bind, Except.bind, ↓reduceIte, pure, Except.pure]
+  obtain ⟨initial, initialized, admitted, genesis⟩ := genesis_at source
   obtain ⟨p, t, created, cap⟩ := create_at check keys deployment ready
   have branch := LocalHeader.initializeGenesis_branchHistory initialized Zcash.Primitives.Sinsemilla.tree
     Zcash.Primitives.Pedersen.Protocol.tree

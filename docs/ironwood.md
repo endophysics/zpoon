@@ -250,8 +250,8 @@ owners, native certificate ranges, original bodies, substitutions, their
 proofs and targets, and review `tools/zpoon.py contract ironwood-axioms`
 separately. Select only individually justified locks before updating the
 repository contract with `python3 -B tools/zpoon.py contract update --apply`.
-`native_decide` trust is endpoint-specific. In particular the upstream order
-and keygen certificates are not the shared Pallas order proof. Constructor
+`native_decide` trust is endpoint-specific. Both upstream Pasta order proofs
+are kernel-checked. The remaining Action keygen commitments are not. Constructor
 indices have a separate compiler-shape check. The observed h424 witness is a
 privileged qualification client, not a public axiom or a consensus premise.
 
@@ -263,8 +263,18 @@ directory. With the pinned build above, use a fresh output directory:
 ```sh
 python3 -B tools/ironwood/qualify.py "$NATIVE_ARCHIVE" "$OUT/comparisons"
 cp "$OUT/comparisons/h424.json" lean/.lake/h424.json
-python3 -B tools/ironwood/audit.py Recorded "$OUT/recorded"
+python3 -B tools/ironwood/audit.py Recorded "$OUT/recorded" --candidate
 ```
+
+`locks/Recorded.json` is historical only. It binds the H424 input, an older
+package configuration and a retired Vesta native certificate. Use the
+reader shipped with those source and proof capsules to review them. Current
+qualification refuses that ledger; it does not strip the old root or credit
+an old run to the new toolchain. The command above requires the exact pinned
+input and produces a **candidate**, not a passing check. To reselect it,
+review the complete new statements, sources, runtime and certificate
+closures, then run `audit.py Recorded` without `--candidate` against the
+new selection. This privileged client is never part of `--all-public`.
 
 The `ironwood_compare` executable reads one or more JSON job files. The wire
 schema `zcash.ironwood.comparison.v1` distinguishes `unsupported`,
