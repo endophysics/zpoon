@@ -22,11 +22,11 @@ structure StepSupply (memory : Memory) (sdk : Deployment) (root : State) (h : Ha
   source : Valid sdk path.state input child
   clock : input.receivedAt < 2 ^ 64
   fresh : i.fresh rank input
-  reception : DecisionStorage memory h i (.receive ⟨rank,input⟩ wireRefusal) (receiveDecision i rank input)
-  sealReception : Finalize memory h i (.receive ⟨rank,input⟩ wireRefusal)
+  reception : ∀ u, LiveAt memory sdk root h i u → DecisionStorage memory u h i (.receive ⟨rank,input⟩ wireRefusal) (receiveDecision i rank input)
+  sealReception : ∀ u, LiveAt memory sdk root h i u → Finalize memory u h i (.receive ⟨rank,input⟩ wireRefusal)
   checking : ∀ x j u, x.source = input → LiveAt memory sdk root h j u → ReceivedAt h j x path →
     ∀ source : Valid sdk path.state x.source child,
-      CheckHost memory sdk h j x path child source ∧ Finalize memory h j (checkCommand x)
+      CheckHost memory u sdk h j x path child source ∧ Finalize memory u h j (checkCommand x)
 
 /-- Every checked step preserves the incumbent and previously retained
 ranks while recording the newly checked original occurrence. -/
@@ -50,8 +50,8 @@ theorem checkRetained_complete {memory sdk root h i s rank input path child}
   apply (retained_complete current supply.known).bind
   rintro _ u ⟨parent,rfl,parentRank,parentAt,ready⟩
   apply (receive_framed ready parentAt (frameOfSource supply.source) supply.clock
-    (parentRank.symm ▸ supply.fresh) (parentRank.symm ▸ supply.reception)
-    (parentRank.symm ▸ supply.sealReception)).bind
+    (parentRank.symm ▸ supply.fresh) (parentRank.symm ▸ supply.reception u ready)
+    (parentRank.symm ▸ supply.sealReception u ready)).bind
   rintro _ v ⟨x,accepted,rfl,original,fromParent,_,receivedLive,received,_,tips,incumbent⟩
   have source : Valid sdk path.state x.source child := original.symm ▸ supply.source
   obtain ⟨work,cleanup⟩ := supply.checking x accepted v original receivedLive received source

@@ -39,8 +39,8 @@ theorem validate_unprepared {memory sdk root h i s x path era commitments}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
     (unprepared : ¬ ∃ scope, LocalSource.Preparation path.state x.source scope)
-    (host : PreparationRefusalHost memory h i x path)
-    (finalize : Finalize memory h i (checkCommand x)) :
+    (host : PreparationRefusalHost memory s h i x path)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ j reason,
       out = .error (.rejected (.prepare reason)) ∧ LocalSource.PreparationConsensus reason ∧
       MixedBlockValidation.prepareFromResult path.state commitments x.source.receivedAt = .error reason ∧
@@ -69,8 +69,8 @@ theorem rejected_excludes_allowed {memory sdk root h i s t x path f}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (actual : validate h x 1 s = .ok (.error (.rejected f)) t)
     (positive : ∀ child (source : LocalSource.Allowed sdk path.state x.source child),
-      CheckHost memory sdk h i x path child source)
-    (finalize : Finalize memory h i (checkCommand x)) :
+      CheckHost memory s sdk h i x path child source)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child := by
   rintro ⟨child,allowed⟩
   obtain ⟨_,_,accepted,_,_,rfl,_⟩ := validate_complete current received allowed (positive child allowed) finalize
@@ -103,10 +103,10 @@ theorem DecisionRejection.noAllowed {sdk parent input commitments f}
 
 /-- The two relevant physically healthy branches of the preparation/sigops
 domain. Only reached services are used; neither field is a validator answer. -/
-structure DecisionRefusalHost (memory : Memory) (h : Handle) (i : Index)
+structure DecisionRefusalHost (memory : Memory) (entry : World) (h : Handle) (i : Index)
     (x : Submission) (path : Path) : Prop where
-  preparation : PreparationRefusalHost memory h i x path
-  sigops : LateRefusalHost memory h i x path (.finish (.completion .sigops))
+  preparation : PreparationRefusalHost memory entry h i x path
+  sigops : LateRefusalHost memory entry h i x path (.finish (.completion .sigops))
 
 /-- If preparation is reached, the negative theorem identifies the precise
 late sigops cause, without an unprepared or arbitrary-failure alternative. -/
@@ -115,8 +115,8 @@ theorem validate_prepared_no_allowed {memory sdk root h i s x path era commitmen
     (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
     (prep : LocalSource.Preparation path.state x.source scope)
     (tail : LocalSource.SigopsDecisionSupply sdk i.provider path.state x.source)
-    (host : LateRefusalHost memory h i x path (.finish (.completion .sigops)))
-    (finalize : Finalize memory h i (checkCommand x))
+    (host : LateRefusalHost memory s h i x path (.finish (.completion .sigops)))
+    (finalize : Finalize memory s h i (checkCommand x))
     (no : ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) :
     At (validate h x) s (fun out t => ∃ j,
       out = .error (.rejected (.finish (.completion .sigops))) ∧
@@ -141,8 +141,8 @@ theorem validate_no_allowed {memory sdk root h i s x path era commitments}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
     (tail : LocalSource.SigopsDecisionSupply sdk i.provider path.state x.source)
-    (host : DecisionRefusalHost memory h i x path)
-    (finalize : Finalize memory h i (checkCommand x))
+    (host : DecisionRefusalHost memory s h i x path)
+    (finalize : Finalize memory s h i (checkCommand x))
     (no : ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) :
     At (validate h x) s (fun out t => ∃ j f,
       out = .error (.rejected f) ∧ DecisionRejection path.state x.source commitments f ∧
@@ -163,10 +163,10 @@ theorem validate_rejected_iff_no_allowed {memory sdk root h i s x path era commi
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
     (tail : LocalSource.SigopsDecisionSupply sdk i.provider path.state x.source)
-    (host : DecisionRefusalHost memory h i x path)
+    (host : DecisionRefusalHost memory s h i x path)
     (positive : ∀ child (source : LocalSource.Allowed sdk path.state x.source child),
-      CheckHost memory sdk h i x path child source)
-    (finalize : Finalize memory h i (checkCommand x)) :
+      CheckHost memory s sdk h i x path child source)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     (∃ f t, validate h x 1 s = .ok (.error (.rejected f)) t) ↔
       (¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) := by
   constructor
@@ -183,10 +183,10 @@ theorem validate_rejected_source {memory sdk root h i s t x path era commitments
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
     (tail : LocalSource.SigopsDecisionSupply sdk i.provider path.state x.source)
-    (host : DecisionRefusalHost memory h i x path)
+    (host : DecisionRefusalHost memory s h i x path)
     (positive : ∀ child (source : LocalSource.Allowed sdk path.state x.source child),
-      CheckHost memory sdk h i x path child source)
-    (finalize : Finalize memory h i (checkCommand x))
+      CheckHost memory s sdk h i x path child source)
+    (finalize : Finalize memory s h i (checkCommand x))
     (actual : validate h x 1 s = .ok (.error (.rejected f)) t) :
     ∃ j, DecisionRejection path.state x.source commitments f ∧
       LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 f := by

@@ -43,9 +43,9 @@ private def checkDecision (i : Index) (x : Submission) (path : Path) (ctx : Atte
 issuance and physical storage at the two ordered cursors. The second row
 uses the acknowledged first row's byte count. Neither checker nor append
 success is assumed. The host need not construct a pending probe session. -/
-def CheckHost (memory : Memory) (sdk : Deployment) (h : Handle) (i : Index) (x : Submission)
+def CheckHost (memory : Memory) (entry : World) (sdk : Deployment) (h : Handle) (i : Index) (x : Submission)
     (path : Path) (child : State) (source : Valid sdk path.state x.source child) : Prop :=
-  ∀ s spool failed ctx t, memory.held (handleCell h).mutex s →
+  ∀ s spool failed ctx t, CommandLock memory h entry s →
     Started s i.provider i.invocation [i.generation,i.revision] (checkCommand x) spool failed ctx t →
     ∀ selected : BranchProbe.LocalSource.StartupSelection sdk i.provider,
     let quote := LocalHistory.checkMeasurement (c := parentController i path) false selected source
@@ -138,8 +138,8 @@ no step of checking installs it as the public chain. -/
 theorem validate_complete_coordinates {memory sdk root h i s x path child}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (source : Valid sdk path.state x.source child)
-    (host : CheckHost memory sdk h i x path child source)
-    (finalize : Finalize memory h i (checkCommand x)) :
+    (host : CheckHost memory s sdk h i x path child source)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ retained j,
       out = .ok retained ∧ ValidatedAt memory sdk root h i j x path child retained t ∧ j.rank = i.rank) := by
   obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
@@ -164,7 +164,7 @@ theorem validate_complete_coordinates {memory sdk root h i s x path child}
       after,seen,wire,active,tips,notices,source,report⟩,rankKept⟩
   unfold validate
   unfoldHistorical checkInput
-  refine (withLive_at (post := fun out _ t => post out t) cell session ?_).weaken ?_
+  refine (withLive_entry (post := fun out _ t => post out t) cell session ?_).weaken ?_
   · intro u lock ready
     obtain ⟨v,key,transfer⟩ := memory.sameKey (handleKey h) ready
     have owned : (historical% owns) h i.book x u = .ok true v := by
@@ -199,7 +199,7 @@ theorem validate_complete_coordinates {memory sdk root h i s x path child}
         active,tips,notices,source,rankKept,reported⟩⟩
     · have physical : Started v i.provider i.invocation [i.generation,i.revision] cmd spool failed ctx t := by
         simpa only [provider,invocation] using started
-      have atLock := memory.held_of transfer lock
+      have atLock := lock.compared key transfer
       obtain ⟨services,job,capacity,refs,funded,initial,spooling⟩ := host v spool failed ctx t atLock physical selected
       let quote := LocalHistory.checkMeasurement (c := parentController i path) false selected source
       obtain ⟨_,u,attempt,eq,ready,state,_,wire,observed,fit,_⟩ := LocalHistory.one_attempt selected refs quote
@@ -264,8 +264,8 @@ theorem validate_complete_coordinates {memory sdk root h i s x path child}
 theorem validate_complete {memory sdk root h i s x path child}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (source : Valid sdk path.state x.source child)
-    (host : CheckHost memory sdk h i x path child source)
-    (finalize : Finalize memory h i (checkCommand x)) :
+    (host : CheckHost memory s sdk h i x path child source)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ retained j,
       out = .ok retained ∧ ValidatedAt memory sdk root h i j x path child retained t) :=
   (validate_complete_coordinates current received source host finalize).weaken
@@ -287,12 +287,12 @@ def publicationCommand (i : Index) (winner : Selection.Tip) : SelectionProbe.Com
 source-measured replacement, including the final mandatory decision. The
 storage premises are about reached physical cursors, not a successful vote,
 check, replay, append, install or delivery. -/
-def PublishReplayHost (memory : Memory) (sdk : Deployment) (root : State) (h : Handle)
+def PublishReplayHost (memory : Memory) (entry : World) (sdk : Deployment) (root : State) (h : Handle)
     (i : Index) (winner : Selection.Tip) (history : Registry sdk root i)
     (chosen : Selection.nominate i.book = .ok winner)
     (decision : AttemptContext → Report.Attempts → IO.Ref Bool → World → SelectionProbe.Transition →
       Nat → Nat → Prop) : Prop :=
-  ∀ s spool failed ctx t, memory.held (handleCell h).mutex s →
+  ∀ s spool failed ctx t, CommandLock memory h entry s →
     Started s i.provider i.invocation [i.generation,i.revision] (publicationCommand i winner) spool failed ctx t →
     ∀ selected : BranchProbe.LocalSource.StartupSelection sdk i.provider,
     let quote := LocalHistory.retainedMeasurement ctx false selected (retainedSource history) chosen
@@ -308,10 +308,10 @@ def PublishReplayHost (memory : Memory) (sdk : Deployment) (root : State) (h : H
       decision ctx spool failed u (publishTransition (Selection.ticket i.book winner) quote.result)
         (quote.rows.attempts.foldl rowCharge 0) (fragmentBytes quote.rows.decision)
 
-abbrev PublishHost (memory : Memory) (sdk : Deployment) (root : State) (h : Handle)
+abbrev PublishHost (memory : Memory) (entry : World) (sdk : Deployment) (root : State) (h : Handle)
     (i : Index) (winner : Selection.Tip) (history : Registry sdk root i)
     (chosen : Selection.nominate i.book = .ok winner) : Prop :=
-  PublishReplayHost memory sdk root h i winner history chosen
+  PublishReplayHost memory entry sdk root h i winner history chosen
     (fun _ spool failed u _ bytes extent => ∃ cursor, RowHost spool failed u bytes extent cursor)
 
 private theorem rewind_keeps {generation : Nat} {path base : Path} {keys : List Branch.Handle}
@@ -446,8 +446,8 @@ theorem install_with_allowance {memory sdk root h i s ticket winner} {budget : O
     (current : LiveAt memory sdk root h i s)
     (nomination : NominatedAt h i ticket winner)
     (sized : budget = none ∨ budget = some ticket.required)
-    (host : PublishHost memory sdk root h i winner current.registry nomination.chosen)
-    (finalize : Finalize memory h i (publicationCommand i winner)) :
+    (host : PublishHost memory s sdk root h i winner current.registry nomination.chosen)
+    (finalize : Finalize memory s h i (publicationCommand i winner)) :
     At (install h ticket budget) s (fun out t => ∃ result j,
       out = .ok result ∧ LiveAt memory sdk root h j t ∧ InstalledAt i j winner result ∧
       j.book.tips = i.book.tips ∧ j.book.notices = i.book.notices) := by
@@ -463,7 +463,7 @@ theorem install_with_allowance {memory sdk root h i s ticket winner} {budget : O
     j.book.tips = i.book.tips ∧ j.book.notices = i.book.notices
   change At _ s post
   unfold install
-  refine (withLive_at (post := fun out _ t => post out t) cell session ?_).weaken ?_
+  refine (withLive_entry (post := fun out _ t => post out t) cell session ?_).weaken ?_
   · intro u lock ready
     obtain ⟨v,keyAt,transfer⟩ := memory.sameKey (handleKey h) ready
     have ptr : ((handleKey h).ptrEq ((historical% Ticket.key) ticket) : IO Bool) u = .ok true v := by
@@ -488,7 +488,7 @@ theorem install_with_allowance {memory sdk root h i s ticket winner} {budget : O
         certificate registry,installed,tips,notices⟩⟩
     · have physical : Started v i.provider i.invocation [i.generation,i.revision] cmd spool failed ctx t := by
         simpa only [provider,invocation] using started
-      have atLock := memory.held_of transfer lock
+      have atLock := lock.compared keyAt transfer
       have standard : Started v i.provider i.invocation [i.generation,i.revision]
           (publicationCommand i winner) spool failed ctx t := ⟨physical.allocated⟩
       let history := retainedSource current.registry
@@ -579,8 +579,8 @@ theorem install_with_allowance {memory sdk root h i s ticket winner} {budget : O
 theorem install_complete {memory sdk root h i s ticket winner}
     (current : LiveAt memory sdk root h i s)
     (nomination : NominatedAt h i ticket winner)
-    (host : PublishHost memory sdk root h i winner current.registry nomination.chosen)
-    (finalize : Finalize memory h i (publicationCommand i winner)) :
+    (host : PublishHost memory s sdk root h i winner current.registry nomination.chosen)
+    (finalize : Finalize memory s h i (publicationCommand i winner)) :
     At (install h ticket) s (fun out t => ∃ result j,
       out = .ok result ∧ LiveAt memory sdk root h j t ∧ InstalledAt i j winner result ∧
       j.book.tips = i.book.tips ∧ j.book.notices = i.book.notices) :=
@@ -609,8 +609,8 @@ theorem validate_phgr {memory sdk root h i s x path child}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (source : Valid sdk path.state x.source child)
     (occurrence : HasOriginalPhgr path.state x.source)
-    (host : CheckHost memory sdk h i x path child source)
-    (finalize : Finalize memory h i (checkCommand x)) :
+    (host : CheckHost memory s sdk h i x path child source)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ retained j,
       out = .ok retained ∧ ValidatedAt memory sdk root h i j x path child retained t ∧
         CheckedOriginalPhgr j path.state x.source) := by

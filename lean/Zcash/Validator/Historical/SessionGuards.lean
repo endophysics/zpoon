@@ -50,7 +50,7 @@ reporting. The run (including notices, tips, saved nomination and refusal
 log) is unchanged, but invocation and delivery observations are updated. -/
 theorem validate_checkAt_guard {memory sdk root h i s x status} (live : LiveAt memory sdk root h i s)
     (issued : SubmissionFresh h i x) (guard : CheckAtGuard i.book x.rank x.source status) (budget : Nat)
-    (flag : FlagRead memory h i (checkWith x budget)) (finish : Finalize memory h i (checkWith x budget)) :
+    (flag : FlagRead memory s h i (checkWith x budget)) (finish : Finalize memory s h i (checkWith x budget)) :
     At (validate h x budget) s (fun out t => ∃ j, LiveAt memory sdk root h j t ∧
       ReportOnly i j (checkWith x budget) ∧ out = .error (statusError status)) := by
   obtain ⟨l,cell,old⟩ := live.storage
@@ -67,7 +67,7 @@ theorem validate_checkAt_guard {memory sdk root h i s x status} (live : LiveAt m
       .error (statusError status) := by cases guard <;> rfl
   unfold validate
   unfoldHistorical checkInput
-  refine (withLive_at cell old.2.1 ?_).weaken (by rintro _ _ ⟨_,_,cert⟩; exact cert)
+  refine (withLive_entry cell old.2.1 ?_).weaken (by rintro _ _ ⟨_,_,cert⟩; exact cert)
   intro u lock ready
   obtain ⟨v,key,transfer⟩ := memory.sameKey (handleKey h) ready
   have owned : (historical% owns) h i.book x u = .ok true v := by
@@ -85,7 +85,7 @@ theorem validate_checkAt_guard {memory sdk root h i s x status} (live : LiveAt m
       (fun pair w => WriteAt memory (handleCell h).mutex l pair.1 w ∧ ∃ j, SelectedAt j pair.1 ∧
         ReportOnly i j (checkWith x budget) ∧
         pair.2 = (historical% checkResult) h x budget i.run ⟨some i.run,status,found,0,false,none⟩) :=
-    (receptionPrivate% reportOnly_at) old (memory.held_of transfer lock)
+    (receptionPrivate% reportOnly_at) old (lock.compared key transfer)
       (memory.available_of transfer ready) notPlanning execute flag finish
   refine done.weaken ?_
   rintro ⟨after,out⟩ _ ⟨held,j,selected,record,ret⟩
@@ -120,8 +120,8 @@ theorem receive_earlier {memory sdk root h i s parent path input rank}
     (live : LiveAt memory sdk root h i s) (retained : RetainedAt h i parent path)
     (framed : Framed input) (clock : input.receivedAt < 2 ^ 64)
     (earlier : EarlierReceipt i rank parent.rank input)
-    (flag : FlagRead memory h i (.receive ⟨parent.rank,input⟩ wireRefusal))
-    (finish : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+    (flag : FlagRead memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal))
+    (finish : Finalize memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
     At (receive h parent input) s (fun out t => ∃ x j,
       out = .ok x ∧ x.parent = parent.rank ∧ x.source = input ∧ x.rank = rank ∧
       LiveAt memory sdk root h j t ∧ ReportOnly i j (.receive ⟨parent.rank,input⟩ wireRefusal) ∧
@@ -139,7 +139,7 @@ theorem receive_earlier {memory sdk root h i s parent path input rank}
 key, generation or revision. The check is nevertheless reported. -/
 theorem validate_earlier {memory sdk root h i s x} (live : LiveAt memory sdk root h i s)
     (issued : SubmissionFresh h i x) (earlier : EarlierReceipt i x.rank x.parent x.source) (budget : Nat)
-    (flag : FlagRead memory h i (checkWith x budget)) (finish : Finalize memory h i (checkWith x budget)) :
+    (flag : FlagRead memory s h i (checkWith x budget)) (finish : Finalize memory s h i (checkWith x budget)) :
     At (validate h x budget) s (fun out t => ∃ j, LiveAt memory sdk root h j t ∧
       ReportOnly i j (checkWith x budget) ∧ out = .error .stale) :=
   validate_checkAt_guard live issued earlier.guard budget flag finish
@@ -151,11 +151,11 @@ theorem receive_validate_earlier {memory sdk root h i s parent path input rank}
     (live : LiveAt memory sdk root h i s) (retained : RetainedAt h i parent path)
     (framed : Framed input) (clock : input.receivedAt < 2 ^ 64)
     (earlier : EarlierReceipt i rank parent.rank input)
-    (flag : FlagRead memory h i (.receive ⟨parent.rank,input⟩ wireRefusal))
-    (finish : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) (budget : Nat)
-    (check : ∀ x j, SubmissionFresh h j x → EarlierReceipt j x.rank x.parent x.source →
+    (flag : FlagRead memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal))
+    (finish : Finalize memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)) (budget : Nat)
+    (check : ∀ x j t, LiveAt memory sdk root h j t → SubmissionFresh h j x → EarlierReceipt j x.rank x.parent x.source →
       ReportOnly i j (.receive ⟨parent.rank,input⟩ wireRefusal) →
-      FlagRead memory h j (checkWith x budget) ∧ Finalize memory h j (checkWith x budget)) :
+      FlagRead memory t h j (checkWith x budget) ∧ Finalize memory t h j (checkWith x budget)) :
     At (do
       match ← receive h parent input with
       | .error e => return .error e
@@ -166,7 +166,7 @@ theorem receive_validate_earlier {memory sdk root h i s parent path input rank}
       LiveAt memory sdk root h k t ∧ out = .error .stale) := by
   apply (receive_earlier live retained framed clock earlier flag finish).bind
   rintro out t ⟨x,j,rfl,parentEq,source,ordinal,after,reported,owned,backdated⟩
-  obtain ⟨read,cleanup⟩ := check x j owned backdated reported
+  obtain ⟨read,cleanup⟩ := check x j t after owned backdated reported
   exact (validate_earlier after owned backdated budget read cleanup).weaken
     (by rintro _ _ ⟨k,live,reportedCheck,stale⟩
         exact ⟨x,j,k,source,parentEq,ordinal,owned,backdated,reported,reportedCheck,live,stale⟩)
@@ -203,6 +203,27 @@ private theorem openGenesis_startup_refused {cfg : Config} {raw : ByteArray} {s 
     | projection err => cases err <;> rfl
     | _ => rfl
   | _ => rfl
+
+/-- The two cache checks run only after successful configuration and
+genesis initialization, in the same order as the local worker. -/
+inductive CacheRefusal (cfg : Config) : LocalStartupError → Prop where
+  | sprout (bad : ConcreteSprout.checkProfile cfg.profile = false) : CacheRefusal cfg .sproutProfile
+  | sapling (sprout : ConcreteSprout.checkProfile cfg.profile = true)
+      (bad : ConcretePedersen.checkProfile cfg.profile = false) : CacheRefusal cfg .saplingProfile
+
+theorem openGenesis_cache_refused {cfg : Config} {raw : ByteArray} {s : World} {initial cause}
+    (size : raw.size ≤ Zcash.Types.maxBlockBytes)
+    (selected : cfg.execution.checkProfile cfg.profile = .ok ())
+    (genesis : LocalHeader.initializeGenesis cfg.profile raw = .ok initial)
+    (bad : CacheRefusal cfg cause) :
+    At (openGenesis cfg raw) s (fun out t => out = .error (.unsupported .deployment cause.message) ∧ t = s) := by
+  cases bad with
+  | sprout fail =>
+    apply openGenesis_startup_refused (cause := .sproutProfile) size
+    simp [initializeLocal, selected, genesis, fail, Except.mapError, bind, Except.bind] <;> rfl
+  | sapling ok fail =>
+    apply openGenesis_startup_refused (cause := .saplingProfile) size
+    simp [initializeLocal, selected, genesis, ok, fail, Except.mapError, bind, Except.bind] <;> rfl
 
 /-- The selected execution policy does not cover the configured genesis
 era. No provider or handle is opened, regardless of the raw genesis. -/

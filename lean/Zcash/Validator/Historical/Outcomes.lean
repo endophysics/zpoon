@@ -55,9 +55,9 @@ def RefusalRows (i : Index) (x : Submission) (path : Path) (f : Failure)
 /-- Physical conditions for a source-invalid attempt on the exact received
 parent. In particular, the host supplies issuance and storage, not a
 successful prefix or a failed checker equation. -/
-def RefusalHost (memory : Memory) (h : Handle) (i : Index) (x : Submission)
+def RefusalHost (memory : Memory) (entry : World) (h : Handle) (i : Index) (x : Submission)
     (path : Path) (f : Failure) : Prop :=
-  ∀ s spool failed context t, memory.held (handleCell h).mutex s →
+  ∀ s spool failed context t, CommandLock memory h entry s →
     Started s i.provider i.invocation [i.generation,i.revision] (checkCommand x) spool failed context t →
     (∃ job, BranchProbe.LocalSource.IssueAt i.provider job t) ∧
     ∀ u, attemptWith i.provider (i.generation + 1) (configured i.provider false false)
@@ -101,13 +101,13 @@ private theorem saplingPublicError {job error}
 
 theorem validatedStop {memory sdk root h i s x path budget} {reason : Failure → Prop}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
-    (host : ∀ s spool failed context t, memory.held (handleCell h).mutex s →
-      Started s i.provider i.invocation [i.generation,i.revision] (checkWith x budget) spool failed context t →
+    (host : ∀ start spool failed context t, CommandLock memory h s start →
+      Started start i.provider i.invocation [i.generation,i.revision] (checkWith x budget) spool failed context t →
       ∃ (f : Failure) (u : World), attemptWith i.provider (i.generation + budget) (configured i.provider false false)
         (parentController i path) (BranchProbe.LocalSource.candidate x.source) t = .ok (.error f) u ∧
         RefusalRows i x path f context spool failed u ∧ reason f ∧
         Selection.classify f ≠ .stale ∧ Selection.classify f ≠ .checked)
-    (finalize : Finalize memory h i (checkWith x budget)) :
+    (finalize : Finalize memory s h i (checkWith x budget)) :
     At (validate h x budget) s (fun out t => ∃ j f,
       out = .error (checkError budget f) ∧ LiveAt memory sdk root h j t ∧
       RefusedAt i j x budget f ∧ reason f) := by
@@ -121,7 +121,7 @@ theorem validatedStop {memory sdk root h i s x path budget} {reason : Failure �
   change At _ s post
   unfold validate
   unfoldHistorical checkInput
-  refine (withLive_at (post := fun out _ t => post out t) cell session ?_).weaken ?_
+  refine (withLive_entry (post := fun out _ t => post out t) cell session ?_).weaken ?_
   · intro u lock ready
     obtain ⟨v,key,transfer⟩ := memory.sameKey (handleKey h) ready
     have owned : (historical% owns) h i.book x u = .ok true v := by
@@ -149,7 +149,7 @@ theorem validatedStop {memory sdk root h i s x path budget} {reason : Failure �
         (kept.provider.symm ▸ current.selection) (current.registry.ofRetains kept),stop,why⟩⟩
     · have physical : Started v i.provider i.invocation [i.generation,i.revision] cmd spool failed ctx t := by
         simpa only [provider,invocation] using started
-      have atLock := memory.held_of transfer lock
+      have atLock := lock.compared key transfer
       obtain ⟨f,w,actual,⟨first,second⟩,why,notStale,notChecked⟩ := host v spool failed ctx t atLock physical
       let raw := BranchProbe.LocalSource.candidate x.source
       let parent := parentController i path
@@ -202,8 +202,8 @@ selected registry. No positive `Allowed` certificate for it is needed. -/
 theorem validate_invalid {memory sdk root h i s x path f}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (source : BranchProbe.LocalSource.Invalid sdk i.provider path.state x.source f)
-    (host : RefusalHost memory h i x path f)
-    (finalize : Finalize memory h i (checkCommand x)) :
+    (host : RefusalHost memory s h i x path f)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ j,
       out = .error (.rejected f) ∧ LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 f) := by
   obtain ⟨selected⟩ := current.selection
@@ -245,9 +245,9 @@ private theorem JoinSplitStop.publicError {phgr groth scope jobs f} (source : Jo
   · simp [checkError,refusal,branchError,cause.2.2.2]
   · exact False.elim cause
 
-def JoinSplitRejectionHost (memory : Memory) (h : Handle) (i : Index) (x : Submission)
+def JoinSplitRejectionHost (memory : Memory) (entry : World) (h : Handle) (i : Index) (x : Submission)
     (path : Path) : Prop :=
-  ∀ s spool failed context t, memory.held (handleCell h).mutex s →
+  ∀ s spool failed context t, CommandLock memory h entry s →
     Started s i.provider i.invocation [i.generation,i.revision] (checkCommand x) spool failed context t →
     (∃ job, BranchProbe.LocalSource.IssueAt i.provider job t) ∧
     ∀ f u, attemptWith i.provider (i.generation+1) (configured i.provider false false)
@@ -266,8 +266,8 @@ theorem validate_joinsplit_proof {memory sdk root h i s x path scope}
     (source : LocalOriginalFailuresJoinSplit.ProofFailure selected.phgr selected.groth16 scope
       (JoinSplitSignatures.wireJobs i.provider.joinSplitSignatures
         (externalJobs i.provider.state (i.provider.receiptMode.jobs scope))))
-    (host : JoinSplitRejectionHost memory h i x path)
-    (finalize : Finalize memory h i (checkCommand x)) :
+    (host : JoinSplitRejectionHost memory s h i x path)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ j call detail,
       out = .error (.rejected (.finish (.joinSplitInputs detail))) ∧
       LocalOriginalFailuresJoinSplit.ReachedProof selected.phgr selected.groth16 scope
@@ -308,8 +308,8 @@ theorem validate_joinsplit_signature {memory sdk root h i s x path scope proof c
         (externalJobs i.provider.state (i.provider.receiptMode.jobs scope))) i.provider.proofRoute [] proof)
     (source : LocalOriginalFailuresJoinSplit.SignatureFailure sdk scope
       (externalJobs i.provider.state (i.provider.receiptMode.jobs scope)) proof call)
-    (host : RefusalHost memory h i x path (joinSplitSignatureCause sdk scope call))
-    (finalize : Finalize memory h i (checkCommand x)) :
+    (host : RefusalHost memory s h i x path (joinSplitSignatureCause sdk scope call))
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ j,
       out = .error (.rejected (joinSplitSignatureCause sdk scope call)) ∧
       LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 (joinSplitSignatureCause sdk scope call)) := by
@@ -331,9 +331,9 @@ theorem validate_joinsplit_signature {memory sdk root h i s x path scope proof c
 /-- Late finishing checks additionally need the real local tree and
 capture references. They are distinct from the earlier issuer used by
 ordinary proof, signature, Script and recovery refusals. -/
-def LateRefusalHost (memory : Memory) (h : Handle) (i : Index) (x : Submission)
+def LateRefusalHost (memory : Memory) (entry : World) (h : Handle) (i : Index) (x : Submission)
     (path : Path) (f : Failure) : Prop :=
-  ∀ s spool failed context t, memory.held (handleCell h).mutex s →
+  ∀ s spool failed context t, CommandLock memory h entry s →
     Started s i.provider i.invocation [i.generation,i.revision] (checkCommand x) spool failed context t →
     (∃ job, BranchProbe.LocalSource.FinishIssueAt i.provider job t) ∧
     ∀ u, attemptWith i.provider (i.generation + 1) (configured i.provider false false)
@@ -346,8 +346,8 @@ but its physical work includes the selected late finishing phase. -/
 theorem validate_late_invalid {memory sdk root h i s x path f}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (source : BranchProbe.LocalSource.LateInvalid sdk i.provider path.state x.source f)
-    (host : LateRefusalHost memory h i x path f)
-    (finalize : Finalize memory h i (checkCommand x)) :
+    (host : LateRefusalHost memory s h i x path f)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ j,
       out = .error (.rejected f) ∧ LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 f) := by
   obtain ⟨selected⟩ := current.selection
@@ -368,10 +368,10 @@ theorem validate_late_invalid {memory sdk root h i s x path f}
 validator, but the normal invocation and mandatory report still occur. -/
 theorem validate_zero_budget {memory sdk root h i s x path}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
-    (storage : ∀ s spool failed context t, memory.held (handleCell h).mutex s →
-      Started s i.provider i.invocation [i.generation,i.revision] (checkWith x 0) spool failed context t →
+    (storage : ∀ start spool failed context t, CommandLock memory h s start →
+      Started start i.provider i.invocation [i.generation,i.revision] (checkWith x 0) spool failed context t →
       RefusalRows i x path .attemptBudget context spool failed t)
-    (finalize : Finalize memory h i (checkWith x 0)) :
+    (finalize : Finalize memory s h i (checkWith x 0)) :
     At (validate h x 0) s (fun out t => ∃ j, out = .error (.quota ⟨.attemptBudget,some 1,some 0,some 0⟩) ∧
       LiveAt memory sdk root h j t ∧ RefusedAt i j x 0 .attemptBudget) := by
   refine (validatedStop (reason := (· = Failure.attemptBudget)) current received ?_ finalize).weaken ?_
@@ -418,8 +418,8 @@ def ReachedHeader (sdk : Deployment) (parent : State) (input : Input) (f : Failu
 
 theorem validate_reached_header {memory sdk root h i s x path f}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
-    (source : ReachedHeader sdk path.state x.source f) (host : RefusalHost memory h i x path f)
-    (finalize : Finalize memory h i (checkCommand x)) :
+    (source : ReachedHeader sdk path.state x.source f) (host : RefusalHost memory s h i x path f)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ j,
       out = .error (checkError 1 f) ∧ LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 f) := by
   obtain ⟨selected⟩ := current.selection
@@ -478,8 +478,8 @@ theorem receive_retry_after_refusal {memory sdk root h i j s x path budget f par
     (refused : RefusedAt i j x budget f) (parentAt : RetainedAt h j parent path)
     (rank : parent.rank = x.parent) (framed : Framed input) (bytes : input.raw = x.source.raw)
     (later : x.source.receivedAt ≤ input.receivedAt) (clock : input.receivedAt < 2 ^ 64)
-    (flag : FlagRead memory h j (.receive ⟨parent.rank,input⟩ wireRefusal))
-    (finalize : Finalize memory h j (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+    (flag : FlagRead memory s h j (.receive ⟨parent.rank,input⟩ wireRefusal))
+    (finalize : Finalize memory s h j (.receive ⟨parent.rank,input⟩ wireRefusal)) :
     At (receive h parent input) s (fun out t => ∃ submitted k,
       out = .ok submitted ∧ submitted.source = input ∧ submitted.parent = parent.rank ∧
       submitted.rank = x.rank ∧ k.book = j.book ∧ LiveAt memory sdk root h k t ∧
@@ -654,16 +654,16 @@ inductive RefusedSource (sdk : Deployment) (providers : Providers) (parent : Sta
   | late {f} : BranchProbe.LocalSource.LateInvalid sdk providers parent input f →
       RefusedSource sdk providers parent input f
 
-def RefusedSource.Support (memory : Memory) (h : Handle) (i : Index) (x : Submission)
+def RefusedSource.Support (memory : Memory) (entry : World) (h : Handle) (i : Index) (x : Submission)
     (path : Path) (sdk : Deployment) (f : Failure) : Prop :=
-  (IssuedRefusal sdk i.provider path.state x.source f → RefusalHost memory h i x path f) ∧
-  (BranchProbe.LocalSource.LateInvalid sdk i.provider path.state x.source f → LateRefusalHost memory h i x path f)
+  (IssuedRefusal sdk i.provider path.state x.source f → RefusalHost memory entry h i x path f) ∧
+  (BranchProbe.LocalSource.LateInvalid sdk i.provider path.state x.source f → LateRefusalHost memory entry h i x path f)
 
 theorem validate_refused_source {memory sdk root h i s x path f}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (source : RefusedSource sdk i.provider path.state x.source f)
-    (host : RefusedSource.Support memory h i x path sdk f)
-    (finalize : Finalize memory h i (checkCommand x)) :
+    (host : RefusedSource.Support memory s h i x path sdk f)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ j,
       out = .error (.rejected f) ∧ LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 f) := by
   cases source with
@@ -692,10 +692,10 @@ typed cause, not diagnostic text or a checked-but-unpublished chain tip. -/
 theorem validate_iff_source {memory sdk root h i s x path}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (domain : SourceJudgment sdk i.provider path.state x.source)
-    (positive : ∀ child (source : Valid sdk path.state x.source child), CheckHost memory sdk h i x path child source)
+    (positive : ∀ child (source : Valid sdk path.state x.source child), CheckHost memory s sdk h i x path child source)
     (negative : ∀ f, RefusedSource sdk i.provider path.state x.source f →
-      RefusedSource.Support memory h i x path sdk f)
-    (finalize : Finalize memory h i (checkCommand x)) :
+      RefusedSource.Support memory s h i x path sdk f)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     (∀ child, Valid sdk path.state x.source child ↔
       ∃ (r : Retained) (t : World), validate h x 1 s = .ok (.ok r) t ∧ r.state = child) ∧
     (∀ f, RefusedSource sdk i.provider path.state x.source f ↔
@@ -764,12 +764,12 @@ theorem validate_public_outcomes {memory sdk root h i s x path}
     (domain : SourceJudgment sdk i.provider path.state x.source ∨
       JoinSplitProofSource sdk i.provider path.state x.source ∨
       ∃ f, HeaderUnavailable sdk path.state x.source f)
-    (positive : ∀ child (source : Valid sdk path.state x.source child), CheckHost memory sdk h i x path child source)
+    (positive : ∀ child (source : Valid sdk path.state x.source child), CheckHost memory s sdk h i x path child source)
     (negative : ∀ f, RefusedSource sdk i.provider path.state x.source f →
-      RefusedSource.Support memory h i x path sdk f)
-    (proofStorage : JoinSplitProofSource sdk i.provider path.state x.source → JoinSplitRejectionHost memory h i x path)
-    (boundary : ∀ f, HeaderUnavailable sdk path.state x.source f → RefusalHost memory h i x path f)
-    (finalize : Finalize memory h i (checkCommand x)) :
+      RefusedSource.Support memory s h i x path sdk f)
+    (proofStorage : JoinSplitProofSource sdk i.provider path.state x.source → JoinSplitRejectionHost memory s h i x path)
+    (boundary : ∀ f, HeaderUnavailable sdk path.state x.source f → RefusalHost memory s h i x path f)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t =>
       (∃ child retained j, out = .ok retained ∧ Valid sdk path.state x.source child ∧
         ValidatedAt memory sdk root h i j x path child retained t) ∨
@@ -800,7 +800,7 @@ It does not get the old generation or a separately reconstructed book. -/
 theorem validate_invalid_then {memory sdk root h i s x path f}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (source : BranchProbe.LocalSource.Invalid sdk i.provider path.state x.source f)
-    (host : RefusalHost memory h i x path f) (finalize : Finalize memory h i (checkCommand x))
+    (host : RefusalHost memory s h i x path f) (finalize : Finalize memory s h i (checkCommand x))
     {next : Except Error Retained → IO α} {post}
     (continuation : ∀ j t, LiveAt memory sdk root h j t → RefusedAt i j x 1 f →
       At (next (.error (.rejected f))) t post) :

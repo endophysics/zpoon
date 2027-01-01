@@ -27,10 +27,10 @@ def interruptionCommand (i : Index) (winner : Selection.Tip) (stop : PrivateInte
 /-- The gate and all file operations are at the actual locked, started
 command. The independently checked retained registry determines the source
 route; the host supplies only reached worker and storage operations. -/
-def InterruptedHost (memory : Memory) (sdk : Deployment) (root : Zcash.Validation.Historical.State)
+def InterruptedHost (memory : Memory) (entry : World) (sdk : Deployment) (root : Zcash.Validation.Historical.State)
     (h : Handle) (i : Index) (winner : Selection.Tip) (stop : PrivateInterruption)
     (history : Registry sdk root i) (chosen : Selection.nominate i.book = .ok winner) : Prop :=
-  ∀ s spool failed ctx t, memory.held (handleCell h).mutex s →
+  ∀ s spool failed ctx t, CommandLock memory h entry s →
     Started s i.provider i.invocation [i.generation,i.revision] (interruptionCommand i winner stop) spool failed ctx t →
     ∀ selected : LocalSource.StartupSelection sdk i.provider,
     let quote := retainedMeasurement ctx false selected (retainedSource history) chosen
@@ -71,8 +71,8 @@ then returns the reported incumbent with the exact private prefix length. -/
 theorem install_interrupted {memory sdk root h i s ticket winner stop}
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
     (short : stop.ordinal < (Selection.replacement i.book winner).length)
-    (host : InterruptedHost memory sdk root h i winner stop current.registry nomination.chosen)
-    (finalize : Finalize memory h i (interruptionCommand i winner stop)) :
+    (host : InterruptedHost memory s sdk root h i winner stop current.registry nomination.chosen)
+    (finalize : Finalize memory s h i (interruptionCommand i winner stop)) :
     At (install h ticket stop.budget) s (fun out t => ∃ result j,
       out = .ok result ∧ LiveAt memory sdk root h j t ∧ InterruptedAt i j winner stop result) := by
   obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
@@ -87,7 +87,7 @@ theorem install_interrupted {memory sdk root h i s ticket winner stop}
     out = .ok result ∧ LiveAt memory sdk root h j t ∧ InterruptedAt i j winner stop result
   change At _ s post
   unfold install
-  refine (withLive_at (post := fun out _ t => post out t) cell session ?_).weaken ?_
+  refine (withLive_entry (post := fun out _ t => post out t) cell session ?_).weaken ?_
   · intro u lock ready
     obtain ⟨v,keyAt,transfer⟩ := memory.sameKey (handleKey h) ready
     have ptr : ((handleKey h).ptrEq ((historical% Ticket.key) ticket) : IO Bool) u = .ok true v := by
@@ -111,7 +111,7 @@ theorem install_interrupted {memory sdk root h i s ticket winner stop}
         (kept.provider.symm ▸ current.selection) (current.registry.ofRetains kept),stopped⟩⟩
     · have physical : Started v i.provider i.invocation [i.generation,i.revision] cmd spool failed ctx t := by
         simpa only [provider,invocation] using started
-      have atLock := memory.held_of transfer lock
+      have atLock := lock.compared keyAt transfer
       obtain ⟨livePhases,job,capacity,services,initial⟩ := host v spool failed ctx t atLock physical selected
       have member := (Selection.eligible_iff.mp (Selection.choose_best (work := Selection.score)
         (rank := Selection.Tip.rank) (xs := Selection.eligible i.book) (Selection.nomination nomination.chosen).1).1).1
@@ -180,8 +180,8 @@ invocation; the returned actor is still available for fresh nomination. -/
 theorem install_interrupted_stale {memory sdk root h i s ticket winner stop}
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
     (short : stop.ordinal < (Selection.replacement i.book winner).length)
-    (host : InterruptedHost memory sdk root h i winner stop current.registry nomination.chosen)
-    (finalize : Finalize memory h i (interruptionCommand i winner stop)) :
+    (host : InterruptedHost memory s sdk root h i winner stop current.registry nomination.chosen)
+    (finalize : Finalize memory s h i (interruptionCommand i winner stop)) :
     At (do
       let first ← install h ticket stop.budget
       let old ← install h ticket
@@ -220,14 +220,14 @@ the fresh ticket even though the retained ranking did not change. -/
 theorem retryAfterInterruption_complete {memory sdk root h i s ticket winner stop}
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
     (short : stop.ordinal < (Selection.replacement i.book winner).length)
-    (host : InterruptedHost memory sdk root h i winner stop current.registry nomination.chosen)
-    (finalize : Finalize memory h i (interruptionCommand i winner stop))
+    (host : InterruptedHost memory s sdk root h i winner stop current.registry nomination.chosen)
+    (finalize : Finalize memory s h i (interruptionCommand i winner stop))
     (nominationSupply : ∀ j t first, LiveAt memory sdk root h j t → InterruptedAt i j winner stop first →
-      DecisionStorage memory h j .plan (nominationDecision j) ∧ Finalize memory h j .plan)
+      DecisionStorage memory t h j .plan (nominationDecision j) ∧ Finalize memory t h j .plan)
     (retrySupply : ∀ j t newTicket (live : LiveAt memory sdk root h j t)
         (election : NominatedAt h j newTicket winner),
-      PublishHost memory sdk root h j winner live.registry election.chosen ∧
-        Finalize memory h j (publicationCommand j winner)) :
+      PublishHost memory t sdk root h j winner live.registry election.chosen ∧
+        Finalize memory t h j (publicationCommand j winner)) :
     At (retryAfterInterruption h ticket stop.budget) s (fun out t => ∃ first final j nominated k fresh,
       out = .ok (first,some final) ∧ InterruptedAt i j winner stop first ∧
         nominated.book = j.book ∧ NominatedAt h nominated fresh winner ∧ fresh ≠ ticket ∧
@@ -266,8 +266,8 @@ before the one-attempt limit blocked dispatch of the second. -/
 theorem install_two_block_quota {memory sdk root h i s ticket winner}
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
     (two : (Selection.replacement i.book winner).length = 2)
-    (host : InterruptedHost memory sdk root h i winner (.quota 1) current.registry nomination.chosen)
-    (finalize : Finalize memory h i (interruptionCommand i winner (.quota 1))) :
+    (host : InterruptedHost memory s sdk root h i winner (.quota 1) current.registry nomination.chosen)
+    (finalize : Finalize memory s h i (interruptionCommand i winner (.quota 1))) :
     At (install h ticket (some 1)) s (fun out t => ∃ result j,
       out = .ok result ∧ result.progress = 1 ∧
       result.refusal = some (.quota ⟨.replacementBudget,some 2,some 1,some 1⟩) ∧
@@ -283,8 +283,8 @@ mandatory attempt write leaves progress at zero even after the checker ran. -/
 theorem install_two_block_first_spool {memory sdk root h i s ticket winner}
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
     (two : (Selection.replacement i.book winner).length = 2)
-    (host : InterruptedHost memory sdk root h i winner (.spool 0) current.registry nomination.chosen)
-    (finalize : Finalize memory h i (interruptionCommand i winner (.spool 0))) :
+    (host : InterruptedHost memory s sdk root h i winner (.spool 0) current.registry nomination.chosen)
+    (finalize : Finalize memory s h i (interruptionCommand i winner (.spool 0))) :
     At (install h ticket) s (fun out t => ∃ result j,
       out = .ok result ∧ result.progress = 0 ∧ result.refusal = some (.operational .spool "mandatory spool") ∧
       InterruptedAt i j winner (.spool 0) result ∧ LiveAt memory sdk root h j t) := by

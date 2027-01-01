@@ -285,20 +285,20 @@ structure DecisionWithheldAt (i j : Index) (command : SelectionProbe.Command) : 
   nomination : j.nomination = nominationAfter command i.invocation i.nomination
 
 /-- Failure of the one mandatory row of a no-attempt decision. -/
-def DecisionDenial (memory : Memory) (h : Handle) (i : Index) (command : SelectionProbe.Command)
+def DecisionDenial (memory : Memory) (entry : World) (h : Handle) (i : Index) (command : SelectionProbe.Command)
     (step : SelectionProbe.Transition) : Prop :=
-  ∀ s spool failed context t, memory.held (handleCell h).mutex s →
+  ∀ s spool failed context t, CommandLock memory h entry s →
     Started s i.provider i.invocation [i.generation,i.revision] command spool failed context t →
     ∀ row, selectionEvidence i.book.current (some i.run) context.operation
       (historicalOutcome context.invocation context.owner context.operation) step = some row →
       DecisionDenied spool failed row t
 
-def DecisionService (memory : Memory) (h : Handle) (i : Index) (command : SelectionProbe.Command)
+def DecisionService (memory : Memory) (entry : World) (h : Handle) (i : Index) (command : SelectionProbe.Command)
     (step : SelectionProbe.Transition) (saved : Bool) : Prop :=
-  if saved then DecisionStorage memory h i command step else DecisionDenial memory h i command step
+  if saved then DecisionStorage memory entry h i command step else DecisionDenial memory entry h i command step
 
-private theorem decision_seal {memory h i command step saved s spool failed ctx t}
-    (host : DecisionService memory h i command step saved) (held : memory.held (handleCell h).mutex s)
+private theorem decision_seal {entry} {memory h i command step saved s spool failed ctx t}
+    (host : DecisionService memory entry h i command step saved) (held : CommandLock memory h entry s)
     (started : Started s i.provider i.invocation [i.generation,i.revision] command spool failed ctx t)
     (execute : TypedSelection.execute i.provider ctx spool failed i.run command t = .ok step t)
     (required : ∃ row, selectionEvidence i.book.current (some i.run) ctx.operation
@@ -325,10 +325,10 @@ structure DecisionFinished (i j : Index) (after : RawLive) (command : SelectionP
   nomination : j.nomination = nominationAfter command i.invocation i.nomination
   report : ReportedAt i j command (saved && step.committed) step.progress delivery
 
-theorem performDecision_at {memory h i live s command step next saved}
+theorem performDecision_at {entry} {memory h i live s command step next saved}
     {answer : RawLive → SelectionProbe.Session → SelectionProbe.Transition → Bool → Delivery → Except Error α}
-    (old : SelectedAt i live) (available : memory.available s) (held : memory.held (handleCell h).mutex s)
-    (storage : DecisionService memory h i command step saved) (finalize : Finalize memory h i command)
+    (old : SelectedAt i live) (available : memory.available s) (held : CommandLock memory h entry s)
+    (storage : DecisionService memory entry h i command step saved) (finalize : Finalize memory entry h i command)
     (proposed : step.next = some next)
     (execute : ∀ spool failed ctx t, TypedSelection.execute i.provider ctx spool failed i.run command t = .ok step t)
     (required : ∀ ctx : AttemptContext, ctx.operation = some command.name →
@@ -399,8 +399,8 @@ theorem DecisionFinished.withheld {i j after command next step delivery}
 
 private theorem configure_at {memory sdk root h i s limits saved}
     (current : LiveAt memory sdk root h i s)
-    (host : DecisionService memory h i (.configure limits) (configureDecision i limits) saved)
-    (finalize : Finalize memory h i (.configure limits)) :
+    (host : DecisionService memory s h i (.configure limits) (configureDecision i limits) saved)
+    (finalize : Finalize memory s h i (.configure limits)) :
     At (configure h limits) s (fun out t => ∃ j, LiveAt memory sdk root h j t ∧
       if saved then out = .ok () ∧ ConfiguredAt i j limits
       else out = .error (.operational .spool "mandatory spool") ∧ DecisionWithheldAt i j (.configure limits)) := by
@@ -412,7 +412,7 @@ private theorem configure_at {memory sdk root h i s limits saved}
       (saved : Bool) (_ : Delivery) =>
     if saved then (historical% configureResult) selected step else .error (.operational .spool "mandatory spool")
   unfold configure
-  refine (withLive_at cell session ?_).weaken (by rintro _ _ ⟨_,_,cert⟩; exact cert)
+  refine (withLive_entry cell session ?_).weaken (by rintro _ _ ⟨_,_,cert⟩; exact cert)
   intro u lock available
   unfoldHistorical checked
   have execute spool failed ctx t : TypedSelection.execute i.provider ctx spool failed i.run cmd t =
@@ -421,7 +421,7 @@ private theorem configure_at {memory sdk root h i s limits saved}
       ∃ row, selectionEvidence i.book.current (some i.run) ctx.operation
         (historicalOutcome ctx.invocation ctx.owner ctx.operation) step = some row := by
     simp [selectionEvidence,step,configureDecision,Selection.configure,bne]
-  refine (performDecision_at (answer := answer) (next := next) ⟨coordinates,session,controller⟩ available lock
+  refine (performDecision_at (answer := answer) (next := next) ⟨coordinates,session,controller⟩ available lock.direct
     host finalize rfl execute required).weaken ?_
   rintro ⟨after,out⟩ _ ⟨held,j,delivery,run,done,returned⟩
   refine ⟨held,fun _ stored _ => ?_⟩
@@ -437,16 +437,16 @@ private theorem configure_at {memory sdk root h i s limits saved}
 
 theorem configure_complete {memory sdk root h i s limits}
     (current : LiveAt memory sdk root h i s)
-    (host : DecisionStorage memory h i (.configure limits) (configureDecision i limits))
-    (finalize : Finalize memory h i (.configure limits)) :
+    (host : DecisionStorage memory s h i (.configure limits) (configureDecision i limits))
+    (finalize : Finalize memory s h i (.configure limits)) :
     At (configure h limits) s (fun out t => ∃ j, LiveAt memory sdk root h j t ∧
       out = .ok () ∧ ConfiguredAt i j limits) :=
   configure_at (saved := true) current host finalize
 
 theorem configure_spool_denied {memory sdk root h i s limits}
     (current : LiveAt memory sdk root h i s)
-    (host : DecisionDenial memory h i (.configure limits) (configureDecision i limits))
-    (finalize : Finalize memory h i (.configure limits)) :
+    (host : DecisionDenial memory s h i (.configure limits) (configureDecision i limits))
+    (finalize : Finalize memory s h i (.configure limits)) :
     At (configure h limits) s (fun out t => ∃ j, LiveAt memory sdk root h j t ∧
       out = .error (.operational .spool "mandatory spool") ∧ DecisionWithheldAt i j (.configure limits)) :=
   configure_at (saved := false) current host finalize
@@ -480,8 +480,8 @@ structure RewoundAt (sdk : Deployment) (root : State) (i j : Index) (target : Re
 private theorem rewind_at {memory sdk root h i s target path saved}
     (current : LiveAt memory sdk root h i s) (targetAt : RetainedAt h i target path)
     (ready : RewindReady sdk root i target.rank path)
-    (host : DecisionService memory h i (.rewind target.rank) (rewindDecision i target.rank ready.base) saved)
-    (finalize : Finalize memory h i (.rewind target.rank)) :
+    (host : DecisionService memory s h i (.rewind target.rank) (rewindDecision i target.rank ready.base) saved)
+    (finalize : Finalize memory s h i (.rewind target.rank)) :
     At (rewind h target) s (fun out t => ∃ j result, LiveAt memory sdk root h j t ∧ out = .ok result ∧
       if saved then RewoundAt sdk root i j target path result
       else DecisionWithheldAt i j (.rewind target.rank) ∧ result.committed = false ∧
@@ -494,7 +494,7 @@ private theorem rewind_at {memory sdk root h i s target path saved}
   let answer := fun after selected (step : SelectionProbe.Transition) saved delivery =>
     Except.ok (ε := Error) ((historical% publicationResult) cmd after selected step saved delivery)
   unfold rewind
-  refine (withLive_at cell session ?_).weaken (by rintro _ _ ⟨_,_,cert⟩; exact cert)
+  refine (withLive_entry cell session ?_).weaken (by rintro _ _ ⟨_,_,cert⟩; exact cert)
   intro u lock available
   obtain ⟨v,key,transfer⟩ := memory.sameKey (handleKey h) available
   have same : ((handleKey h).ptrEq ((historical% Retained.key) target) : IO Bool) u = .ok true v := by
@@ -510,7 +510,7 @@ private theorem rewind_at {memory sdk root h i s target path saved}
         (historicalOutcome ctx.invocation ctx.owner ctx.operation) step = some row := by
     simp [selectionEvidence,step,rewindDecision,rewindBook,bne]
   refine (performDecision_at (answer := answer) (next := next) ⟨coordinates,session,controller⟩
-    (memory.available_of transfer available) (memory.held_of transfer lock) host finalize rfl execute required).weaken ?_
+    (memory.available_of transfer available) (lock.compared key transfer) host finalize rfl execute required).weaken ?_
   rintro ⟨after,out⟩ _ ⟨held,j,delivery,run,done,returned⟩
   let result := (historical% publicationResult) cmd after j.run step saved delivery
   have observation : result.installed = j.observation := by
@@ -538,8 +538,8 @@ private theorem rewind_at {memory sdk root h i s target path saved}
 theorem rewind_complete {memory sdk root h i s target path}
     (current : LiveAt memory sdk root h i s) (targetAt : RetainedAt h i target path)
     (ready : RewindReady sdk root i target.rank path)
-    (host : DecisionStorage memory h i (.rewind target.rank) (rewindDecision i target.rank ready.base))
-    (finalize : Finalize memory h i (.rewind target.rank)) :
+    (host : DecisionStorage memory s h i (.rewind target.rank) (rewindDecision i target.rank ready.base))
+    (finalize : Finalize memory s h i (.rewind target.rank)) :
     At (rewind h target) s (fun out t => ∃ j result, LiveAt memory sdk root h j t ∧ out = .ok result ∧
       RewoundAt sdk root i j target path result) :=
   rewind_at current targetAt ready (saved := true) host finalize
@@ -547,8 +547,8 @@ theorem rewind_complete {memory sdk root h i s target path}
 theorem rewind_spool_denied {memory sdk root h i s target path}
     (current : LiveAt memory sdk root h i s) (targetAt : RetainedAt h i target path)
     (ready : RewindReady sdk root i target.rank path)
-    (host : DecisionDenial memory h i (.rewind target.rank) (rewindDecision i target.rank ready.base))
-    (finalize : Finalize memory h i (.rewind target.rank)) :
+    (host : DecisionDenial memory s h i (.rewind target.rank) (rewindDecision i target.rank ready.base))
+    (finalize : Finalize memory s h i (.rewind target.rank)) :
     At (rewind h target) s (fun out t => ∃ j result, LiveAt memory sdk root h j t ∧ out = .ok result ∧
       DecisionWithheldAt i j (.rewind target.rank) ∧ result.committed = false ∧
       result.refusal = some (.operational .spool "mandatory spool") ∧ result.progress = 0 ∧
@@ -744,8 +744,8 @@ theorem install_stale_after_nominate {memory sdk root h i j s ticket oldWinner}
 winner. In that case no public ticket is issued or retained. -/
 theorem nominate_spool_denied {memory sdk root h i s}
     (current : LiveAt memory sdk root h i s)
-    (host : DecisionDenial memory h i .plan (nominationDecision i))
-    (finalize : Finalize memory h i .plan) :
+    (host : DecisionDenial memory s h i .plan (nominationDecision i))
+    (finalize : Finalize memory s h i .plan) :
     At (nominate h) s (fun out t => ∃ j, LiveAt memory sdk root h j t ∧
       out = .error (.operational .spool "mandatory spool") ∧ DecisionWithheldAt i j .plan ∧
       j.nomination = i.invocation) := by
@@ -769,7 +769,7 @@ theorem nominate_spool_denied {memory sdk root h i s}
   have gen : next.book.current.generation ≤ i.generation + 1 := by
     cases decision : Selection.plan i.book <;> simp [next,decision,Index.generation]
   unfold nominate
-  refine (withLive_at cell session ?_).weaken (by rintro _ _ ⟨_,_,cert⟩; exact cert)
+  refine (withLive_entry cell session ?_).weaken (by rintro _ _ ⟨_,_,cert⟩; exact cert)
   intro u lock available
   unfoldHistorical checked
   let answer := fun (_ : RawLive) (selected : SelectionProbe.Session) (step : SelectionProbe.Transition)
@@ -779,7 +779,7 @@ theorem nominate_spool_denied {memory sdk root h i s}
       return (historical% Ticket.mk) (handleKey h) ((historical% Live.invocation) live) issued.generation
         issued.revision issued.rank issued.ancestor (SelectionProbe.publishAllowance selected.book issued none)
     else Except.error (α := Ticket) (.operational .spool "mandatory spool" : Error)
-  refine (performDecision_at (answer := answer) ⟨coordinates,session,controller⟩ available lock
+  refine (performDecision_at (answer := answer) ⟨coordinates,session,controller⟩ available lock.direct
     (saved := false) host finalize nextEq execute required).weaken ?_
   rintro ⟨after,out⟩ _ ⟨held,j,delivery,run,done,returned⟩
   have footprint := done.withheld run gen zero
@@ -918,8 +918,8 @@ theorem install_committed_replay {memory sdk root h i s t ticket winner result}
 identifies the exact installed index, including on incomplete delivery. -/
 theorem install_returned_at {memory sdk root h i s t ticket winner result}
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
-    (host : PublishHost memory sdk root h i winner current.registry nomination.chosen)
-    (finalize : Finalize memory h i (publicationCommand i winner))
+    (host : PublishHost memory s sdk root h i winner current.registry nomination.chosen)
+    (finalize : Finalize memory s h i (publicationCommand i winner))
     (actual : install h ticket none s = .ok (.ok result) t) :
     ∃ j, LiveAt memory sdk root h j t ∧ InstalledAt i j winner result ∧
       j.book.tips = i.book.tips ∧ j.book.notices = i.book.notices := by

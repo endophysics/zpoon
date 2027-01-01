@@ -26,9 +26,9 @@ theorem receive_spool_denied {memory sdk root h i s parent path input}
     (current : LiveAt memory sdk root h i s) (parentAt : RetainedAt h i parent path)
     (framed : Framed input) (clock : input.receivedAt < 2 ^ 64)
     (fresh : i.fresh parent.rank input)
-    (host : DecisionDenial memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)
+    (host : DecisionDenial memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)
       (receiveDecision i parent.rank input))
-    (finalize : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+    (finalize : Finalize memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
     At (receive h parent input) s (fun out t => ∃ j, LiveAt memory sdk root h j t ∧
       out = .error (.operational .spool "mandatory spool") ∧
       DecisionWithheldAt i j (.receive ⟨parent.rank,input⟩ wireRefusal) ∧
@@ -43,7 +43,7 @@ theorem receive_spool_denied {memory sdk root h i s parent path input}
     if saved then (historical% receiveResult) h parent input selected step
     else .error (.operational .spool "mandatory spool")
   unfold receive
-  refine (withLive_at cell session ?_).weaken (by rintro _ _ ⟨_,_,cert⟩; exact cert)
+  refine (withLive_entry cell session ?_).weaken (by rintro _ _ ⟨_,_,cert⟩; exact cert)
   intro u lock available
   obtain ⟨v,key,transfer⟩ := memory.sameKey (handleKey h) available
   have same : ((handleKey h).ptrEq ((historical% Retained.key) parent) : IO Bool) u = .ok true v := by
@@ -59,7 +59,7 @@ theorem receive_spool_denied {memory sdk root h i s parent path input}
     have revised : (step.next.map (·.book.revision)).getD 0 = i.run.book.revision + 1 := rfl
     simp [selectionEvidence,revised,bne]
   refine (performDecision_at (answer := answer) (next := next) ⟨coordinates,session,controller⟩
-    (memory.available_of transfer available) (memory.held_of transfer lock) (saved := false)
+    (memory.available_of transfer available) (lock.compared key transfer) (saved := false)
     host finalize rfl execute required).weaken ?_
   rintro ⟨after,out⟩ _ ⟨held,j,delivery,run,done,returned⟩
   have footprint := done.withheld run (show i.generation ≤ i.generation + 1 by omega) rfl
@@ -71,8 +71,8 @@ attempted. Denying the row issues no ticket, clears the previous ticket,
 and does not change the comparison domain. -/
 theorem nominate_ready_spool_denied {memory sdk root h i s}
     (current : LiveAt memory sdk root h i s) (policy : SelectionReady i)
-    (host : DecisionDenial memory h i .plan (nominationDecision i))
-    (finalize : Finalize memory h i .plan) :
+    (host : DecisionDenial memory s h i .plan (nominationDecision i))
+    (finalize : Finalize memory s h i .plan) :
     At (nominate h) s (fun out t => ∃ j winner, LiveAt memory sdk root h j t ∧
       out = .error (.operational .spool "mandatory spool") ∧ DecisionWithheldAt i j .plan ∧
       j.nomination = i.invocation ∧ Selection.nominate i.book = .ok winner ∧
@@ -108,9 +108,9 @@ theorem receive_retry_after_decision_denial {memory sdk root h i j s parent path
     (withheld : DecisionWithheldAt i j (.receive ⟨parent.rank,input⟩ wireRefusal))
     (parentAt : RetainedAt h i parent path) (framed : Framed input)
     (clock : input.receivedAt < 2 ^ 64) (fresh : i.fresh parent.rank input)
-    (host : DecisionStorage memory h j (.receive ⟨parent.rank,input⟩ wireRefusal)
+    (host : DecisionStorage memory s h j (.receive ⟨parent.rank,input⟩ wireRefusal)
       (receiveDecision j parent.rank input))
-    (finalize : Finalize memory h j (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+    (finalize : Finalize memory s h j (.receive ⟨parent.rank,input⟩ wireRefusal)) :
     At (receive h parent input) s (fun out t => ∃ submitted k,
       out = .ok submitted ∧ submitted.source = input ∧ submitted.parent = parent.rank ∧
       LiveAt memory sdk root h k t ∧ ReceivedAt h k submitted path ∧

@@ -289,8 +289,8 @@ theorem InstalledAt.monetary {memory sdk root h i j s winner result boundary nat
 observation from the live handle, even if optional report delivery failed. -/
 theorem install_monetary_observe {memory sdk root h i s ticket winner boundary native circuit}
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
-    (host : PublishHost memory sdk root h i winner current.registry nomination.chosen)
-    (finish : Finalize memory h i (publicationCommand i winner))
+    (host : PublishHost memory s sdk root h i winner current.registry nomination.chosen)
+    (finish : Finalize memory s h i (publicationCommand i winner))
     (previous : MonetaryHistory boundary i.provider.script native circuit i.book.current.active)
     (floor : boundary.base.records.length ≤ i.book.limits.retainedFrom)
     (supply : MonetarySupply sdk previous winner) :
@@ -332,8 +332,8 @@ in place. The certificate is transported by exact path equality, not
 re-built from a candidate, a work score, or a successful report. -/
 theorem install_spool_denied_monetary_observe {memory sdk root h i s ticket winner boundary native circuit}
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
-    (host : PublishDeniedHost memory sdk root h i winner current.registry nomination.chosen)
-    (finish : Finalize memory h i (publicationCommand i winner))
+    (host : PublishDeniedHost memory s sdk root h i winner current.registry nomination.chosen)
+    (finish : Finalize memory s h i (publicationCommand i winner))
     (previous : MonetaryHistory boundary i.provider.script native circuit i.book.current.active) :
     At (do
       let publication ← install h ticket

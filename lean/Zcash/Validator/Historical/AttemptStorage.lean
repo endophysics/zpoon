@@ -57,10 +57,10 @@ def CheckDeniedRows (stage : CheckSpoolStage) (i : Index) (x : Submission) (path
 /-- Checker services and reservations from the source measurement, followed
 by the primitive storage conditions for the indicated denial. Only the
 attempt row is budgeted here; no decision append must fit or succeed. -/
-def CheckDeniedHost (memory : Memory) (sdk : Deployment) (h : Handle) (i : Index) (x : Submission)
+def CheckDeniedHost (memory : Memory) (entry : World) (sdk : Deployment) (h : Handle) (i : Index) (x : Submission)
     (path : Path) (child : Zcash.Validation.Historical.State) (source : Valid sdk path.state x.source child)
     (stage : CheckSpoolStage) : Prop :=
-  ∀ s spool failed ctx t, memory.held (handleCell h).mutex s →
+  ∀ s spool failed ctx t, CommandLock memory h entry s →
     Started s i.provider i.invocation [i.generation,i.revision] (checkCommand x) spool failed ctx t →
     ∀ selected : BranchProbe.LocalSource.StartupSelection sdk i.provider,
     let quote := LocalHistory.checkMeasurement (c := parentController i path) false selected source
@@ -194,14 +194,14 @@ private theorem sealCheckDenied {i x path stage ctx spool failed t u}
 
 private theorem validateSpoolDeniedAt {memory sdk root h i s x path stage}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
-    (host : ∀ s spool failed ctx t, memory.held (handleCell h).mutex s →
-      Started s i.provider i.invocation [i.generation,i.revision] (checkCommand x) spool failed ctx t →
+    (host : ∀ start spool failed ctx t, CommandLock memory h s start →
+      Started start i.provider i.invocation [i.generation,i.revision] (checkCommand x) spool failed ctx t →
       ∃ (u : World) (answer : Except Failure (Checked (parentController i path) (original x))),
         attemptWith i.provider (i.generation + 1) (configured i.provider false false)
           (parentController i path) (original x) t = .ok answer u ∧
         (∀ f, answer = .error f → Selection.classify f ≠ .stale ∧ Selection.classify f ≠ .checked) ∧
         CheckDeniedRows stage i x path answer ctx spool failed u)
-    (finalize : Finalize memory h i (checkCommand x)) :
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
       LiveAt memory sdk root h j t ∧ CheckWithheldAt i j x stage) := by
   obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
@@ -215,7 +215,7 @@ private theorem validateSpoolDeniedAt {memory sdk root h i s x path stage}
   change At _ s post
   unfold validate
   unfoldHistorical checkInput
-  refine (withLive_at (post := fun out _ t => post out t) cell session ?_).weaken
+  refine (withLive_entry (post := fun out _ t => post out t) cell session ?_).weaken
     (by rintro _ _ ⟨_,_,cert⟩; exact cert)
   intro u lock ready
   obtain ⟨v,key,transfer⟩ := memory.sameKey (handleKey h) ready
@@ -241,7 +241,7 @@ private theorem validateSpoolDeniedAt {memory sdk root h i s x path stage}
       (kept.provider.symm ▸ current.selection) (current.registry.ofRetains kept),withheld⟩⟩
   · have physical : Started v i.provider i.invocation [i.generation,i.revision] cmd spool failed ctx t := by
       simpa only [provider,invocation] using started
-    have atLock := memory.held_of transfer lock
+    have atLock := lock.compared key transfer
     obtain ⟨z,answer,attempt,classify,rows⟩ := host v spool failed ctx t atLock physical
     obtain ⟨step,w,sealed,progress,proposed,trace⟩ := sealCheckDenied received attempt classify rows
     obtain ⟨output,service⟩ := finalize live old v spool failed ctx t atLock physical (step,false) w sealed
@@ -270,8 +270,8 @@ not acknowledged. Neither its checked path nor a semantic refusal is kept. -/
 theorem validate_spool_denied {memory sdk root h i s x path child stage}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (source : Valid sdk path.state x.source child)
-    (host : CheckDeniedHost memory sdk h i x path child source stage)
-    (finalize : Finalize memory h i (checkCommand x)) :
+    (host : CheckDeniedHost memory s sdk h i x path child source stage)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
       LiveAt memory sdk root h j t ∧ CheckWithheldAt i j x stage) := by
   obtain ⟨selected⟩ := current.selection
@@ -288,13 +288,13 @@ recorded semantic rejection in the retained book. -/
 theorem validate_invalid_spool_denied {memory sdk root h i s x path f stage}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (source : BranchProbe.LocalSource.Invalid sdk i.provider path.state x.source f)
-    (host : ∀ s spool failed ctx t, memory.held (handleCell h).mutex s →
-      Started s i.provider i.invocation [i.generation,i.revision] (checkCommand x) spool failed ctx t →
+    (host : ∀ start spool failed ctx t, CommandLock memory h s start →
+      Started start i.provider i.invocation [i.generation,i.revision] (checkCommand x) spool failed ctx t →
       (∃ job, BranchProbe.LocalSource.IssueAt i.provider job t) ∧
       ∀ u, attemptWith i.provider (i.generation + 1) (configured i.provider false false)
         (parentController i path) (original x) t = .ok (.error f) u →
         CheckDeniedRows stage i x path (.error f) ctx spool failed u)
-    (finalize : Finalize memory h i (checkCommand x)) :
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
       LiveAt memory sdk root h j t ∧ CheckWithheldAt i j x stage) := by
   obtain ⟨selected⟩ := current.selection
@@ -314,8 +314,8 @@ checked successor nor the spool diagnostic can substitute for the parent. -/
 theorem validate_spool_denied_recover_parent {memory sdk root h i s x path child stage}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (source : Valid sdk path.state x.source child)
-    (host : CheckDeniedHost memory sdk h i x path child source stage)
-    (finalize : Finalize memory h i (checkCommand x)) :
+    (host : CheckDeniedHost memory s sdk h i x path child source stage)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (do
       let outcome ← validate h x
       let recovered ← retained h x.parent

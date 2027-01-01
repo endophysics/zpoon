@@ -932,6 +932,8 @@ def propose(root: Path, catalog: dict[str, Any], export: dict[str, Any]) -> dict
         "import_graph": import_graph,
         "integrity": {"violations": sorted(set(violations))},
     }
+    if export.get("worker_proof_occurrences"):
+        core["worker_proof_occurrences"] = export["worker_proof_occurrences"]
     if certificate_axioms:
         core["ironwood_certificate_axioms"] = certificate_axioms
     for key in ("source_snapshot", "historical_primitives", "semantics_backlog", "semantics_deployments"):
@@ -1110,6 +1112,11 @@ def differences(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
             if left.get(field) != right.get(field):
                 label = "actual axioms" if field == "axioms" else "statement dependencies"
                 result.append(f"claim {identifier}: {label}: {_format_delta(left.get(field), right.get(field))}")
+
+    prior = before.get("worker_proof_occurrences", {})
+    current = after.get("worker_proof_occurrences", {})
+    for module in sorted(prior.keys() | current.keys()):
+        result.extend(_keyed_differences(f"worker proof {module}:", prior.get(module, {}), current.get(module, {})))
 
     before_declarations = _rows_by_id(before, ("declarations",), key="name_text")
     after_declarations = _rows_by_id(after, ("declarations",), key="name_text")
@@ -1612,6 +1619,17 @@ def _proof_occurrence(first, other, declarations, worker):
         raise IntegrityError(f"contradictory duplicate declaration: {other['home_module']}::{other['name_text']}")
 
     scope = {"home_module", "proof_term_hash", "proof_dependencies"}
+    # The exported environment can expose the body of a generated equation
+    # in the library but not in an executable's narrower public imports.
+    # Keep that bit per worker only for otherwise identical compiled proofs.
+    if first.get("exposed_body") != other.get("exposed_body"):
+        if not (first["kind"] == "thm" and first["visibility"] == "generated"
+                and re.search(r"\.eq_(?:\d+|def)$", first["name_text"])
+                and first.get("exported") is True and first.get("exposed_body") is True
+                and other.get("exposed_body") is False and first.get("proof_term_hash")
+                and "proof_dependencies" in first and {**first, "exposed_body": False} == other):
+            reject()
+        scope.add("exposed_body")
     if (first["kind"] != "thm" or first.keys() != other.keys()
             or any(first[k] != other[k] for k in first.keys() - scope)):
         reject()

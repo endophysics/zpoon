@@ -606,6 +606,45 @@ theorem conservation_on_streamed_replay {p providers equihash live} {context : A
   exact ⟨sproutRoute, (fun e fresh => (seen e (fresh.on_suffix owned rewound suffix)).2),
     monetary.openedFromReturns sprout sproutRoute sproutSecurity⟩
 
+open SaplingGroth16 SaplingCircuit in
+private noncomputable def inventorySaplingReturns {keys scope} (inventory : LocalChecked keys scope)
+    (r : BalanceReturns LocalTranscript) : BalanceReturns LocalTranscript := by
+  classical
+  let recorded := fun t => ∃ site ∈ inventory.sites, site.transcript = t
+  exact ⟨fun t => if recorded t then r.assignments t else none,
+    fun t => if recorded t then r.binding t else none, r.paired⟩
+
+open SaplingGroth16 SaplingCircuit SaplingEquationCircuit in
+/-- Model regression: the designated extractor can return nothing outside
+the successful inventory. The same setup and verifier equations would make
+the old `Original`-only extraction premise require a return there. -/
+theorem sapling_returns_only_at_recorded_sites {keys} {e : Edge} {artifact parameters}
+    {inventory : LocalChecked keys e.result.checked.scope}
+    (ran : checkLocal keys e.result.checked.scope = .ok inventory)
+    (matrices : checkSystems artifact = true) (certs : Certificates keys artifact parameters)
+    (r : BalanceReturns LocalTranscript)
+    (events : ∀ (slot : Nat) (site : LocalSite keys), inventory.sites[slot]? = some site →
+      let guarded := inventorySaplingReturns inventory r
+      site.BalanceSecurity (selected matrices) guarded ∧
+        ProofExtraction (selection keys artifact) guarded.assignments site.transcript site.plan site.proofBytes)
+    (outside : LocalSite keys) (original : outside.Original e.result.checked.scope e.source.raw)
+    (missing : ¬ ∃ site ∈ inventory.sites, site.transcript = outside.transcript) :
+    ∃ security : JointSaplingSecurity keys e,
+      security.returns = inventorySaplingReturns inventory r ∧
+      ¬ (∀ site : LocalSite keys, site.Original e.result.checked.scope e.source.raw →
+        ProofExtraction (selection keys artifact) security.returns.assignments
+          site.transcript site.plan site.proofBytes) := by
+  classical
+  let security : JointSaplingSecurity keys e := ⟨artifact, parameters, matrices, certs,
+    inventorySaplingReturns inventory r, fun slot site ⟨actual, checked, atSite⟩ =>
+      events slot site (Except.ok.inj (checked.symm.trans ran) ▸ atSite)⟩
+  refine ⟨security, rfl, ?_⟩
+  intro broad
+  obtain ⟨a, returned, _⟩ :=
+    broad outside original (certifiedSetup certs) outside.selectedRows
+  change (inventorySaplingReturns inventory r).assignments outside.transcript = some a at returned
+  simp [inventorySaplingReturns, missing] at returned
+
 open Zcash.Primitives.Ironwood.Deployment (Extracted)
 open Zcash.Pools.Orchard.Statement (AuxiliaryInputs)
 

@@ -28,7 +28,7 @@ is needed to invert the operation. -/
 theorem validate_success_sound {memory sdk root h i s t x path r}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (semantic : ParentRead path.state x.source)
-    (finish : Finalize memory h i (checkCommand x))
+    (finish : Finalize memory s h i (checkCommand x))
     (actual : validate h x 1 s = .ok (.ok r) t) :
     RetainedSuccessor x r.state r ∧ Valid sdk path.state x.source r.state := by
   obtain ⟨selected⟩ := current.selection
@@ -42,8 +42,8 @@ live continuation at the same world, without installing the contender. -/
 theorem validate_source_complete {memory sdk root h i s x path child}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (source : Valid sdk path.state x.source child)
-    (host : CheckHost memory sdk h i x path child source)
-    (finish : Finalize memory h i (checkCommand x)) :
+    (host : CheckHost memory s sdk h i x path child source)
+    (finish : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t =>
       ∃ r j, out = .ok r ∧ RetainedSuccessor x child r ∧
         ValidatedAt memory sdk root h i j x path child r t) := by
@@ -59,8 +59,8 @@ Neither supportedness nor success is a disjunction of source verdicts. -/
 theorem validate_correspondence {memory sdk root h i s t x path out child}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (semantic : ParentRead path.state x.source)
-    (host : ∀ source : Valid sdk path.state x.source child, CheckHost memory sdk h i x path child source)
-    (finish : Finalize memory h i (checkCommand x))
+    (host : ∀ source : Valid sdk path.state x.source child, CheckHost memory s sdk h i x path child source)
+    (finish : Finalize memory s h i (checkCommand x))
     (actual : validate h x 1 s = .ok out t) :
     ValidationSuccess x child out ↔ Valid sdk path.state x.source child := by
   constructor

@@ -228,8 +228,14 @@ the caller proceeds. `conservation` is relative to the supplied cut;
 [monetary consumer](../examples/downstream/MonetaryPublication.lean) keeps
 that premise even when subsequent validation succeeds. It uses
 `Proofs.install_certified_monetary_bound` from `CertifiedMonetary` with the selected Sprout circuit, returned Action producer
-and concrete tree and nullifier operations. Knowledge, producer correspondence,
-event exclusions and private origin laws remain hypotheses.
+and concrete tree and nullifier operations. `ReplaySproutReturns` designates a
+raw assignment by published path and original call. Its knowledge law binds
+that same assignment to the certified R1CS and public ports when the local
+equation holds. `ReplaySproutKnowledge` alone establishes existence, not
+identity with a designated extractor output. Sapling extraction and binding
+are required only at indexed sites of the successful local inventory.
+Knowledge, producer correspondence, event exclusions and private origin
+laws remain hypotheses.
 
 The [represented Action producer](../examples/downstream/ActionProducer.lean)
 relates its ordered statement, proof bytes and parsed output to the same

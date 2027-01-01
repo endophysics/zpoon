@@ -18,8 +18,8 @@ theorem preparedRejectionPreservesParent {memory sdk root h i s x path era commi
     (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
     (prepared : LocalSource.Preparation path.state x.source scope)
     (tail : LocalSource.SigopsDecisionSupply sdk i.provider path.state x.source)
-    (host : LateRefusalHost memory h i x path (.finish (.completion .sigops)))
-    (finalize : Finalize memory h i (checkCommand x))
+    (host : LateRefusalHost memory s h i x path (.finish (.completion .sigops)))
+    (finalize : Finalize memory s h i (checkCommand x))
     (noSuccessor : ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) :
     At (validate h x) s (fun out t => ∃ j,
       out = .error (.rejected (.finish (.completion .sigops))) ∧
@@ -37,8 +37,8 @@ theorem wrongTransactionRoot {memory sdk root h i s x path era commitments}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
     (wrong : commitments.transactionTree.root ≠ commitments.projection.block.merkleRoot)
-    (host : PreparationRefusalHost memory h i x path)
-    (finalize : Finalize memory h i (checkCommand x)) :
+    (host : PreparationRefusalHost memory s h i x path)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ j,
       out = .error (.rejected (.prepare .transactionRoot)) ∧
       LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 (.prepare .transactionRoot)) := by
@@ -57,8 +57,8 @@ theorem deferredReceipt {memory sdk root h i s x path era commitments}
     (deployment : LocalSource.SupportedDeployment sdk path.state era)
     (header : LocalSource.HeaderPrefix path.state x.source era commitments)
     (clock : LocalSource.DeferredClock path.state x.source commitments.projection.block)
-    (host : RefusalHost memory h i x path LocalSource.headerClockCause)
-    (finalize : Finalize memory h i (checkCommand x)) :
+    (host : RefusalHost memory s h i x path LocalSource.headerClockCause)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ j,
       out = .error (.deferred .time) ∧ LiveAt memory sdk root h j t ∧ j.state = i.state) := by
   refine (validate_reached_header current received

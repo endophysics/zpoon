@@ -67,8 +67,8 @@ this invocation, and a returning sink can mark the report incomplete. -/
 theorem rewind_refused {memory sdk root h i s target path status}
     (current : LiveAt memory sdk root h i s) (targetAt : RetainedAt h i target path)
     (denial : RewindDenial i.book target.rank path status)
-    (flag : FlagRead memory h i (.rewind target.rank))
-    (finalize : Finalize memory h i (.rewind target.rank)) :
+    (flag : FlagRead memory s h i (.rewind target.rank))
+    (finalize : Finalize memory s h i (.rewind target.rank)) :
     At (rewind h target) s (fun out t => ∃ result j,
       out = .ok result ∧ LiveAt memory sdk root h j t ∧ j.run = i.run ∧ j.rank = i.rank ∧
       result.committed = false ∧ result.refusal = some (refusal status) ∧ result.progress = 0 ∧
@@ -85,7 +85,7 @@ theorem rewind_refused {memory sdk root h i s target path status}
     out = .ok result ∧ LiveAt memory sdk root h j t ∧ facts result j
   change At _ s post
   unfold rewind
-  refine (withLive_at (post := fun out _ t => post out t) cell session ?_).weaken
+  refine (withLive_entry (post := fun out _ t => post out t) cell session ?_).weaken
     (by rintro _ _ ⟨_,_,cert⟩; exact cert)
   intro u lock ready
   obtain ⟨v,key,transfer⟩ := memory.sameKey (handleKey h) ready
@@ -109,7 +109,7 @@ theorem rewind_refused {memory sdk root h i s target path status}
     have invocation : i.invocation = RawLive.invocation live := congrArg Index.invocation coordinates
     have physical : Started v i.provider i.invocation [i.generation,i.revision] cmd spool failed ctx t := by
       simpa only [provider,invocation] using started
-    have atLock := memory.held_of transfer lock
+    have atLock := lock.compared key transfer
     have refused := denial.reached targetAt.hit
     have executed : TypedSelection.execute i.provider ctx spool failed i.run cmd t = .ok step t := by
       simp [cmd,step,TypedSelection.execute,SelectionProbe.perform,refused,pureIO]
@@ -152,10 +152,10 @@ theorem DecisionDenied.returned {spool failed row s} (physical : DecisionDenied 
   obtain ⟨_,_,stop,read,saved,marked⟩ := physical
   exact ⟨stop,by simp [persistPublication,bindIO,EST.bind,read,saved,marked,pureIO]⟩
 
-abbrev PublishDeniedHost (memory : Memory) (sdk : Deployment) (root : Zcash.Validation.Historical.State)
+abbrev PublishDeniedHost (memory : Memory) (entry : World) (sdk : Deployment) (root : Zcash.Validation.Historical.State)
     (h : Handle) (i : Index) (winner : Selection.Tip) (history : Registry sdk root i)
     (chosen : Selection.nominate i.book = .ok winner) : Prop :=
-  PublishReplayHost memory sdk root h i winner history chosen fun context spool failed s step _ _ =>
+  PublishReplayHost memory entry sdk root h i winner history chosen fun context spool failed s step _ _ =>
     ∀ row, selectionEvidence i.book.current (some i.run) context.operation
       (historicalOutcome context.invocation context.owner context.operation) step = some row →
       DecisionDenied spool failed row s
@@ -178,8 +178,8 @@ structure WithheldAt (i j : Index) (winner : Selection.Tip) (result : Publicatio
 
 theorem install_spool_denied {memory sdk root h i s ticket winner}
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
-    (host : PublishDeniedHost memory sdk root h i winner current.registry nomination.chosen)
-    (finalize : Finalize memory h i (publicationCommand i winner)) :
+    (host : PublishDeniedHost memory s sdk root h i winner current.registry nomination.chosen)
+    (finalize : Finalize memory s h i (publicationCommand i winner)) :
     At (install h ticket) s (fun out t => ∃ result j,
       out = .ok result ∧ LiveAt memory sdk root h j t ∧ WithheldAt i j winner result) := by
   obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
@@ -194,7 +194,7 @@ theorem install_spool_denied {memory sdk root h i s ticket winner}
     out = .ok result ∧ LiveAt memory sdk root h j t ∧ WithheldAt i j winner result
   change At _ s post
   unfold install
-  refine (withLive_at (post := fun out _ t => post out t) cell session ?_).weaken ?_
+  refine (withLive_entry (post := fun out _ t => post out t) cell session ?_).weaken ?_
   · intro u lock ready
     obtain ⟨v,keyAt,transfer⟩ := memory.sameKey (handleKey h) ready
     have ptr : ((handleKey h).ptrEq ((historical% Ticket.key) ticket) : IO Bool) u = .ok true v := by
@@ -218,7 +218,7 @@ theorem install_spool_denied {memory sdk root h i s ticket winner}
         (kept.provider.symm ▸ current.selection) (current.registry.ofRetains kept),withheld⟩⟩
     · have physical : Started v i.provider i.invocation [i.generation,i.revision] cmd spool failed ctx t := by
         simpa only [provider,invocation] using started
-      have atLock := memory.held_of transfer lock
+      have atLock := lock.compared keyAt transfer
       let history := retainedSource current.registry
       let picked := nomination.chosen
       let quote := LocalHistory.retainedMeasurement ctx false selected history picked
@@ -292,14 +292,14 @@ def retryAfterStorage (h : Handle) (ticket : Ticket) : IO (Except Error (Publica
 book, not on the private replay or the pre-invocation generation. -/
 theorem retryAfterStorage_complete {memory sdk root h i s ticket winner}
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
-    (host : PublishDeniedHost memory sdk root h i winner current.registry nomination.chosen)
-    (finalize : Finalize memory h i (publicationCommand i winner))
+    (host : PublishDeniedHost memory s sdk root h i winner current.registry nomination.chosen)
+    (finalize : Finalize memory s h i (publicationCommand i winner))
     (nominationSupply : ∀ j t first, LiveAt memory sdk root h j t → WithheldAt i j winner first →
-      SelectionReady j ∧ DecisionStorage memory h j .plan (nominationDecision j) ∧ Finalize memory h j .plan)
+      SelectionReady j ∧ DecisionStorage memory t h j .plan (nominationDecision j) ∧ Finalize memory t h j .plan)
     (retrySupply : ∀ j t newTicket tip (live : LiveAt memory sdk root h j t)
         (election : NominatedAt h j newTicket tip),
-      PublishHost memory sdk root h j tip live.registry election.chosen ∧
-        Finalize memory h j (publicationCommand j tip)) :
+      PublishHost memory t sdk root h j tip live.registry election.chosen ∧
+        Finalize memory t h j (publicationCommand j tip)) :
     At (retryAfterStorage h ticket) s (fun out t => ∃ first final j nominated k tip,
       out = .ok (first,some final) ∧ WithheldAt i j winner first ∧
         nominated.book = j.book ∧ InstalledAt nominated k tip final ∧ LiveAt memory sdk root h k t) := by
@@ -317,8 +317,8 @@ theorem retryAfterStorage_complete {memory sdk root h i s ticket winner}
 
 theorem retryAfterStorage_committed {memory sdk root h i s ticket winner}
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
-    (host : PublishHost memory sdk root h i winner current.registry nomination.chosen)
-    (finalize : Finalize memory h i (publicationCommand i winner)) :
+    (host : PublishHost memory s sdk root h i winner current.registry nomination.chosen)
+    (finalize : Finalize memory s h i (publicationCommand i winner)) :
     At (retryAfterStorage h ticket) s (fun out t => ∃ first j,
       out = .ok (first,none) ∧ InstalledAt i j winner first ∧ LiveAt memory sdk root h j t) := by
   unfold retryAfterStorage

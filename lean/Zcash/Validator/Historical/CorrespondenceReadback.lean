@@ -105,7 +105,7 @@ worker result selected by that invocation. `Finalize` supplies reached
 output primitives, not authorization or a validator return. -/
 theorem validate_retained_readback {memory sdk root h i s t x path r}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
-    (finish : Finalize memory h i (checkCommand x))
+    (finish : Finalize memory s h i (checkCommand x))
     (actual : validate h x 1 s = .ok (.ok r) t) :
     ∃ checked : Checked (parentController i path) (BranchProbe.LocalSource.candidate x.source),
       Returned (attemptWith i.provider (i.generation+1) (configured i.provider false false)
@@ -143,7 +143,7 @@ theorem validate_retained_readback {memory sdk root h i s t x path r}
     ⟨a,c,diag,start,failedAt,diagAt,by simp only [ctx,provider,invocation]⟩
   have exactSealed := provider ▸ sealed
   obtain ⟨output,service⟩ := finish live ⟨coordinates,session,controller⟩ w spool failed ctx d
-    (memory.held_of transfer locked) started (step,saved) e exactSealed
+    (locked.compared key transfer) started (step,saved) e exactSealed
   obtain ⟨f,delivered⟩ := deliveredAt service
   change ((historical% deliverSelection) live ctx spool step saved
     (selectedInstall i.book.current (RawLive.actor live).selection step saved) >>= _) e = _ at post

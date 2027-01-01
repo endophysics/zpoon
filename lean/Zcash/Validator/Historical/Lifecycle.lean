@@ -91,6 +91,15 @@ structure SubmissionFresh (h : Handle) (i : Index) (x : Submission) : Prop where
 theorem ReceivedAt.fresh {h i x path} (received : ReceivedAt h i x path) : SubmissionFresh h i x :=
   ⟨received.key,received.generation,received.revision⟩
 
+/-- A second fresh registration invalidates the first submission even
+though the active generation and all checked tips are unchanged. -/
+theorem RegisteredAt.prior_stale {h i j old path parent input x}
+    (fresh : RegisteredAt i j parent input x) (received : ReceivedAt h i old path) :
+    ¬ SubmissionFresh h j old := by
+  intro current
+  have same := received.revision.symm.trans current.revision
+  exact Nat.ne_of_lt (Nat.lt_succ_self i.revision) (same.trans fresh.revision)
+
 theorem ReceivedAt.notFresh_ofSeparateOwners {h old i j x path}
     (received : ReceivedAt old i x path) (different : SeparateOwners h old) : ¬ SubmissionFresh h j x :=
   fun fresh => different (fresh.owner.symm.trans received.key)

@@ -13,6 +13,30 @@ open Zcash.Pools.Sapling Zcash.Pools.Sapling.Circuit
 open SaplingCircuit SaplingEquationCircuit
 open SaplingAuthorization (Witnesses)
 
+/-- The exact site at a slot of the successful local Sapling check.
+Original-byte association alone does not establish that the job was scheduled
+or that the site was returned. -/
+def ReturnedSaplingAt {keys : Keys} (scope : MixedBlockValidation.Prepared)
+    (slot : Nat) (site : LocalSite keys) : Prop :=
+  ∃ inventory, checkLocal keys scope = .ok inventory ∧ inventory.sites[slot]? = some site
+
+private theorem saplingRun_of_returned {check keys} {out : Finished check}
+    {inventory : LocalChecked keys out.result.checked.scope}
+    (checked : out.SaplingChecked (some keys)) (returned : out.sapling = some ⟨keys, inventory⟩) :
+    checkLocal keys out.result.checked.scope = .ok inventory := by
+  obtain ⟨actual, found, ran⟩ := checked
+  cases Option.some.inj (found.symm.trans returned)
+  exact ran
+
+private theorem reachedSaplingSlot {keys} {result : MixedBlockValidation.Accepted} {e : Branch.Edge}
+    {inventory : LocalChecked keys result.checked.scope} {site : LocalSite keys}
+    (same : result = e.result) (ran : checkLocal keys result.checked.scope = .ok inventory)
+    (recorded : ∃ slot : Nat, inventory.sites[slot]? = some site) :
+    ∃ slot, ReturnedSaplingAt e.result.checked.scope slot site := by
+  obtain ⟨slot, found⟩ := recorded
+  have reached : ReturnedSaplingAt result.checked.scope slot site := ⟨inventory, ran, found⟩
+  exact ⟨slot, same ▸ reached⟩
+
 /-- The selected Groth16 setup and extraction assumptions are on the joint
 finisher's own Sapling site. The state's original row coordinates are
 preserved through the assignment projection; no native receipt is needed. -/
@@ -26,27 +50,32 @@ theorem saplingOpened_of_fullLocal {check keys sha hash sinsemilla pedersen e} {
     (present : semanticHasSaplingBundle tx = true)
     (matrices : checkSystems artifact = true) (certs : Certificates keys artifact parameters)
     {r : BalanceReturns LocalTranscript}
-    (events : ∀ site : LocalSite keys, site.BalanceSecurity (selected matrices) r)
-    (extract : ∀ site : LocalSite keys, ProofExtraction (selection keys artifact)
-      r.assignments site.transcript site.plan site.proofBytes) :
+    (events : ∀ (slot : Nat) (site : LocalSite keys),
+      ReturnedSaplingAt e.result.checked.scope slot site →
+      site.BalanceSecurity (selected matrices) r ∧
+        ProofExtraction (selection keys artifact) r.assignments site.transcript site.plan site.proofBytes) :
     ∃ ws, SaplingOpened e ordinal tx ws := by
-  obtain ⟨inventory, source, checked, returned, _, chosen⟩ := done.saplingModernSite parent
+  obtain ⟨_, source, checked, returned, _, chosen⟩ := done.saplingModernSite parent
     (same.symm ▸ atTx) (same.symm ▸ indexed) present
-  let site : LocalSite keys := .modern source checked
-  obtain ⟨a, opened⟩ := chosen.openSelected matrices certs (events site) (extract site)
+  obtain ⟨slot, reached⟩ :=
+    reachedSaplingSlot same (saplingRun_of_returned done.source.sapling returned) chosen.recorded
+  obtain ⟨binding, extract⟩ := events slot (.modern source checked) reached
+  obtain ⟨a, opened⟩ := chosen.openSelected matrices certs binding extract
   exact ⟨_, saplingOpened_of_local same done.source.preparation.commitments.projection opened⟩
 
 /-- Select the local setup and extractor before selecting accounting witnesses.
-The extraction and binding conditions apply to the Original verification site. -/
+Extraction and binding are required only at slots of the successful local
+Sapling inventory for this edge. -/
 structure JointSaplingSecurity (keys : Keys) (e : Branch.Edge) where
   artifact : (k : SaplingCircuitKind) → Artifact.Validated k
   parameters : SaplingCircuitKind → ByteArray
   matrices : checkSystems artifact = true
   certs : Certificates keys artifact parameters
   returns : BalanceReturns LocalTranscript
-  events : ∀ site : LocalSite keys, site.Original e.result.checked.scope e.source.raw →
+  events : ∀ (slot : Nat) (site : LocalSite keys),
+    ReturnedSaplingAt e.result.checked.scope slot site →
     site.BalanceSecurity (selected matrices) returns ∧
-    ProofExtraction (selection keys artifact) returns.assignments site.transcript site.plan site.proofBytes
+      ProofExtraction (selection keys artifact) returns.assignments site.transcript site.plan site.proofBytes
 
 /-- The accounting witnesses can only come from the designated extractor's
 assignment on the recorded original site, projected by the checked matrices. -/
@@ -55,6 +84,7 @@ inductive JointSaplingSite {check} (out : Finished check) (keys : Keys) (e : Bra
   | recorded {inventory site a} :
     out.result = e.result →
     out.sapling = some ⟨keys, inventory⟩ →
+    checkLocal keys out.result.checked.scope = .ok inventory →
     OpenedBundle (⟨out.result, inventory⟩ : LocalAccepted keys)
       e.source.raw i tx site (selected security.matrices) security.returns a →
     ws = (selected security.matrices).project a → JointSaplingSite out keys e security i tx ws
@@ -70,9 +100,9 @@ theorem JointSaplingSite.certified {check keys e security i tx ws} {out : Finish
       security.returns.proofs (selected security.matrices) site.transcript = some ws ∧
       ∃ k, security.returns.binding site.transcript = some k ∧ security.returns.paired site.transcript ws k := by
   cases used with
-  | @recorded inventory site a same returned opened projected =>
-    have original : site.Original e.result.checked.scope e.source.raw := same ▸ opened.selected.original
-    have binding := (security.events site original).1
+  | @recorded inventory site a same returned ran opened projected =>
+    obtain ⟨slot, reached⟩ := reachedSaplingSlot same ran opened.selected.recorded
+    have binding := (security.events slot site reached).1
     obtain ⟨k, atK, _⟩ := binding.binding site.bindingValid
     exact ⟨inventory, site, a, same, returned, opened, projected.symm ▸ BalanceReturns.projected opened.returned,
       k, atK, projected.symm ▸ binding.pair a k opened.returned atK⟩
@@ -145,10 +175,12 @@ theorem saplingSite_of_fullLocal {check keys sha hash sinsemilla pedersen} {e : 
       (returned : out.sapling = some ⟨keys, inventory⟩)
       (chosen : AcceptedSite ⟨out.result, inventory⟩ e.source.raw ordinal tx site) :
       ∃ ws, SaplingOpened e ordinal tx ws ∧ JointSaplingSite out keys e security ordinal tx ws := by
-    have ⟨binding, extract⟩ := security.events site (same ▸ chosen.original)
+    have ran := saplingRun_of_returned done.source.sapling returned
+    obtain ⟨slot, reached⟩ := reachedSaplingSlot same ran chosen.recorded
+    have ⟨binding, extract⟩ := security.events slot site reached
     obtain ⟨a, opened⟩ := chosen.openSelected security.matrices security.certs binding extract
     exact ⟨_, saplingOpened_of_local same done.source.preparation.commitments.projection opened,
-      .recorded same returned opened rfl⟩
+      .recorded same returned ran opened rfl⟩
   rcases indexed with ⟨view, found⟩ | ⟨view, found⟩
   · obtain ⟨inventory, source, checked, returned, chosen⟩ :=
       saplingV4Site (e := e) done parent (same.symm ▸ atTx) (same.symm ▸ found) present

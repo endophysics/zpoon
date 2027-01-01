@@ -35,7 +35,7 @@ def CheckSupply (memory : Memory) (sdk : Deployment) (root : State) (h : Handle)
     (path : Path) (input : Input) (child : State) : Prop :=
   ∀ (x : Submission) j u, x.source = input → LiveAt memory sdk root h j u → ReceivedAt h j x path →
     ∀ source : Valid sdk path.state x.source child,
-      CheckHost memory sdk h j x path child source ∧ Finalize memory h j (checkCommand x)
+      CheckHost memory u sdk h j x path child source ∧ Finalize memory u h j (checkCommand x)
 
 /-- A nonempty original Sprout occurrence is checked on the actual public
 submission, and the returned contender carries its checked source successor. -/
@@ -43,9 +43,9 @@ theorem checkOriginal_complete {memory sdk root h i s parent path input child}
     (live : LiveAt memory sdk root h i s) (parentAt : RetainedAt h i parent path)
     (edge : Valid sdk path.state input child) (original : HasOriginalPhgr path.state input)
     (clock : input.receivedAt < 2 ^ 64) (fresh : i.fresh parent.rank input)
-    (receiveStorage : DecisionStorage memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)
+    (receiveStorage : DecisionStorage memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)
       (receiveDecision i parent.rank input))
-    (cleanup : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal))
+    (cleanup : Finalize memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal))
     (validation : CheckSupply memory sdk root h path input child) :
     At (checkOriginal h parent input) s (fun out t => ∃ r j,
       out = .ok r ∧ r.state = child ∧ r.source = some input ∧
@@ -72,8 +72,8 @@ theorem atRank_complete {memory sdk root h i s rank path input child}
     (represented : Selection.findTip i.book rank = some ⟨rank,path⟩)
     (edge : Valid sdk path.state input child) (original : HasOriginalPhgr path.state input)
     (clock : input.receivedAt < 2 ^ 64) (fresh : i.fresh rank input)
-    (receiveStorage : DecisionStorage memory h i (.receive ⟨rank,input⟩ wireRefusal) (receiveDecision i rank input))
-    (cleanup : Finalize memory h i (.receive ⟨rank,input⟩ wireRefusal))
+    (receiveStorage : ∀ u, LiveAt memory sdk root h i u → DecisionStorage memory u h i (.receive ⟨rank,input⟩ wireRefusal) (receiveDecision i rank input))
+    (cleanup : ∀ u, LiveAt memory sdk root h i u → Finalize memory u h i (.receive ⟨rank,input⟩ wireRefusal))
     (validation : CheckSupply memory sdk root h path input child) :
     At (atRank h rank input) s (fun out t => ∃ r j,
       out = .ok r ∧ r.state = child ∧ r.source = some input ∧
@@ -82,7 +82,7 @@ theorem atRank_complete {memory sdk root h i s rank path input child}
   apply (retained_complete live represented).bind
   rintro _ u ⟨parent,rfl,parentRank,parentAt,ready⟩
   exact checkOriginal_complete ready parentAt edge original clock (parentRank.symm ▸ fresh)
-    (parentRank.symm ▸ receiveStorage) (parentRank.symm ▸ cleanup) validation
+    (parentRank.symm ▸ receiveStorage u ready) (parentRank.symm ▸ cleanup u ready) validation
 
 /-- Even without assumptions about later reads, valid startup returns a
 handle, never a deployment refusal or a caught IO exception. -/
@@ -107,8 +107,8 @@ theorem firstOriginal_complete {memory : Memory} {sdk} {cfg : Config} {genesis} 
     (source : ∀ root, LocalHeader.GenesisSource cfg.profile genesis root → Valid sdk root input child)
     (clock : input.receivedAt < 2 ^ 64)
     (services : ∀ h i root t, LiveAt memory sdk root h i t →
-      DecisionStorage memory h i (.receive ⟨0,input⟩ wireRefusal) (receiveDecision i 0 input) ∧
-      Finalize memory h i (.receive ⟨0,input⟩ wireRefusal) ∧ CheckSupply memory sdk root h ⟨root,[]⟩ input child) :
+      (∀ u, LiveAt memory sdk root h i u → DecisionStorage memory u h i (.receive ⟨0,input⟩ wireRefusal) (receiveDecision i 0 input)) ∧
+      (∀ u, LiveAt memory sdk root h i u → Finalize memory u h i (.receive ⟨0,input⟩ wireRefusal)) ∧ CheckSupply memory sdk root h ⟨root,[]⟩ input child) :
     At (firstOriginal cfg genesis input) s (fun out t => ∃ h r j root,
       out = .ok (h,r) ∧ LocalHeader.GenesisSource cfg.profile genesis root ∧
       r.state = child ∧ r.source = some input ∧ LiveAt memory sdk root h j t) := by
@@ -121,10 +121,10 @@ theorem firstOriginal_complete {memory : Memory} {sdk} {cfg : Config} {genesis} 
       out = .ok r ∧ r.state = child ∧ r.source = some input ∧ LiveAt memory sdk root h k t) := by
     unfold atRank
     apply (retained_complete live represented).bind
-    rintro _ _ ⟨parent,rfl,parentRank,parentAt,ready⟩
+    rintro _ v ⟨parent,rfl,parentRank,parentAt,ready⟩
     unfold checkOriginal
     apply (receive_complete ready parentAt edge clock (parentRank.symm ▸ fresh input)
-      (parentRank.symm ▸ wire) (parentRank.symm ▸ cleanup)).bind
+      (parentRank.symm ▸ wire v ready) (parentRank.symm ▸ cleanup v ready)).bind
     rintro _ w ⟨submitted,j,rfl,bytes,_,_,before,received⟩
     have valid : Valid sdk root submitted.source child := bytes.symm ▸ edge
     obtain ⟨host,finish⟩ := spool submitted j w bytes before received valid
@@ -154,11 +154,11 @@ all ranks and evidence into the new handle. The next `atRank_complete`
 uses this returned index without supplying any reconstructed cut or book. -/
 theorem publishAndResume_complete {memory sdk root h i s}
     (live : LiveAt memory sdk root h i s) (policy : SelectionReady i)
-    (nominationStorage : DecisionStorage memory h i .plan (nominationDecision i))
-    (nominationCleanup : Finalize memory h i .plan)
+    (nominationStorage : DecisionStorage memory s h i .plan (nominationDecision i))
+    (nominationCleanup : Finalize memory s h i .plan)
     (service : ∀ ticket j winner t (ready : LiveAt memory sdk root h j t) (picked : NominatedAt h j ticket winner),
-      PublishHost memory sdk root h j winner ready.registry picked.chosen ∧
-      Finalize memory h j (publicationCommand j winner)) :
+      PublishHost memory t sdk root h j winner ready.registry picked.chosen ∧
+      Finalize memory t h j (publicationCommand j winner)) :
     At (publishAndResume h) s (fun out t =>
       ∃ (pub : Publication) (reopened : Handle) (j installed nominated : Index) (winner : Selection.Tip),
       out = .ok (pub,reopened) ∧ LiveAt memory sdk root reopened j t ∧
@@ -190,8 +190,8 @@ theorem resumeOriginal_complete {memory sdk root cut i s rank path input child}
     (edge : Valid sdk path.state input child) (original : HasOriginalPhgr path.state input)
     (clock : input.receivedAt < 2 ^ 64) (fresh : i.fresh rank input)
     (services : ∀ h t, LiveAt memory sdk root h i t →
-      DecisionStorage memory h i (.receive ⟨rank,input⟩ wireRefusal) (receiveDecision i rank input) ∧
-      Finalize memory h i (.receive ⟨rank,input⟩ wireRefusal) ∧ CheckSupply memory sdk root h path input child) :
+      (∀ u, LiveAt memory sdk root h i u → DecisionStorage memory u h i (.receive ⟨rank,input⟩ wireRefusal) (receiveDecision i rank input)) ∧
+      (∀ u, LiveAt memory sdk root h i u → Finalize memory u h i (.receive ⟨rank,input⟩ wireRefusal)) ∧ CheckSupply memory sdk root h path input child) :
     At (resumeOriginal cut rank input) s (fun out t => ∃ h r j,
       out = .ok (h,r) ∧ r.state = child ∧ r.source = some input ∧
       LiveAt memory sdk root h j t ∧ CheckedOriginalPhgr j path.state input) := by
@@ -213,10 +213,10 @@ structure RejectSupply (memory : Memory) (sdk : Deployment) (root : State) (h : 
   clock : input.receivedAt < 2 ^ 64
   source : RefusedSource sdk i.provider path.state input cause
   fresh : i.fresh rank input
-  receiveStorage : DecisionStorage memory h i (.receive ⟨rank,input⟩ wireRefusal) (receiveDecision i rank input)
-  receiveCleanup : Finalize memory h i (.receive ⟨rank,input⟩ wireRefusal)
+  receiveStorage : ∀ u, LiveAt memory sdk root h i u → DecisionStorage memory u h i (.receive ⟨rank,input⟩ wireRefusal) (receiveDecision i rank input)
+  receiveCleanup : ∀ u, LiveAt memory sdk root h i u → Finalize memory u h i (.receive ⟨rank,input⟩ wireRefusal)
   physical : ∀ x j u, x.source = input → LiveAt memory sdk root h j u → ReceivedAt h j x path →
-    RefusedSource.Support memory h j x path sdk cause ∧ Finalize memory h j (checkCommand x)
+    RefusedSource.Support memory u h j x path sdk cause ∧ Finalize memory u h j (checkCommand x)
 
 theorem checkRetained_invalid {memory sdk root h i s rank input path cause}
     (live : LiveAt memory sdk root h i s) (supply : RejectSupply memory sdk root h i rank input path cause) :
@@ -227,7 +227,7 @@ theorem checkRetained_invalid {memory sdk root h i s rank input path cause}
   apply (retained_complete live supply.represented).bind
   rintro _ u ⟨parent,rfl,parentRank,parentAt,ready⟩
   apply (receive_framed ready parentAt supply.framed supply.clock (parentRank.symm ▸ supply.fresh)
-    (parentRank.symm ▸ supply.receiveStorage) (parentRank.symm ▸ supply.receiveCleanup)).bind
+    (parentRank.symm ▸ supply.receiveStorage u ready) (parentRank.symm ▸ supply.receiveCleanup u ready)).bind
   rintro _ v ⟨x,accepted,rfl,original,fromParent,_,before,received,provider,_,_⟩
   have originalFailure : RefusedSource sdk accepted.provider path.state x.source cause :=
     provider.symm ▸ original.symm ▸ supply.source
@@ -279,8 +279,8 @@ theorem checkAgain_complete {memory sdk root h i j s x path budget f parent inpu
     (rank : parent.rank = x.parent) (source : Valid sdk path.state input child)
     (bytes : input.raw = x.source.raw) (later : x.source.receivedAt ≤ input.receivedAt)
     (clock : input.receivedAt < 2 ^ 64)
-    (flag : FlagRead memory h j (.receive ⟨parent.rank,input⟩ wireRefusal))
-    (finalize : Finalize memory h j (.receive ⟨parent.rank,input⟩ wireRefusal))
+    (flag : FlagRead memory s h j (.receive ⟨parent.rank,input⟩ wireRefusal))
+    (finalize : Finalize memory s h j (.receive ⟨parent.rank,input⟩ wireRefusal))
     (supply : CheckSupply memory sdk root h path input child) :
     At (checkOriginal h parent input) s (fun out t => ∃ r k,
       out = .ok r ∧ r.rank = x.rank ∧ r.source = some input ∧ r.state = child ∧
@@ -306,15 +306,15 @@ from its returned world, checks the same registered bytes at the later clock. -/
 theorem checkAfterDeferred_complete {memory sdk root h i s x path parent input child}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (deferred : ReachedHeader sdk path.state x.source BranchProbe.LocalSource.headerClockCause)
-    (host : RefusalHost memory h i x path BranchProbe.LocalSource.headerClockCause)
-    (finish : Finalize memory h i (checkCommand x)) (rank : parent.rank = x.parent)
+    (host : RefusalHost memory s h i x path BranchProbe.LocalSource.headerClockCause)
+    (finish : Finalize memory s h i (checkCommand x)) (rank : parent.rank = x.parent)
     (source : Valid sdk path.state input child) (bytes : input.raw = x.source.raw)
     (later : x.source.receivedAt ≤ input.receivedAt) (clock : input.receivedAt < 2 ^ 64)
     (supply : CheckSupply memory sdk root h path input child)
     (retry : ∀ j t, LiveAt memory sdk root h j t →
       RefusedAt i j x 1 BranchProbe.LocalSource.headerClockCause →
-      RetainedAt h j parent path ∧ FlagRead memory h j (.receive ⟨parent.rank,input⟩ wireRefusal) ∧
-        Finalize memory h j (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+      RetainedAt h j parent path ∧ FlagRead memory t h j (.receive ⟨parent.rank,input⟩ wireRefusal) ∧
+        Finalize memory t h j (.receive ⟨parent.rank,input⟩ wireRefusal)) :
     At (checkAfterDeferred h x parent input) s (fun out t => ∃ r k,
       out = .ok r ∧ r.rank = x.rank ∧ r.source = some input ∧ r.state = child ∧
         LiveAt memory sdk root h k t) := by
@@ -337,8 +337,8 @@ theorem rewindNonAncestor_observed {memory sdk root h i s target path}
     (allowedIncumbent : Selection.assess i.book.limits i.book.current.active i.book.current.active = .checked)
     (allowedTarget : Selection.assess i.book.limits i.book.current.active path = .checked)
     (notAncestor : Selection.cut i.book.current.active path ≠ path.records.length)
-    (flag : FlagRead memory h i (.rewind target.rank))
-    (finalize : Finalize memory h i (.rewind target.rank)) :
+    (flag : FlagRead memory s h i (.rewind target.rank))
+    (finalize : Finalize memory s h i (.rewind target.rank)) :
     At (rewindAndObserve h target) s (fun out t => ∃ result j,
       out = .ok (result,j.observation) ∧ result.refusal = some (.selection .wrongContext) ∧
         result.committed = false ∧ j.book = i.book ∧ LiveAt memory sdk root h j t) := by
@@ -379,10 +379,10 @@ theorem submitted_original_iff {memory sdk root h i s x path child}
     (live : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (domain : SourceJudgment sdk i.provider path.state x.source)
     (validSupply : ∀ child (source : Valid sdk path.state x.source child),
-      CheckHost memory sdk h i x path child source)
+      CheckHost memory s sdk h i x path child source)
     (invalidSupply : ∀ f, RefusedSource sdk i.provider path.state x.source f →
-      RefusedSource.Support memory h i x path sdk f)
-    (finish : Finalize memory h i (checkCommand x)) :
+      RefusedSource.Support memory s h i x path sdk f)
+    (finish : Finalize memory s h i (checkCommand x)) :
     Valid sdk path.state x.source child ↔
       ∃ (r : Retained) (t : World), validate h x 1 s = .ok (.ok r) t ∧ r.state = child :=
   (validate_iff_source live received domain validSupply invalidSupply finish).1 child
@@ -400,10 +400,10 @@ def retryAfterQuota (h : Handle) (x : Submission) : IO (Except Error Retained) :
 theorem retryAfterQuota_complete {memory sdk root h i s x path child}
     (live : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (source : Valid sdk path.state x.source child) (clock : x.source.receivedAt < 2 ^ 64)
-    (storage : Session.ZeroStorage memory h i x path) (finish : Finalize memory h i (checkWith x 0))
+    (storage : Session.ZeroStorage memory s h i x path) (finish : Finalize memory s h i (checkWith x 0))
     (retry : ∀ j t, LiveAt memory sdk root h j t → RefusedAt i j x 0 .attemptBudget →
-      FlagRead memory h j (.receive ⟨x.parent,x.source⟩ wireRefusal) ∧
-      Finalize memory h j (.receive ⟨x.parent,x.source⟩ wireRefusal))
+      FlagRead memory t h j (.receive ⟨x.parent,x.source⟩ wireRefusal) ∧
+      Finalize memory t h j (.receive ⟨x.parent,x.source⟩ wireRefusal))
     (supply : CheckSupply memory sdk root h path x.source child) :
     At (retryAfterQuota h x) s (fun out t => ∃ r k,
       out = .ok r ∧ r.rank = x.rank ∧ r.source = some x.source ∧ r.state = child ∧
@@ -418,6 +418,80 @@ theorem retryAfterQuota_complete {memory sdk root h i s x path child}
   obtain ⟨flag,retryFinish⟩ := retry j w after stopped
   exact checkAgain_complete after received stopped found rank source rfl le_rfl clock
     (rank.symm ▸ flag) (rank.symm ▸ retryFinish) supply
+
+/-- A fresh registration consumes a revision even before checking anything.
+The earlier token is now stale; the second notice and checked parent survive. -/
+theorem registerThenCheckOld {memory sdk root h i s x path parent input}
+    (live : LiveAt memory sdk root h i s) (first : ReceivedAt h i x path)
+    (known : RetainedAt h i parent path) (framed : Framed input)
+    (clock : input.receivedAt < 2 ^ 64) (fresh : i.fresh parent.rank input)
+    (storage : DecisionStorage memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)
+      (receiveDecision i parent.rank input))
+    (finish : Finalize memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+    At (do let second ← receive h parent input; let old ← validate h x; pure (second,old)) s
+      (fun out t => ∃ j y, out = (.ok y,.error .stale) ∧ RegisteredAt i j parent.rank input y ∧
+        ReceivedAt h j y path ∧ LiveAt memory sdk root h j t) := by
+  apply (receive_framed_coordinates live known framed clock fresh storage finish).bind
+  rintro _ u ⟨y,j,rfl,_,_,_,ready,accepted,_,_,_,_,registered⟩
+  apply (validate_stale ready (registered.prior_stale first)).bind
+  rintro _ _ ⟨rfl,after⟩
+  exact At.pure ⟨j,y,rfl,registered,accepted,after⟩
+
+/-- The first append succeeds, the next command's mandatory spool fails,
+then the original submission is reissued for a healthy check. Each service
+is supplied at its own lock/read prefix, including the intervening lookup. -/
+def registerRetry (h : Handle) (parent : Retained) (input : Input) : IO (Except Error Retained) := do
+  match ← receive h parent input with
+  | .error e => return .error e
+  | .ok x =>
+    match ← validate h x 0 with
+    | .error (.operational .spool _) =>
+      match ← retained h x.parent with
+      | .error e => return .error e
+      | .ok again => checkOriginal h again x.source
+    | other => return other
+
+theorem registerRetry_complete {memory sdk root h i s parent path input child stage}
+    (live : LiveAt memory sdk root h i s) (known : RetainedAt h i parent path)
+    (valid : Valid sdk path.state input child) (clock : input.receivedAt < 2 ^ 64) (fresh : i.fresh parent.rank input)
+    (storage : DecisionStorage memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)
+      (receiveDecision i parent.rank input))
+    (finish : Finalize memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal))
+    (deny : ∀ j x u, LiveAt memory sdk root h j u → ReceivedAt h j x path → RegisteredAt i j parent.rank input x →
+      ZeroCheckDenialHost memory u h j x path stage ∧ Finalize memory u h j (checkWith x 0))
+    (retry : ∀ j x k u, LiveAt memory sdk root h k u → RegisteredAt i j parent.rank input x →
+      BudgetWithheldAt j k x path 0 stage (.error .attemptBudget) →
+      FlagRead memory u h k (.receive ⟨x.parent,x.source⟩ wireRefusal) ∧
+      Finalize memory u h k (.receive ⟨x.parent,x.source⟩ wireRefusal))
+    (check : CheckSupply memory sdk root h path input child) :
+    At (registerRetry h parent input) s (fun out t => ∃ r j,
+      out = .ok r ∧ r.rank = i.book.notices.length + 1 ∧ r.source = some input ∧ r.state = child ∧
+      LiveAt memory sdk root h j t) := by
+  unfold registerRetry
+  apply (receive_framed_coordinates live known (frameOfSource valid) clock fresh storage finish).bind
+  rintro _ u ⟨x,j,rfl,original,_,_,ready,received,_,_,_,_,registered⟩
+  obtain ⟨loss,cleanup⟩ := deny j x u ready received registered
+  apply (validate_zero_budget_spool_denied ready received loss cleanup).bind
+  rintro _ _ ⟨k,rfl,withheld,stopped⟩
+  apply (retained_complete withheld stopped.parent).bind
+  rintro _ w ⟨again,rfl,rank,found,after⟩
+  obtain ⟨flag,retryFinish⟩ := retry j x k w after registered stopped
+  obtain ⟨raw,stored,associated⟩ := received.registered
+  have notice : k.book.notices.lookup x.rank = some ⟨again.rank,raw⟩ := by
+    rw [stopped.retained.notices,rank,stored]
+  have first : Selection.first k.book ⟨again.rank,x.source⟩ = some x.rank := by
+    rw [rank,Selection.first,stopped.retained.notices]; exact received.identity
+  have bound : x.rank ≤ k.book.notices.length := stopped.retained.notices.symm ▸ received.position
+  unfold checkOriginal
+  apply (receive_again after found (frameOfSource (original.symm ▸ valid : Valid sdk path.state x.source child))
+    associated first notice stopped.pending bound (rank.symm ▸ flag) (rank.symm ▸ retryFinish)).bind
+  rintro _ v ⟨y,l,rfl,source,_,same,_,active,issued,_⟩
+  have bytes := source.trans original
+  have edge : Valid sdk path.state y.source child := bytes.symm ▸ valid
+  obtain ⟨host,finalize⟩ := check y l v bytes active issued edge
+  refine (validate_complete active issued edge host finalize).weaken ?_
+  rintro _ _ ⟨r,m,out,⟨_,_,ranked,_,sourceEq,state,_,cert,_⟩⟩
+  exact ⟨r,m,out,ranked.trans (same.trans registered.rank),sourceEq.trans (congrArg some bytes),state,cert⟩
 
 /-- Transfer to a new owner, try a pre-transfer ticket, then read the live
 observation even after that expected refusal. No private projection. -/

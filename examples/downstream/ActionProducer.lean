@@ -115,7 +115,8 @@ theorem modeled_emits (h : Supported b) (table : ProducerTable (params b))
 
 /-- Public downstream consumer: for the original selected site and its
 modeled response, an ordered witness return *or* the classified failure.
-The example supplies neither full-parse equality nor event exclusions. -/
+The example supplies neither wire-point conditions, full-parse equality,
+nor event exclusions. -/
 theorem modeled_local {scope : MixedBlockValidation.Prepared}
     (site : LocalAuthorization.Site LocalDecision.check scope)
     (modern : site.source.revision = .postNu63)
@@ -125,17 +126,28 @@ theorem modeled_local {scope : MixedBlockValidation.Prepared}
       let f := (modeled table (statements h) response).family (input site.source site.plan)
       serializeProof (response (basis (input site.source site.plan))
         (f.halo2Coins (originalQuery h))).algebraicProof.erase = (input site.source site.plan).proof.data.toList)
-    (encodable : let h := site.supportedPostNu63 modern
-      let f := (modeled table (statements h) response).family (input site.source site.plan)
-      WirePoints (response (basis (input site.source site.plan)) (f.halo2Coins (originalQuery h))).algebraicProof.erase)
     {p : Primitives} (agree : Compatible p) :
     let b := input site.source site.plan
     let f := (modeled table (statements (site.supportedPostNu63 modern)) response).family b
     (∃ ws, Extracted b f p ws) ∨ Failure f := by
   let h := site.supportedPostNu63 modern
   let worker := modeled table (statements h) response
-  exact site.producerAlternatives modern
-    ⟨worker, modeled_emits h table response (worker.family _).halo2Coins rfl sent encodable⟩ agree
+  exact site.producerAlternatives modern ⟨worker, columns h, sent⟩ agree
+
+/-- Control: an identity in the right half of any IPA round makes this
+well-formed serialization impossible at the accepted site, independently
+of every cryptographic event exclusion. -/
+theorem identity_ipa_not_emitted {scope : MixedBlockValidation.Prepared}
+    (site : LocalAuthorization.Site LocalDecision.check scope)
+    (modern : site.source.revision = .postNu63)
+    {ps : ProofString (postNu63.shape (input site.source site.plan).actions.length) Fp VestaG}
+    (wf : PsWellFormed ps) (i : Fin (postNu63.shape (input site.source site.plan).actions.length).k)
+    (identity : (ps.ipaRounds i).2 = 0) :
+    serializeProof ps ≠ (input site.source site.plan).proof.data.toList := by
+  intro bytes
+  obtain ⟨_, read, _⟩ := (site.formalPostNu63 modern).canonical
+  rw [← bytes] at read
+  exact (WirePoints.of_read_serialize wf read).ipaRight i identity
 
 /-- Control: a different emitted byte span cannot be treated as this modeled
 run's parsed proof, even when the ordered public rows agree. -/

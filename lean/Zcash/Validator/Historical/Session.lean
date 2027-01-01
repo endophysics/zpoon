@@ -43,8 +43,8 @@ local notation "handleCell" => (historical% Handle.cell)
 
 /-- The two physical refusal rows reached by a zero-budget check, not a
 hypothesis that the validator detects the quota condition. -/
-def ZeroStorage (memory : Memory) (h : Handle) (i : Index) (x : Submission) (path : Path) : Prop :=
-  ∀ s spool failed context t, memory.held (handleCell h).mutex s →
+def ZeroStorage (memory : Memory) (entry : World) (h : Handle) (i : Index) (x : Submission) (path : Path) : Prop :=
+  ∀ s spool failed context t, CommandLock memory h entry s →
     Started s i.provider i.invocation [i.generation,i.revision] (checkWith x 0) spool failed context t →
     RefusalRows i x path .attemptBudget context spool failed t
 
@@ -70,26 +70,33 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       (bad : LocalHeader.initializeGenesis cfg.profile raw = .error cause) :
       Supply memory sdk s .start (openGenesis cfg raw)
         (fun out next t => out = .error (genesisRefusal cause) ∧ next = .start ∧ t = s)
+  | openGenesis_cache_refused {cfg : Config} {raw : ByteArray} {initial cause}
+      (size : raw.size ≤ Zcash.Types.maxBlockBytes)
+      (selected : cfg.execution.checkProfile cfg.profile = .ok ())
+      (genesis : LocalHeader.initializeGenesis cfg.profile raw = .ok initial)
+      (bad : CacheRefusal cfg cause) :
+      Supply memory sdk s .start (openGenesis cfg raw)
+        (fun out next t => out = .error (.unsupported .deployment cause.message) ∧ next = .start ∧ t = s)
   | receive_earlier {root h i parent path input rank}
       (parentAt : RetainedAt h i parent path) (framed : Framed input) (clock : input.receivedAt < 2 ^ 64)
       (earlier : EarlierReceipt i rank parent.rank input)
-      (flag : FlagRead memory h i (.receive ⟨parent.rank,input⟩ wireRefusal))
-      (finish : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+      (flag : FlagRead memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal))
+      (finish : Finalize memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
       Supply memory sdk s (.live root h i) (receive h parent input)
         (fun out next _ => ∃ x j, out = .ok x ∧ x.parent = parent.rank ∧ x.source = input ∧ x.rank = rank ∧
           next = .live root h j ∧ ReportOnly i j (.receive ⟨parent.rank,input⟩ wireRefusal) ∧
           SubmissionFresh h j x ∧ EarlierReceipt j x.rank x.parent x.source)
   | validate_checkAt_guard {root h i x status}
       (issued : SubmissionFresh h i x) (guard : CheckAtGuard i.book x.rank x.source status) (budget : Nat)
-      (flag : FlagRead memory h i (checkWith x budget)) (finish : Finalize memory h i (checkWith x budget)) :
+      (flag : FlagRead memory s h i (checkWith x budget)) (finish : Finalize memory s h i (checkWith x budget)) :
       Supply memory sdk s (.live root h i) (validate h x budget)
         (fun out next _ => ∃ j, next = .live root h j ∧ ReportOnly i j (checkWith x budget) ∧
           out = .error (statusError status))
   | install_required {root h i ticket winner}
       (nomination : NominatedAt h i ticket winner)
       (host : ∀ registry : Registry sdk root i,
-          PublishHost memory sdk root h i winner registry nomination.chosen)
-      (finalize : Finalize memory h i (publicationCommand i winner)) :
+          PublishHost memory s sdk root h i winner registry nomination.chosen)
+      (finalize : Finalize memory s h i (publicationCommand i winner)) :
       Supply memory sdk s (.live root h i) (install h ticket (some ticket.required))
         (fun out next _ => ∃ result j, out = .ok result ∧ next = .live root h j ∧
           InstalledAt i j winner result ∧ j.book.tips = i.book.tips ∧ j.book.notices = i.book.notices)
@@ -134,9 +141,9 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       (framed : Framed input)
       (clock : input.receivedAt < 2 ^ 64)
       (fresh : i.fresh parent.rank input)
-      (storage : DecisionStorage memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)
+      (storage : DecisionStorage memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)
         (receiveDecision i parent.rank input))
-      (finalize : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+      (finalize : Finalize memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
       Supply memory sdk s (.live root h i) (receive h parent input)
         (fun out next _ => ∃ submitted j,
           out = .ok submitted ∧ submitted.source = input ∧ submitted.parent = parent.rank ∧ j.state = i.state ∧
@@ -144,15 +151,16 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
           ReceivedAt h j submitted path ∧
           j.provider = i.provider ∧
           j.book.tips = i.book.tips ∧
-          j.book.current = i.book.current ∧ j.rank = i.rank)
+          j.book.current = i.book.current ∧ j.rank = i.rank ∧
+          RegisteredAt i j parent.rank input submitted)
   | receive_spool_denied {root h i parent path input}
       (parentAt : RetainedAt h i parent path)
       (framed : Framed input)
       (clock : input.receivedAt < 2 ^ 64)
       (fresh : i.fresh parent.rank input)
-      (host : DecisionDenial memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)
+      (host : DecisionDenial memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)
         (receiveDecision i parent.rank input))
-      (finalize : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+      (finalize : Finalize memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
       Supply memory sdk s (.live root h i) (receive h parent input)
         (fun out next _ => ∃ j,
           next = .live root h j ∧ out = .error (.operational .spool "mandatory spool") ∧
@@ -165,8 +173,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       (registered : i.book.notices.lookup rank = some ⟨parent.rank,original⟩)
       (pending : Selection.findTip i.book rank = none)
       (position : rank ≤ i.book.notices.length)
-      (flag : FlagRead memory h i (.receive ⟨parent.rank,input⟩ wireRefusal))
-      (finalize : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+      (flag : FlagRead memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal))
+      (finalize : Finalize memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
       Supply memory sdk s (.live root h i) (receive h parent input)
         (fun out next _ => ∃ submitted j,
           out = .ok submitted ∧ submitted.source = input ∧ submitted.parent = parent.rank ∧ submitted.rank = rank ∧
@@ -180,8 +188,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       (size : input.raw.size ≤ Zcash.Types.maxBlockBytes)
       (clock : input.receivedAt < 2 ^ 64)
       (existing : ExistingReceipt i parent input status rank cause)
-      (flag : FlagRead memory h i (.receive ⟨parent.rank,input⟩ wireRefusal))
-      (finish : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+      (flag : FlagRead memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal))
+      (finish : Finalize memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
       Supply memory sdk s (.live root h i) (receive h parent input)
         (fun out next _ => ∃ j,
           next = .live root h j ∧ ReportOnly i j (.receive ⟨parent.rank,input⟩ wireRefusal) ∧ ExistingResponse h j parent input status rank cause out)
@@ -216,23 +224,23 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
   | validate_positive_budget {root h i x path child budget}
       (received : ReceivedAt h i x path)
       (positive : 0 < budget) (source : Valid sdk path.state x.source child)
-      (host : BudgetCheckHost memory sdk h i x path child source budget)
-      (finalize : Finalize memory h i (checkWith x budget)) :
+      (host : BudgetCheckHost memory s sdk h i x path child source budget)
+      (finalize : Finalize memory s h i (checkWith x budget)) :
       Supply memory sdk s (.live root h i) (validate h x budget)
         (fun out next _ => ∃ r j,
           out = .ok r ∧ next = .live root h j ∧ BudgetValidatedAt sdk h i j x path child budget r)
   | validate_zero_budget_spool_denied {root h i x path stage}
       (received : ReceivedAt h i x path)
-      (host : ZeroCheckDenialHost memory h i x path stage)
-      (finalize : Finalize memory h i (checkWith x 0)) :
+      (host : ZeroCheckDenialHost memory s h i x path stage)
+      (finalize : Finalize memory s h i (checkWith x 0)) :
       Supply memory sdk s (.live root h i) (validate h x 0)
         (fun out next _ => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
           next = .live root h j ∧ BudgetWithheldAt i j x path 0 stage (.error .attemptBudget))
   | validate_positive_budget_spool_denied {root h i x path child budget stage}
       (received : ReceivedAt h i x path)
       (positive : 0 < budget) (source : Valid sdk path.state x.source child)
-      (host : BudgetCheckDenialHost memory sdk h i x path child source budget stage)
-      (finalize : Finalize memory h i (checkWith x budget)) :
+      (host : BudgetCheckDenialHost memory s sdk h i x path child source budget stage)
+      (finalize : Finalize memory s h i (checkWith x budget)) :
       Supply memory sdk s (.live root h i) (validate h x budget)
         (fun out next _ => ∃ (j : Index) (selected : BranchProbe.LocalSource.StartupSelection sdk i.provider),
           let quote := LocalHistory.checkMeasurement (c := parentController i path) false selected source
@@ -241,16 +249,16 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
   | validate_invalid_budget_spool_denied {root h i x path f budget stage}
       (received : ReceivedAt h i x path)
       (positive : 0 < budget) (source : BranchProbe.LocalSource.Invalid sdk i.provider path.state x.source f)
-      (host : NegativeCheckDenialHost memory h i x path budget f stage (BranchProbe.LocalSource.IssueAt i.provider))
-      (finalize : Finalize memory h i (checkWith x budget)) :
+      (host : NegativeCheckDenialHost memory s h i x path budget f stage (BranchProbe.LocalSource.IssueAt i.provider))
+      (finalize : Finalize memory s h i (checkWith x budget)) :
       Supply memory sdk s (.live root h i) (validate h x budget)
         (fun out next _ => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
           next = .live root h j ∧ BudgetWithheldAt i j x path budget stage (.error f))
   | validate_late_invalid_spool_denied {root h i x path f budget stage}
       (received : ReceivedAt h i x path)
       (positive : 0 < budget) (source : BranchProbe.LocalSource.LateInvalid sdk i.provider path.state x.source f)
-      (host : NegativeCheckDenialHost memory h i x path budget f stage (BranchProbe.LocalSource.FinishIssueAt i.provider))
-      (finalize : Finalize memory h i (checkWith x budget)) :
+      (host : NegativeCheckDenialHost memory s h i x path budget f stage (BranchProbe.LocalSource.FinishIssueAt i.provider))
+      (finalize : Finalize memory s h i (checkWith x budget)) :
       Supply memory sdk s (.live root h i) (validate h x budget)
         (fun out next _ => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
           next = .live root h j ∧ BudgetWithheldAt i j x path budget stage (.error f))
@@ -259,8 +267,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       (positive : 0 < budget)
       (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
       (tail : LocalSource.SigopsDecisionSupply sdk i.provider path.state x.source)
-      (host : DecisionCheckDenialHost memory h i x path budget stage)
-      (finalize : Finalize memory h i (checkWith x budget))
+      (host : DecisionCheckDenialHost memory s h i x path budget stage)
+      (finalize : Finalize memory s h i (checkWith x budget))
       (no : ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) :
       Supply memory sdk s (.live root h i) (validate h x budget)
         (fun out next _ => ∃ j f, out = .error (.operational .spool "mandatory spool") ∧
@@ -269,8 +277,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
   | validate_complete {root h i x path child}
       (received : ReceivedAt h i x path)
       (source : Valid sdk path.state x.source child)
-      (host : CheckHost memory sdk h i x path child source)
-      (finalize : Finalize memory h i (checkCommand x)) :
+      (host : CheckHost memory s sdk h i x path child source)
+      (finalize : Finalize memory s h i (checkCommand x)) :
       Supply memory sdk s (.live root h i) (validate h x)
         (fun out next t => ∃ retained j,
           out = .ok retained ∧
@@ -280,8 +288,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       (received : ReceivedAt h i x path)
       (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
       (tail : LocalSource.SigopsDecisionSupply sdk i.provider path.state x.source)
-      (host : DecisionRefusalHost memory h i x path)
-      (finalize : Finalize memory h i (checkCommand x))
+      (host : DecisionRefusalHost memory s h i x path)
+      (finalize : Finalize memory s h i (checkCommand x))
       (no : ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) :
       Supply memory sdk s (.live root h i) (validate h x)
         (fun out next _ => ∃ j f,
@@ -291,8 +299,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
   | validate_spool_denied {root h i x path child stage}
       (received : ReceivedAt h i x path)
       (source : Valid sdk path.state x.source child)
-      (host : CheckDeniedHost memory sdk h i x path child source stage)
-      (finalize : Finalize memory h i (checkCommand x)) :
+      (host : CheckDeniedHost memory s sdk h i x path child source stage)
+      (finalize : Finalize memory s h i (checkCommand x)) :
       Supply memory sdk s (.live root h i) (validate h x)
         (fun out next _ => ∃ j,
           out = .error (.operational .spool "mandatory spool") ∧
@@ -300,13 +308,13 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
   | validate_invalid_spool_denied {root h i x path f stage}
       (received : ReceivedAt h i x path)
       (source : BranchProbe.LocalSource.Invalid sdk i.provider path.state x.source f)
-      (host : ∀ s spool failed ctx t, memory.held (handleCell h).mutex s →
-        Started s i.provider i.invocation [i.generation,i.revision] (checkCommand x) spool failed ctx t →
+      (host : ∀ start spool failed ctx t, CommandLock memory h s start →
+        Started start i.provider i.invocation [i.generation,i.revision] (checkCommand x) spool failed ctx t →
         (∃ job, BranchProbe.LocalSource.IssueAt i.provider job t) ∧
         ∀ u, attemptWith i.provider (i.generation + 1) (configured i.provider false false)
           (parentController i path) (BranchProbe.LocalSource.candidate x.source) t = .ok (.error f) u →
           CheckDeniedRows stage i x path (.error f) ctx spool failed u)
-      (finalize : Finalize memory h i (checkCommand x)) :
+      (finalize : Finalize memory s h i (checkCommand x)) :
       Supply memory sdk s (.live root h i) (validate h x)
         (fun out next _ => ∃ j,
           out = .error (.operational .spool "mandatory spool") ∧
@@ -314,8 +322,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
   | validate_refused_source {root h i x path f}
       (received : ReceivedAt h i x path)
       (source : RefusedSource sdk i.provider path.state x.source f)
-      (host : RefusedSource.Support memory h i x path sdk f)
-      (finalize : Finalize memory h i (checkCommand x)) :
+      (host : RefusedSource.Support memory s h i x path sdk f)
+      (finalize : Finalize memory s h i (checkCommand x)) :
       Supply memory sdk s (.live root h i) (validate h x)
         (fun out next _ => ∃ j,
           out = .error (.rejected f) ∧ next = .live root h j ∧
@@ -323,8 +331,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
   | validate_reached_header {root h i x path f}
       (received : ReceivedAt h i x path)
       (source : ReachedHeader sdk path.state x.source f)
-      (host : RefusalHost memory h i x path f)
-      (finalize : Finalize memory h i (checkCommand x)) :
+      (host : RefusalHost memory s h i x path f)
+      (finalize : Finalize memory s h i (checkCommand x)) :
       Supply memory sdk s (.live root h i) (validate h x)
         (fun out next _ => ∃ j,
           out = .error (checkError 1 f) ∧ next = .live root h j ∧
@@ -338,8 +346,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       (source : LocalOriginalFailuresJoinSplit.ProofFailure selected.phgr selected.groth16 scope
         (JoinSplitSignatures.wireJobs i.provider.joinSplitSignatures
           (externalJobs i.provider.state (i.provider.receiptMode.jobs scope))))
-      (host : JoinSplitRejectionHost memory h i x path)
-      (finalize : Finalize memory h i (checkCommand x)) :
+      (host : JoinSplitRejectionHost memory s h i x path)
+      (finalize : Finalize memory s h i (checkCommand x)) :
       Supply memory sdk s (.live root h i) (validate h x)
         (fun out next _ => ∃ j call detail,
           out = .error (.rejected (.finish (.joinSplitInputs detail))) ∧
@@ -359,8 +367,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
           (externalJobs i.provider.state (i.provider.receiptMode.jobs scope))) i.provider.proofRoute [] proof)
       (source : LocalOriginalFailuresJoinSplit.SignatureFailure sdk scope
         (externalJobs i.provider.state (i.provider.receiptMode.jobs scope)) proof call)
-      (host : RefusalHost memory h i x path (joinSplitSignatureCause sdk scope call))
-      (finalize : Finalize memory h i (checkCommand x)) :
+      (host : RefusalHost memory s h i x path (joinSplitSignatureCause sdk scope call))
+      (finalize : Finalize memory s h i (checkCommand x)) :
       Supply memory sdk s (.live root h i) (validate h x)
         (fun out next _ => ∃ j,
           out = .error (.rejected (joinSplitSignatureCause sdk scope call)) ∧
@@ -368,8 +376,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
           RefusedAt i j x 1 (joinSplitSignatureCause sdk scope call))
   | validate_zero_budget {root h i x path}
       (received : ReceivedAt h i x path)
-      (storage : ZeroStorage memory h i x path)
-      (finalize : Finalize memory h i (checkWith x 0)) :
+      (storage : ZeroStorage memory s h i x path)
+      (finalize : Finalize memory s h i (checkWith x 0)) :
       Supply memory sdk s (.live root h i) (validate h x 0)
         (fun out next _ => ∃ j,
           out = .error (.quota ⟨.attemptBudget,some 1,some 0,some 0⟩) ∧
@@ -384,15 +392,15 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       (issued : SubmissionFresh h i x)
       (present : Selection.findTip i.book x.rank = some tip)
       (budget : Nat)
-      (flag : FlagRead memory h i (checkWith x budget))
-      (finish : Finalize memory h i (checkWith x budget)) :
+      (flag : FlagRead memory s h i (checkWith x budget))
+      (finish : Finalize memory s h i (checkWith x budget)) :
       Supply memory sdk s (.live root h i) (validate h x budget)
         (fun out next _ => ∃ j,
           next = .live root h j ∧ ReportOnly i j (checkWith x budget) ∧ out = .error (.selection .duplicate))
   | nominate_complete {root h i}
       (policy : SelectionReady i)
-      (storage : DecisionStorage memory h i .plan (nominationDecision i))
-      (finalize : Finalize memory h i .plan) :
+      (storage : DecisionStorage memory s h i .plan (nominationDecision i))
+      (finalize : Finalize memory s h i .plan) :
       Supply memory sdk s (.live root h i) (nominate h)
         (fun out next _ => ∃ ticket j winner,
           out = .ok ticket ∧
@@ -402,8 +410,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
           j.rank = i.rank ∧ j.nomination = i.invocation ∧ ∃ delivery, ReportedAt i j .plan false 0 delivery)
   | nominate_refused {root h i status}
       (policy : Selection.plan i.book = .error status)
-      (storage : DecisionStorage memory h i .plan (nominationDecision i))
-      (finalize : Finalize memory h i .plan) :
+      (storage : DecisionStorage memory s h i .plan (nominationDecision i))
+      (finalize : Finalize memory s h i .plan) :
       Supply memory sdk s (.live root h i) (nominate h)
         (fun out next _ => ∃ j,
           out = .error (refusal status) ∧
@@ -411,8 +419,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
           j.book = i.book ∧ j.run.saved = none ∧ Retains i j ∧
           ∃ delivery, ReportedAt i j .plan false 0 delivery)
   | nominate_spool_denied {root h i}
-      (host : DecisionDenial memory h i .plan (nominationDecision i))
-      (finalize : Finalize memory h i .plan) :
+      (host : DecisionDenial memory s h i .plan (nominationDecision i))
+      (finalize : Finalize memory s h i .plan) :
       Supply memory sdk s (.live root h i) (nominate h)
         (fun out next _ => ∃ j,
           next = .live root h j ∧ out = .error (.operational .spool "mandatory spool") ∧
@@ -420,8 +428,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
   | install_complete {root h i ticket winner}
       (nomination : NominatedAt h i ticket winner)
       (host : ∀ registry : Registry sdk root i,
-          PublishHost memory sdk root h i winner registry nomination.chosen)
-      (finalize : Finalize memory h i (publicationCommand i winner)) :
+          PublishHost memory s sdk root h i winner registry nomination.chosen)
+      (finalize : Finalize memory s h i (publicationCommand i winner)) :
       Supply memory sdk s (.live root h i) (install h ticket)
         (fun out next _ => ∃ result j,
           out = .ok result ∧
@@ -431,8 +439,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
   | install_spool_denied {root h i ticket winner}
       (nomination : NominatedAt h i ticket winner)
       (host : ∀ registry : Registry sdk root i,
-          PublishDeniedHost memory sdk root h i winner registry nomination.chosen)
-      (finalize : Finalize memory h i (publicationCommand i winner)) :
+          PublishDeniedHost memory s sdk root h i winner registry nomination.chosen)
+      (finalize : Finalize memory s h i (publicationCommand i winner)) :
       Supply memory sdk s (.live root h i) (install h ticket)
         (fun out next _ => ∃ result j,
           out = .ok result ∧ next = .live root h j ∧ WithheldAt i j winner result)
@@ -440,8 +448,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       (nomination : NominatedAt h i ticket winner)
       (short : stop.ordinal < (Selection.replacement i.book winner).length)
       (host : ∀ registry : Registry sdk root i,
-          InterruptedHost memory sdk root h i winner stop registry nomination.chosen)
-      (finalize : Finalize memory h i (interruptionCommand i winner stop)) :
+          InterruptedHost memory s sdk root h i winner stop registry nomination.chosen)
+      (finalize : Finalize memory s h i (interruptionCommand i winner stop)) :
       Supply memory sdk s (.live root h i) (install h ticket stop.budget)
         (fun out next _ => ∃ result j,
           out = .ok result ∧ next = .live root h j ∧ InterruptedAt i j winner stop result)
@@ -466,16 +474,16 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
   | rewind_complete {root h i target path}
       (targetAt : RetainedAt h i target path)
       (ready : RewindReady sdk root i target.rank path)
-      (host : DecisionStorage memory h i (.rewind target.rank) (rewindDecision i target.rank ready.base))
-      (finalize : Finalize memory h i (.rewind target.rank)) :
+      (host : DecisionStorage memory s h i (.rewind target.rank) (rewindDecision i target.rank ready.base))
+      (finalize : Finalize memory s h i (.rewind target.rank)) :
       Supply memory sdk s (.live root h i) (rewind h target)
         (fun out next _ => ∃ j result,
           next = .live root h j ∧ out = .ok result ∧ RewoundAt sdk root i j target path result)
   | rewind_refused {root h i target path status}
       (targetAt : RetainedAt h i target path)
       (denial : RewindDenial i.book target.rank path status)
-      (flag : FlagRead memory h i (.rewind target.rank))
-      (finalize : Finalize memory h i (.rewind target.rank)) :
+      (flag : FlagRead memory s h i (.rewind target.rank))
+      (finalize : Finalize memory s h i (.rewind target.rank)) :
       Supply memory sdk s (.live root h i) (rewind h target)
         (fun out next _ => ∃ result j,
           out = .ok result ∧
@@ -486,8 +494,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
   | rewind_spool_denied {root h i target path}
       (targetAt : RetainedAt h i target path)
       (ready : RewindReady sdk root i target.rank path)
-      (host : DecisionDenial memory h i (.rewind target.rank) (rewindDecision i target.rank ready.base))
-      (finalize : Finalize memory h i (.rewind target.rank)) :
+      (host : DecisionDenial memory s h i (.rewind target.rank) (rewindDecision i target.rank ready.base))
+      (finalize : Finalize memory s h i (.rewind target.rank)) :
       Supply memory sdk s (.live root h i) (rewind h target)
         (fun out next _ => ∃ j result,
           next = .live root h j ∧ out = .ok result ∧
@@ -499,14 +507,14 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       Supply memory sdk s (.live root h i) (rewind h target)
         (fun out next _ => out = .error .stale ∧ next = .live root h i)
   | configure_complete {root h i limits}
-      (host : DecisionStorage memory h i (.configure limits) (configureDecision i limits))
-      (finalize : Finalize memory h i (.configure limits)) :
+      (host : DecisionStorage memory s h i (.configure limits) (configureDecision i limits))
+      (finalize : Finalize memory s h i (.configure limits)) :
       Supply memory sdk s (.live root h i) (configure h limits)
         (fun out next _ => ∃ j,
           next = .live root h j ∧ out = .ok () ∧ ConfiguredAt i j limits)
   | configure_spool_denied {root h i limits}
-      (host : DecisionDenial memory h i (.configure limits) (configureDecision i limits))
-      (finalize : Finalize memory h i (.configure limits)) :
+      (host : DecisionDenial memory s h i (.configure limits) (configureDecision i limits))
+      (finalize : Finalize memory s h i (.configure limits)) :
       Supply memory sdk s (.live root h i) (configure h limits)
         (fun out next _ => ∃ j,
           next = .live root h j ∧ out = .error (.operational .spool "mandatory spool") ∧
@@ -620,6 +628,8 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     exact (Proofs.openGenesis_configuration_refused size bad).weaken fun _ _ h => ⟨.start,⟨h.1,rfl,h.2⟩,trivial⟩
   | openGenesis_genesis_refused size selected bad =>
     exact (Proofs.openGenesis_genesis_refused size selected bad).weaken fun _ _ h => ⟨.start,⟨h.1,rfl,h.2⟩,trivial⟩
+  | openGenesis_cache_refused size selected genesis bad =>
+    exact (Proofs.openGenesis_cache_refused size selected genesis bad).weaken fun _ _ h => ⟨.start,⟨h.1,rfl,h.2⟩,trivial⟩
   | @receive_earlier root h i parent path input rank parentAt framed clock earlier flag finish =>
     refine (Proofs.receive_earlier owned parentAt framed clock earlier flag finish).weaken ?_
     rintro _ _ ⟨x,j,p,q,r,e,cert,info⟩

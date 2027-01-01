@@ -85,6 +85,23 @@ theorem Emits.ofTrace (producer : Producer (params b)) (traceCoins : (producer.f
   have same := producer.replay traceCoins agree
   exact ⟨by rw [same]; exact rows, by rw [same]; exact bytes, by rw [same]; exact points⟩
 
+/-- On an accepted input, the reader has already checked the wire domain of
+the represented producer's exact serialization. The supplied rows and bytes
+still bind that producer to this invocation. -/
+theorem Emits.ofAccepted {producer : Producer (params b)} (accepted : b.Accepted postNu63)
+    (rows : adaptiveActionStatementRawInstances (params b)
+      (producer.runAt b (producer.family b).halo2Coins).inputs = b.columns (deployed b))
+    (bytes : serializeProof (producer.runAt b (producer.family b).halo2Coins).toAlgebraicWfProof.proof.1 =
+      b.proof.data.toList) : Emits b producer := by
+  refine ⟨rows, bytes, ?_⟩
+  have reader := accepted.canonical
+  have shapeEq : postNu63.shape b.actions.length = shape b :=
+    (Keygen.actionShapeFor_eq_fixtureShape b.actions.length).symm
+  rw [shapeEq, ← bytes] at reader
+  obtain ⟨_, read, _⟩ := reader
+  exact WirePoints.of_read_serialize
+    (producer.runAt b (producer.family b).halo2Coins).proofData.wellFormed read
+
 private theorem rawInputs_injective (pp : ProofParams) :
     Function.Injective (adaptiveActionStatementRawInstances pp) := by
   intro xs ys eq

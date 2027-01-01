@@ -152,21 +152,21 @@ theorem ReceivedAt.clock {h i x p} (received : ReceivedAt h i x p) :
 /-- Reached output and cleanup service after the genuine sealed command,
 on either side of the spool gate. `none` is the absence of a sink while
 `some false` is a requested report that could not be completed. -/
-def Finalize (memory : Memory) (h : Handle) (i : Index) (command : SelectionProbe.Command) : Prop :=
+def Finalize (memory : Memory) (entry : World) (h : Handle) (i : Index) (command : SelectionProbe.Command) : Prop :=
   ∀ live, SelectedAt i live →
-    ∀ s spool failed context t, memory.held (handleCell h).mutex s →
+    ∀ s spool failed context t, CommandLock memory h entry s →
     Started s i.provider i.invocation [i.generation,i.revision] command spool failed context t →
     ∀ result u, TypedSelection.runSealed i.provider context spool failed i.run command t = .ok result u →
       ∃ output, FinishHost memory (handleCell h).mutex live context spool result.1 result.2 u output
 
 /-- No output service is needed on a handle configured without a sink. -/
-theorem Finalize.noSink {memory h i command} (absent : i.sink = none)
+theorem Finalize.noSink {entry} {memory h i command} (absent : i.sink = none)
     (cleanup : ∀ s spool context failed t result u,
-      memory.held (handleCell h).mutex s →
+      CommandLock memory h entry s →
       Started s i.provider i.invocation [i.generation,i.revision] command spool failed context t →
       TypedSelection.runSealed i.provider context spool failed i.run command t = .ok result u →
       SpoolClose memory spool u ∧ memory.held (handleCell h).mutex u) :
-    Finalize memory h i command := by
+    Finalize memory entry h i command := by
   intro live selected s spool failed context t held started result u ran
   have mode : live.sink = none := (congrArg Index.sink selected.1).symm.trans absent
   obtain ⟨close,owns⟩ := cleanup s spool context failed t result u held started ran
@@ -174,17 +174,17 @@ theorem Finalize.noSink {memory h i command} (absent : i.sink = none)
 
 /-- Returning sink service concerns exactly the configured callback. The
 caller can supply either complete output or a caught delivery failure. -/
-theorem Finalize.withSink {memory h i command sink} (configured : i.sink = some sink)
+theorem Finalize.withSink {entry} {memory h i command sink} (configured : i.sink = some sink)
     (complete : Bool)
     (supply : ∀ live, SelectedAt i live →
-      ∀ s spool failed context t, memory.held (handleCell h).mutex s →
+      ∀ s spool failed context t, CommandLock memory h entry s →
       Started s i.provider i.invocation [i.generation,i.revision] command spool failed context t →
       ∀ result u, TypedSelection.runSealed i.provider context spool failed i.run command t = .ok result u →
       ∃ (ref : IO.Ref Actor) (a b v : World), IO.mkRef live.actor u = .mk ref a ∧
         OutputPrimitives sink publicSnapshot ref live.actor context spool result.1 result.2 complete a b ∧
         (ref.get : IO Actor) b = .ok (finishActor live.actor context result.1 result.2 (some complete)) v ∧
         SpoolClose memory spool v ∧ memory.held (handleCell h).mutex v) :
-    Finalize memory h i command := by
+    Finalize memory entry h i command := by
   intro live selected s spool failed context t held started result u ran
   have mode : live.sink = some sink := (congrArg Index.sink selected.1).symm.trans configured
   obtain ⟨ref,a,b,v,allocate,report,read,close,owns⟩ := supply live selected s spool failed context t held started result u ran
@@ -194,9 +194,9 @@ theorem Finalize.withSink {memory h i command sink} (configured : i.sink = some 
 
 /-- Capacity and physical append at the initial cursor of a command with
 no attempts. The required bytes are measured from its deterministic row. -/
-def DecisionStorage (memory : Memory) (h : Handle) (i : Index) (command : SelectionProbe.Command)
+def DecisionStorage (memory : Memory) (entry : World) (h : Handle) (i : Index) (command : SelectionProbe.Command)
     (step : SelectionProbe.Transition) : Prop :=
-  ∀ s spool failed context t, memory.held (handleCell h).mutex s →
+  ∀ s spool failed context t, CommandLock memory h entry s →
     Started s i.provider i.invocation [i.generation,i.revision] command spool failed context t →
     let outcome := historicalOutcome context.invocation context.owner context.operation
     let trace := SelectionDecisionTrace.canonical i.book.current outcome step
@@ -379,10 +379,10 @@ theorem finishReported {i live command context step saved output next}
 
 -- A no-attempt command needs at most one final decision append. Both the
 -- branch and its row are derived here; neither return is a host premise.
-private theorem seal_decision {memory h i command step s}
-    (host : DecisionStorage memory h i command step)
+private theorem seal_decision {entry} {memory h i command step s}
+    (host : DecisionStorage memory entry h i command step)
     {spool failed ctx t}
-    (held : memory.held (handleCell h).mutex s)
+    (held : CommandLock memory h entry s)
     (started : Started s i.provider i.invocation [i.generation,i.revision] command spool failed ctx t)
     (execute : TypedSelection.execute i.provider ctx spool failed i.run command t = .ok step t)
     (required : ∃ row, selectionEvidence i.book.current (some i.run) ctx.operation
@@ -396,8 +396,8 @@ private theorem seal_decision {memory h i command step s}
   exact ⟨u,sealSelected_at execute recorded stored⟩
 
 /-- Physical read-only service when no attempt or decision row is needed. -/
-def FlagRead (memory : Memory) (h : Handle) (i : Index) (command : SelectionProbe.Command) : Prop :=
-  ∀ s spool failed context t, memory.held (handleCell h).mutex s →
+def FlagRead (memory : Memory) (entry : World) (h : Handle) (i : Index) (command : SelectionProbe.Command) : Prop :=
+  ∀ s spool failed context t, CommandLock memory h entry s →
     Started s i.provider i.invocation [i.generation,i.revision] command spool failed context t →
     ∃ u, (failed.get : IO Bool) t = .ok false u
 
@@ -455,20 +455,33 @@ private theorem receiveExec {i : Index} {rank input} (fresh : i.fresh rank input
       receiveBook, pure, Except.pure]
   simp [TypedSelection.execute, SelectionProbe.perform, read, receiveDecision, receiveBook, Index.revision,pureIO]
 
+/-- A new notice, not duplicate delivery: the submission owns the next
+rank and its revision supersedes all previously issued submissions. -/
+structure RegisteredAt (i j : Index) (parent : Nat) (input : Input) (x : Submission) : Prop where
+  rank : x.rank = i.book.notices.length + 1
+  notices : j.book.notices = (x.rank,⟨parent,input⟩) :: i.book.notices
+  revision : j.revision = i.revision + 1
+  generation : j.generation = i.generation
+  limits : j.book.limits = i.book.limits
+  refusals : j.book.refusals = i.book.refusals
+  saved : j.run.saved = i.run.saved
+  nomination : j.nomination = i.nomination
+  report : ∃ delivery, ReportedAt i j (.receive ⟨parent,input⟩ wireRefusal) false 0 delivery
+
 /-- Reception binds original bytes and the retained parent without assuming
 that any of the later authorization or commitment checks succeed. -/
 theorem receive_framed_coordinates {memory sdk root h i s parent path input}
     (current : LiveAt memory sdk root h i s) (parentAt : RetainedAt h i parent path)
     (framed : Framed input) (clock : input.receivedAt < 2 ^ 64)
     (fresh : i.fresh parent.rank input)
-    (storage : DecisionStorage memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)
+    (storage : DecisionStorage memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)
       (receiveDecision i parent.rank input))
-    (finalize : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+    (finalize : Finalize memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
     At (receive h parent input) s (fun out t => ∃ submitted j,
       out = .ok submitted ∧ submitted.source = input ∧ submitted.parent = parent.rank ∧
       j.state = i.state ∧ LiveAt memory sdk root h j t ∧ ReceivedAt h j submitted path ∧
       j.provider = i.provider ∧ j.book.tips = i.book.tips ∧ j.book.current = i.book.current ∧
-      j.rank = i.rank) := by
+      j.rank = i.rank ∧ RegisteredAt i j parent.rank input submitted) := by
   obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
   obtain ⟨size,view,decode⟩ := framed
   have below := current.registry.bounded _ (findTip_member parentAt.hit)
@@ -482,10 +495,11 @@ theorem receive_framed_coordinates {memory sdk root h i s parent path input}
   let post := fun (out : Except Error Submission) (t : World) => ∃ actual j,
     out = .ok actual ∧ actual.source = input ∧ actual.parent = parent.rank ∧
     j.state = i.state ∧ LiveAt memory sdk root h j t ∧ ReceivedAt h j actual path ∧
-    j.provider = i.provider ∧ j.book.tips = i.book.tips ∧ j.book.current = i.book.current ∧ j.rank = i.rank
+    j.provider = i.provider ∧ j.book.tips = i.book.tips ∧ j.book.current = i.book.current ∧ j.rank = i.rank ∧
+      RegisteredAt i j parent.rank input actual
   change At _ s post
   unfold receive
-  refine (withLive_at (post := fun out _ t => post out t) cell session ?_).weaken ?_
+  refine (withLive_entry (post := fun out _ t => post out t) cell session ?_).weaken ?_
   · intro u lock ready
     obtain ⟨v,key,transfer⟩ := memory.sameKey (handleKey h) ready
     have same : ((handleKey h).ptrEq ((historical% Retained.key) parent) : IO Bool) u = .ok true v := by
@@ -497,7 +511,8 @@ theorem receive_framed_coordinates {memory sdk root h i s parent path input}
     let meaning := fun (pair : RawLive × Except Error Submission) =>
       ∃ j, pair.2 = .ok submitted ∧ j.provider = i.provider ∧ SelectedAt j pair.1 ∧
         j.state = i.state ∧ Registry sdk root j ∧ ReceivedAt h j submitted path ∧
-        j.book.tips = i.book.tips ∧ j.book.current = i.book.current ∧ j.rank = i.rank
+        j.book.tips = i.book.tips ∧ j.book.current = i.book.current ∧ j.rank = i.rank ∧
+        RegisteredAt i j parent.rank input submitted
     have did := perform_at (m := (handleCell h).mutex) (post := meaning) (memory.available_of transfer ready)
       session controller (command := cmd)
       (answer := fun _ selected step saved _ =>
@@ -505,12 +520,12 @@ theorem receive_framed_coordinates {memory sdk root h i s parent path input}
         else .error (.operational .spool "mandatory spool"))
       (fun spool failed ctx t started => ?_)
     · refine did.weaken ?_
-      rintro ⟨after,out⟩ _ ⟨held,j,ret,pEq,selected,unchanged,registry,received,tips,incumbent,rankKept⟩
+      rintro ⟨after,out⟩ _ ⟨held,j,ret,pEq,selected,unchanged,registry,received,tips,incumbent,rankKept,notice⟩
       exact ⟨held,fun _ stored _ => ⟨submitted,j,ret,rfl,rfl,unchanged,
-        ⟨⟨after,stored,selected⟩,pEq.symm ▸ current.selection,registry⟩,received,pEq,tips,incumbent,rankKept⟩⟩
+        ⟨⟨after,stored,selected⟩,pEq.symm ▸ current.selection,registry⟩,received,pEq,tips,incumbent,rankKept,notice⟩⟩
     · have physical : Started v i.provider i.invocation [i.generation,i.revision] cmd spool failed ctx t := by
         simpa only [provider,invocation] using started
-      have atLock := memory.held_of transfer lock
+      have atLock := lock.compared key transfer
       have required : ∃ row, selectionEvidence i.book.current (some i.run) ctx.operation
           (historicalOutcome ctx.invocation ctx.owner ctx.operation) step = some row := by
         simp [selectionEvidence, step, receiveDecision, receiveBook, Index.revision, bne]
@@ -523,8 +538,12 @@ theorem receive_framed_coordinates {memory sdk root h i s parent path input}
       have coords := finishCoordinates (command := cmd) (context := ctx) (output := output)
         (acknowledgedSelection (live := live) (show step.next = some next from rfl))
       have pEq : j.provider = i.provider := provider.symm
+      obtain ⟨_,_,_,_,_,_,contextEq⟩ := physical.allocated
+      have report := finishReported (show SelectedAt i live from ⟨coordinates,session,controller⟩)
+        coords (congrArg AttemptContext.operation contextEq) (congrArg AttemptContext.invocation contextEq)
       refine ⟨(step,true),w,?_,output,service,next,rfl,j,rfl,pEq,coords,rfl,?_,?_,rfl,rfl,
-        (congrArg Index.rank coordinates).symm⟩
+        (congrArg Index.rank coordinates).symm,⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl,
+          (congrArg Index.nomination coordinates).symm,outputDelivery output,report⟩⟩
       · simpa only [provider] using ran
       · refine ⟨current.registry.invariant,current.registry.work,?_,?_,?_,?_⟩
         · change CheckedPath sdk j.provider root i.book.current.active
@@ -551,9 +570,9 @@ theorem receive_framed {memory sdk root h i s parent path input}
     (current : LiveAt memory sdk root h i s) (parentAt : RetainedAt h i parent path)
     (framed : Framed input) (clock : input.receivedAt < 2 ^ 64)
     (fresh : i.fresh parent.rank input)
-    (storage : DecisionStorage memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)
+    (storage : DecisionStorage memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)
       (receiveDecision i parent.rank input))
-    (finalize : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+    (finalize : Finalize memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
     At (receive h parent input) s (fun out t => ∃ submitted j,
       out = .ok submitted ∧ submitted.source = input ∧ submitted.parent = parent.rank ∧
       j.state = i.state ∧ LiveAt memory sdk root h j t ∧ ReceivedAt h j submitted path ∧
@@ -566,9 +585,9 @@ theorem receive_complete {memory sdk root h i s parent path input child}
     (current : LiveAt memory sdk root h i s) (parentAt : RetainedAt h i parent path)
     (source : Valid sdk path.state input child) (clock : input.receivedAt < 2 ^ 64)
     (fresh : i.fresh parent.rank input)
-    (storage : DecisionStorage memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)
+    (storage : DecisionStorage memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)
       (receiveDecision i parent.rank input))
-    (finalize : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+    (finalize : Finalize memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
     At (receive h parent input) s (fun out t => ∃ submitted j,
       out = .ok submitted ∧ submitted.source = input ∧ submitted.parent = parent.rank ∧
       j.state = i.state ∧ LiveAt memory sdk root h j t ∧ ReceivedAt h j submitted path) :=
@@ -585,8 +604,8 @@ theorem receive_again_coordinates {memory sdk root h i s parent path input origi
     (seen : Selection.first i.book ⟨parent.rank,input⟩ = some rank)
     (registered : i.book.notices.lookup rank = some ⟨parent.rank,original⟩)
     (pending : Selection.findTip i.book rank = none) (position : rank ≤ i.book.notices.length)
-    (flag : FlagRead memory h i (.receive ⟨parent.rank,input⟩ wireRefusal))
-    (finalize : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+    (flag : FlagRead memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal))
+    (finalize : Finalize memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
     At (receive h parent input) s (fun out t => ∃ submitted j,
       out = .ok submitted ∧ submitted.source = input ∧ submitted.parent = parent.rank ∧
       submitted.rank = rank ∧ j.book = i.book ∧ LiveAt memory sdk root h j t ∧
@@ -607,7 +626,7 @@ theorem receive_again_coordinates {memory sdk root h i s parent path input origi
     ∃ delivery, ReportedAt i j cmd false 0 delivery
   change At _ s post
   unfold receive
-  refine (withLive_at (post := fun out _ t => post out t) cell session ?_).weaken
+  refine (withLive_entry (post := fun out _ t => post out t) cell session ?_).weaken
     (by rintro _ _ ⟨_,_,accepted⟩; exact accepted)
   intro u lock ready
   obtain ⟨v,key,transfer⟩ := memory.sameKey (handleKey h) ready
@@ -632,7 +651,7 @@ theorem receive_again_coordinates {memory sdk root h i s parent path input origi
       ⟨⟨after,stored,selected⟩,pEq.symm ▸ current.selection,registry⟩,received,pEq,rankKept,report⟩⟩
   · have physical : Started v i.provider i.invocation [i.generation,i.revision] cmd spool failed ctx t := by
       simpa only [provider,invocation] using started
-    have atLock := memory.held_of transfer lock
+    have atLock := lock.compared key transfer
     have read : Selection.receiveExact i.book ⟨parent.rank,input⟩ = .ok (i.book,rank) := by
       change Zcash.Block.Supported.decodeExact ⟨input.raw,0,input.raw.size⟩ = _ at decode
       simp [Selection.receiveExact,Nat.not_lt_of_ge below,decode,Selection.register,seen,pure,Except.pure]
@@ -667,8 +686,8 @@ theorem receive_again {memory sdk root h i s parent path input original rank}
     (seen : Selection.first i.book ⟨parent.rank,input⟩ = some rank)
     (registered : i.book.notices.lookup rank = some ⟨parent.rank,original⟩)
     (pending : Selection.findTip i.book rank = none) (position : rank ≤ i.book.notices.length)
-    (flag : FlagRead memory h i (.receive ⟨parent.rank,input⟩ wireRefusal))
-    (finalize : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+    (flag : FlagRead memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal))
+    (finalize : Finalize memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
     At (receive h parent input) s (fun out t => ∃ submitted j,
       out = .ok submitted ∧ submitted.source = input ∧ submitted.parent = parent.rank ∧
       submitted.rank = rank ∧ j.book = i.book ∧ LiveAt memory sdk root h j t ∧
@@ -900,8 +919,8 @@ theorem install_foreign {memory sdk root h old i j s ticket winner}
 
 theorem nominate_complete_coordinates {memory sdk root h i s}
     (current : LiveAt memory sdk root h i s) (policy : SelectionReady i)
-    (storage : DecisionStorage memory h i .plan (nominationDecision i))
-    (finalize : Finalize memory h i .plan) :
+    (storage : DecisionStorage memory s h i .plan (nominationDecision i))
+    (finalize : Finalize memory s h i .plan) :
     At (nominate h) s (fun out t => ∃ ticket j winner,
       out = .ok ticket ∧ j.book = i.book ∧ LiveAt memory sdk root h j t ∧
         NominatedAt h j ticket winner ∧
@@ -933,7 +952,7 @@ theorem nominate_complete_coordinates {memory sdk root h i s}
     j.rank = i.rank ∧ j.nomination = i.invocation ∧ ∃ delivery, ReportedAt i j .plan false 0 delivery
   change At _ s post
   unfold nominate
-  refine (withLive_at (post := fun out _ t => post out t) cell session ?_).weaken ?_
+  refine (withLive_entry (post := fun out _ t => post out t) cell session ?_).weaken ?_
   · intro u lock ready
     unfoldHistorical checked
     let meaning := fun (pair : RawLive × Except Error Ticket) =>
@@ -962,9 +981,9 @@ theorem nominate_complete_coordinates {memory sdk root h i s}
       have required : ∃ row, selectionEvidence i.book.current (some i.run) ctx.operation
           (historicalOutcome ctx.invocation ctx.owner ctx.operation) step = some row := by
         simp [op, selectionEvidence]
-      obtain ⟨w,sealed⟩ := seal_decision (decision ▸ storage) lock physical executed required
+      obtain ⟨w,sealed⟩ := seal_decision (decision ▸ storage) lock.direct physical executed required
       obtain ⟨output,service⟩ := finalize live ⟨coordinates,session,controller⟩
-        u spool failed ctx t lock physical (step,true) w sealed
+        u spool failed ctx t lock.direct physical (step,true) w sealed
       let after := finishCommand live .plan ctx step true output
       let j := indexOf after next
       have coords := finishCoordinates (command := .plan) (context := ctx) (output := output)
@@ -988,8 +1007,8 @@ theorem nominate_complete_coordinates {memory sdk root h i s}
 
 theorem nominate_complete {memory sdk root h i s}
     (current : LiveAt memory sdk root h i s) (policy : SelectionReady i)
-    (storage : DecisionStorage memory h i .plan (nominationDecision i))
-    (finalize : Finalize memory h i .plan) :
+    (storage : DecisionStorage memory s h i .plan (nominationDecision i))
+    (finalize : Finalize memory s h i .plan) :
     At (nominate h) s (fun out t => ∃ ticket j winner,
       out = .ok ticket ∧ j.book = i.book ∧ LiveAt memory sdk root h j t ∧
         NominatedAt h j ticket winner ∧
@@ -1004,8 +1023,8 @@ the outstanding nomination. The failure is about this retained eligible
 set, not about the consensus validity of an unseen or otherwise valid block. -/
 theorem nominate_refused_coordinates {memory sdk root h i s status}
     (current : LiveAt memory sdk root h i s) (policy : Selection.plan i.book = .error status)
-    (storage : DecisionStorage memory h i .plan (nominationDecision i))
-    (finalize : Finalize memory h i .plan) :
+    (storage : DecisionStorage memory s h i .plan (nominationDecision i))
+    (finalize : Finalize memory s h i .plan) :
     At (nominate h) s (fun out t => ∃ j,
       out = .error (refusal status) ∧ LiveAt memory sdk root h j t ∧
         j.book = i.book ∧ j.run.saved = none ∧ Retains i j ∧
@@ -1020,7 +1039,7 @@ theorem nominate_refused_coordinates {memory sdk root h i s status}
       j.book = i.book ∧ j.run.saved = none ∧ Retains i j ∧ ∃ delivery, ReportedAt i j .plan false 0 delivery
   change At _ s post
   unfold nominate
-  refine (withLive_at (post := fun out _ t => post out t) cell session ?_).weaken ?_
+  refine (withLive_entry (post := fun out _ t => post out t) cell session ?_).weaken ?_
   · intro u lock ready
     unfoldHistorical checked
     let meaning := fun (pair : RawLive × Except Error Ticket) => ∃ j,
@@ -1050,8 +1069,8 @@ theorem nominate_refused_coordinates {memory sdk root h i s status}
       have required : ∃ row, selectionEvidence i.book.current (some i.run) ctx.operation
           (historicalOutcome ctx.invocation ctx.owner ctx.operation) step = some row := by
         simp [op,selectionEvidence]
-      obtain ⟨v,sealed⟩ := seal_decision (decision ▸ storage) lock physical executed required
-      obtain ⟨output,service⟩ := finalize live old u spool failed ctx t lock physical (step,true) v sealed
+      obtain ⟨v,sealed⟩ := seal_decision (decision ▸ storage) lock.direct physical executed required
+      obtain ⟨output,service⟩ := finalize live old u spool failed ctx t lock.direct physical (step,true) v sealed
       let after := finishCommand live .plan ctx step true output
       let j := indexOf after next
       have index := finishCoordinates (command := .plan) (context := ctx) (output := output)
@@ -1065,8 +1084,8 @@ theorem nominate_refused_coordinates {memory sdk root h i s status}
 
 theorem nominate_refused {memory sdk root h i s status}
     (current : LiveAt memory sdk root h i s) (policy : Selection.plan i.book = .error status)
-    (storage : DecisionStorage memory h i .plan (nominationDecision i))
-    (finalize : Finalize memory h i .plan) :
+    (storage : DecisionStorage memory s h i .plan (nominationDecision i))
+    (finalize : Finalize memory s h i .plan) :
     At (nominate h) s (fun out t => ∃ j,
       out = .error (refusal status) ∧ LiveAt memory sdk root h j t ∧
         j.book = i.book ∧ j.run.saved = none ∧

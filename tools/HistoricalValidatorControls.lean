@@ -75,6 +75,30 @@ def main (args : List String) : IO Unit := do
   let genesis ← original "0000000000.raw"
   let one : Input := ⟨← original "0000000001.raw", 1794911646⟩
   let two : Input := ⟨← original "0000000002.raw", 1794911646⟩
+  if sessionOnly then
+    let .ok consensus := doc.getObjVal? "consensus" | throw (IO.userError "consensus")
+    let .ok start := consensus.getObjVal? "genesis" | throw (IO.userError "genesis")
+    for (field, cause) in [("emptySproutFrontier", "sprout-empty-tree"),
+                            ("emptySaplingFrontier", "sapling-empty-tree")] do
+      let .ok (.str prior) := start.getObjVal? field | throw (IO.userError field)
+      let changed := start.setObjVal! field (.str (prior ++ "00"))
+      let raw := doc.setObjVal! "consensus" (consensus.setObjVal! "genesis" changed)
+      let .ok altered := Config.ofProfile raw.compress.toUTF8 cfg.execution | throw (IO.userError field)
+      let .error (.unsupported .deployment reason) ← openGenesis altered genesis | throw (IO.userError field)
+      require (reason.contains cause) "wrong startup gate"
+    let test ← expect "fresh handle" (openGenesis cfg genesis)
+    try
+      let parent ← expect "fresh parent" (current test)
+      let first ← expect "first registration" (receive test parent one)
+      let before ← expect "registered first" (observe test)
+      let second ← expect "second registration" (receive test parent two)
+      let .error .stale ← validate test first | throw (IO.userError "older notice was still fresh")
+      let after ← expect "registered second" (observe test)
+      require (second.rank == first.rank + 1 && after.generation == before.generation &&
+        after.revision == before.revision + 1 && after.last.any fun d =>
+          before.last.any (·.invocation + 1 == d.invocation)) "token refusal changed the registration report"
+    finally discard (close test)
+    IO.println "both empty-tree cache refusals; second notice superseded first without checking it"
   let fail ← IO.mkRef false
   let frames ← IO.mkRef (0 : Nat)
   let terminal ← IO.mkRef ""
@@ -124,7 +148,7 @@ def main (args : List String) : IO Unit := do
   require (x.rank == first.rank) "receipt ordinal changed"
   let a ← expect "check first" (validate old x 2)
   let early ← expect "receive early successor" (receive old a {two with receivedAt := 0})
-  let .error (.deferred .time) ← validate old early | throw (IO.userError "early receipt was not deferred")
+  let .error (.deferred .time) ← validate old early (if sessionOnly then 2 else 1) | throw (IO.userError "early receipt was not deferred")
   let .error .stale ← validate old early | throw (IO.userError "deferred submission reused")
   let y ← expect "receive successor" (receive old a two)
   require (y.rank == early.rank) "new receipt time changed original ordinal"
@@ -174,6 +198,10 @@ def main (args : List String) : IO Unit := do
   let .error .closed ← observe old | throw (IO.userError "use after transfer")
   let h ← expect "open cut" (openCut cut)
   try
+    if sessionOnly then
+      let .error .closed ← current old | throw (IO.userError "old owner revived on reopen")
+      let resumed ← expect "observe reopened" (observe h)
+      require (resumed.state.tip == b.state.tip && resumed.rank == b.rank) "spent probe changed new owner"
     let .error .closed ← openCut cut | throw (IO.userError "cut reopened twice")
     let .error .stale ← rewind h root | throw (IO.userError "foreign retained capability")
     let .error .stale ← install h next | throw (IO.userError "foreign election capability")
@@ -181,7 +209,11 @@ def main (args : List String) : IO Unit := do
     let undo ← expect "rewind" (rewind h h1)
     require (undo.committed && undo.installed.state.tip == a.state.tip) "rewound wrong ancestor"
     let retry ← expect "retry winner" (nominate h)
-    let final ← expect "healthy reinstall" (install h retry (some retry.required))
+    let allowance := if sessionOnly then retry.required + 1 else retry.required
+    let final ← expect "healthy reinstall" (install h retry (some allowance))
+    if sessionOnly then
+      require (final.progress == retry.required && allowance == 2) "surplus charged as replacement work"
+      IO.println "deferred with budget 2; current old refused after reopen; surplus publication consumed one of two"
     let after ← expect "final state" (observe h)
     require (retry.required == 1 && retry.commonHeight == 1 && final.delivery == .complete && final.committed &&
       after.state.tip == b.state.tip && after.state.chainWork == b.state.chainWork &&

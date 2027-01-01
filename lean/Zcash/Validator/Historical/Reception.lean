@@ -60,14 +60,14 @@ structure ReportOnly (i j : Index) (cmd : SelectionProbe.Command) : Prop where
   nomination : j.nomination = i.nomination
   report : ∃ delivery, ReportedAt i j cmd false 0 delivery
 
-private theorem reportOnly_at {memory : Memory} {h : Handle} {i : Index} {l : RawLive}
+private theorem reportOnly_at {entry} {memory : Memory} {h : Handle} {i : Index} {l : RawLive}
     {cmd : SelectionProbe.Command} {result : SelectionProbe.Session → SelectionProbe.Transition → Except Error α}
     {status rank cause s} (old : SelectedAt i l)
-    (lock : memory.held (handleCell h).mutex s) (ready : memory.available s)
+    (lock : CommandLock memory h entry s) (ready : memory.available s)
     (notPlanning : cmd.name ≠ "workPlan")
     (execute : ∀ context spool failed t, TypedSelection.execute i.provider context spool failed i.run cmd t =
       .ok ⟨some i.run,status,rank,0,false,cause⟩ t)
-    (flag : FlagRead memory h i cmd) (finish : Finalize memory h i cmd) :
+    (flag : FlagRead memory entry h i cmd) (finish : Finalize memory entry h i cmd) :
     At ((historical% checked) l i.run cmd result) s (fun pair u => WriteAt memory (handleCell h).mutex l pair.1 u ∧
       ∃ j, SelectedAt j pair.1 ∧ ReportOnly i j cmd ∧
         pair.2 = result i.run ⟨some i.run,status,rank,0,false,cause⟩) := by
@@ -131,8 +131,8 @@ theorem receive_existing {memory sdk root h i s parent path status rank cause} {
     (live : LiveAt memory sdk root h i s) (retained : RetainedAt h i parent path)
     (size : input.raw.size ≤ Zcash.Types.maxBlockBytes) (clock : input.receivedAt < 2 ^ 64)
     (existing : ExistingReceipt i parent input status rank cause)
-    (flag : FlagRead memory h i (.receive ⟨parent.rank,input⟩ wireRefusal))
-    (finish : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+    (flag : FlagRead memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal))
+    (finish : Finalize memory s h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
     At (receive h parent input) s (fun out t => ∃ j, LiveAt memory sdk root h j t ∧
       ReportOnly i j (.receive ⟨parent.rank,input⟩ wireRefusal) ∧
       ExistingResponse h j parent input status rank cause out) := by
@@ -154,7 +154,7 @@ theorem receive_existing {memory sdk root h i s parent path status rank cause} {
         simp [Selection.receiveExact,Nat.not_lt_of_ge bound,valid,Selection.register,prior,pure,Except.pure]
       simp [cmd,TypedSelection.execute,SelectionProbe.perform,read,pureIO]
   unfold receive
-  refine (withLive_at cell old.2.1 ?_).weaken (by rintro _ _ ⟨_,_,cert⟩; exact cert)
+  refine (withLive_entry cell old.2.1 ?_).weaken (by rintro _ _ ⟨_,_,cert⟩; exact cert)
   intro u lock ready
   obtain ⟨v,key,transfer⟩ := memory.sameKey (handleKey h) ready
   have same : ((handleKey h).ptrEq ((historical% Retained.key) parent) : IO Bool) u = .ok true v := by
@@ -162,7 +162,7 @@ theorem receive_existing {memory sdk root h i s parent path status rank cause} {
   apply bind_at same
   simp only [↓reduceIte,Nat.not_lt_of_ge size,Nat.not_le_of_lt clock]
   refine (reportOnly_at (cmd := cmd) (result := (historical% receiveResult) h parent input) old
-    (memory.held_of transfer lock) (memory.available_of transfer ready)
+    (lock.compared key transfer) (memory.available_of transfer ready)
     (by change "workReceive" ≠ "workPlan"; decide) execute flag finish).weaken ?_
   rintro ⟨after,out⟩ _ ⟨held,j,selected,record,ret⟩
   refine ⟨held,fun _ stored _ => ⟨j,record.live live stored selected,record,?_⟩⟩
@@ -179,7 +179,7 @@ theorem receive_existing {memory sdk root h i s parent path status rank cause} {
 another rejection. No attempt is issued, even when the new budget is zero. -/
 theorem validate_duplicate {memory sdk root h i s x tip} (live : LiveAt memory sdk root h i s)
     (issued : SubmissionFresh h i x) (present : Selection.findTip i.book x.rank = some tip) (budget : Nat)
-    (flag : FlagRead memory h i (checkWith x budget)) (finish : Finalize memory h i (checkWith x budget)) :
+    (flag : FlagRead memory s h i (checkWith x budget)) (finish : Finalize memory s h i (checkWith x budget)) :
     At (validate h x budget) s (fun out t => ∃ j, LiveAt memory sdk root h j t ∧
       ReportOnly i j (checkWith x budget) ∧ out = .error (.selection .duplicate)) := by
   obtain ⟨l,cell,old⟩ := live.storage
@@ -193,7 +193,7 @@ theorem validate_duplicate {memory sdk root h i s x tip} (live : LiveAt memory s
     rfl
   unfold validate
   unfoldHistorical checkInput
-  refine (withLive_at cell old.2.1 ?_).weaken (by rintro _ _ ⟨_,_,cert⟩; exact cert)
+  refine (withLive_entry cell old.2.1 ?_).weaken (by rintro _ _ ⟨_,_,cert⟩; exact cert)
   intro u lock ready
   obtain ⟨v,key,transfer⟩ := memory.sameKey (handleKey h) ready
   have owned : (historical% owns) h i.book x u = .ok true v := by
@@ -205,7 +205,7 @@ theorem validate_duplicate {memory sdk root h i s x tip} (live : LiveAt memory s
   apply bind_at owned
   simp only [↓reduceIte,List.isEmpty_nil,Bool.not_true]
   refine (reportOnly_at (cmd := checkWith x budget) (result := (historical% checkResult) h x budget) old
-    (memory.held_of transfer lock) (memory.available_of transfer ready)
+    (lock.compared key transfer) (memory.available_of transfer ready)
     (by change "workCheck" ≠ "workPlan"; decide) execute flag finish).weaken ?_
   rintro ⟨after,out⟩ _ ⟨held,j,selected,record,ret⟩
   exact ⟨held,fun _ stored _ => ⟨j,record.live live stored selected,record,ret⟩⟩

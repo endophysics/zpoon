@@ -46,9 +46,9 @@ footprint need to be established at the sealed cut. -/
 private theorem validateAt {memory sdk root h i s x path budget}
     {post : Except Error Retained → Index → Prop}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
-    (finalize : Finalize memory h i (checkWith x budget))
+    (finalize : Finalize memory s h i (checkWith x budget))
     (reached : ∀ live, SelectedAt i live →
-      ∀ s spool failed ctx t, memory.held (handleCell h).mutex s → CheckStart i x budget s spool failed ctx t →
+      ∀ start spool failed ctx t, CommandLock memory h s start → CheckStart i x budget start spool failed ctx t →
       At (TypedSelection.runSealed i.provider ctx spool failed i.run (checkWith x budget)) t
         (fun sealed _ => ∃ next,
           (selectedInstall i.book.current (some i.run) sealed.1 sealed.2).selection = some next ∧
@@ -61,7 +61,7 @@ private theorem validateAt {memory sdk root h i s x path budget}
   have invocation : i.invocation = RawLive.invocation live := congrArg Index.invocation coordinates
   unfold validate
   unfoldHistorical checkInput
-  refine (withLive_at (post := fun out _ t => ∃ j, LiveAt memory sdk root h j t ∧ post out j)
+  refine (withLive_entry (post := fun out _ t => ∃ j, LiveAt memory sdk root h j t ∧ post out j)
     cell session ?_).weaken (by rintro _ _ ⟨_,_,cert⟩; exact cert)
   intro u locked ready
   obtain ⟨v,key,transfer⟩ := memory.sameKey (handleKey h) ready
@@ -82,7 +82,7 @@ private theorem validateAt {memory sdk root h i s x path budget}
   · intro spool failed ctx t started
     have physical : CheckStart i x budget v spool failed ctx t := by
       simpa only [CheckStart,provider,invocation] using started
-    have held := memory.held_of transfer locked
+    have held := locked.compared key transfer
     obtain ⟨sealed,w,ran,next,chosen,result⟩ := reached live old v spool failed ctx t held physical
     obtain ⟨output,service⟩ := finalize live old v spool failed ctx t held physical sealed w ran
     have side := chosen
@@ -102,9 +102,9 @@ private def checkDecision (i : Index) (x : Submission) (path : Path) (ctx : Atte
 /-- Adequate reservations for the original source check and primitive access
 at its two ordered mandatory spool positions. The budget counts attempts,
 not bytes; requiring a positive budget is separate from this host supply. -/
-def BudgetCheckHost (memory : Memory) (sdk : Deployment) (h : Handle) (i : Index) (x : Submission)
+def BudgetCheckHost (memory : Memory) (entry : World) (sdk : Deployment) (h : Handle) (i : Index) (x : Submission)
     (path : Path) (child : State) (source : Valid sdk path.state x.source child) (budget : Nat) : Prop :=
-  ∀ s spool failed ctx t, memory.held (handleCell h).mutex s → CheckStart i x budget s spool failed ctx t →
+  ∀ s spool failed ctx t, CommandLock memory h entry s → CheckStart i x budget s spool failed ctx t →
     ∀ selected : BranchProbe.LocalSource.StartupSelection sdk i.provider,
     let quote := LocalHistory.checkMeasurement (c := parentController i path) false selected source
     let rows := quote.rows ctx (checkDecision i x path ctx)
@@ -221,8 +221,8 @@ attempt allowance, with the exact returned owner, token and measured balance. -/
 theorem validate_positive_budget {memory sdk root h i s x path child budget}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (positive : 0 < budget) (source : Valid sdk path.state x.source child)
-    (host : BudgetCheckHost memory sdk h i x path child source budget)
-    (finalize : Finalize memory h i (checkWith x budget)) :
+    (host : BudgetCheckHost memory s sdk h i x path child source budget)
+    (finalize : Finalize memory s h i (checkWith x budget)) :
     At (validate h x budget) s (fun out t => ∃ r j,
       out = .ok r ∧ LiveAt memory sdk root h j t ∧ BudgetValidatedAt sdk h i j x path child budget r) := by
   obtain ⟨selected⟩ := current.selection
@@ -375,10 +375,10 @@ structure BudgetWithheldAt (i j : Index) (x : Submission) (path : Path) (budget 
 private theorem validateDenied {memory sdk root h i s x path budget stage} {answer : CheckAnswer i x path}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (classify : ∀ f, answer = .error f → Selection.classify f ≠ .stale ∧ Selection.classify f ≠ .checked)
-    (host : ∀ s spool failed ctx t, memory.held (handleCell h).mutex s → CheckStart i x budget s spool failed ctx t →
+    (host : ∀ start spool failed ctx t, CommandLock memory h s start → CheckStart i x budget start spool failed ctx t →
       ∃ u, checker i budget (parentController i path) (original x) t = .ok answer u ∧
         CheckDeniedRows stage i x path answer ctx spool failed u)
-    (finalize : Finalize memory h i (checkWith x budget)) :
+    (finalize : Finalize memory s h i (checkWith x budget)) :
     At (validate h x budget) s (fun out t => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
       LiveAt memory sdk root h j t ∧ BudgetWithheldAt i j x path budget stage answer) := by
   refine (validateAt (post := fun out j => out = .error (.operational .spool "mandatory spool") ∧
@@ -410,9 +410,9 @@ private theorem validateDenied {memory sdk root h i s x path budget stage} {answ
 
 /-- The precise physical denial of either row reached by the zero-budget
 guard. No validator issuance, source judgment or successful worker is needed. -/
-def ZeroCheckDenialHost (memory : Memory) (h : Handle) (i : Index) (x : Submission)
+def ZeroCheckDenialHost (memory : Memory) (entry : World) (h : Handle) (i : Index) (x : Submission)
     (path : Path) (stage : CheckSpoolStage) : Prop :=
-  ∀ s spool failed ctx t, memory.held (handleCell h).mutex s → CheckStart i x 0 s spool failed ctx t →
+  ∀ s spool failed ctx t, CommandLock memory h entry s → CheckStart i x 0 s spool failed ctx t →
     CheckDeniedRows stage i x path (.error .attemptBudget) ctx spool failed t
 
 /-- The zero-budget guard stops at the initial checker world. If either
@@ -420,8 +420,8 @@ mandatory row is denied, the public result is storage loss, not a stored
 quota refusal. The original parent and pending submission rank survive. -/
 theorem validate_zero_budget_spool_denied {memory sdk root h i s x path stage}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
-    (host : ZeroCheckDenialHost memory h i x path stage)
-    (finalize : Finalize memory h i (checkWith x 0)) :
+    (host : ZeroCheckDenialHost memory s h i x path stage)
+    (finalize : Finalize memory s h i (checkWith x 0)) :
     At (validate h x 0) s (fun out t => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
       LiveAt memory sdk root h j t ∧ BudgetWithheldAt i j x path 0 stage (.error .attemptBudget)) := by
   refine validateDenied current received (fun _ eq => by cases eq; exact ⟨by decide,by decide⟩) ?_ finalize
@@ -430,10 +430,10 @@ theorem validate_zero_budget_spool_denied {memory sdk root h i s x path stage}
 
 /-- Source-measured checker capacity with a denied mandatory row. Only the
 attempt row is counted in the reservation; decision success is not assumed. -/
-def BudgetCheckDenialHost (memory : Memory) (sdk : Deployment) (h : Handle) (i : Index) (x : Submission)
+def BudgetCheckDenialHost (memory : Memory) (entry : World) (sdk : Deployment) (h : Handle) (i : Index) (x : Submission)
     (path : Path) (child : State) (source : Valid sdk path.state x.source child) (budget : Nat)
     (stage : CheckSpoolStage) : Prop :=
-  ∀ s spool failed ctx t, memory.held (handleCell h).mutex s → CheckStart i x budget s spool failed ctx t →
+  ∀ s spool failed ctx t, CommandLock memory h entry s → CheckStart i x budget s spool failed ctx t →
     ∀ selected : BranchProbe.LocalSource.StartupSelection sdk i.provider,
     let quote := LocalHistory.checkMeasurement (c := parentController i path) false selected source
     ∃ (live : LocalPhase → ReplayState) (job : Nat) (capacity : LocalDelivery.Capacity)
@@ -449,8 +449,8 @@ entering the retained registry, if either mandatory row is denied. -/
 theorem validate_positive_budget_spool_denied {memory sdk root h i s x path child budget stage}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (positive : 0 < budget) (source : Valid sdk path.state x.source child)
-    (host : BudgetCheckDenialHost memory sdk h i x path child source budget stage)
-    (finalize : Finalize memory h i (checkWith x budget)) :
+    (host : BudgetCheckDenialHost memory s sdk h i x path child source budget stage)
+    (finalize : Finalize memory s h i (checkWith x budget)) :
     At (validate h x budget) s (fun out t => ∃ (j : Index) (selected : BranchProbe.LocalSource.StartupSelection sdk i.provider),
       let quote := LocalHistory.checkMeasurement (c := parentController i path) false selected source
       out = .error (.operational .spool "mandatory spool") ∧ LiveAt memory sdk root h j t ∧
@@ -468,9 +468,9 @@ theorem validate_positive_budget_spool_denied {memory sdk root h i s x path chil
 
 /-- Issuance and primitive denial for a reached negative result. Row service
 is conditional on the reached cut; no premise requires the checker to fail. -/
-def NegativeCheckDenialHost (memory : Memory) (h : Handle) (i : Index) (x : Submission)
+def NegativeCheckDenialHost (memory : Memory) (entry : World) (h : Handle) (i : Index) (x : Submission)
     (path : Path) (budget : Nat) (f : Failure) (stage : CheckSpoolStage) (issue : Nat → World → Prop) : Prop :=
-  ∀ s spool failed ctx t, memory.held (handleCell h).mutex s → CheckStart i x budget s spool failed ctx t →
+  ∀ s spool failed ctx t, CommandLock memory h entry s → CheckStart i x budget s spool failed ctx t →
     (∃ job, issue job t) ∧
     ∀ u, checker i budget (parentController i path) (original x) t = .ok (.error f) u →
       CheckDeniedRows stage i x path (.error f) ctx spool failed u
@@ -480,8 +480,8 @@ prevents it from becoming a public or retained consensus refusal. -/
 theorem validate_invalid_budget_spool_denied {memory sdk root h i s x path f budget stage}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (positive : 0 < budget) (source : BranchProbe.LocalSource.Invalid sdk i.provider path.state x.source f)
-    (host : NegativeCheckDenialHost memory h i x path budget f stage (BranchProbe.LocalSource.IssueAt i.provider))
-    (finalize : Finalize memory h i (checkWith x budget)) :
+    (host : NegativeCheckDenialHost memory s h i x path budget f stage (BranchProbe.LocalSource.IssueAt i.provider))
+    (finalize : Finalize memory s h i (checkWith x budget)) :
     At (validate h x budget) s (fun out t => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
       LiveAt memory sdk root h j t ∧ BudgetWithheldAt i j x path budget stage (.error f)) := by
   obtain ⟨selected⟩ := current.selection
@@ -501,8 +501,8 @@ stored refusal if either mandatory append is denied. -/
 theorem validate_late_invalid_spool_denied {memory sdk root h i s x path f budget stage}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (positive : 0 < budget) (source : BranchProbe.LocalSource.LateInvalid sdk i.provider path.state x.source f)
-    (host : NegativeCheckDenialHost memory h i x path budget f stage (BranchProbe.LocalSource.FinishIssueAt i.provider))
-    (finalize : Finalize memory h i (checkWith x budget)) :
+    (host : NegativeCheckDenialHost memory s h i x path budget f stage (BranchProbe.LocalSource.FinishIssueAt i.provider))
+    (finalize : Finalize memory s h i (checkWith x budget)) :
     At (validate h x budget) s (fun out t => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
       LiveAt memory sdk root h j t ∧ BudgetWithheldAt i j x path budget stage (.error f)) := by
   obtain ⟨selected⟩ := current.selection
@@ -535,11 +535,11 @@ private theorem preparationClass {reason : MixedBlockValidation.Error}
 
 /-- Only the issuance and denied append primitives for the independently
 supported preparation/sigops decision domain. -/
-structure DecisionCheckDenialHost (memory : Memory) (h : Handle) (i : Index) (x : Submission)
+structure DecisionCheckDenialHost (memory : Memory) (entry : World) (h : Handle) (i : Index) (x : Submission)
     (path : Path) (budget : Nat) (stage : CheckSpoolStage) : Prop where
   preparation : ∀ reason, LocalSource.PreparationConsensus reason →
-    NegativeCheckDenialHost memory h i x path budget (.prepare reason) stage (BranchProbe.LocalSource.IssueAt i.provider)
-  sigops : NegativeCheckDenialHost memory h i x path budget (.finish (.completion .sigops)) stage
+    NegativeCheckDenialHost memory entry h i x path budget (.prepare reason) stage (BranchProbe.LocalSource.IssueAt i.provider)
+  sigops : NegativeCheckDenialHost memory entry h i x path budget (.finish (.completion .sigops)) stage
     (BranchProbe.LocalSource.FinishIssueAt i.provider)
 
 /-- On the supported negative decision domain, inadequate storage masks
@@ -551,8 +551,8 @@ theorem validate_no_allowed_spool_denied {memory sdk root h i s x path era commi
     (positive : 0 < budget)
     (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
     (tail : LocalSource.SigopsDecisionSupply sdk i.provider path.state x.source)
-    (host : DecisionCheckDenialHost memory h i x path budget stage)
-    (finalize : Finalize memory h i (checkWith x budget))
+    (host : DecisionCheckDenialHost memory s h i x path budget stage)
+    (finalize : Finalize memory s h i (checkWith x budget))
     (no : ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) :
     At (validate h x budget) s (fun out t => ∃ j f, out = .error (.operational .spool "mandatory spool") ∧
       LiveAt memory sdk root h j t ∧ DecisionRejection path.state x.source commitments f ∧

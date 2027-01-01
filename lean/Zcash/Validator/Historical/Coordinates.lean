@@ -104,8 +104,8 @@ def installAndReacquire (h : Handle) (ticket : Ticket) : IO (Except Error (Publi
 theorem installAndReacquire_complete {memory sdk root h i s ticket winner}
     (live : LiveAt memory sdk root h i s) (coordinates : RankCoordinates i)
     (nomination : NominatedAt h i ticket winner)
-    (host : PublishHost memory sdk root h i winner live.registry nomination.chosen)
-    (finalize : Finalize memory h i (publicationCommand i winner)) :
+    (host : PublishHost memory s sdk root h i winner live.registry nomination.chosen)
+    (finalize : Finalize memory s h i (publicationCommand i winner)) :
     At (installAndReacquire h ticket) s (fun out t => ∃ result parent j,
       out = .ok (result,some parent) ∧ InstalledAt i j winner result ∧
       RetainedAt h j parent winner.path ∧ parent.rank = result.installed.rank ∧
@@ -135,10 +135,10 @@ consumes a later invocation. The old ticket returns `stale` before replay. -/
 theorem renominateThenInstallOld_complete {memory sdk root h i s}
     (live : LiveAt memory sdk root h i s) (coordinates : RankCoordinates i)
     (permitted : Selection.Permitted i.book.limits i.book.current.active i.book.current.active)
-    (storage : DecisionStorage memory h i .plan (nominationDecision i))
-    (finalize : Finalize memory h i .plan)
+    (storage : DecisionStorage memory s h i .plan (nominationDecision i))
+    (finalize : Finalize memory s h i .plan)
     (again : ∀ j t, LiveAt memory sdk root h j t →
-      DecisionStorage memory h j .plan (nominationDecision j) ∧ Finalize memory h j .plan) :
+      DecisionStorage memory t h j .plan (nominationDecision j) ∧ Finalize memory t h j .plan) :
     At (renominateThenInstallOld h) s (fun out t => ∃ old fresh j winner,
       out = .ok (old,fresh,.error .stale) ∧ old.rank = fresh.rank ∧
       j.book = i.book ∧ j.invocation = i.invocation + 2 ∧

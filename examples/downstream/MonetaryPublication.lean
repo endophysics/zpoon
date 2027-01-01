@@ -211,8 +211,8 @@ theorem installed_and_observed_bound {memory : Memory} {sdk root h i s ticket wi
     {cut : ConcreteMonetaryBoundary fallback}
     (c : Zcash.Validation.Historical.JoinSplitPlan.CertifiedCircuit)
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
-    (host : PublishHost memory sdk root h i winner current.registry nomination.chosen)
-    (finish : Finalize memory h i (publicationCommand i winner))
+    (host : PublishHost memory s sdk root h i winner current.registry nomination.chosen)
+    (finish : Finalize memory s h i (publicationCommand i winner))
     (previous : MonetaryHistory cut.toMonetaryBoundary i.provider.script native
       (Zcash.Validation.Historical.JoinSplitPlan.selectedCircuit c.artifact) i.book.current.active)
     (floor : cut.base.records.length ≤ i.book.limits.retainedFrom)
@@ -239,8 +239,8 @@ opening families. This does not assume the failing candidate had no
 private effects or that optional delivery succeeded. -/
 theorem late_refusal_and_observe {memory : Memory} {sdk root h i s ticket winner boundary native circuit}
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
-    (host : PublishDeniedHost memory sdk root h i winner current.registry nomination.chosen)
-    (finish : Finalize memory h i (publicationCommand i winner))
+    (host : PublishDeniedHost memory s sdk root h i winner current.registry nomination.chosen)
+    (finish : Finalize memory s h i (publicationCommand i winner))
     (previous : MonetaryHistory boundary i.provider.script native circuit i.book.current.active) :
     At (do
       let publication ← install h ticket
@@ -275,6 +275,29 @@ theorem kept_prefix_and_fresh_sites {sdk : Deployment} {i j : Index} {boundary n
         ReplayScope i.book (Selection.ticket i.book winner) chosen edge := by
   obtain ⟨_, common, prior, removed, fresh, replay, _, _, _, _, _, trace, _, _, keeps, _⟩ := money.lineage
   exact ⟨common, prior, removed, fresh, replay, trace, keeps, fun _ _ => replay.freshAt⟩
+
+/-- Modeled sibling replays may designate different private assignments for
+identical public inputs. Both sets of public ports are constrained, but
+neither a common statement nor proof irrelevance may merge the returns. -/
+theorem sibling_sprout_returns {p : Interpreters} {c book key₁ key₂ left right i j}
+    (first : ReplaySproutReturns p c book key₁ left)
+    (second : ReplaySproutReturns p c book key₂ right)
+    (a : SproutProofAt p.blake left.book.current.active i j)
+    (b : SproutProofAt p.blake right.book.current.active i j)
+    (ma : ReplayScope book key₁ left a.edge) (mb : ReplayScope book key₂ right b.edge)
+    (ok₁ : a.row.LocalGroth16) (ok₂ : b.row.LocalGroth16)
+    (same : a.row.input.packed = b.row.input.packed)
+    (different : (first a ma).assignment ≠ (second b mb).assignment) :
+    let x := certifiedSproutExtract (p := p) c first a ma
+    let y := certifiedSproutExtract (p := p) c second b mb
+    let u : Zcash.Pools.Sapling.Circuit.R1CS.Assignment := x.assignment
+    let v : Zcash.Pools.Sapling.Circuit.R1CS.Assignment := y.assignment
+    u.publicInputs = v.publicInputs ∧ u ≠ v := by
+  intro x y u v
+  have ports₁ := (x.satisfies ok₁).2.2.2.1
+  have ports₂ := (y.satisfies ok₂).2.2.2.1
+  rw [same] at ports₁
+  exact ⟨ports₁.trans ports₂.symm, different⟩
 
 /-- A local Action opening cannot be moved to another transaction. Matching
 bytes, public rows and balances would not establish the ordinal equality. -/

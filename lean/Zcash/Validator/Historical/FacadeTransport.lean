@@ -227,11 +227,36 @@ theorem perform_at {memory : Memory} {m : Std.BaseMutex} {live : RawLive} {run s
     simp only [bindIO, EST.bind, lifted alloc, send.ran, read, finishActor_has_delivery, pureIO]
     cases complete <;> rfl
 
-theorem withLive_at {memory : Memory} {h : Handle} {live : RawLive} {run s}
+/-- The spool for a command can be requested only after this entry world's
+lock/read, optionally followed by the actual ownership comparison. `held`
+alone would require the same storage service at unrelated later starts. -/
+structure CommandLock (memory : Memory) (h : Handle) (entry s : World) : Prop where
+  held : memory.held (handleCell h).mutex s
+  reached : ∃ t u live, (handleCell h).mutex.lock entry = .mk () t ∧
+    ((mutexRef (handleCell h)).get : BaseIO (Option RawLive)) t = .mk (some live) u ∧
+    (s = u ∨ (handleKey h).ptrEq (m := BaseIO) (handleKey h) u = .mk true s)
+
+/-- The exact prefix before a public command inspects its owner key. -/
+structure ReadLock (memory : Memory) (h : Handle) (entry s : World) : Prop where
+  held : memory.held (handleCell h).mutex s
+  reached : ∃ t live, (handleCell h).mutex.lock entry = .mk () t ∧
+    ((mutexRef (handleCell h)).get : BaseIO (Option RawLive)) t = .mk (some live) s
+
+theorem ReadLock.direct {memory h entry s} (start : ReadLock memory h entry s) : CommandLock memory h entry s := by
+  obtain ⟨t,live,lock,read⟩ := start.reached
+  exact ⟨start.held,t,s,live,lock,read,.inl rfl⟩
+
+theorem ReadLock.compared {memory h entry s u} (start : ReadLock memory h entry s)
+    (same : (handleKey h).ptrEq (m := BaseIO) (handleKey h) s = .mk true u)
+    (frame : memory.unchanged s u) : CommandLock memory h entry u := by
+  obtain ⟨t,live,lock,read⟩ := start.reached
+  exact ⟨memory.held_of frame start.held,t,s,live,lock,read,.inr same⟩
+
+theorem withLive_entry {memory : Memory} {h : Handle} {live : RawLive} {run s}
     {action : RawLive → SelectionProbe.Session → IO (RawLive × Except Error α)}
     {post : Except Error α → RawLive → World → Prop}
     (current : memory.cell (handleCell h) (some live) s) (session : live.actor.selection = some run)
-    (body : ∀ u, memory.held (handleCell h).mutex u → memory.available u →
+    (body : ∀ u, ReadLock memory h s u → memory.available u →
       At (action live run) u (fun out v => WriteAt memory (handleCell h).mutex live out.1 v ∧
         ∀ w, memory.cell (handleCell h) (some out.1) w → memory.available w → post out.2 out.1 w)) :
     At ((historical% withLive) h action) s (fun out t => ∃ next,
@@ -239,7 +264,7 @@ theorem withLive_at {memory : Memory} {h : Handle} {live : RawLive} {run s}
   -- The closed arms exit before the write; use the actual proven read of
   -- `some live` to specialize the state-ref action before comparing it.
   obtain ⟨t,u,lock,read,owns,ready⟩ := memory.enter current
-  obtain ⟨⟨after,out⟩,v,ran,held,done⟩ := body u owns ready
+  obtain ⟨⟨after,out⟩,v,ran,held,done⟩ := body u ⟨owns,t,live,lock,read⟩ ready
   obtain ⟨w,z,write,unlock,stored,available,_⟩ := memory.leave current held.1 (some after)
     (fun _ eq => Option.some.inj eq ▸ memory.advance (memory.admitted current) held.2)
   refine ⟨out,z,?_,after,stored,done z stored available⟩
@@ -252,6 +277,17 @@ theorem withLive_at {memory : Memory} {h : Handle} {live : RawLive} {run s}
   simp only [bindIO, EST.bind, lifted lock, atomicBind, atomicGet, readIO, session, atomicLift, ran,
     atomicSet, writeIO, atomicPure, pureIO]
 
+theorem withLive_at {memory : Memory} {h : Handle} {live : RawLive} {run s}
+    {action : RawLive → SelectionProbe.Session → IO (RawLive × Except Error α)}
+    {post : Except Error α → RawLive → World → Prop}
+    (current : memory.cell (handleCell h) (some live) s) (session : live.actor.selection = some run)
+    (body : ∀ u, memory.held (handleCell h).mutex u → memory.available u →
+      At (action live run) u (fun out v => WriteAt memory (handleCell h).mutex live out.1 v ∧
+        ∀ w, memory.cell (handleCell h) (some out.1) w → memory.available w → post out.2 out.1 w)) :
+    At ((historical% withLive) h action) s (fun out t => ∃ next,
+      memory.cell (handleCell h) (some next) t ∧ post out next t) :=
+  withLive_entry current session fun u start => body u start.held
+
 /-- Read the exact action return from a successful call through the public
 mutex, including the entry world of its body. -/
 theorem withLive_readback {memory : Memory} {h : Handle} {live : RawLive} {run s t}
@@ -259,7 +295,7 @@ theorem withLive_readback {memory : Memory} {h : Handle} {live : RawLive} {run s
     {out : Except Error α}
     (current : memory.cell (handleCell h) (some live) s) (session : live.actor.selection = some run)
     (ran : ((historical% withLive) h action) s = .ok out t) :
-    ∃ u v after, memory.held (handleCell h).mutex u ∧ memory.available u ∧
+    ∃ u v after, ReadLock memory h s u ∧ memory.available u ∧
       action live run u = .ok (after,out) v := by
   obtain ⟨r,u,lock,read,owns,ready⟩ := memory.enter current
   unfoldHistoricalAt withLive at ran
@@ -278,7 +314,7 @@ theorem withLive_readback {memory : Memory} {h : Handle} {live : RawLive} {run s
   obtain ⟨_,z,_,done⟩ := returned_bind (show (((mutexRef (handleCell h)).set (some after) : IO Unit) >>=
     fun _ => (pure answer : IO (Except Error α))) w = .ok out v from stored)
   have same := (EST.Out.ok.inj (show EST.Out.ok answer z = EST.Out.ok out v from done)).1
-  exact ⟨u,w,after,owns,ready,same ▸ acted⟩
+  exact ⟨u,w,after,⟨owns,r,live,lock,read⟩,ready,same ▸ acted⟩
 
 /-- A successful public callback witnesses the actual sealed selection.
 There is no assumption about arbitrary report success in this direction. -/

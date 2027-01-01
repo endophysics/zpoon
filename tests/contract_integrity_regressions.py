@@ -144,6 +144,34 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
             integrity.merge_selected_environment(library, [("Zcash.Worker", worker)])
 
+    def test_generated_equation_body_visibility_is_bound_to_the_importing_worker(self):
+        name = "Zcash.Spec.run.eq_1"
+
+        def load(exposed):
+            data = export()
+            data["axiom_modules"] = {}
+            row = declaration(name, "thm", constant("Prop"))
+            row.update(visibility="generated", exported=True, exposed_body=exposed, meta=False,
+                       proof_dependencies=["True.intro"], proof_term_hash="12")
+            data["declarations"].append(row)
+            return data
+
+        library, worker = load(True), load(False)
+        merged = integrity.merge_selected_environment(library, [("Zcash.Worker", worker)])
+        selected = self.proposed(catalog(), merged)
+        self.assertIs(selected["worker_proof_occurrences"]["Zcash.Worker"][name]["exposed_body"], False)
+        self.assertTrue(any("Zcash.Worker" in delta and name in delta
+                            for delta in integrity.differences(selected, self.proposed(catalog(), library))))
+        for field, altered in (("proof_term_hash", "13"), ("proof_dependencies", []), ("exported", False),
+                               ("home_module", "Zcash.Other"), ("axioms", ["foreign"]), ("type", constant("False"))):
+            with self.subTest(field=field):
+                changed = load(False)
+                changed["declarations"][-1][field] = altered
+                with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
+                    integrity.merge_selected_environment(library, [("Zcash.Worker", changed)])
+        with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
+            integrity.merge_selected_environment(worker, [("Zcash.Worker", library)])
+
     def test_load_order_only_accepts_identical_private_match_equations(self):
         def loaded(owner, suffix="f.match_1.eq_3"):
             data = export()

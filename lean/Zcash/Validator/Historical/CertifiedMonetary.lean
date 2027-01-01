@@ -5,7 +5,7 @@ namespace Zcash.Validator.Historical.Proofs
 
 open Zcash.Chain.Historical Zcash.Chain.Historical.Branch Zcash.Chain.Historical.Monetary
 open Zcash.Runtime Zcash.Runtime.Historical Zcash.Runtime.Historical.BranchProbe
-open WorkerReplay WorkerPublication WorkerAttempt WorkerAuthorization
+open WorkerReplay
 open Zcash.Validation.Historical Zcash.Validation.Historical.Ironwood
 open Zcash.Primitives Zcash.Primitives.Historical
 open Zcash.Pools.Orchard
@@ -123,30 +123,57 @@ def CertifiedMonetaryOpenings.fullLocal {fallback keys e}
   FullLocalOpeningSecurity.ofProducer era
     (Zcash.Pools.Orchard.Statement.Ironwood.poseidonCompatible fallback) h.sapling h.action
 
-/-- Select exactly one circuit assignment at the original call from the
-reached Groth16 equation. Packing, setup association and circuit witness
-correspondence are derived by the certified-call bridge. -/
-noncomputable def certifiedSproutExtract {p : Interpreters} {book key chosen} (c : CertifiedCircuit)
-    (knowledge : ReplaySproutKnowledge p c book key chosen)
-    (accepted : ∀ {i j} (call : SproutProofAt p.blake chosen.book.current.active i j),
-      ReplayScope book key chosen call.edge → call.row.LocalGroth16)
-    {i j} (call : SproutProofAt p.blake chosen.book.current.active i j)
-    (member : ReplayScope book key chosen call.edge) : SproutExtractionReturn (JoinSplitPlan.selectedCircuit c.artifact) call.row :=
-  let meaning := call.certifiedMeaning c (knowledge call member)
-  .ofKnowledge (accepted call member) meaning.1 meaning.2
+section SproutReturns
 
-/-- Residual monetary assumptions at the exact reached replay. The era and
-Sprout equation parameters identify derived readbacks, not new obligations
-on the caller. The origin laws apply to the single selected family. -/
+open Zcash.Pools.Sprout.Circuit Zcash.Pools.Sapling.Circuit.R1CS
+open Zcash.Primitives.Groth16 JoinSplitPlan
+
+/-- The extractor supplies data, not just existence. Its specification mentions
+only the certified setup, original proof equation, public ports and R1CS. -/
+structure CertifiedSproutReturn (c : CertifiedCircuit) (row : ProofCall) where
+  assignment : Assignment
+  knowledge : HistoricalSetup.Association c.key c.artifact →
+    SproutProofEquation c.key (groth16Scalars row.input.packed) row.input.proof →
+    assignment.publicInputs = 1 :: groth16Scalars row.input.packed ∧ Satisfied c.artifact.system assignment
+
+theorem CertifiedSproutReturn.toKnowledge {c row} (ret : CertifiedSproutReturn c row) :
+    row.Knowledge c.key c.artifact :=
+  fun association eq => ⟨ret.assignment, ret.knowledge association eq⟩
+
+/-- Equal statements do not identify two returns: the published path, both
+ordinals and the original call index the data. Inherited calls stay out. -/
+abbrev ReplaySproutReturns (p : Interpreters) (c : CertifiedCircuit) (book : Selection.Book) (key : Selection.Ticket)
+    (chosen : Selection.Result) :=
+  ∀ {i j} (call : SproutProofAt p.blake chosen.book.current.active i j),
+    ReplayScope book key chosen call.edge → CertifiedSproutReturn c call.row
+
+/-- Use the very assignment designated at this occurrence. The selected
+circuit and packing lemmas discharge correspondence, not extraction. -/
+def certifiedSproutExtract {p : Interpreters} {book key chosen} (c : CertifiedCircuit)
+    (returns : ReplaySproutReturns p c book key chosen)
+    {i j} (call : SproutProofAt p.blake chosen.book.current.active i j)
+    (member : ReplayScope book key chosen call.edge) : SproutExtractionReturn (selectedCircuit c.artifact) call.row where
+  assignment := (returns call member).assignment
+  satisfies := by
+    intro accepted
+    obtain ⟨actual, eq⟩ := accepted.equation
+    rw [actual.unique c.key] at eq
+    refine ⟨accepted.revision, accepted.keyIdentity, ?_, (returns call member).knowledge c.toFileCertificate.association eq⟩
+    rw [call.packed, accepted.revision, groth16Scalars_val]
+  correspondence := ProofCall.selectedCorrespondence c.recognized call.packed
+
+end SproutReturns
+
+/-- Residual monetary assumptions at the exact reached replay. The era
+is derived from the cut and installation. The origin laws apply to the
+single selected family. -/
 structure CertifiedMonetarySecurity {i : Index} {fallback cut native} (c : CertifiedCircuit)
     (previous : MonetaryHistory (@ConcreteMonetaryBoundary.toMonetaryBoundary fallback cut) i.provider.script native
       (JoinSplitPlan.selectedCircuit c.artifact) i.book.current.active)
     (winner : Selection.Tip) (chosen : Selection.Result) (keys : SaplingGroth16.Keys)
-    (era : ∀ e, ReplayScope i.book (Selection.ticket i.book winner) chosen e → ActionEra e.result.prepared)
-    (accepted : ∀ {a b} (call : SproutProofAt (Concrete).blake chosen.book.current.active a b),
-      ReplayScope i.book (Selection.ticket i.book winner) chosen call.edge → call.row.LocalGroth16) where
+    (era : ∀ e, ReplayScope i.book (Selection.ticket i.book winner) chosen e → ActionEra e.result.prepared) where
   openings : ∀ e, ReplayScope i.book (Selection.ticket i.book winner) chosen e → CertifiedMonetaryOpenings fallback keys e
-  knowledge : ReplaySproutKnowledge Concrete c i.book (Selection.ticket i.book winner) chosen
+  returns : ReplaySproutReturns Concrete c i.book (Selection.ticket i.book winner) chosen
   origin : ∀ {e} (_member : ReplayScope i.book (Selection.ticket i.book winner) chosen e)
     {parent edges current}
     (retained : ExtractedSuffix Concrete (Nullifier.primitives fallback) cut.toMonetaryBoundary.authority
@@ -163,11 +190,11 @@ structure CertifiedMonetarySecurity {i : Index} {fallback cut native} (c : Certi
       Zcash.Pools.Sprout.Statement.Ed25519.concreteSha512 i.book (Selection.ticket i.book winner) chosen,
     (∀ {a b} (call : SproutProofAt (Concrete).blake chosen.book.current.active a b)
       (member : ReplayScope i.book (Selection.ticket i.book winner) chosen call.edge),
-      route.extract call member = certifiedSproutExtract (p := Concrete) c knowledge accepted call member) →
+      route.extract call member = certifiedSproutExtract (p := Concrete) c returns call member) →
     ReturnedSproutSecurity previous.sproutContext route cut.base cut.initialSprout cut.cutOpenings
 
-noncomputable def CertifiedMonetarySecurity.toMonetarySecurity {i fallback cut native c previous winner chosen keys era accepted}
-    (h : @CertifiedMonetarySecurity i fallback cut native c previous winner chosen keys era accepted) :
+noncomputable def CertifiedMonetarySecurity.toMonetarySecurity {i fallback cut native c previous winner chosen keys era}
+    (h : @CertifiedMonetarySecurity i fallback cut native c previous winner chosen keys era) :
     MonetarySecurity previous winner chosen keys where
   extract e member := (h.openings e member).fullLocal (era e member)
   origin := by
@@ -175,43 +202,12 @@ noncomputable def CertifiedMonetarySecurity.toMonetarySecurity {i fallback cut n
     dsimp only
     intro common fresh family selected
     exact (h.origin member retained before installed common fresh family selected).security
-  sproutExtract := certifiedSproutExtract (p := Concrete) c h.knowledge accepted
+  sproutExtract := certifiedSproutExtract (p := Concrete) c h.returns
   sproutOrigin := h.sproutOrigin
 
 private theorem replayBook {i j winner chosen} (reached : MonetaryReplayAt i j winner chosen) : chosen.book = j.book := by
   obtain ⟨_, _, _, _, _, _, _, _, book, _, _, _⟩ := reached
   exact book
-
-private theorem reachedGroth16 {sdk i j winner chosen}
-    (selected : LocalSource.StartupSelection sdk i.provider) (reached : MonetaryReplayAt i j winner chosen)
-    (era : ∀ e, ReplayScope i.book (Selection.ticket i.book winner) chosen e → ActionEra e.result.prepared) :
-    ∀ {a b} (call : SproutProofAt (Concrete).blake chosen.book.current.active a b),
-      ReplayScope i.book (Selection.ticket i.book winner) chosen call.edge → call.row.LocalGroth16 := by
-  obtain ⟨ctx, spool, failed, entry, picked, _, _, published, _, _, ran, _⟩ := reached
-  have observed : Returned (chooseRetained i.provider (configured i.provider false false) (persistAttempt ctx spool failed)
-      (i.generation + (Selection.replacement i.book winner).length) i.book (Selection.ticket i.book winner)) chosen :=
-    ⟨entry, picked, ran⟩
-  have localSelection := WorkerLocalExecution.LocalSelection.ofStartup selected.startup
-  have laws := WorkerLocalExecution.configuredLocalIO localSelection false true
-  have owns : i.provider.sproutGroth16.mode ≠ .native := by
-    change i.provider.proofRoute.groth16.mode ≠ .native
-    rw [selected.startup.groth16]
-    change (JoinSplitPlan.Groth16Mode.standalone : JoinSplitPlan.Groth16Mode) ≠ .native
-    decide
-  have proofOwner {b} (issued : Returned (backend i.provider) b) :
-      JoinSplitProofAuthorizer i.provider (replayBackend i.provider (configured i.provider false false) b) := by
-    apply replayBackend_sproutAuthorizer
-    intro scope rows calls returned
-    exact worker_sproutAuthorizer owns issued false scope rows calls (by simpa using selectedState_returned returned)
-  have signatureOwner {b} (issued : Returned (backend i.provider) b) :
-      JoinSplitSignatureAuthorizer sdk (configured i.provider false false b) := by
-    intro scope rows calls returned
-    exact worker_signatureAuthorizer selected.startup.signatures issued false scope rows calls
-      (by simpa using selectedState_returned returned)
-  intro a b call member
-  exact (streamedReturnedSproutChecks (signatureMode := .standalone sdk)
-    ⟨laws.resources, laws.preparation, laws.completion⟩ selected.startup.sprout
-    (fun _ => proofOwner) (fun _ => signatureOwner) localSelection.blake observed published era).2.1 call member
 
 /-- Supply only the setup-indexed knowledge and producer/origin laws for the
 actual typed replay. The secure-cut era and local proof equation are read
@@ -224,7 +220,7 @@ abbrev CertifiedMonetarySupply (sdk : Deployment) {i : Index} {fallback} {cut : 
   ∀ (selected : LocalSource.StartupSelection sdk i.provider) {j result chosen}
     (installed : InstalledAt i j winner result) (reached : MonetaryReplayAt i j winner chosen),
     let era := installed.monetaryEra (replayBook reached) cut.certified previous.source floor cut.secure
-    CertifiedMonetarySecurity c previous winner chosen selected.saplingKey era (reachedGroth16 selected reached era)
+    CertifiedMonetarySecurity c previous winner chosen selected.saplingKey era
 
 noncomputable def CertifiedMonetarySupply.toMonetarySupply {sdk i fallback cut native c previous winner floor}
     (security : @CertifiedMonetarySupply sdk i fallback cut native c previous winner floor) :
@@ -238,8 +234,8 @@ theorem install_certified_monetary_bound {memory : Memory} {sdk root h i s ticke
     {cut : ConcreteMonetaryBoundary fallback}
     (c : Zcash.Validation.Historical.JoinSplitPlan.CertifiedCircuit)
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
-    (host : PublishHost memory sdk root h i winner current.registry nomination.chosen)
-    (finish : Finalize memory h i (publicationCommand i winner))
+    (host : PublishHost memory s sdk root h i winner current.registry nomination.chosen)
+    (finish : Finalize memory s h i (publicationCommand i winner))
     (previous : MonetaryHistory cut.toMonetaryBoundary i.provider.script native
       (Zcash.Validation.Historical.JoinSplitPlan.selectedCircuit c.artifact) i.book.current.active)
     (floor : cut.base.records.length ≤ i.book.limits.retainedFrom)

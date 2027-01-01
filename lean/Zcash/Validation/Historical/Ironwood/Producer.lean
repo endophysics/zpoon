@@ -4,6 +4,7 @@ import Zcash.Chain.Historical.Ironwood.LocalInstalled
 
 namespace Zcash.Validation.Historical.Ironwood
 
+open Zcash Zcash.Snark
 open Zcash.Primitives Zcash.Primitives.Historical Zcash.Primitives.Ironwood
 open Zcash.Primitives.Ironwood.Deployment
 open Zcash.Pools.Orchard.Statement Zcash.Pools.Orchard.Statement.Ironwood
@@ -12,12 +13,17 @@ namespace LocalAuthorization.Site
 
 variable {scope : MixedBlockValidation.Prepared}
 
-/-- A producer designated for this original site. This is the model boundary,
-not a receipt inferred from the verifier verdict. Neither support, the key,
-nor an extraction oracle is supplied here. -/
+/-- A producer designated for this original site, with its ordered rows and
+exact emitted bytes. The verifier verdict does not establish producer
+correspondence, but it does establish that these bytes pass the reader. -/
 structure ProducerRun (site : LocalAuthorization.Site LocalDecision.check scope) where
   represented : Producer (params (input site.source site.plan))
-  emits : represented.Emits (input site.source site.plan)
+  rows : let b := input site.source site.plan
+    adaptiveActionStatementRawInstances (params b)
+      (represented.runAt b (represented.family b).halo2Coins).inputs = b.columns (deployed b)
+  bytes : let b := input site.source site.plan
+    serializeProof (represented.runAt b (represented.family b).halo2Coins).toAlgebraicWfProof.proof.1 =
+      b.proof.data.toList
 
 abbrev ProducerRun.family {site : LocalAuthorization.Site LocalDecision.check scope}
     (run : ProducerRun site) : Family (input site.source site.plan) :=
@@ -32,7 +38,8 @@ The site itself, not the producer certificate, establishes selected support. -/
 theorem ProducerRun.matches {site : LocalAuthorization.Site LocalDecision.check scope}
     (run : ProducerRun site) (modern : site.source.revision = .postNu63) :
     Matches (site.supportedPostNu63 modern) run.family :=
-  run.emits.toMatches (site.supportedPostNu63 modern)
+  (Producer.Emits.ofAccepted (site.formalPostNu63 modern) run.rows run.bytes).toMatches
+    (site.supportedPostNu63 modern)
 
 /-- The actual local proof site has either one ordered return from its
 represented program or the classified failure of that very program. -/

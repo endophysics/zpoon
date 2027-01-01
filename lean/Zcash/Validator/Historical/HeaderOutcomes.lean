@@ -16,8 +16,8 @@ example {memory sdk root h i s x path era commitments}
     (reached : HeaderPrefix path.state x.source era commitments)
     (parent : commitments.projection.block.parentHash = path.state.tip)
     (version : commitments.projection.block.version = 3)
-    (host : RefusalHost memory h i x path headerVersionCause)
-    (finalize : Finalize memory h i (checkCommand x)) :
+    (host : RefusalHost memory s h i x path headerVersionCause)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ j,
       out = .error (.rejected headerVersionCause) ∧ LiveAt memory sdk root h j t ∧
       RefusedAt i j x 1 headerVersionCause) :=
@@ -30,8 +30,8 @@ example {memory sdk root h i s x path era commitments}
     (deployment : SupportedDeployment sdk path.state era)
     (reached : HeaderPrefix path.state x.source era commitments)
     (clock : BranchProbe.LocalSource.DeferredClock path.state x.source commitments.projection.block)
-    (host : RefusalHost memory h i x path headerClockCause)
-    (finalize : Finalize memory h i (checkCommand x)) :
+    (host : RefusalHost memory s h i x path headerClockCause)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ j,
       out = .error (.deferred .time) ∧ LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 headerClockCause) :=
   validate_reached_header current received ⟨era,commitments,deployment,reached,.deferred clock⟩ host finalize
@@ -43,8 +43,8 @@ example {memory sdk root h i s x path era commitments}
     (deployment : SupportedDeployment sdk path.state era)
     (reached : HeaderPrefix path.state x.source era commitments)
     (mismatch : commitments.projection.block.parentHash ≠ path.state.tip)
-    (host : RefusalHost memory h i x path headerParentCause)
-    (finalize : Finalize memory h i (checkCommand x)) :
+    (host : RefusalHost memory s h i x path headerParentCause)
+    (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ j,
       out = .error (.selection .wrongContext) ∧ LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 headerParentCause) :=
   validate_reached_header current received ⟨era,commitments,deployment,reached,.wrongParent mismatch⟩ host finalize
