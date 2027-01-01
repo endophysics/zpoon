@@ -130,6 +130,25 @@ class FocusedChecks(unittest.TestCase):
         self.assertEqual(set(plan.tasks), {("test", "tests/test_native_semantics.py"), ("test", dev.HISTORICAL_REPORT)})
         self.assertTrue(any("SDK/native linkage" in note for note in plan.notes))
 
+    def test_outcome_regression_selected_through_its_public_import(self):
+        self.put("lean/Tests/HistoricalOutcomes.lean", "module\nimport Zcash.Caller\n")
+        self.put(self.leaf, "module\npublic def value : Nat := 8\n")
+        self.assertIn("Tests.HistoricalOutcomes", self.plan(self.leaf).modules["lean"])
+
+    def test_model_and_review_lock_do_not_launch_mutation_or_closure_campaigns(self):
+        lock = "tools/ironwood/locks/Verifier.json"
+        self.put(lock, "{}\n")
+        self.put("requirements/model.json", "{}\n")
+        plan = self.plan()
+        self.assertTrue(plan.zebra)
+        self.assertEqual(set(plan.tasks), {("catalog",), ("json", lock)})
+        self.assertFalse(plan.lean)
+        self.put(lock, "{")
+        cwd, argv = dev.task_command(("json", lock))
+        failed = subprocess.run(argv, cwd=self.root / cwd, capture_output=True, text=True)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("JSONDecodeError", failed.stderr)
+
     def test_integration_audit_checks_private_imports_without_activating_qualification(self):
         self.put(self.leaf, "module\npublic def value : Nat := 8\n")
         base, selected = dev.compare(self.root, self.base, None)
@@ -176,6 +195,14 @@ class FocusedChecks(unittest.TestCase):
         result, output = self.command("--plan")
         self.assertNotEqual(result, 0)
         self.assertIn("no focused selection rule for future-input.dat", output)
+
+    def test_module_without_script_entrypoint_executes_the_selected_case(self):
+        self.put("tests/test_example.py", "import unittest\nfrom pathlib import Path\n"
+                 "class Check(unittest.TestCase):\n"
+                 "    def test_run(self): Path('ran').write_text('collected')\n")
+        result, output = self.command()
+        self.assertEqual(result, 0, output)
+        self.assertEqual((self.root / "ran").read_text(), "collected")
 
     def test_test_only_command_runs_and_propagates_a_real_failure(self):
         script = "tests/test_example.py"
