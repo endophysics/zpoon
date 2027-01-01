@@ -240,8 +240,10 @@ def cargo_plan(root: Path, plan: Plan, files: set[str], paths: set[str]) -> None
             plan.add(("cargo", "check", "--locked", "--all-targets", "--manifest-path", manifest), reason)
             if directory == "tools/nu8_spend_batch":
                 plan.add(("cargo", "test", "--locked", "--manifest-path", manifest, "a_draw_cannot_be_reused_in_a_later_chunk"), reason)
-        else:
+        elif not any(directory in deps and caller in selected for caller, deps in inputs.items()):
             raise ValueError(f"cannot identify the Cargo workspace for {directory}")
+        # Unregistered vendored packages are compiled by their selected path
+        # callers, using those callers' lockfiles, not a new floating lock.
     # Pin provisioning, not a floating SDK checkout.
     plan.zebra |= any(any(p.startswith("vendor/zebra/") for p in deps) for d, deps in inputs.items() if d in selected)
 
@@ -310,7 +312,8 @@ def plan_changes(root: Path, base: str, paths: set[str], *, dependency_audits: b
             rust.add(path)
             if path.startswith(("crates/offline-native/", "crates/validation-")) or path in {"Cargo.lock", "vendor/zebra"}:
                 test(HISTORICAL_REPORT, path)
-            if path.startswith(("crates/shielded-native/", "crates/modern-oracle/", "tools/nu8_spend_batch/")):
+            if path.startswith(("crates/shielded-native/", "crates/modern-oracle/", "crates/bonsai-native/",
+                                "tools/nu8_spend_batch/", "tools/nu8_suffix_miner/")):
                 test(NU8_REPORT, path)
         elif path.startswith("crates/historical-native/") or path.endswith((".c", ".cpp", ".h", ".hpp")):
             historical(path)
@@ -376,26 +379,27 @@ def plan_changes(root: Path, base: str, paths: set[str], *, dependency_audits: b
     while queue:
         dep = queue.popleft()
         for caller in sorted(graph.callers.get(dep, ())):
-            if caller in seen or (ident := module_id(caller)) is None:
+            if caller in chosen or (ident := module_id(caller)) is None:
                 # Standalone tools are selected explicitly, not via every import.
                 continue
             _, name = ident
             if name in {"Tests", "NU8Consumer"}:
                 continue
-            seen.add(caller)
             if name.startswith("Tests.") and name not in LEAN_REGRESSIONS:
                 audit = name in INTEGRATION_AUDITS
                 test_helper = (dep in chosen and dep.startswith("lean/Tests/") and
                                name != "Tests.PrivateHistory" and not audit and
                                not any(part in name for part in ("Adversarial", "Mutation", "Qualification")))
                 if not test_helper and not (dependency_audits and audit):
-                    if dependency_audits:
+                    if dependency_audits and caller not in seen:
                         # Follow generated private edges to a named audit without
                         # admitting intermediate qualification roots as targets.
+                        seen.add(caller)
                         queue.append(caller)
                     continue
             reason[caller] = f"depends on {dep}"
             chosen.add(caller)
+            seen.add(caller)
             queue.append(caller)
 
     closure = set()
@@ -457,6 +461,26 @@ def run(root: Path, args: list[str], cwd: str = ".", *, env: dict | None = None)
     sp.run(args, cwd=root / cwd, env=env, check=True)
 
 
+def _build_lean(root: Path, args: list[str], env: dict) -> None:
+    print(f"+ (lean) {shlex.join(args)}", flush=True)
+    # Lake replays diagnostics of unchanged dependencies on a cache hit.
+    # Reject admitted proofs on both paths without making existing linter
+    # suggestions in a transitive import fail every downstream build.
+    from lean_diagnostics import LAKE_MESSAGE, category
+    admitted = False
+    with sp.Popen(args, cwd=root / "lean", env=env, stdout=sp.PIPE, stderr=sp.STDOUT,
+                  text=True, errors="replace") as process:
+        for line in process.stdout:
+            print(line, end="", flush=True)
+            if match := LAKE_MESSAGE.match(line):
+                if match[1] == "warning" and category(match[5]) == "admitted-proof":
+                    admitted = True
+        if process.wait():
+            raise sp.CalledProcessError(process.returncode, args)
+    if admitted:
+        raise ValueError("Lean build reported an admitted proof")
+
+
 def build(root: Path, plan: Plan, *, fetch_mathlib: bool) -> None:
     if not plan.lean:
         return
@@ -493,7 +517,7 @@ def build(root: Path, plan: Plan, *, fetch_mathlib: bool) -> None:
             stamps[stamp] = value
     for directory in sorted(plan.modules, key=lambda p: (p != "lean", p)):
         modules = plan.modules[directory]
-        command = [lake, "--offline", "--no-ansi", "--fail-fast", "--wfail"]
+        command = [lake, "--offline", "--no-ansi", "--fail-fast"]
         if directory != "lean":
             client = root / directory
             command += ["-d", "../" + directory]
@@ -504,7 +528,7 @@ def build(root: Path, plan: Plan, *, fetch_mathlib: bool) -> None:
                     deps.symlink_to(os.path.relpath(package_cache, deps.parent), target_is_directory=True)
                 run(root, [*command, "--keep-toolchain", "update"], "lean", env=env)
             local_dependency(client, package)
-        run(root, [*command, "build", *(f"+{m}:olean" for m in sorted(modules))], "lean", env=env)
+        _build_lean(root, [*command, "build", *(f"+{m}:olean" for m in sorted(modules))], env)
     for stamp, value in stamps.items():
         stamp.parent.mkdir(parents=True, exist_ok=True)
         stamp.write_text(value)

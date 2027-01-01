@@ -78,6 +78,19 @@ class FocusedChecks(unittest.TestCase):
             code = dev.command(self.root, parser.parse_args(["--base", self.base, *args]))
         return code, out.getvalue()
 
+    def test_build_rejects_replayed_admission_not_ordinary_linter(self):
+        (self.root / "lean").mkdir(exist_ok=True)
+        def log(message, status=0):
+            command = [sys.executable, "-c", "import sys; print(sys.argv[1]); sys.exit(int(sys.argv[2]))",
+                       "warning: X.lean:5:4: " + message, str(status)]
+            with redirect_stdout(io.StringIO()):
+                dev._build_lean(self.root, command, {})
+        log("This simp argument is unused:")
+        with self.assertRaisesRegex(ValueError, "admitted proof"):
+            log("declaration uses 'sorry'")
+        with self.assertRaises(subprocess.CalledProcessError):
+            log("unclassified", 1)
+
     def test_reverse_dependencies_and_selected_public_proofs(self):
         self.put(self.leaf, "module\npublic def value : Nat := 8\n")
         plan = self.plan()
@@ -97,6 +110,17 @@ class FocusedChecks(unittest.TestCase):
         plan = self.plan()
         self.assertEqual({task[-1] for task in plan.tasks if task[0] == "cargo"}, {"validation-core", "validation-runner"})
         self.assertFalse(plan.lean)
+
+    def test_vendored_rust_uses_its_callers_lockfile(self):
+        parent = "crates/bonsai-native"
+        vendor = parent + "/vendor/bonsai"
+        self.put(parent + "/Cargo.toml", '[package]\nname = "bonsai-native"\n[workspace]\n'
+                 '[dependencies]\nbonsai = { path = "vendor/bonsai" }\n')
+        self.put(vendor + "/Cargo.toml", '[package]\nname = "bonsai"\n')
+        leaf = vendor + "/src/lib.rs"
+        self.put(leaf, "pub fn changed() {}\n")
+        plan = self.plan(leaf)
+        self.assertEqual({task[-1] for task in plan.tasks if task[0] == "cargo"}, {parent + "/Cargo.toml"})
 
     def test_native_ffi_selects_related_worker_and_controls(self):
         path = "crates/historical-native/eras/adapter.cpp"
