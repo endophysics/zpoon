@@ -477,7 +477,9 @@ uses the resulting assignment for the selected old slot. See the
   certified association and this equation to a satisfying assignment.
   Neither the checker nor a successful verifier extracts private data.
   `SproutInventoryContext.fromCertificates` selects once per post-cut
-  occurrence. `certifiedHolding` follows that same projected note to
+  occurrence. `fromCertificates_selection_adapter` reads back both that call
+  and the adapter chosen for its deployment and era, including the distinct
+  pre-Canopy revisions. `certifiedHolding` follows that same projected note to
   live membership or an actual earlier spend.
 
 `Zcash.Experimental.NU8.Monetary.CertifiedFrozenSprout` specializes

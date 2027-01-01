@@ -75,12 +75,18 @@ Chunks may split UTF-8 or JSON tokens. Use `tools/branch_sessions.py` and
 reader is only for bounded, explicitly selected archival inputs. Size disk
 for the actual acknowledged attempt rows, separators, publication decision
 and reader spool; size the sink for the complete wire, not just its payload.
-Mandatory records include entered source, supplied and checked authorization
-and the publication identity. A failed mandatory append is a prepublication
-refusal. The actor installs its decision before emitting it: truncated output
+Each checked attempt binds its own source, supplied and normalized receipts
+and `localAuthorization` (Sapling sites and Action sites/coverage; null for an
+unselected authorizer). These inventories come from the checked occurrence,
+not the optional stderr trace. A committed result requires its matching
+final decision. A failed mandatory append is a prepublication refusal. The actor installs its decision before emitting it: truncated output
 is **not** a rejection or evidence of rollback. Observe `reportStatus` on the
 same live session for the latest disposition, incomplete delivery and latest
-publication before deciding whether to retry. This is not a crash journal.
+publication before deciding whether to retry. Contradictory or incomplete
+identity evidence does not establish rollback. A local `CaptureFailure`
+after validation carries the report and advances the reader; it means the
+capture was not persisted, not that the worker failed. This is not a crash
+journal.
 
 For scale, the **reviewed** `original-branch` session on Darwin arm64 took
 24.20 s for 510 commands including forward validation, providers and output.

@@ -128,7 +128,11 @@ Sapling authorization and Script signing are distinct. Legacy SHA256d,
 ZIP 143/243 and hSig demands follow from the admitted transaction and exact
 occurrences. V5/V6 Sapling signing also accounts for resolved previous-output
 scripts, which can exceed one 16 MiB primitive input. The selected NU8 hash
-actor computes the staged exchange directly. In the native hash configuration
+actor computes the staged exchange directly, including the untagged
+JoinSplit batches: no external JSON envelope is constructed for local
+hashing. The conservative `modern_script_preimage` upper bound for resolved
+scripts is 487,946,340 bytes, not a required allocation on every request.
+In the native hash configuration
 a wide Sapling frontier uses ordered bounded batches and incremental BLAKE
 pieces, not a local fallback. `NativeScriptCapacity` separately uses the
 checked parent UTXO history and actual Script VM event. These are source and
