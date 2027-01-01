@@ -187,6 +187,78 @@ private theorem legacyShieldedIn_eq {co : Consensus} {b : LegacyBody} {value : I
   simp only [List.sum_nil] at zEq
   omega
 
+private theorem checkedRange {co a b value}
+    (h : sourceCheckedAdd co a b = some value) : SourceMoney co value := by
+  unfold sourceCheckedAdd at h
+  dsimp only at h
+  split at h
+  · rename_i valid
+    simp only [Option.some.injEq] at h
+    rw [← h]
+    simp [SourceMoney, Bool.and_eq_true] at valid ⊢
+    exact ⟨valid.1.2,valid.2⟩
+  · contradiction
+
+private theorem legacyStage_range {co part before orchard ironwood value}
+    (initial : SourceMoney co before)
+    (last : legacyStage co part before orchard ironwood = some value) : SourceMoney co value := by
+  cases orchard with
+  | none =>
+    cases ironwood with
+    | none => cases last; exact initial
+    | some i => exact checkedRange last
+  | some o =>
+    simp only [legacyStage, bind, Option.bind_eq_some_iff] at last
+    obtain ⟨mid, step, rest⟩ := last
+    cases ironwood with
+    | none => cases rest; exact checkedRange step
+    | some i => exact checkedRange rest
+
+private theorem legacyValueOut_range {co b value}
+    (stage : legacyValueOut co b = some value) : SourceMoney co value := by
+  simp only [legacyValueOut, bind, Option.bind_eq_some_iff] at stage
+  obtain ⟨_,_,_,_,_,_,_,last,added⟩ := stage
+  exact legacyStage_range (checkedRange last) added
+
+private theorem legacyShieldedIn_range {co b value}
+    (stage : legacyShieldedIn co b = some value) : SourceMoney co value := by
+  simp only [legacyShieldedIn, bind, Option.bind_eq_some_iff] at stage
+  obtain ⟨_,_,_,last,added⟩ := stage
+  exact legacyStage_range (checkedRange last) added
+
+/-- Pre-V7 turnover bounds follow from the historical checked stages
+themselves, including the separately checked coinbase flows. -/
+theorem LegacyAmounts.turnover {co b previous fee}
+    (amounts : LegacyAmounts co b previous fee) :
+    SourceMoney co (Deltas.total ((b.flows previous).map Flow.release)) ∧
+    SourceMoney co (Deltas.total ((b.flows previous).map Flow.deposit)) := by
+  have output {vo} (out : legacyValueOut co b = some vo) :
+      SourceMoney co (Deltas.total ((b.flows previous).map Flow.deposit)) := by
+    have eq := legacyValueOut_eq out
+    have same : Deltas.total ((b.flows previous).map Flow.deposit) = vo := by
+      simp only [LegacyBody.flows, Coordinates.map, Deltas.total, Flow.ofBalance, Int.add_zero]
+      rw [eq]
+      by_cases neg : b.sapling < 0 <;> simp [neg, Int.max_def] <;> omega
+    rw [same]
+    exact legacyValueOut_range out
+  have shielded {si} (sh : legacyShieldedIn co b = some si) :
+      Deltas.total ((b.flows previous).map Flow.release) = (previous.map Previous.value).sum + si := by
+    simp only [LegacyBody.flows, Coordinates.map, Deltas.total, Flow.ofBalance, Int.add_zero]
+    rw [legacyShieldedIn_eq sh]
+    by_cases pos : 0 < b.sapling <;> simp [pos, Int.max_def] <;> omega
+  unfold LegacyAmounts at amounts
+  split at amounts
+  · obtain ⟨empty,_,_,_,_,out,sh⟩ := amounts
+    obtain ⟨vo,out⟩ := Option.isSome_iff_exists.mp out
+    obtain ⟨si,sh⟩ := Option.isSome_iff_exists.mp sh
+    refine ⟨?_,output out⟩
+    rw [shielded sh, empty]
+    simpa using legacyShieldedIn_range sh
+  · obtain ⟨ti,si,_,vo,ins,sh,added,out,_,_,_⟩ := amounts
+    refine ⟨?_,output out⟩
+    rw [shielded sh, ← checkedSum_eq ins, ← checkedAdd_eq added]
+    exact checkedRange added
+
 /-- The arithmetic does not depend on where the previous outputs originated. -/
 theorem LegacyAmounts.cancel {co b previous fee}
     (amounts : LegacyAmounts co b previous fee) (noncb : b.coinbase = false) :

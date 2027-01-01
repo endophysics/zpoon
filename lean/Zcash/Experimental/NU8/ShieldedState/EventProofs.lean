@@ -187,7 +187,7 @@ theorem economic_steps_balance {co rs es before after}
   clear steps
   induction rows with
   | nil => cases p <;> simp [Deltas.sum, Deltas.zero, poolDelta]
-  | cons _ read _ _ _ ih =>
+  | cons _ read _ ih =>
     have one := economic_balance read p
     simp only [List.map_cons, List.sum_cons, Deltas.sum, add]
     omega

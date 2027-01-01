@@ -62,6 +62,30 @@ theorem submit_inventory {p q out} (ok : (submit p q).2 = .ok out) :
   obtain ⟨_,_,_,_,_,t,loaded,walked,_⟩ := (submit_iff ..).mp ok
   exact ⟨t,loaded,walked.inventory (Imported.covered (p := q.parent) loaded)⟩
 
+theorem Walk.outputDomain {co h src parent i seen t xs rs u}
+    (walked : Walk co h src parent i seen t xs rs u) {r : Resolved} (member : r ∈ rs) :
+    OutputDomain co r.frame := by
+  induction walked with
+  | nil => simp at member
+  | cons _ _ _ _ _ _ domain _ _ _ _ ih =>
+    rcases List.mem_cons.mp member with rfl | tail
+    · exact domain
+    · exact ih tail
+
+/-- Removing the aggregate turnover cap does not remove any individual
+transparent operand check, even for an output created earlier in this batch. -/
+theorem submit_value_operands {p q out} (ok : (submit p q).2 = .ok out)
+    {r : Resolved} (member : r ∈ out.rows) :
+    (∀ c ∈ r.spent, ValidPayload p.consensus c.payload) ∧ OutputDomain p.consensus r.frame := by
+  obtain ⟨_,_,_,_,_,t,loaded,walked,_⟩ := (submit_iff ..).mp ok
+  have inv := walked.inventory (Imported.covered (p := q.parent) loaded)
+  refine ⟨?_, walked.outputDomain member⟩
+  intro c spent
+  rcases inv.origin r member c spent with found | ⟨old,inRows,_,_,_,created⟩
+  · have entry := loaded.valid found
+    exact entry.2.2.2.2.2.2.2.1
+  · exact (walked.outputDomain inRows).2 c.payload (List.mem_of_getElem? created.2.1)
+
 theorem Walk.coverage {co h src parent i seen t xs rs u}
     (a : Walk co h src parent i seen t xs rs u) :
     rs.map (fun r => r.frame.request) = xs ∧
@@ -97,7 +121,7 @@ theorem EconomicRows.index {co rs es} (a : EconomicRows co rs es) {j : Nat} {r}
       EconomicReadback co r e.detail e.flows := by
   induction a generalizing j with
   | nil => simp at found
-  | cons same read _ _ _ ih =>
+  | cons same read _ ih =>
     cases j with
     | zero => simp at found; subst r; exact ⟨_,rfl,same,read⟩
     | succ j => exact ih found

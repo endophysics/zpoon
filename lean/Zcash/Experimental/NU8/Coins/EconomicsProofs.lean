@@ -149,12 +149,54 @@ theorem modern_readback_delta {co r e p cb flows v roots}
   simp only [Contributions.deltas, Coordinates.map, Flow.delta]
   omega
 
-/-- A row accepted by the independent relation is associated with its exact
-resolved occurrence and retains both gross-range checks. -/
+/-- The returned row is associated with its exact resolved occurrence and the
+original physical contributions, including turnover that cancels in the net. -/
 theorem economicRows_head {co r rs x xs} (h : EconomicRows co (r :: rs) (x :: xs)) :
-    x.resolved = r ∧ EconomicReadback co r x.detail x.flows ∧
-    SourceMoney co (x.gross Flow.release) ∧ SourceMoney co (x.gross Flow.deposit) := by
-  cases h with | cons a b c d _ => exact ⟨a,b,c,d⟩
+    x.resolved = r ∧ EconomicReadback co r x.detail x.flows := by
+  cases h with | cons a b _ => exact ⟨a,b⟩
+
+theorem rowSource_iff {co r x} :
+    RowSource co r x ↔ x.resolved = r ∧ EconomicReadback co r x.detail x.flows := by
+  constructor
+  · intro h
+    cases h with
+    | old body prev amounts zip =>
+      refine ⟨rfl, ?_⟩
+      simp only [EconomicReadback, body]
+      exact ⟨_,prev,amounts,by trivial,by trivial,by trivial,by trivial,zip⟩
+    | modern body valid =>
+      obtain ⟨reg,fee,rem,bal,linked,zip,range,dir,one,two,delta,shape⟩ := valid
+      refine ⟨rfl, ?_⟩
+      simp only [EconomicReadback, body]
+      exact ⟨by trivial,by trivial,by trivial,reg,fee,rem,bal,linked,zip,range,dir,one,two,delta,shape,by trivial⟩
+  · rcases x with ⟨rx,d,flows⟩
+    rintro ⟨same,read⟩
+    change rx = r at same
+    subst rx
+    change EconomicReadback co r d flows at read
+    cases body : r.frame.body <;> cases d <;> simp only [EconomicReadback, body] at read
+    case old.old b l =>
+      obtain ⟨ps,prev,amounts,version,cb,eq,flow,zip⟩ := read
+      cases l
+      simp only at version cb eq
+      subst_vars
+      exact .old body prev amounts zip
+    case modern.modern v roots e p cb =>
+      obtain ⟨rfl,rfl,rfl,reg,fee,rem,bal,linked,zip,range,dir,one,two,delta,shape,rfl⟩ := read
+      exact .modern body ⟨reg,fee,rem,bal,linked,zip,range,dir,one,two,delta,shape⟩
+
+theorem sourceRows_iff {co rs xs} : SourceRows co rs xs ↔ EconomicRows co rs xs := by
+  constructor
+  · intro h
+    induction h with
+    | nil => exact .nil
+    | cons h _ ih =>
+      have ⟨same,read⟩ := rowSource_iff.mp h
+      exact .cons same read ih
+  · intro h
+    induction h with
+    | nil => exact .nil
+    | cons same read _ ih => exact .cons (rowSource_iff.mpr ⟨same,read⟩) ih
 
 /-- Settlement accounts for each physical row in order, rather than only
 checking the net sum after cancellation. -/
@@ -292,41 +334,24 @@ theorem economicDetail_iff (co : Consensus) (r : Resolved) (d : Fees.Detail) :
       all_goals grind
 
 theorem economicRow_iff (co : Consensus) (r : Resolved) (x : EconomicRow) :
-    economicRow co r = .ok x ↔ x.resolved = r ∧ EconomicReadback co r x.detail x.flows ∧
-      SourceMoney co (x.gross Flow.release) ∧ SourceMoney co (x.gross Flow.deposit) := by
-  rcases x with ⟨rx,d,flows⟩
-  simp only [economicRow, step_ok, enforce_ok, pure, Except.pure, Except.ok.injEq,
-    EconomicRow.mk.injEq, Bool.and_eq_true]
-  simp only [economicDetail_iff]
-  have money (i : Int) : moneyRange co i = true ↔ SourceMoney co i := by
-    simp [moneyRange, SourceMoney]
-  simp only [money]
+    economicRow co r = .ok x ↔ x.resolved = r ∧ EconomicReadback co r x.detail x.flows := by
+  simp only [economicRow, step_ok, pure, Except.pure, Except.ok.injEq, economicDetail_iff]
   constructor
-  · rintro ⟨detail,read,_,⟨ins,outs⟩,eqr,eqd,eqf⟩
-    subst rx
-    subst d
-    subst flows
-    exact ⟨rfl,read,ins,outs⟩
-  · rintro ⟨eqr,read,ins,outs⟩
-    subst rx
-    cases body : r.frame.body with
-    | old b =>
-      cases d <;> simp only [EconomicReadback, body] at read
-      case old l =>
-        obtain ⟨ps,prev,amounts,version,cb,eq,flow,zip⟩ := read
-        subst flows
-        refine ⟨.old l, ?_, (),⟨ins,outs⟩,rfl,rfl,rfl⟩
-        simp only [EconomicReadback, body, Fees.Detail.flows]
-        exact ⟨ps,prev,amounts,version,cb,eq,True.intro,zip⟩
-    | modern v roots =>
-      cases d <;> simp only [EconomicReadback, body] at read
-      case modern e p cb =>
-        obtain ⟨eqe,eqp,eqc,reg,fee,rem,bal,linked,zip,range,dir,one,two,delta,shape,flow⟩ := read
-        subst p
-        subst flows
-        refine ⟨.modern e v.shielded cb, ?_, (),⟨ins,outs⟩,rfl,rfl,rfl⟩
-        simp only [EconomicReadback, body]
-        exact ⟨eqe,True.intro,eqc,reg,fee,rem,bal,linked,zip,range,dir,one,two,delta,shape,rfl⟩
+  · rintro ⟨detail,read,rfl⟩
+    exact ⟨rfl,read⟩
+  · intro valid
+    have canonical := rowSource_iff.mpr valid
+    cases canonical with
+    | old body _ _ _ =>
+      exact ⟨_, by simpa only [body, Fees.Detail.flows] using valid.2,
+        by simp only [body, Fees.Detail.flows]⟩
+    | modern body _ =>
+      exact ⟨_, by simpa only [body, modernFlows] using valid.2,
+        by simp only [body, modernFlows]⟩
+
+theorem RowSource.complete {co r x} (h : RowSource co r x) :
+    economicRow co r = .ok x :=
+  (economicRow_iff ..).mpr (rowSource_iff.mp h)
 
 theorem economicRows_iff (co : Consensus) (rs : List Resolved) (xs : List EconomicRow) :
     rs.mapM (economicRow co) = .ok xs ↔ EconomicRows co rs xs := by
@@ -343,12 +368,12 @@ theorem economicRows_iff (co : Consensus) (rs : List Resolved) (xs : List Econom
     simp only [List.mapM_cons, step_ok, economicRow_iff, ih,
       pure, Except.pure, Except.ok.injEq]
     constructor
-    · rintro ⟨x,⟨same,read,ins,outs⟩,rest,tail,rfl⟩
-      exact .cons same read ins outs tail
+    · rintro ⟨x,⟨same,read⟩,rest,tail,rfl⟩
+      exact .cons same read tail
     · intro h
       cases h with
-      | cons same read ins outs tail =>
-        exact ⟨_,⟨same,read,ins,outs⟩,_,tail,rfl⟩
+      | cons same read tail =>
+        exact ⟨_,⟨same,read⟩,_,tail,rfl⟩
 
 /-- Successful assessment uses the inherited reserve and checked settlement
 relations with the exact returned economic rows. -/
@@ -412,6 +437,47 @@ theorem assess_iff (p : Profile) (base : Fees.Parent) (f : Fees.Funding)
       pure, Except.pure, Except.ok.injEq]
     exact ⟨change, reserve, (),subsidy,
       (), (Fees.entitlement_iff reserve ..).mpr claim, after, settled,rfl⟩
+
+theorem AssessmentSource.assessed {p base f rs q} (h : AssessmentSource p base f rs q) :
+    Assessed p base f rs q :=
+  ⟨h.parent,h.funding,sourceRows_iff.mp h.rows,h.settlement⟩
+
+theorem AssessmentSource.ofAssessed {p base f rs q} (h : Assessed p base f rs q) :
+    AssessmentSource p base f rs q :=
+  ⟨h.1,h.2.1,sourceRows_iff.mpr h.2.2.1,h.2.2.2⟩
+
+/-- Construct the actual assessment from the selected economics for the
+same parent and original ordered resolutions. No private opening is required. -/
+theorem AssessmentSource.complete {p base f rs q} (h : AssessmentSource p base f rs q) :
+    assess p base f rs = .ok q :=
+  (assess_iff ..).mpr h.assessed
+
+/-- If every release is backed at this transaction's own before-cut and both
+cuts have bounded issued supply, both gross totals are bounded. Block
+settlement alone gives neither transaction-local backing nor an issued-supply
+bound at every such cut. This conditional result is not an admission check. -/
+theorem EconomicRow.turnover_le_of_backing {co : Consensus} {before after : Fees.Balances}
+    {row : EconomicRow}
+    (funded : row.flows.transparent.release ≤ before.physical.transparent ∧
+      row.flows.sprout.release ≤ before.physical.sprout ∧
+      row.flows.sapling.release ≤ before.physical.sapling ∧
+      row.flows.orchard.release ≤ before.physical.orchard ∧
+      row.flows.ironwood.release ≤ before.physical.ironwood)
+    (changed : after.physical = before.physical.add row.physical)
+    (pre : Fees.IssuedRange co before) (post : Fees.IssuedRange co after) :
+    row.gross Flow.release ≤ co.subsidy.maxMoney ∧ row.gross Flow.deposit ≤ co.subsidy.maxMoney := by
+  obtain ⟨ht,hsp,hsa,ho,hi⟩ := funded
+  have preCap := pre.2.2.2.2
+  have postCap := post.2.2.2.2
+  simp only [Fees.Balances.issued, Deltas.total] at preCap
+  simp only [Fees.Balances.issued, changed, EconomicRow.physical, Contributions.deltas,
+    Deltas.add, Coordinates.zipWith, Coordinates.map, Flow.delta, Deltas.total] at postCap
+  simp only [EconomicRow.gross, Coordinates.map, Deltas.total]
+  have preDeferred := pre.2.1.1
+  have preFdldf := pre.2.2.1.1
+  have postDeferred := post.2.1.1
+  have postFdldf := post.2.2.1.1
+  omega
 
 /-- Each modern readback preserves the physical transparent transfer, even
 for a zero-net, nonzero-gross transaction. -/

@@ -64,8 +64,7 @@ structure Row where
 
 def At (co : Consensus) (h i : Nat) (x : Input) (r : Row) : Prop :=
   x.ordinal = i ∧ r.input = x ∧ Readback co h x r.detail ∧
-  r.detail.coinbase = decide (i = 0) ∧
-  SourceMoney co (gross Flow.release r.detail) ∧ SourceMoney co (gross Flow.deposit r.detail)
+  r.detail.coinbase = decide (i = 0)
 
 /-- No lookup keyed by identifier. Each occurrence consumes exactly one input. -/
 inductive Ordered (co : Consensus) (h : Nat) : Nat → List Input → List Row → Prop where

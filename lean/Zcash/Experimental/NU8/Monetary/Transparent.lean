@@ -15,7 +15,7 @@ private theorem readbackChange {co rs es} (rows : Coins.EconomicRows co rs es) :
     transparentChange es = (rs.map fun r => r.flow.delta).sum := by
   induction rows with
   | nil => rfl
-  | @cons r rs x xs _ read _ _ _ ih =>
+  | @cons r rs x xs _ read _ ih =>
     simp only [transparentChange, List.map_cons, List.sum_cons] at ih ⊢
     change x.flows.transparent.delta + _ = _
     rw [read.transparent, ih]

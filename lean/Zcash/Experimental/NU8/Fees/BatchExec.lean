@@ -45,7 +45,6 @@ def inspect (co : Consensus) (h i : Nat) (x : Input) : Except String Row := do
   enforce (x.ordinal = i) "ordinal"
   let d ← readDetail co h x
   enforce (d.coinbase = decide (i = 0)) "shape"
-  enforce (moneyRange co (gross Flow.release d) && moneyRange co (gross Flow.deposit d)) "gross"
   return ⟨x,d⟩
 
 def readRows (co : Consensus) (h i : Nat) (xs : List Input) : Except String (List Row) :=

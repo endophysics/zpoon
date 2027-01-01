@@ -87,7 +87,7 @@ theorem Source.ordered (a : Source sha prim s c r x) :
     intro rs es h
     induction h with
     | nil => rfl
-    | cons same _ _ _ _ ih => simp [same,ih]
+    | cons same _ _ ih => simp [same,ih]
   have exactRows := projected rows
   refine ⟨exactRows,?_⟩
   have counts := congrArg List.length exactRows

@@ -71,9 +71,7 @@ def economicRow (co : Consensus) (r : Resolved) : Except String EconomicRow := d
   let flows := match r.frame.body with
     | .old _ => d.flows
     | .modern v _ => modernFlows r v.shielded
-  let row : EconomicRow := ⟨r,d,flows⟩
-  Fees.enforce (moneyRange co (row.gross Flow.release) && moneyRange co (row.gross Flow.deposit)) "gross"
-  return row
+  return ⟨r,d,flows⟩
 
 def EconomicRow.physical (r : EconomicRow) : Deltas := r.flows.deltas
 

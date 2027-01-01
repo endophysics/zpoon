@@ -45,7 +45,7 @@ private theorem headClaim {co p h parent t xs rs u cb tail f fees reserve balanc
     (reward : Fees.ReserveSource co h balance fees voluntary reserve) :
     cb.flows.deltas.total + cb.voluntary = reserve.subsidy + reserve.base.minerFees - f.total := by
   cases rows with
-  | cons _ read _ _ _ =>
+  | cons _ read _ =>
     cases walked with
     | cons _ src _ _ _ _ _ _ _ _ _ => exact entitledClaim src read claim reward
 

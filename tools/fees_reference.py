@@ -328,8 +328,6 @@ def observe_bound(request, *, changed_rule=None):
                 return error(str(exc))
             if legacy_row['coinbase'] != (index == 0):
                 return error('shape')
-            if legacy_row['grossIn'] > MAX_MONEY or legacy_row['grossOut'] > MAX_MONEY:
-                return error('gross')
             rows.append({'ordinal': str(index), **_legacy_fields(legacy_row),
                          'voluntary': '0', 'deltas': None, 'economics': None})
             values.append({'fee':legacy_row['fee'],'removal':0, 'legacy':True})
@@ -391,8 +389,6 @@ def observe_bound(request, *, changed_rule=None):
         flows = [[str(max(b,0)),str(max(-b,0))] for b in balances]
         gross_in = sum(max(b,0) for b in balances)
         gross_out = sum(max(-b,0) for b in balances)
-        if gross_in > MAX_MONEY or gross_out > MAX_MONEY:
-            return error('gross')
         values.append(value)
         rows.append({'ordinal':str(index),'version':'7','coinbase':value['coinbase'],
                      'fee':str(value['fee']),'voluntary':str(value['removal']),

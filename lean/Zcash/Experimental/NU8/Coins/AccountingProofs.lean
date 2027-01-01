@@ -61,7 +61,7 @@ private theorem ordinary_sum {co p h parent i seen t xs rs u es}
   | nil => cases rows; simp
   | @cons i seen t x xs r rs mid next u _ src _ _ _ shape _ _ _ _ _ ih =>
     cases rows with
-    | cons _ read _ _ tail =>
+    | cons _ read tail =>
       have ordinary : r.frame.coinbase = false := by simp [shape.1,Nat.ne_of_gt positive]
       have head := ordinary_effect src read ordinary
       have rest := ih tail (by omega)
@@ -116,7 +116,7 @@ theorem public_accounting {p q out} (ok : (submit p q).2 = .ok out) :
     generalize q.transactions = xs at walked
     generalize out.inventory = u at walked
     cases rows with
-    | cons _ read _ _ rest =>
+    | cons _ read rest =>
       cases walked with
       | cons _ src _ _ _ _ _ _ _ _ tail =>
         have head := coinbase_effect src read check reward

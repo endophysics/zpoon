@@ -230,7 +230,6 @@ def _economics(q, frames):
                 span = value['maps'][1]['records'][list(value['effects']).index(1)]['payloadSpan']
                 economics = {'height':str(fields['height']),'subsidy':str(fields['subsidy']),'deposits':[[str(k),str(v)] for k,v in fields['deposits']],'span':span}
             row = {'ordinal':tx['ordinal'],'version':'7','coinbase':cb,'fee':str(value['fee']),'voluntary':str(value['removal']),'deltas':observed['deltas'],'economics':economics}
-        if gi > MAX or go > MAX: raise fees.Invalid('gross')
         row.update(flows=[[str(a),str(b)] for a,b in flows],grossIn=str(gi),grossOut=str(go)); rows.append(row); values.append(value)
     co=q['context']; h=int(co['height']); parent=int(q['reserve']); funding=q['funding']
     gross=sum(v['fee'] for v in values); voluntary=sum(v['removal'] for v in values)

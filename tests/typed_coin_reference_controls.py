@@ -142,6 +142,16 @@ class TypedCoinReferenceControls(unittest.TestCase):
         amounts=lambda r: next(x['input'] for x in r['signing']['trace'] if x['role']=='amounts')
         self.assertNotEqual(amounts(a),amounts(b))
 
+    def test_cancelled_turnover_is_not_an_inventory_bound(self):
+        # Supplied, not history-backed: neither typed input nor either output
+        # exceeds MAX. The two physical streams cancel in the settlement.
+        result = self.results['gross-overflow-cancelled-net']
+        self.assertNotIn('error', result)
+        coinbase, transfer = result['rows']
+        turnover = str(2 * typed_coin_reference.MAX)
+        self.assertEqual(transfer['flows'][0], [turnover, turnover])
+        self.assertEqual(transfer['after'], coinbase['after'])
+
     def test_inventory_and_flow(self):
         result=self.results['digest-coupled']
         self.assertNotIn('error',result)
@@ -177,7 +187,6 @@ class TypedCoinReferenceControls(unittest.TestCase):
                             'parent-overwrite-after-spend':'overwrite','same-block-coinbase-spend':'immature',
                             'output-negative':'output','output-over-money':'output',
                             'output-unknown-format':'output','output-unknown-scheme':'output',
-                            'gross-overflow-cancelled-net':'gross',
                             'missing-site':'site','bad-suffix':'suffix','unsupported-metadata':'metadata',
                             'preactivation':'inactive','unknown-variant':'unsupported','epoch-zero':'branch','trailing-source':'framing'}.items():
             with self.subTest(ident=ident):

@@ -177,6 +177,21 @@ def _signed_prefix(rows, *, negative, over):
                  dict(status='rejected', reason='pools') if over else result))
 
 
+def turnover_issued_overflow(job):
+    """Two bounded inputs cancel two outputs on a supplied, already full cut."""
+    ident = 'economic-turnover-issued-overflow'
+    s, e, _, _ = _schedule(600, 20001, 'expired')
+    cb = _modern_cb(600, s+e, [], 0, 0, 0)
+    cs = [coin._coin(seed=70+i, value=MAX, created=300) for i in range(2)]
+    effect = tr.payload(ins=[coin._input(c) for c in cs],
+                        outs=[tr.legacy(MAX,b'\x51'),tr.legacy(MAX,b'\x51')])
+    ordinary = admission._v7(effects=[(0,0,effect)],
+                             auths=[(0,0,tr.record()+tr.record())], expiry=600)
+    request = _request(ident, job, 600, 'expired', 20001,
+                       [MAX,0,0,0,0,0,0], [coin._entry(c) for c in cs], [cb,ordinary])
+    return ident, 'arithmetic', request, {'status':'rejected','reason':'pools'}
+
+
 def cases(fixture: dict) -> list[tuple[str, str, dict, dict]]:
     rows = []
     assert fixture['balance'] == -5
@@ -361,20 +376,9 @@ def cases(fixture: dict) -> list[tuple[str, str, dict, dict]]:
         balances=[0,0,0,0,0,0,MAX], expected_error={'status':'rejected','reason':'pools'})
     add('deferred-balance-overflow', 'lockboxes', height=601,
         balances=[0,0,0,0,0,MAX,0], expected_error={'status':'rejected','reason':'pools'})
-    # Both gross directions exceed MAX even though the public net is zero.
-    # This is the explicitly unresolved V7 capability boundary, not a
-    # consensus rejection and not an arbitrary map-order prefix constraint.
-    ident = 'economic-gross-capability'
-    s, e, _, _ = _schedule(600, 20001, 'expired')
-    cb = _modern_cb(600, s+e, [], 0, 0, 0)
-    cs = [coin._coin(seed=70+i, value=MAX, created=300) for i in range(2)]
-    effect = tr.payload(ins=[coin._input(c) for c in cs],
-                        outs=[tr.legacy(MAX,b'\x51'),tr.legacy(MAX,b'\x51')])
-    ordinary = admission._v7(effects=[(0,0,effect)],
-                             auths=[(0,0,tr.record()+tr.record())], expiry=600)
-    request = _request(ident, len(rows)+1, 600, 'expired', 20001,
-                       [MAX,0,0,0,0,0,0], [coin._entry(c) for c in cs], [cb,ordinary])
-    rows.append((ident, 'arithmetic', request, {'status':'unsupported','reason':'gross'}))
+    # The supplied cut is not history-backed. Turnover alone does not fail;
+    # positive issuance must still fail at pool settlement.
+    rows.append(turnover_issued_overflow(len(rows) + 1))
     # A byte-identical required payment in an ordinary transaction is not a
     # coinbase occurrence and therefore cannot consume the obligation.
     ident = 'economic-direct-ordinary-index-substitution'

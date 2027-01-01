@@ -360,8 +360,10 @@ def bound_cases():
                                    (4,0,*shielded.orchard(1,seed=160))],
                             deltas=[(2,0,MAX),(3,0,MAX),(4,0,-MAX),(5,0,-MAX)])
     overgross = {'bytes':raw.hex(),'start':'0','limit':str(len(raw))}
+    # Its exact map is balanced. Together with the other ordinary rows,
+    # the explicit fees exceed the independent block reserve limit.
     fault('bound-balanced-prefix-overgross','gross',
-          lambda x:x['transactions'][1].update(source=overgross),'gross')
+          lambda x:x['transactions'][1].update(source=overgross),'reserve')
     # The deltas balance and the Ironwood output is well formed, but the
     # transparent effect still lacks a source projection.
     raw = shielded.envelope(pairs=[(4,0,*shielded.orchard(1,flags=2))],

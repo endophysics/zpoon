@@ -55,7 +55,7 @@ theorem readDetail_iff (co h x d) : readDetail co h x = .ok d ↔ Readback co h 
 
 theorem inspect_iff (co h i x r) : inspect co h i x = .ok r ↔ At co h i x r := by
   rcases r with ⟨y,d⟩
-  simp [inspect, step_ok, enforce_ok, readDetail_iff, money_iff, At, pure, Except.pure, and_assoc]
+  simp [inspect, step_ok, enforce_ok, readDetail_iff, At, pure, Except.pure]
   grind
 
 theorem readRows_iff (co h i xs rs) : readRows co h i xs = .ok rs ↔ Ordered co h i xs rs := by

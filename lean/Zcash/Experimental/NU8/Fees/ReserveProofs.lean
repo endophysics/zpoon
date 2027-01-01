@@ -110,6 +110,44 @@ theorem ReserveSource.payout_bounds {co height parent fees voluntary r}
   | false => simp [nsmAdditionalSubsidy, parentNonnegative]
   | true => exact nsmAdditionalSubsidy_le_parentReserve _ _ parentNonnegative coefficient
 
+/-- A valid actual block reward establishes the fee-independent basis used
+to select subsidy and funding before processing any transaction. -/
+theorem ReserveSource.zeroFees {co height parent fees voluntary r}
+    (a : ReserveSource co height parent fees voluntary r) :
+    ∃ basis, ReserveSource co height parent 0 0 basis := by
+  let m := co.subsidy.maxMoney
+  let n := nsmFractionNumerator co
+  let reissue := sourceNsmReissuanceActive co height
+  let basis := sourceNsmChange 0 parent n reissue
+  have bounds := a.payout_bounds
+  obtain ⟨deployment,⟨trace,base⟩,scheduled,scheduledRange,subsidy,subsidyRange,_⟩ := a
+  obtain ⟨params,active,_,parentMoney,_,_,_,_,_,additional,parentSigned,additionalSigned,debit,_,_,_⟩ :=
+    trace
+  have zeroMoney : NsmMoneyRange m 0 := ⟨Int.le_refl _,params.1⟩
+  have zeroSigned : NsmSignedRange m 0 := by
+    have max := params.1
+    unfold NsmSignedRange
+    omega
+  have debitMoney : NsmMoneyRange m (parent - nsmAdditionalSubsidy parent n reissue) := by
+    obtain ⟨nonnegative,leParent⟩ := bounds
+    rw [base] at nonnegative leParent
+    change 0 ≤ nsmAdditionalSubsidy parent n reissue at nonnegative
+    change nsmAdditionalSubsidy parent n reissue ≤ parent at leParent
+    obtain ⟨_,parentBound⟩ := parentMoney
+    exact ⟨by omega,by omega⟩
+  have child : basis.childReserve = parent - nsmAdditionalSubsidy parent n reissue := by
+    simp [basis, sourceNsmChange, nsmFeeContribution]
+  have zeroTrace : NsmCheckedTrace m 0 parent n reissue := by
+    unfold NsmCheckedTrace
+    simp only [show nsmFeeContribution 0 = 0 from rfl, show nsmMinerFees 0 = 0 from rfl, Int.add_zero]
+    exact ⟨params,active,zeroMoney,parentMoney,zeroMoney,zeroSigned,zeroSigned,zeroSigned,
+      zeroMoney,additional,parentSigned,additionalSigned,debit,zeroSigned,debit,debitMoney⟩
+  refine ⟨⟨r.scheduled,r.subsidy,basis,basis.childReserve⟩,deployment,⟨zeroTrace,rfl⟩,
+    scheduled,scheduledRange,?_,subsidyRange,Int.le_refl _,(Int.add_zero _).symm,?_,?_⟩
+  · simpa only [basis, base, sourceNsmChange] using subsidy
+  · simpa only [child] using debit
+  · simpa only [child] using debitMoney
+
 /-- Past the activation boundary the inherited interpretation does not inject
 the activation seed a second time. -/
 theorem ReserveSource.no_reseed {co height parent fees voluntary r}

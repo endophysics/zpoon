@@ -8,8 +8,7 @@ public import Zcash.Experimental.NU8.Economics.Recovery
 namespace Zcash.Experimental.NU8.Economics
 open Zcash.Primitives
 
-/-- The unproved V7 public-gross bound is a capability boundary, not a
-consensus rejection. Preflight resource refusals are not invalid blocks. -/
+/-- Preflight resource refusals are operational failures, not invalid blocks. -/
 def classify : Policy.Failure → Acceptance.Failure
   | .selection .parent => .rejected "parent"
   | .selection .source => .rejected "source"
@@ -18,7 +17,6 @@ def classify : Policy.Failure → Acceptance.Failure
   | .preflight x => if x = "treeBudget" ∨ x = "countBudget" ∨ x = "messageBudget" then
       .operational x else .rejected x
   | .header "provider" => .provider "header"
-  | .resolver "gross" => .unsupported "gross"
   | .resolver "context" => .provider "context"
   | .resolver "budget" | .resolver "digestWidth" => .operational "representation"
   | .authorization "association" => .provider "association"

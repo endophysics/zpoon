@@ -76,7 +76,7 @@ theorem Ordered.ordinary {co h i xs rs} (a : Ordered co h i xs rs) (pos : 0 < i)
   induction a with
   | nil => rfl
   | @cons i x xs r rs atRow _ ih =>
-    have cb : r.detail.coinbase = false := by simp [atRow.2.2.2.1, Nat.ne_of_gt pos]
+    have cb : r.detail.coinbase = false := by simp [atRow.2.2.2, Nat.ne_of_gt pos]
     have cancel := (atRow.2.2.1.cancel cb).1
     have rest := ih (by omega)
     change (r.detail.physical.add (physicalSum rs)).total = _
@@ -162,7 +162,7 @@ theorem all_v7_cancel {p base scope xs q} (ok : (submit p base scope xs).2 = .ok
       induction a with
       | nil => simp
       | cons atRow _ ih =>
-        exact List.forall_mem_cons.mpr ⟨by simp [atRow.2.2.2.1, Nat.ne_of_gt pos], ih (by omega)⟩
+        exact List.forall_mem_cons.mpr ⟨by simp [atRow.2.2.2, Nat.ne_of_gt pos], ih (by omega)⟩
     unfold Trace.rows at ord
     cases ord with | cons _ rest => exact suffix rest (by decide)
   have tail : ∀ rows : List Row, (∀ row ∈ rows, (encodedFee row.detail).isSome = true) →
