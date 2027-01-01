@@ -1,6 +1,6 @@
 module
 
-public import Zcash.Validation.Historical.SproutConstructionProofs
+public import Zcash.Validation.Historical.SproutFrontierSource
 public import Zcash.Validation.Historical.MixedBlockValidationExec
 
 @[expose] public section
@@ -27,48 +27,13 @@ theorem SproutWriterParent.of_interprets {scope result earlier}
   exact fun _ => ⟨tree, readable, (NoteTree.represents_count represents).trans count.symm,
     (NoteTree.root_represents represents).trans root.symm⟩
 
-/-- A source cache's readback follows from its format and stored metadata,
-without supplying a successful byte reader. -/
-theorem sproutReadback_of_source {value : TreeValue}
-    (readable : NoteTree.Codec.Readable value.state.frontier value.tree)
-    (count : NoteTree.count value.tree = value.state.leafCount)
-    (root : NoteTree.root value.tree = value.state.root) : value.Readback :=
-  ⟨NoteTree.Codec.read_iff.mpr readable, root, count⟩
-
-/-- Derive the global tree independently of the per-transaction anchor trace.
-The original occurrence manifest fixes both the count and the ordered leaves. -/
-theorem sproutPlanSource_of_trace {sha blake state cursor time scope rows earlier}
-    (original : MixedBlockValidation.PreparedSource sha blake state cursor time scope)
-    (count : scope.prepared.sproutCommitments =
-      (semanticAllJoinSplits scope.prepared.block.transactions).length * 2)
-    (parent : TreeInterprets scope.prepared.before.sprout.current earlier)
-    (room : scope.prepared.before.sprout.current.leafCount +
-      (SproutSource.leaves (SproutSource.fromOriginal scope.commitments.projection)).length ≤ NoteTree.capacity)
-    (trace : TraceSource scope.prepared.before.sprout none ∅
-      (SproutSource.fromOriginal scope.commitments.projection) rows) :
-    ∃ result, result.rows = rows ∧ PlanSource scope result := by
-  have fields := SproutSource.mixed_fieldsAgree original.commitments.projection
-  rw [← original.binding.2.1] at fields
-  have triples := SproutSource.triples_of_fieldsAgree fields
-  have length := congrArg List.length triples
-  simp only [List.length_map] at length
-  have exactCount : scope.prepared.sproutCommitments =
-      (SproutSource.leaves (SproutSource.fromOriginal scope.commitments.projection)).length := by
-    rwa [SproutSource.leaves_length, length]
-  obtain ⟨current, computed⟩ := appendCurrent_progress parent room
-  exact ⟨⟨current, rows⟩, rfl, original.binding.2.1, triples, exactCount,
-    appendCurrent_sound computed, trace⟩
-
-private theorem current_execute {before after sources} (current : CurrentSource before sources after) :
-    appendCurrent before sources = .ok after := by
-  cases current with
-  | unchanged => rfl
-  | @extended source sources input output parent step =>
-    have checked : readTree before = .ok input.tree := by
-      rw [← parent]
-      exact NoteTree.checked_iff.mpr ⟨NoteTree.Codec.read_iff.mp step.inputReadback.read,
-        step.inputReadback.count, step.inputReadback.root⟩
-    simp [appendCurrent, checked, step.append, step.encoded]
+/-- The writer's unchanged-cache obligation follows from the same
+independently represented global parent. -/
+theorem sproutWriterParent_of_frontiers {scope result}
+    (source : FrontierSource scope.prepared.before.sprout
+      (SproutSource.fromOriginal scope.commitments.projection) result) : SproutWriterParent scope result := by
+  obtain ⟨_, interpreted⟩ := source.current.parent
+  exact SproutWriterParent.of_interprets interpreted
 
 /-- The Sprout constructor consumes the original manifest and the related
 chronological trace; neither successful preparation nor an externally
@@ -81,7 +46,7 @@ theorem sproutPlan_of_source {sha blake state cursor time scope result}
   have count := source.count
   rw [SproutSource.leaves_length] at count
   rcases result with ⟨current, rows⟩
-  simp [plan, construct, fields, count, current_execute source.current, source.trace.execute]
+  simp [plan, construct, fields, count, source.current.execute, source.trace.execute]
 
 /-- This exposes both actual preparation paths. The returned ready object
 and its writer refer to the same source Sprout transition. -/
