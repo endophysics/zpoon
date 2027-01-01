@@ -6,8 +6,10 @@ import Zcash.Chain.Historical.ActionCompositionProofs
 import Zcash.Chain.Historical.ShieldedCheckedTreeProofs
 import Zcash.Runtime.Historical.ShieldedPublicationProofs
 import Tests.OrchardActionStatement
+import all Tests.ConcreteBlakeDependencies
 
 -- BEGIN generated private audit imports (tools/module_audits.py)
+import all Tests.ConcreteBlakeDependencies
 import all Tests.OrchardActionStatement
 import all Tests.PrivateHistory
 import all Zcash.Accounting.PoolEffects.Spec
@@ -23,6 +25,10 @@ import all Zcash.Chain.Historical.ShieldedCheckedTreeProofs
 import all Zcash.Chain.Historical.ShieldedHistoryProofs
 import all Zcash.Chain.Historical.ShieldedHistorySpec
 import all Zcash.Chain.Historical.ShieldedMixedProofs
+import all Zcash.Primitives.Blake2b.CompressionProofs
+import all Zcash.Primitives.Blake2b.Proofs
+import all Zcash.Primitives.Blake2b256.Compression.Proofs
+import all Zcash.Primitives.Blake2b256.Proofs
 import all Zcash.Runtime.Historical.CompactJson
 import all Zcash.Runtime.Historical.Frames
 import all Zcash.Runtime.Historical.History
@@ -34,6 +40,7 @@ import all Zcash.Validation.Historical.ActionAuthorizationExec
 import all Zcash.Validation.Historical.ActionAuthorizationOwnership
 import all Zcash.Validation.Historical.ActionAuthorizationProofs
 import all Zcash.Validation.Historical.ConcreteBlakeExec
+import all Zcash.Validation.Historical.ConcreteBlakeProofs
 import all Zcash.Validation.Historical.NoteTreeNativeSpec
 import all Zcash.Validation.Historical.NoteTreeOccurrenceProofs
 import all Zcash.Validation.Historical.PoolEffectsProofs
@@ -241,7 +248,11 @@ run_cmd do
     (fun allowed name => allowed.insert name) {}
   for (consumer, required) in exactDependencies ++ (separatingModels.map fun name => (name, [])) do
     let some (.thmInfo info) := env.find? consumer | throwError "Action proof is missing: {consumer}"
-    let used := (ConstantInfo.thmInfo info).getUsedConstantsAsSet
+    -- Balance is a semantic obligation of the accepted use, including
+    -- delegated verification. The other entries constrain direct proof roles.
+    let used := if consumer == ``AcceptedUse.hiddenBalance then
+        Tests.ConcreteBlakeDependencies.dependencies env consumer
+      else (ConstantInfo.thmInfo info).getUsedConstantsAsSet
     for dependency in required do
       unless used.contains dependency do
         throwError "{consumer} does not use {dependency}"
