@@ -45,10 +45,11 @@ inductive SelectedServices (deterministic : Prop) {live : World → Prop} (refs 
     (block : Block.Result) (x : Prescription) (s : World) (session job : Nat) (plan : MixedShielded.Plan)
     (r : Answers) : Vector → Prop where
   | individual (run : ModernRun p live s job)
-      (inputs : ∀ host, CoveredWorker host p action m q block session job plan r →
+      (inputs : ∀ host, CoveredIndividual host p action m q block session job plan r →
         ∀ u, ModernStart s u → WorkerPrimitives live p action m q x session job u ∧
           WorkerInputs m refs p action q x session job plan r u) :
-      SelectedServices deterministic refs p action m q block x s session job plan r zero
+      SelectedServices deterministic refs p action m q block x s session job plan r
+        (workerShieldedNeed p action session plan r)
   | batch {h mode extra} (lock : NU8BatchOwner.LockModel h)
       (audit : deterministic → mode = .strict)
       (run : ∀ u, ModernStart s u → live u → NU8AttemptCapacity.BatchSelection p h mode live u ∧
@@ -82,12 +83,9 @@ def EdgeSupply (recipes : SourcePlan) (e : Endpoint) (limit : Nat) (m : Meaning)
       NU8SelectedEvidence.Realization m p.localSapling e.action plan ∧
       ∀ r, NU8SelectedEvidence.Selected m p.localSapling e.action c.session q
         (i.fill trees mmr) plan p.scripts.pq.identity original r →
-      ∃ rows job cut width extra,
-        (wholeLocal p e.action = false →
-          (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows) ∧
-        (wholeLocal p e.action = false → Transport.OldCoordinates plan raw.raw.size) ∧
+      ∃ job cut width extra,
         NU8AttemptCapacity.Profile p q ∧ c.session < 2 ^ 64 ∧
-        price = serial (workerNeed m parent c.generation raw i p e.action c.session job plan r rows)
+        price = serial (workerBaseNeed m parent c.generation raw i p e.action c.session job plan r)
           (serial (spoolRowNeed cut width) extra) ∧
         after = (fun child => child = (i.fill trees mmr).after parent ∧ Source m q child) ∧
         SpoolSupply live e.attempts
@@ -117,6 +115,52 @@ theorem PublicationDispatch.budget {m v line book tip s demand result t host}
       ∀ axis, administrationAt book tip result.progress axis + cost axis ≤ host (.work axis) := by
   obtain ⟨base,r,parents,cost,_,priced,rfl⟩ := ran
   exact ⟨base,r,parents,cost,priced,priced.budget meter,publication_replay_covered cover priced⟩
+
+/-- Produce one reached modern edge from original source, actual services and
+selected capacity. This is also the activation turn of a longer itinerary. -/
+theorem delivered_modern {recipes} {e : Endpoint} {limit m deterministic live} {host : Vector}
+    (ready : ModernReady e.providers)
+    (noConflict : (e.providers.localRedJubjub && e.providers.localSapling.isSome) = false)
+    (actionMode : NU8AttemptCapacity.ActionMode e.providers e.action)
+    (effects : NU8AttemptCapacity.Effects e.providers live) :
+    ∀ c x t price after, EdgeSupply recipes e limit m deterministic effects.refs
+        (host .attemptSpoolBytes) c x t price after → live t → c.generation < limit →
+      Covers host price → At ((e.validators limit).modern c.session (modernScope c x)) t
+        (fun r u => live u ∧ ∃ ok, r = .ok ok ∧ after ok.after ∧
+          SourceStep m (recipes x.rank) c.active.image.phase c.generation x.block.source (.modern ok.after) ∧
+          (deterministic → ok.assurance.entries = [])) := by
+  intro c x t price after edge active enough funded
+  obtain ⟨i,indexed,d,valid,supply⟩ := edge
+  obtain ⟨trees,mmr,plan,original,canon,admitted⟩ := d.admitted valid
+  obtain ⟨localSource,deliver⟩ := supply trees mmr plan original canon admitted
+  obtain ⟨r,selected⟩ := localSource.admitted c.session admitted
+  obtain ⟨job,cut,width,extra,profile,sessionWidth,rfl,rfl,spool,confirm,services⟩ := deliver r selected
+  have step : SourceStep m (recipes x.rank) c.active.image.phase c.generation x.block.source
+      (.modern ((i.fill trees mmr).after c.active.image.phase.view)) := by
+    rw [indexed]
+    exact .modern d.original.facts canon admitted.construction
+  have paidRow := spool.modern
+    (host := host) (funded.trans ((right _ _).trans (left _ _)))
+  cases services with
+  | individual rounds inputs =>
+    have checked := reached_source_at (old := e.historical) (action := e.action) (session := c.session)
+      (attempts := e.attempts) (memo := e.memo) (job := job) (host := host)
+      d valid selected.admitted enough ready noConflict actionMode profile effects
+      ⟨rounds,worker_with_spool funded,paidRow,fun h u start => (inputs host h u start).1,
+        fun h u start => WorkerInputs.delivered selected sessionWidth d.generationABI (inputs host h u start).2,
+        confirm⟩ active
+    exact checked.weaken fun _ _ ⟨alive,out,result,after,source,individual⟩ =>
+      ⟨alive,out,result,⟨after,source⟩,after.symm ▸ step,fun _ => individual⟩
+  | @batch h mode extra lock audit rounds inputs capacity lifetime =>
+    have checked := reached_batch_source_at (m := m) (old := e.historical) (action := e.action) (session := c.session)
+      (attempts := e.attempts) (memo := e.memo) (job := job) (host := host) (lock := lock) (mode := mode)
+      d valid selected.admitted enough ready noConflict actionMode profile effects
+      ⟨rounds,funded.trans (left _ _),paidRow,fun h u start => (inputs host h u start).1,
+        fun h u start => BatchWorkerInputs.delivered selected.admitted sessionWidth d.generationABI (inputs host h u start).2,
+        fun u start => (capacity u start).weaken (funded.trans ((right _ _).trans (right _ _))),
+        lifetime,confirm⟩ active
+    exact checked.weaken fun _ _ ⟨alive,out,result,after,source,strict,_⟩ =>
+      ⟨alive,out,result,⟨after,source⟩,after.symm ▸ step,fun yes => strict (audit yes)⟩
 
 /-- The rewind restores the checked common ancestor from the retained book.
 From there the original occurrences, actual issued worlds and budget
@@ -183,41 +227,8 @@ theorem publish_recorded_source {m recipes receiptMode root paid tip ss line bud
   have rebuild := (sources base cut).rebuild (n := 0) (budget := ss.book.current.generation + budget)
     (deterministic := deterministic)
     (live := live) (host := host) (routeRoom.trans (schedule_member (by simp)))
-    (Nat.add_le_add_left budgetRoom _) pastPrice modernPrice historicalDelivery (by
-      intro c x t price after edge active enough funded
-      obtain ⟨i,indexed,d,valid,supply⟩ := edge
-      obtain ⟨trees,mmr,plan,original,canon,admitted⟩ := d.admitted valid
-      obtain ⟨localSource,deliver⟩ := supply trees mmr plan original canon admitted
-      obtain ⟨r,selected⟩ := localSource.admitted c.session admitted
-      obtain ⟨rows,job,cut,width,extra,shape,coordinates,profile,sessionWidth,
-        rfl,rfl,spool,confirm,services⟩ := deliver r selected
-      have step : SourceStep m (recipes x.rank) c.active.image.phase c.generation x.block.source
-          (.modern ((i.fill trees mmr).after c.active.image.phase.view)) := by
-        rw [indexed]
-        exact .modern d.original.facts canon admitted.construction
-      have paidRow := spool.modern
-        (host := host) (funded.trans ((right _ _).trans (left _ _)))
-      cases services with
-      | individual rounds inputs =>
-        have checked := reached_source_at (old := e.historical) (action := e.action) (session := c.session)
-          (attempts := e.attempts) (memo := e.memo) (job := job) (host := host)
-          d valid selected.admitted shape enough ready noConflict actionMode profile effects
-          ⟨rounds,coordinates,funded.trans (left _ _),paidRow,fun h u start => (inputs host h u start).1,
-            fun h u start => WorkerInputs.delivered selected sessionWidth d.generationABI (inputs host h u start).2,
-            confirm⟩ active
-        exact checked.weaken fun _ _ ⟨alive,out,result,after,source,individual⟩ =>
-          ⟨alive,out,result,⟨after,source⟩,after.symm ▸ step,fun _ => individual⟩
-      | @batch h mode extra lock audit rounds inputs capacity lifetime =>
-        have checked := reached_batch_source_at (m := m) (old := e.historical) (action := e.action) (session := c.session)
-          (attempts := e.attempts) (memo := e.memo) (job := job) (host := host) (lock := lock) (mode := mode)
-          d valid selected.admitted shape enough ready noConflict actionMode profile effects
-          ⟨rounds,coordinates,funded.trans (left _ _),paidRow,fun h u start => (inputs host h u start).1,
-            fun h u start => BatchWorkerInputs.delivered selected.admitted sessionWidth d.generationABI (inputs host h u start).2,
-            fun u start => (capacity u start).weaken (funded.trans ((right _ _).trans (right _ _))),
-            lifetime,confirm⟩ active
-        exact checked.weaken fun _ _ ⟨alive,out,result,after,source,strict,_⟩ =>
-          ⟨alive,out,result,⟨after,source⟩,after.symm ▸ step,fun yes => strict (audit yes)⟩
-    ) initial prior (retained base cut)
+    (Nat.add_le_add_left budgetRoom _) pastPrice modernPrice historicalDelivery
+    (delivered_modern ready noConflict actionMode effects) initial prior (retained base cut)
   have published := settle_complete
     (post := fun path => SourceSpine m recipes root path ∧ (deterministic → path.image.batchEntries = []))
     domain.nominated rfl cut (rebuild.weaken fun _ _ ⟨alive,out,ran,history,originals,clean,_⟩ =>
@@ -258,7 +269,7 @@ def ReportSupply (e : Endpoint) (ss : NU8Selection.Session) (line : String) (key
         .ok result t → result.status = .published →
       ∃ u, (installed.set {ss with book := result.book, saved := none} : IO Unit) t = .ok () u ∧
         let plan := selectPublicationReport replay ss key.rank full result invocation (line.utf8ByteSize + 1)
-          (some e.attempts)
+          (some e.attempts) (NU8Selection.publicationPlan e.historical.execution ss.book key budget result)
         ∃ fragments, ReportCountAvailable plan u fragments ∧
           Covers host (reportNeed plan (traceExtent plan fragments)) ∧
           ReportReplayDeliveryAvailable plan u fragments
@@ -280,7 +291,7 @@ theorem serve_publication {e : Endpoint} {ss line key budget full s} {post : Res
         publishM (e.validators (ss.book.current.generation + budget)) ss.book key s = .ok result publishedAt ∧
         next = {ss with book := result.book, saved := none} ∧ result.status = .published ∧ post result publishedAt ∧
         let plan := selectPublicationReport replay ss key.rank full result invocation (line.utf8ByteSize + 1)
-          (some e.attempts)
+          (some e.attempts) (NU8Selection.publicationPlan e.historical.execution ss.book key budget result)
         ∃ u extent, plan.DemandAt u extent ∧ extent.wireBytes ≤ host .observationBytes ∧
           extent.bytes ≤ host .observationPayloadBytes ∧ extent.frames ≤ host .observationFrames ∧
           (Report.completeFrame plan.outcome extent.bytes extent.highWater).utf8ByteSize ≤
@@ -291,7 +302,8 @@ theorem serve_publication {e : Endpoint} {ss line key budget full s} {post : Res
   obtain ⟨z,delivered⟩ := selectedReport_deliver_measured counted sink measured
     ⟨covered .observationFrameBytes,covered .observationBytes,covered .observationPayloadBytes⟩
   have run : NU8Selection.operate replay ss line e.historical e.providers e.attempts id
-      (fun _ => none) e.memo e.action s = .ok (NU8Selection.publishResponse ss key.rank full result) t := by
+      (fun _ => none) e.memo e.action s = .ok (NU8Selection.publishResponse ss key.rank full result
+        (NU8Selection.publicationPlan e.historical.execution ss.book key budget result)) t := by
     simp only [operate_publish command,room,Bool.true_eq_false,and_false,↓reduceIte]
     apply bind_run ran
     rfl
@@ -301,7 +313,8 @@ theorem serve_publication {e : Endpoint} {ss line key budget full s} {post : Res
       (covered .observationFrameBytes)⟩
   unfold servedPublication Report.publishThenReport
   apply bind_run (t := z)
-  · apply bind_run (t := u) (a := NU8Selection.publishResponse ss key.rank full result)
+  · apply bind_run (t := u) (a := NU8Selection.publishResponse ss key.rank full result
+        (NU8Selection.publicationPlan e.historical.execution ss.book key budget result))
     · apply bind_run run
       apply bind_run written
       rfl

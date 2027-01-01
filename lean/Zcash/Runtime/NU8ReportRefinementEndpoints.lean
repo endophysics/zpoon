@@ -168,18 +168,22 @@ private theorem installed_before_output {choose : IO α} {install report : α �
 /-- The actual acceptance invocation keeps the operation's chosen result
 in the owner ref before handing its observation to stdout. -/
 private theorem acceptance_install {p : NU8Acceptance.Providers} {c : Retained.Controller}
-    {action exchange r past basis pending command invocation frameBytes}
+    {action exchange r past basis pending command invocation frameBytes execution}
     {attempts : Attempts} {owner : IO.Ref (Retained.Controller × Option Retained.Pending)}
     {result : NU8Acceptance.Result} {s t u : World}
-    (chosen : NU8Acceptance.operate (NU8Acceptance.observedCheck p action c.session exchange attempts)
+    (chosen : NU8Acceptance.operate (NU8Acceptance.observedCheck p action c.session exchange attempts execution)
       c pending p.batch command s = .ok result t)
     (installed : (owner.set (result.outcome.published,result.pending) : IO Unit) t = .ok () u) :
+    let emit (next : NU8Acceptance.Result) : IO Unit :=
+      let plan := if execution.isSome && c.generation != next.outcome.published.generation then
+        NU8Acceptance.acceptancePlan c command next.outcome.progress else none
+      NU8Acceptance.reply basis r past next invocation frameBytes p.batch (some attempts) (plan := plan)
     publishThenReport (do
-      let next ← NU8Acceptance.operate (NU8Acceptance.observedCheck p action c.session exchange attempts)
+      let next ← NU8Acceptance.operate (NU8Acceptance.observedCheck p action c.session exchange attempts execution)
         c pending p.batch command
       owner.set (next.outcome.published,next.pending)
-      pure next) (fun next => NU8Acceptance.reply basis r past next invocation frameBytes p.batch (some attempts)) s =
-    match NU8Acceptance.reply basis r past result invocation frameBytes p.batch (some attempts) u with
+      pure next) emit s =
+    match emit result u with
     | .ok _ w => .ok result w
     | .error e w => .error e w :=
   installed_before_output chosen installed
@@ -196,7 +200,7 @@ private theorem selection_install {r state source old providers exchange tree me
       let next ← NU8Selection.operate r state source old providers attempts exchange tree memo action
       owner.set next.1
       pure next) (fun (next,response) => NU8Selection.report r next response invocation frameBytes (some attempts)) s =
-    match NU8Selection.report r result.1 result.2 invocation frameBytes (some attempts) u with
+    match NU8Selection.report r result.1 result.2 invocation frameBytes (some attempts) none u with
     | .ok _ w => .ok result w
     | .error e w => .error e w :=
   installed_before_output chosen installed

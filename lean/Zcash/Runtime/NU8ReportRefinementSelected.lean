@@ -48,8 +48,8 @@ returned retained controller, and successful publication uses its selected
 book, not the pre-command book or the ticket's requested candidate. -/
 def selectPublicationReport (replay : NU8Prefix.Replay) (before : NU8Selection.Session) (rank : Nat)
     (full : Bool) (result : Selection.Result) (invocation frameBytes : Nat)
-    (attempts : Option Attempts) : SelectedReport :=
-  let (next,response) := NU8Selection.publishResponse before rank full result
+    (attempts : Option Attempts) (inputs : Option Document := none) : SelectedReport :=
+  let (next,response) := NU8Selection.publishResponse before rank full result inputs
   ⟨NU8Selection.outcomeFrameData invocation next response, frameBytes,
     NU8Selection.reportDocument replay next response attempts⟩
 

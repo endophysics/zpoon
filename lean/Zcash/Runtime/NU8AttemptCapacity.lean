@@ -880,12 +880,13 @@ local macro "attempt_diag " result:ident " at " state:ident " using " hl:ident "
 /-- Name the common diagnostic continuation of every maintained worker arm
 for proof reduction. The adapter below checks its equality to each actual
 continuation; this is not a second runtime implementation. -/
-private def finishAttempt (p : NU8Acceptance.Providers) (localSinsemilla : Bool) (check : Action) (a : Setup)
+private def finishAttempt (p : NU8Acceptance.Providers) (session : Nat) (localSinsemilla : Bool) (check : Action) (a : Setup)
     (q : Scope) (traces : IO.Ref (Array Json)) (record : Option Recorder)
     (result : Except Failure (Ready q)) : IO (Except Failure (Ready q)) := do
   let logged ← a.log.get
-  let origin : NU8Acceptance.Fields := if logged.any (fun field => field.1 == "scope") then [] else
-    [("earlySource", .str (WireV7.Transport.encodeHex (Digest.sha q.input.cursor.bytes).val))]
+  let raw := NU8Prefix.sourceDigest q.input.cursor.bytes
+  let origin : NU8Acceptance.Fields := [("session",toJson session),("phase",.str "modern"),("raw",.str raw)] ++
+    (if logged.any (fun field => field.1 == "scope") then [] else [("earlySource",.str raw)])
   let fields := [("sapling",.arr (← a.sapling.get)),("action",.arr (← a.action.get)),
     ("stages",toJson (← a.stages.get))] ++ origin ++ logged
   let fields ← if p.localSapling.isSome then do
@@ -903,7 +904,8 @@ private def finishAttempt (p : NU8Acceptance.Providers) (localSinsemilla : Bool)
   let fields := if script.enabled then ("scriptMode",.str script.name) :: fields else fields
   let fields := NU8Acceptance.releaseOperations p check fields
   let details ← match result with
-    | .ok verified => pure [("status",.str "ok"),("charges",NU8Acceptance.charges verified.charges)]
+    | .ok verified => pure [("status",.str "ok"),("block",.str (Ready.after verified).tip.displayHex),
+        ("charges",NU8Acceptance.charges verified.charges)]
     | .error e => do
       NU8Acceptance.close p
       pure [("status",.str (NU8Acceptance.failure e).1),("reason",.str (NU8Acceptance.failure e).2)]
@@ -915,11 +917,11 @@ private def finishAttempt (p : NU8Acceptance.Providers) (localSinsemilla : Bool)
   | some emit => emit trace
   return result
 
-private theorem finish_at {live p localSinsemilla check a q traces record result start s}
+private theorem finish_at {live p session localSinsemilla check a q traces record result start s}
     {P : Except Failure (Ready q) → Prop} (e : Effects p live) (output : RecordOutput live traces record)
     (path : DiagnosticReach e.refs start s) (initial : live s) (post : P result)
     (cleanup : ErrorCleanup e.refs p result start) :
-    At (finishAttempt p localSinsemilla check a q traces record result) s (fun r t => live t ∧ P r) := by
+    At (finishAttempt p session localSinsemilla check a q traces record result) s (fun r t => live t ∧ P r) := by
   unfold finishAttempt
   attempt_diag result at s using initial, post, cleanup providers p, e recording record, output, traces via path
 
@@ -991,14 +993,14 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {check : Action} {ses
     intro result w ⟨hw,hr,cleanup⟩
     cases jubjubMode : p.localRedJubjub
     · simp only [jubjubMode,Bool.false_eq_true,↓reduceIte,io_pure_bind]
-      change At (finishAttempt p p.localSinsemilla (some ck) a q traces record result) w _
+      change At (finishAttempt p session p.localSinsemilla (some ck) a q traces record result) w _
       exact finish_at e output .here hw hr cleanup
     · simp only [jubjubMode,Bool.false_eq_true,↓reduceIte,io_pure_bind,NU8Acceptance.Log.modify]
       apply append_diagnostic_read e.refs .here hw
       intro _ u reached hu
       apply append_diagnostic_update e.refs reached hu fieldsOwned
       intro t noted ht
-      change At (finishAttempt p p.localSinsemilla (some ck) a q traces record result) t _
+      change At (finishAttempt p session p.localSinsemilla (some ck) a q traces record result) t _
       exact finish_at e output noted ht hr cleanup
   | none =>
     simp only [hc,Option.map_none,Option.isSome_none,Bool.false_or,Option.isNone_none,Bool.true_and,id_eq]
@@ -1014,19 +1016,19 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {check : Action} {ses
       rw [show (p.localSinsemilla || p.redpallas.isSome) = Setup.postPallas p from rfl]
       cases jubjubMode : p.localRedJubjub <;> cases pallasMode : Setup.postPallas p <;>
         simp only [jubjubMode,pallasMode,Bool.false_eq_true,↓reduceIte,io_pure_bind,NU8Acceptance.Log.modify]
-      · change At (finishAttempt p p.localSinsemilla none a q traces record result) w _
+      · change At (finishAttempt p session p.localSinsemilla none a q traces record result) w _
         exact finish_at e output .here hw hr cleanup
       · apply append_diagnostic_read e.refs .here hw
         intro _ u reached hu
         apply append_diagnostic_update e.refs reached hu fieldsOwned
         intro t noted ht
-        change At (finishAttempt p p.localSinsemilla none a q traces record result) t _
+        change At (finishAttempt p session p.localSinsemilla none a q traces record result) t _
         exact finish_at e output noted ht hr cleanup
       · apply append_diagnostic_read e.refs .here hw
         intro _ u reached hu
         apply append_diagnostic_update e.refs reached hu fieldsOwned
         intro t noted ht
-        change At (finishAttempt p p.localSinsemilla none a q traces record result) t _
+        change At (finishAttempt p session p.localSinsemilla none a q traces record result) t _
         exact finish_at e output noted ht hr cleanup
       · apply append_diagnostic_read e.refs .here hw
         intro _ u reached hu
@@ -1036,7 +1038,7 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {check : Action} {ses
         intro _ v seen hv
         apply append_diagnostic_update e.refs seen hv fieldsOwned
         intro z final hz
-        change At (finishAttempt p p.localSinsemilla none a q traces record result) z _
+        change At (finishAttempt p session p.localSinsemilla none a q traces record result) z _
         exact finish_at e output final hz hr cleanup
     · have notLocal := Bool.eq_false_iff.mpr localAuth
       simp only [notLocal,Bool.false_eq_true,↓reduceIte]
@@ -1049,7 +1051,7 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {check : Action} {ses
           Option.isNone_none,Bool.true_and] at entered
         apply entered.bind
         intro result w ⟨hw,hr,cleanup⟩
-        change At (finishAttempt p p.localSinsemilla none a q traces record result) w _
+        change At (finishAttempt p session p.localSinsemilla none a q traces record result) w _
         exact finish_at e output .here hw hr cleanup
       · have notGate := Bool.eq_false_iff.mpr gate
         simp only [notGate,Bool.false_eq_true,↓reduceIte]
@@ -1066,7 +1068,7 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {check : Action} {ses
               comparison,Option.isSome_none,Option.isNone_none,Bool.true_and,Bool.or_false] at entered
             apply entered.bind
             intro result w ⟨hw,hr,cleanup⟩
-            change At (finishAttempt p false none a q traces record result) w _
+            change At (finishAttempt p session false none a q traces record result) w _
             exact finish_at e output .here hw hr cleanup
           | some f =>
             simp only [comparison,actionMode.comparison f comparison,io_bind_assoc]
@@ -1085,7 +1087,7 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {check : Action} {ses
             intro _ u reached hu
             apply append_diagnostic_update e.refs reached hu fieldsOwned
             intro v noted hv
-            change At (finishAttempt p false none a q traces record result) v _
+            change At (finishAttempt p session false none a q traces record result) v _
             exact finish_at e output noted hv hr cleanup
         | true =>
           simp only [h,↓reduceIte,EarlyReturn.runK,io_bind_assoc,ProtocolSinsemilla.validateM]
@@ -1105,7 +1107,7 @@ private theorem ordinary_run {p : NU8Acceptance.Providers} {check : Action} {ses
           intro _ u reached hu
           apply append_diagnostic_update e.refs reached hu fieldsOwned
           intro v noted hv
-          change At (finishAttempt p true none a q traces record result) v _
+          change At (finishAttempt p session true none a q traces record result) v _
           exact finish_at e output noted hv hr cleanup
 
 /-- Snapshot the actual handle once. An installed but disabled owner does
@@ -1314,12 +1316,7 @@ private def attemptedRow (session : Nat) (q : Scope) (checked : Except Failure (
     (record : Option Report.AttemptRecord) : Report.AttemptRecord :=
   match record with
   | some row => row
-  | none => ⟨Json.mkObj [
-    ("session",toJson session),("generation",toJson q.input.job),("height",toJson (q.before.height + 1)),
-    ("parent",toJson q.before.tip.displayHex),("receivedAt",toJson q.receivedAt),
-    ("profile",toJson q.before.profile.profileSha256),
-    ("earlySource",toJson (WireV7.Transport.encodeHex (Digest.sha q.input.cursor.bytes).val)),
-    ("status",toJson (match checked with | .error e => (NU8Acceptance.failure e).1 | .ok _ => "ok"))],[]⟩
+  | none => NU8Acceptance.fallbackAttempt session q checked
 
 /-- Allocations made by the live acceptance wrapper before it enters the
 selected checker. -/

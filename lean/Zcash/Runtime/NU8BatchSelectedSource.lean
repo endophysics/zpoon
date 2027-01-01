@@ -25,7 +25,7 @@ abbrev ReachedBatchCapacity (live : World → Prop) (p : NU8Acceptance.Providers
     ∀ u, live u → CollectReached b.ordinary q start c x.header u →
     ∀ (d : BatchDelivery live config p h check mode lock bp r u) pool limits trace token v,
     BatchWireAt config p h check mode bp u pool d.coins d.scripts limits trace token v → live v →
-    Transport.MixedItems bp.mixed bp.shielded
+    Transport.MixedItems bp.mixed (Transport.residualJobs p.localSapling.isSome check.isSome bp.shielded)
         (min NU8MixedShieldedWire.productionLimits.itemBound limits.itemBound) ∧
       Transport.MixedOwners bp.mixed ∧
       (lock.state v).owner.issued.size ≤ h.cap ∧
@@ -62,6 +62,24 @@ theorem ReachedBatchCapacity.funded {live p h mode lock check session q x plan r
       simpa only [BatchSchedule.ordinaryRequests,BatchSchedule.localRequests,Option.isSome_none,
         Option.isSome_some,Bool.false_eq_true,↓reduceIte] using built
 
+/-- A no-send local Action batch still needs funded groups on its live owner.
+The item bound and request/reply byte settings are unrestricted because no
+slot enters the native encoder. This applies to strict and conditional
+group execution without assuming a successful batch result. -/
+theorem funded_local_batch_no_send {p : NU8Acceptance.Providers} {check bp limits h lock s}
+    (selected : ∀ job ∈ bp.shielded, Transport.localSlot p.localSapling.isSome true job = true)
+    (issued : (lock.state s).owner.issued.size ≤ h.cap)
+    (room : Covers (BatchSchedule.available h lock s)
+      (BatchSchedule.reservation h (BatchSchedule.groups bp true p.localSapling.isSome))) :
+    NU8AttemptCapacity.batchGroups p (some check) bp limits =
+      .ok (BatchSchedule.groups bp true p.localSapling.isSome) ∧
+    NU8AttemptCapacity.Funded h lock (BatchSchedule.groups bp true p.localSapling.isSome) s ∧
+    (Transport.batchMixedExtent bp p.localSapling.isSome true []).replies.bytes = 0 := by
+  obtain ⟨requests,built,_,_,_,reply,_⟩ := Transport.batch_no_send (limits := limits) (rows := []) selected
+  obtain ⟨groups,funded⟩ := BatchSchedule.source_funded (p := p) (check := some check)
+    (rows := requests) (by exact built) issued room
+  exact ⟨groups,funded,congrArg Extent.bytes reply⟩
+
 /-- The capacity and availability laws for the enabled branch of a recorded
 modern edge. Both rounds start after the actual mode read. -/
 structure ModernBatchEdge (live : World → Prop) (atWorld : World) (m : Meaning) (s : State)
@@ -69,12 +87,11 @@ structure ModernBatchEdge (live : World → Prop) (atWorld : World) (m : Meaning
     (x : Prescription) (p : NU8Acceptance.Providers) (old : BranchProbe.Providers)
     (action : Action) (attempts : Report.Attempts)
     (memo : Option (IO.Ref ProtocolSinsemilla.Memo)) (budget session job : Nat) (host : Vector)
-    (plan : MixedShielded.Plan) (r : Answers) (rows : List (Nat × Json))
+    (plan : MixedShielded.Plan) (r : Answers)
     (h : NU8BatchOwner.Handle) (mode : Parallel.SpendBatch.Mode) (lock : NU8BatchOwner.LockModel h) : Prop where
   run : ∀ u, ModernStart atWorld u → live u → BatchSelection p h mode live u ∧
     (∀ entry, NU8BatchOwner.mode h u = .ok (some mode) entry → Nonempty (RoundSetup p live entry job))
-  coordinates : wholeLocal p action = false → Transport.OldCoordinates plan raw.raw.size
-  cover : Covers host (workerNeed m s g raw i p action session job plan r rows)
+  cover : Covers host (workerBaseNeed m s g raw i p action session job plan r)
   spool : ModernSpool live attempts (modernPreparation old p action memo budget session (scope s g raw)) atWorld host
   primitives : CoveredWorker host p action m (scope s g raw) i.block session job plan r →
     ∀ u, ModernStart atWorld u → BatchPrimitives live p h mode action session m (scope s g raw) x u job
@@ -90,27 +107,23 @@ structure ModernBatchEdge (live : World → Prop) (atWorld : World) (m : Meaning
 /-- A funded enabled batch reaches the real recorded validator, including
 its one-shot live claim and retirement, with the original prescribed
 source successor and conditional observations in the same owner's ledger. -/
-theorem reached_batch_source_at {m s g raw i trees mmr plan r rows live p action session old attempts memo budget
+theorem reached_batch_source_at {m s g raw i trees mmr plan r live p action session old attempts memo budget
     atWorld job host h mode lock}
     (domain : SupportedSource m s g raw i)
     (valid : SourceAllowed m s g raw i p.scripts.pq.identity)
     (source : Admitted m (scope s g raw) (i.fill trees mmr) plan p.scripts.pq.identity r)
-    (projected : wholeLocal p action = false →
-      (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows)
     (room : g < budget) (ready : ModernReady p)
     (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (actionMode : ActionMode p action)
     (profile : Profile p (scope s g raw)) (effects : Effects p live)
     (edge : ModernBatchEdge live atWorld m s g raw i (i.fill trees mmr) p old action attempts memo budget session job
-      host plan r rows h mode lock)
+      host plan r h mode lock)
     (initial : live atWorld) :
     At ((recordedValidators old p action attempts id (fun _ => none) memo budget).modern session (scope s g raw))
       atWorld (fun result next => live next ∧
         ∃ out, result = .ok out ∧ out.after = (i.fill trees mmr).after s ∧ Source m (scope s g raw) out.after ∧
           (mode = .strict → out.assurance.entries = []) ∧
           ∃ retiredAt, ∀ e ∈ out.assurance.entries, (lock.state retiredAt).HasEntry e) := by
-  have native := fun compat => domain.native_of_coordinates source.obligations.schedule
-    (edge.coordinates compat) (projected compat)
-  have covered := worker_covered domain source.obligations.schedule.prepared projected native edge.cover
+  have covered := worker_covered domain source.obligations.schedule.prepared edge.cover
   have successor := (source.successor domain.faithful domain.initialS domain.initialM valid.time).2
   apply reached_modern room _ edge.spool
   refine prepared_modern (old := old) (action := action) (memo := memo) (session := session)
@@ -136,21 +149,19 @@ theorem reached_batch_source_at {m s g raw i trees mmr plan r rows live p action
 /-- Derive the selected local witness from its primitive source judgments
 before using the enabled recorded path. A conditional row is still
 provided by the actual batched wire, not by the local evidence conversion. -/
-theorem reached_local_batch_source_at {m s g raw i trees mmr plan r rows live p action session old attempts memo budget
+theorem reached_local_batch_source_at {m s g raw i trees mmr plan r live p action session old attempts memo budget
     atWorld job host h mode lock}
     (domain : SupportedSource m s g raw i)
     (valid : SourceAllowed m s g raw i p.scripts.pq.identity)
     (source : Admitted m (scope s g raw) (i.fill trees mmr) plan p.scripts.pq.identity r)
     (localSource : NU8SelectedEvidence.Realization m p.localSapling action plan)
-    (projected : wholeLocal p action = false →
-      (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows)
     (room : g < budget) (ready : ModernReady p)
     (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (actionMode : ActionMode p action)
     (profile : Profile p (scope s g raw)) (effects : Effects p live)
     (edge : ∀ selected, NU8SelectedEvidence.Selected m p.localSapling action session (scope s g raw)
       (i.fill trees mmr) plan p.scripts.pq.identity r selected →
       ModernBatchEdge live atWorld m s g raw i (i.fill trees mmr) p old action attempts memo budget session job
-        host plan selected rows h mode lock)
+        host plan selected h mode lock)
     (initial : live atWorld) :
     At ((recordedValidators old p action attempts id (fun _ => none) memo budget).modern session (scope s g raw))
       atWorld (fun result next => live next ∧
@@ -158,7 +169,7 @@ theorem reached_local_batch_source_at {m s g raw i trees mmr plan r rows live p 
           (mode = .strict → out.assurance.entries = []) ∧
           ∃ retiredAt, ∀ e ∈ out.assurance.entries, (lock.state retiredAt).HasEntry e) := by
   obtain ⟨selected,witness⟩ := localSource.admitted session source
-  exact reached_batch_source_at domain valid witness.admitted projected room ready noConflict actionMode
+  exact reached_batch_source_at domain valid witness.admitted room ready noConflict actionMode
     profile effects (edge selected witness) initial
 
 end Zcash.Runtime.NU8Capacity.Selection

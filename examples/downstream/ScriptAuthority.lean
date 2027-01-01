@@ -93,24 +93,40 @@ private def modernCases (v6 : Bool) : IO Unit := do
       | throw (IO.userError "prohibited digest did not stop at the attempt")
     unless cause == failure && c.site.opcode == 172 && (VM.makeTrial c).tag == tag do
       throw (IO.userError "wrong reached signing refusal")
-  let tx ← decode (txBytes 1 out)
-  let ([.attempt _, .verify _ _ false], .ok ()) ← input policy tx previous 0
-    | throw (IO.userError "legal digest did not reach false ECDSA then NOT")
+  for tag in [1, 3, 0x83] do
+    let tx ← decode (txBytes tag out)
+    let ([.attempt _, .verify _ _ false], .ok ()) ← input policy tx previous 0
+      | throw (IO.userError "legal digest did not reach false ECDSA then NOT")
+  unless v6 do
+    let disputed ← bytes "98a119f9"
+    let raw := txBytes 1 out
+    let wrongBranch ← decode (raw.extract 0 8 ++ disputed ++ raw.extract 12 raw.size)
+    unless !ScriptExecution.admittedAt policy.era (ScriptDigest.TxView.ofView policy.era wrongBranch) do
+      throw (IO.userError "serialized V5 prose literal admitted as NU5")
 
-/-- A public consumer of the installed-edge readback as well as the concrete
-local component above. Successful replacement supplies `ScriptOccurrence`
-through `published_input`, not through a source-literal premise. -/
-example {p : Interpreters} {edge : Edge} {v : Zcash.Transaction.V4.View}
-    {n i dto wire} (occurrence : ScriptOccurrence p edge ScriptLocal.primitives n dto (.v4 v) i wire)
-    (era : sourceEraAt edge.before.profile.consensus (edge.before.height + 1) = some .nu5) :
-    ∃ (previous : List Output) (coin : Output) (events : List VM.Event),
-      previous[i]? = some coin ∧ ∀ (j : Nat) (trial : VM.Trial) digest valid,
-        events[j]? = some (VM.Event.verify trial digest valid) →
-        ∃ d : Zcash.Primitives.Blake2b256.Digest, d.val = digest ∧
-          Zcash.Transaction.SignatureDigest.V4.DigestSpec p.blake v
-            ⟨0xc2d6d0b4, UInt32.ofNat trial.tag.toNat, .transparent i trial.candidate.site.program coin.value⟩ d ∧
-          valid = ScriptLocal.primitives.verify trial.candidate.key trial.der digest :=
-  occurrence.nu5_v4_digest era
+/-- The mixed-authorization client reads the verification at its actual
+receipt, input and event positions. The receipt slot is in the filtered
+schedule; the spent coin comes from preparation, not from the caller. -/
+example {p : Interpreters} {state edge} {slot i j : Nat} {job : Job}
+    {v : Zcash.Transaction.V4.View} {wire : Zcash.Transaction.Transparent.Wire.InputView}
+    {transcript : ScriptTranscript} {row : ScriptInput} {trial : VM.Trial} {digest : ByteArray} {valid : Bool}
+    (observed : LocalStateObserved p state (.actionFull true) edge) (prior : StateInvariant edge.before)
+    (era : sourceEraAt edge.before.profile.consensus (edge.before.height + 1) = some .nu5)
+    (scheduled : ((MixedBlockValidation.ReceiptMode.actionFull true).jobs edge.result.checked.scope)[slot]? = some job)
+    (selected : state.owner job.kind = .scripts)
+    (original : edge.result.commitments.projection.view.transactions[job.txIndex]? = some (.v4 v))
+    (found : (Zcash.Transaction.Supported.View.v4 v).inputs[i]? = some wire)
+    (returned : edge.result.receipts[slot]?.bind Receipt.scriptExecution = some transcript)
+    (atInput : transcript.inputs[i]? = some row)
+    (atTrial : row.events[j]? = some (VM.Event.verify trial digest valid)) :
+    ∃ (coin : Output) (d : Zcash.Primitives.Blake2b256.Digest),
+      job.previousOutputs[i]? = some coin ∧ d.val = digest ∧
+      Zcash.Transaction.SignatureDigest.V4.DigestSpec LocalScript.blake v
+        ⟨0xc2d6d0b4, UInt32.ofNat trial.tag.toNat, .transparent i trial.candidate.site.program coin.value⟩ d ∧
+      valid = LocalScript.primitives.verify trial.candidate.key trial.der digest := by
+  obtain ⟨coin, _, _, _, _, _, _, d, _, input, _, _, _, exactDigest, spec, verified⟩ :=
+    observed.nu5_v4_digest prior era scheduled selected original found returned atInput atTrial
+  exact ⟨coin, d, input.spent, exactDigest, spec, verified⟩
 
 public def main : IO Unit := do
   nu5V4

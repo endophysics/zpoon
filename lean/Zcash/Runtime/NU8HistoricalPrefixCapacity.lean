@@ -52,6 +52,8 @@ structure RawGenesisSetup (profileBytes raw : ByteArray) (overlay : Bool) (cut :
     (setup : ReplaySetup) : Prop where
   admission : ∃ a, admitReplay profileBytes overlay cut = .ok a ∧
     setup.deployment = a.deployment ∧ setup.consensus = a.consensus ∧ setup.last = a.last
+  checked : ∃ execution, setup.providers.execution = some execution ∧
+    LocalReplayAdmission execution ⟨setup.consensus, setup.deployment, setup.last⟩
   initialized : LocalHeader.initializeGenesis setup.deployment raw = .ok setup.initial
   genesis : LocalHeader.GenesisSource setup.deployment raw setup.initial
 
@@ -61,44 +63,61 @@ theorem RawGenesisSetup.coordinates {profileBytes raw overlay cut setup}
   obtain ⟨_,_,_,_,_,origin,_⟩ := source.genesis.original
   exact ⟨origin.2.1, origin.1⟩
 
-open Lean in
 /-- The selected startup computes the founding state from the admitted
-profile and raw genesis. Only the two reads and the exact allocation call
-are operational obligations; no successful initializer is supplied. -/
-theorem prepareLocalReplay_complete {input rawGenesis overlay cut supervision keys sprout phgr execution
-    profileBytes raw a s} {live : World → Prop}
-    (profile : At (IO.FS.readBinFile input.profile) s (fun bytes t => bytes = profileBytes ∧ live t))
+profile and raw genesis before the key acquisition calls. -/
+theorem openLocalReplay_complete {profilePath rawGenesis overlay cut execution profileBytes raw a s}
+    {live : World → Prop}
+    (profile : At (IO.FS.readBinFile profilePath) s (fun bytes t => bytes = profileBytes ∧ live t))
     (admitted : admitReplay profileBytes overlay cut = .ok a)
-    (selected : execution.checkProfile a.deployment = .ok ())
+    (supported : ∃ checked, checkLocalReplay execution a = .ok checked)
     (genesis : LocalHeader.GenesisInput a.deployment raw)
     (readRaw : ∀ t, live t → At (IO.FS.withFile rawGenesis .read fun file =>
-      file.read (USize.ofNat (Zcash.Types.maxBlockBytes + 1))) t (fun bytes u => bytes = raw ∧ live u))
-    (allocate : ∀ t, live t → At (allocateLocalReplayProviders supervision keys sprout phgr execution) t
-      (fun _ u => live u)) :
-    At (prepareLocalReplay input rawGenesis overlay cut supervision keys sprout phgr execution) s
-      (fun setup t => live t ∧ setup.providers.execution = some execution ∧
-        setup.providers.localSapling = some keys ∧ RawGenesisSetup profileBytes raw overlay cut setup) := by
+      file.read (USize.ofNat (Zcash.Types.maxBlockBytes + 1))) t (fun bytes u => bytes = raw ∧ live u)) :
+    At (openLocalReplay profilePath rawGenesis overlay cut execution) s
+      (fun opening t => live t ∧ admitReplay profileBytes overlay cut = .ok opening.admission ∧
+        LocalHeader.initializeGenesis opening.admission.deployment raw = .ok opening.initial ∧
+        LocalHeader.GenesisSource opening.admission.deployment raw opening.initial) := by
+  obtain ⟨checked,supported⟩ := supported
   obtain ⟨state, initialized, source⟩ := LocalHeader.initializeGenesis_complete genesis
   obtain ⟨_,_,_,_,_,origin,_⟩ := source.original
-  unfold prepareLocalReplay
+  unfold openLocalReplay
   apply profile.bind
   intro bytes t ⟨rfl, ht⟩
   rw [admitted]
   change At ((pure a : IO Admission) >>= _) t _
-  apply (At.pure (post := fun a' t' => a' = a ∧ live t') ⟨rfl,ht⟩).bind
-  rintro admittedProfile u ⟨same,hu⟩
+  refine (At.pure (post := fun a' t' => a' = a ∧ live t') ⟨rfl,ht⟩).bind ?_
+  rintro admittedProfile u ⟨sameAdmission,hu⟩
   subst admittedProfile
-  rw [selected]
-  apply (readRaw u hu).bind
-  intro genesisBytes u ⟨sameBytes, hu⟩
+  rw [supported]
+  change At ((pure checked : IO _) >>= _) u _
+  refine (At.pure (post := fun c v => c = checked ∧ live v) ⟨rfl,hu⟩).bind ?_
+  rintro checkedProfile v ⟨sameCheck,hv⟩
+  subst checkedProfile
+  apply (readRaw v hv).bind
+  rintro genesisBytes w ⟨sameBytes,hw⟩
   subst genesisBytes
   change localGenesis a raw = .ok state at initialized
   rw [initialized]
-  refine At.bind (p := fun st v => st = state ∧ live v) (At.pure ⟨rfl,hu⟩) ?_
-  rintro st w ⟨sameState,hw⟩
+  refine At.bind (p := fun st v => st = state ∧ live v) (At.pure ⟨rfl,hw⟩) ?_
+  rintro st z ⟨sameState,hz⟩
   subst st
   simp only [origin.1, decide_true, ↓reduceIte]
-  obtain ⟨p,v,ran,hv⟩ := allocate w hw
+  exact At.pure ⟨hz,rfl,initialized,source⟩
+
+/-- Allocation keeps the admitted cut and its deployment/tree evidence attached
+to the exact providers and founding state. It performs no startup reads. -/
+theorem prepareLocalReplay_complete {supervision keys sprout phgr execution profileBytes raw overlay cut s}
+    {opening : LocalReplayOpening execution} {live : World → Prop} (initial : live s)
+    (admitted : admitReplay profileBytes overlay cut = .ok opening.admission)
+    (initialized : LocalHeader.initializeGenesis opening.admission.deployment raw = .ok opening.initial)
+    (source : LocalHeader.GenesisSource opening.admission.deployment raw opening.initial)
+    (allocate : ∀ t, live t → At (allocateLocalReplayProviders supervision keys sprout phgr execution) t
+      (fun _ u => live u)) :
+    At (prepareLocalReplay opening supervision keys sprout phgr) s
+      (fun setup t => live t ∧ setup.providers.execution = some execution ∧
+        setup.providers.localSapling = some keys ∧ RawGenesisSetup profileBytes raw overlay cut setup) := by
+  unfold prepareLocalReplay
+  obtain ⟨p,v,ran,hv⟩ := allocate s initial
   refine At.bind (p := fun returned z => returned = p ∧ z = v) ⟨p,v,ran,rfl,rfl⟩ ?_
   rintro returned z ⟨sameProvider,sameWorld⟩
   subst returned z
@@ -108,7 +127,8 @@ theorem prepareLocalReplay_complete {input rawGenesis overlay cut supervision ke
   obtain ⟨_,_,_,tail⟩ := BranchProbe.returned_bind tail
   obtain ⟨_,_,_,tail⟩ := BranchProbe.returned_bind tail
   obtain ⟨rfl,_⟩ := EST.Out.ok.inj tail
-  exact At.pure ⟨hv, rfl, rfl, ⟨⟨a,admitted,rfl,rfl,rfl⟩,initialized,source⟩⟩
+  exact At.pure ⟨hv, rfl, rfl,
+    ⟨⟨opening.admission,admitted,rfl,rfl,rfl⟩,⟨execution,rfl,opening.checked⟩,initialized,source⟩⟩
 
 abbrev HistoricalPrefixSupply := BranchProbe.Providers → HistoricalUse →
   Option BranchProbe.ActionPolicy → Branch.Controller → Branch.Candidate → World → Prop

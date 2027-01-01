@@ -218,15 +218,16 @@ def workerPaths (options : WorkerOptions) (args : List String) : Except String W
 
 def prepareWorkerReplay (options : WorkerOptions) (paths : WorkerPaths) (cut : Option Nat)
     (supervision : Option NoteTree.Supervision) : IO NU8Prefix.ReplaySetup := do
-  let sprout ← JoinSplitProofs.initializeRoute options.authorization.sproutGroth16
-  let sapling ← options.authorization.saplingKeys
   match options.startup with
   | some startup =>
-    let some keys := sapling | throw (IO.userError "local Sapling authorization unavailable")
+    let opening ← NU8Prefix.openLocalReplay startup.profile startup.raw options.legacyH600 cut startup.config
+    let sprout ← JoinSplitProofs.initializeRoute options.authorization.sproutGroth16
+    let some keys ← options.authorization.saplingKeys | throw (IO.userError "local Sapling authorization unavailable")
     let phgr ← JoinSplitProofs.initializePhgrRoute startup.config.authorization.sproutPhgr
-    let historical := {paths.historical with profile := startup.profile}
-    NU8Prefix.prepareLocalReplay historical startup.raw options.legacyH600 cut supervision keys sprout phgr startup.config
+    NU8Prefix.prepareLocalReplay opening supervision keys sprout phgr
   | none =>
+    let sprout ← JoinSplitProofs.initializeRoute options.authorization.sproutGroth16
+    let sapling ← options.authorization.saplingKeys
     NU8Prefix.prepareReplay paths.historical options.legacyH600 cut supervision options.localPedersen
       options.script sapling sprout options.signatures
 
@@ -741,8 +742,9 @@ private def attemptWithAction (p : Providers) (session : Nat) (traces : IO.Ref (
     | none => run (validateM selected q)
     | some check => observed (fun log => validateM (check log selected) q)
   let logged ← log.get
-  let origin : Fields := if logged.any (fun field => field.1 == "scope") then [] else
-    [("earlySource", .str (encodeHex (Digest.sha q.input.cursor.bytes).val))]
+  let raw := NU8Prefix.sourceDigest q.input.cursor.bytes
+  let origin : Fields := [("session",toJson session),("phase",.str "modern"),("raw",.str raw)] ++
+    (if logged.any (fun field => field.1 == "scope") then [] else [("earlySource",.str raw)])
   let fields := [("sapling",.arr (← s.get)),("action",.arr (← a.get)),
     ("stages",toJson (← stages.get))] ++ origin ++ logged
   let fields ← if p.localSapling.isSome then do
@@ -760,7 +762,8 @@ private def attemptWithAction (p : Providers) (session : Nat) (traces : IO.Ref (
   let fields := if script.enabled then ("scriptMode",.str script.name) :: fields else fields
   let fields := releaseOperations p (localAction.map Prod.fst) fields
   let details ← match result with
-    | .ok verified => pure [("status",.str "ok"),("charges",charges verified.charges)]
+    | .ok verified => pure [("status",.str "ok"),("block",.str (Ready.after verified).tip.displayHex),
+        ("charges",charges verified.charges)]
     | .error e => do
       close p
       pure [("status",.str (failure e).1),("reason",.str (failure e).2)]
@@ -1035,31 +1038,63 @@ private def replyFields (basis : String) (r : NU8Prefix.Replay) (past : Zcash.Ch
     (result : Result) (rows diagnostics : Document) : List (String × Document) :=
   let outcome := result.outcome
   let c := outcome.published
-  let (mode,height) := match c.active.state with
-    | .historical s => ("historical",s.height)
-    | .modern s => ("modern",s.height)
+  let (mode,height,tip) := match c.active.state with
+    | .historical s => ("historical",s.height,s.tip.displayHex)
+    | .modern s => ("modern",s.height,s.tip.displayHex)
   let (kind,detail) := outcome.failure.elim (result.status,"") failure
   [("basis",value basis),("status",value kind),("reason",value detail),
     ("session",value c.session),("generation",value c.generation),("phase",value mode),("height",value height),
+    ("tip",value tip),
     ("issued",array fun emit => do for edge in c.active.records do emit (value edge.issued)),
     ("progress",value outcome.progress),("observed",NU8Prefix.observe r c.active.state),
     ("attempts",rows),("diagnostics",diagnostics),("announced",value result.announced),
     ("monetary",NU8MonetaryReadback.report past past c.active.state c.active.records)]
 
+private def acceptancePlan (c : Retained.Controller) (command : Except Failure Operation)
+    (progress : Nat) : Option Document := do
+  let .ok command := command | none
+  let (op,base,blocks) ← match command with
+    | .change ids blocks => do
+      let keys ← (Retained.selectHandles c ids).toOption
+      pure ("switch",(keys.getLast?.map (·.parent)).getD c.active.state,blocks)
+    | .resume block => pure ("resume",c.active.state,[block])
+    | _ => none
+  let before := base.view
+  return NU8Prefix.attemptPlan [c.session,c.generation] op before.height before.tip.displayHex
+    blocks.length (array fun emit => do
+      let mut remaining := progress + 1
+      for block in blocks do
+        if remaining == 0 then break
+        emit (NU8Prefix.attemptInput block)
+        remaining := remaining - 1)
+
 private def replyDocument (basis : String) (r : NU8Prefix.Replay) (past : Zcash.Chain.Historical.Branch.Path)
     (result : Result) (batch : Option NU8BatchOwner.Handle)
-    (attempts : Option Report.Attempts) (execution : Option ExecutionConfig := none) : Document := fun write => do
+    (attempts : Option Report.Attempts) (execution : Option ExecutionConfig := none)
+    (plan : Option Document := none) : Document := fun write => do
   let assurance ← assuranceFields batch result.outcome.published.active.records
   let (rows, diagnostics) ← match attempts with
     | none => pure (Report.emptyAttempts, Report.emptyDiagnostics)
     | some a => a.snapshot
-  object (replyFields basis r past result rows diagnostics ++ assurance ++ NU8Prefix.executionFields r execution) write
+  object (replyFields basis r past result rows diagnostics ++ assurance ++
+    plan.toList.map ("attemptPlan", ·) ++ NU8Prefix.executionFields r execution) write
 
 private def reply (basis : String) (r : NU8Prefix.Replay) (past : Zcash.Chain.Historical.Branch.Path)
     (result : Result) (invocation frameBytes : Nat) (batch : Option NU8BatchOwner.Handle)
-    (attempts : Option Report.Attempts := none) (execution : Option ExecutionConfig := none) : IO Unit :=
+    (attempts : Option Report.Attempts := none) (execution : Option ExecutionConfig := none)
+    (plan : Option Document := none) : IO Unit :=
   Report.deliver (outcomeFrameData invocation result) frameBytes
-    (replyDocument basis r past result batch attempts execution)
+    (replyDocument basis r past result batch attempts execution plan)
+
+private def fallbackAttempt (session : Nat) (q : Scope) (checked : Except Failure (Ready q)) :
+    Report.AttemptRecord :=
+  let raw := NU8Prefix.sourceDigest q.input.cursor.bytes
+  ⟨Json.mkObj [
+    ("session",toJson session),("generation",toJson q.input.job),("height",toJson (q.before.height + 1)),
+    ("parent",toJson q.before.tip.displayHex),("receivedAt",toJson q.receivedAt),
+    ("profile",toJson q.before.profile.profileSha256),("phase",toJson "modern"),
+    ("raw",toJson raw),("earlySource",toJson raw),
+    ("status",toJson (match checked with | .error e => (failure e).1 | .ok _ => "ok"))],[]⟩
 
 private def observedCheck (p : Providers) (action : Option ActionCheck) (session : Nat)
     (exchange : ExchangeMap) (attempts : Report.Attempts)
@@ -1069,12 +1104,7 @@ private def observedCheck (p : Providers) (action : Option ActionCheck) (session
   let checked ← attemptRecordAuthorized p action session trace (record.set ∘ some) exchange q
   let row := match ← record.get with
     | some row => row
-    | none => ⟨Json.mkObj [
-      ("session",toJson session),("generation",toJson q.input.job),("height",toJson (q.before.height + 1)),
-      ("parent",toJson q.before.tip.displayHex),("receivedAt",toJson q.receivedAt),
-      ("profile",toJson q.before.profile.profileSha256),
-      ("earlySource",toJson (encodeHex (Digest.sha q.input.cursor.bytes).val)),
-      ("status",toJson (match checked with | .error e => (failure e).1 | .ok _ => "ok"))],[]⟩
+    | none => fallbackAttempt session q checked
   if ← attempts.record (NU8Prefix.withAttemptFields execution row) then return checked
   close p
   return .error (.operational "attempt spool")
@@ -1111,7 +1141,9 @@ def serve (p : Providers) (action : Option ActionCheck) (exchange : ExchangeMap)
         let result ← operate (observedCheck p action c.session exchange attempts execution) c pending p.batch command
         installed.set (result.outcome.published,result.pending)
         return result) fun result =>
-          reply label replay past result invocation width p.batch (some attempts)
+          let plan := if execution.isSome && c.generation != result.outcome.published.generation then
+            acceptancePlan c command result.outcome.progress else none
+          reply label replay past result invocation width p.batch (some attempts) (plan := plan)
     invocation := invocation + 1
   return (← installed.get).1
 

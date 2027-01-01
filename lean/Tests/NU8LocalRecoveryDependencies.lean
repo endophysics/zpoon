@@ -2789,9 +2789,11 @@ import all Zcash.Primitives.Sinsemilla.EmptyRootCheck
 import all Zcash.Primitives.Sinsemilla.Kernel
 import all Zcash.Runtime.FeesProfile
 import all Zcash.Runtime.Historical.AuthorizationMode
+import all Zcash.Runtime.Historical.BlakeEnvelopeCapacity
 import all Zcash.Runtime.Historical.BranchAttemptReport
 import all Zcash.Runtime.Historical.BranchAuthorizationReport
 import all Zcash.Runtime.Historical.BranchDiagnostics
+import all Zcash.Runtime.Historical.BranchIO
 import all Zcash.Runtime.Historical.BranchReplay
 import all Zcash.Runtime.Historical.BranchReport
 import all Zcash.Runtime.Historical.BranchRuntime
@@ -2811,6 +2813,8 @@ import all Zcash.Runtime.Historical.RedJubjub.Gate
 import all Zcash.Runtime.Historical.SaplingTree
 import all Zcash.Runtime.Historical.SaplingTreePureReplay
 import all Zcash.Runtime.Historical.ScriptBackend
+import all Zcash.Runtime.Historical.ScriptBackendCapacity
+import all Zcash.Runtime.Historical.ScriptBackendExchange
 import all Zcash.Runtime.Historical.ScriptBackendSchema
 import all Zcash.Runtime.Historical.ScriptProbe
 import all Zcash.Runtime.Historical.ScriptTrace

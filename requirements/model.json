@@ -6428,7 +6428,7 @@
         {"id": "claim:transaction:zip243-staged-truthful", "declaration": "Zcash.Transaction.SignatureDigest.V4.Batches.runM_truthful_iff", "kind": "equivalence", "subject": "ZIP 243 staged source refinement", "scope": "Source-valid V4 view, checked context and budget, and each decoded response Truthful under the same interpretation."},
         {"id": "claim:transaction:zip243-exact-staged-truthful", "declaration": "Zcash.Transaction.SignatureDigest.V4.Batches.decodeExact_truthful_iff", "kind": "equivalence", "subject": "ZIP 243 staged source refinement", "scope": "Exhausts the original cursor; exact source interval, representable context, applicable limit and truthful decoded replies."},
         {"id": "claim:transaction:zip243-exact-staged-ideal", "declaration": "Zcash.Transaction.SignatureDigest.V4.Batches.decodeExact_ideal", "kind": "property", "subject": "ZIP 243 staged ideal completion", "scope": "Adequate resource limit and valid context; no external process or prior successful execution assumed.", "properties": ["ideal-staged-completion"]},
-        {"id":"claim:validation:nu5-v4-selected-branch","declaration":"Zcash.Chain.Historical.Branch.ScriptOccurrence.nu5_v4_digest","kind":"property","subject":"Reached V4 ZIP 243 digest selects the containing NU5 branch","scope":"Original prepared scope and selected NU5 epoch on the actual ordinary Script occurrence, including retained input readback. The 0xc2d6d0b4 branch is derived, not encoded in V4; unrelated explicit raw branch words remain constructible.","properties":["nu5-v4-selected-branch"]}
+        {"id":"claim:validation:nu5-v4-selected-branch","declaration":"Zcash.Chain.Historical.Branch.LocalStateObserved.nu5_v4_digest","kind":"property","subject":"Reached V4 ZIP 243 digest selects the containing NU5 branch","scope":"The indexed verification in the returned Script receipt at the selected NU5 epoch, with original prepared context and resolved input, including mixed local authorization. The 0xc2d6d0b4 branch is derived, not encoded in V4; unrelated explicit raw branch words remain constructible.","properties":["nu5-v4-selected-branch"]}
       ],
       "native_premises": [
         "The intended primitive is unkeyed sequential BLAKE2b with digest length 32, no salt, and exactly the supplied 16-byte parameter-block personalization. Correctly decoded replies must be Truthful for their associated inputs; this is not proved for blake2b_simd 1.0.5.",
@@ -6947,12 +6947,12 @@
       "id": "rule:transaction:nu63-v6-structure",
       "owner": "Zcash.Transaction",
       "domain": "transaction",
-      "upgrades": ["NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
+      "upgrades": ["NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
       "source_refs": ["source:zip:zip-0229-md", "source:zip:zip-0258-md", "source:protocol:txnencoding", "source:protocol:txnconsensus"],
       "depends_on": [{"rule": "rule:transaction:structure", "kind": "refinement", "status": "resolved"}, {"rule": "rule:upgrades:nu63-deployment", "kind": "semantic", "status": "resolved"}],
       "spec": ["Zcash.Validation.Historical.SourceTransactionFormat", "Zcash.Validation.Historical.SourceTransactionInputs", "Zcash.Validation.Historical.SourceBranchAuthorization"],
       "exec": ["Zcash.Validation.Historical.transactionChecks"],
-      "claims": [{"id": "claim:historical:nu63-accepted-transaction-format", "declaration": "Zcash.Validation.Historical.prepareBlock_success_transactions", "kind": "soundness", "subject": "successful preparation establishes independent format, field and presence rules for all admitted transactions", "scope": "On the faithful projection; raw decoding remains a native premise."}, {"id":"claim:transaction:nu63-original-mixed-presence","declaration":"Zcash.Chain.Historical.Branch.Forward.sourceAuthority","kind":"property","subject":"Presence readback on fresh original V5/V6 edges","scope":"A checked retained replacement derives its unchanged profile and the containing era, original byte identity and both version-specific presence predicates from each new edge. No native grammar completeness or proof validity from these predicates.","properties":["nu63-original-mixed-presence"]}],
+      "claims": [{"id": "claim:historical:nu63-accepted-transaction-format", "declaration": "Zcash.Validation.Historical.prepareBlock_success_transactions", "kind": "soundness", "subject": "successful preparation establishes independent format, field and presence rules for all admitted transactions", "scope": "On the faithful projection; raw decoding remains a native premise."}, {"id":"claim:transaction:nu63-original-mixed-presence","declaration":"Zcash.Chain.Historical.Branch.LocalProofObserved.sourceAuthority","kind":"property","subject":"Presence readback on fresh original V5/V6 edges","scope":"The selected finisher derives profile preservation, the containing era, original byte identity and both presence predicates on the fresh edge, including filtered local authorization. No native grammar completeness or proof validity from these predicates.","properties":["nu63-original-mixed-presence"]}],
       "native_premises": ["Pinned Zebra and zcash_primitives decode the original bytes, including canonical CompactSize, branch-specific flags and proof-length framing. The consolidated and Zebra V5 presence rule remains in force after NU6.3."],
       "discrepancies": ["discrepancy:nu63-v5-input-output-presence"],
       "scenarios": ["scenario:nu63-historical-composition"],
@@ -14729,9 +14729,9 @@
     {
       "id": "operation:transaction:nu63-v6-structure",
       "rule": "rule:transaction:nu63-v6-structure",
-      "subject": "V4/V5/V6 admission and V5/V6 input-output presence at NU6.3",
+      "subject": "V4/V5/V6 admission and V5/V6 input-output presence through NU7",
       "revision": "historical-nu63",
-      "upgrades": ["NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
+      "upgrades": ["NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
       "transaction_formats": [4, 5, 6],
       "definition_scope": "Use continuing original V5 presence from NU5, with no V5 sunset at NU6.3. Apply the distinct V6 rule from NU6.3, where enabled Ironwood can satisfy each corresponding side. Original framing, containing era, pool enablement and the per-side guard are independent; V4 applicability is unchanged.",
       "definition": {"kind": "lean", "declaration": "Zcash.Validation.Historical.SourceTransaction"},

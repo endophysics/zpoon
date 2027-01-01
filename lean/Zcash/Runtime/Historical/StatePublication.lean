@@ -129,12 +129,13 @@ private theorem attemptWith_withoutAction_returned {providers realize sprout lim
     (ran : Returned (attemptWith providers limit realize sprout none c x) (.ok ok)) :
     ∃ b, Returned (backend providers .native) b ∧
       Returns (withoutActionChecker providers sprout (realize b) c x) (.ok ok) := by
+  have applicable := attemptWith_era_supported ran
   obtain ⟨s,t,ran⟩ := ran
   unfold attemptWith at ran
   by_cases blocked : c.generation ≥ limit
   · simp only [blocked, ↓reduceIte] at ran
     cases ran
-  · simp only [blocked, ↓reduceIte] at ran
+  · simp only [blocked, applicable, Bool.false_eq_true, ↓reduceIte] at ran
     obtain ⟨ret,_,ran,done⟩ := returned_bind ran
     have eq : ret = .error (.ok ok) ∨ ret = .ok (.ok ok) := by
       cases ret <;> cases (EST.Out.ok.inj done).1 <;> simp

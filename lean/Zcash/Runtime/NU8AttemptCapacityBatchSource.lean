@@ -3,6 +3,7 @@ module
 import all Init.System.IO
 import all Init.System.ST
 import all Zcash.Experimental.NU8.Acceptance.ActionLocalSelection
+import all Zcash.Experimental.NU8.Acceptance.BatchEvidence
 public import Zcash.Experimental.NU8.Acceptance.ActionLocalSelection
 public import Zcash.Runtime.NU8CapacityCheck
 public import Zcash.Runtime.NU8BatchOwnerProofs
@@ -29,6 +30,71 @@ structure BatchShieldedSource (check : Option NU8Acceptance.ActionCheck) (mode :
   localRows : check.isSome = true → ∀ i job row, bp.shielded[i]? = some job → rows[i]? = some row →
     batchRowAllowed mode row = true ∧
       ActionLocalSelection.selected bp.mixed.prepared bp.owner.session i job row.action? = true
+
+/-- One source slot at its physical position. The local producer proves
+these predicates from the selected individual or residual source judgment;
+native slots may instead provide the typed native receipt. -/
+inductive BatchSlot (mode : Mode) (bp : Parallel.Plan) :
+    Nat → MixedShielded.Job → Batch.Reply bp → Prop where
+  | individual (associated : MixedShielded.association j e = true)
+      (accepted : e.receipts.all Authorization.Shielded.Receipt.accepted = true)
+      (sapling : MixedShielded.owned bp.mixed.prepared i j e.local? = true)
+      (action : ActionLocalSelection.selected bp.mixed.prepared bp.owner.session i j e.action? = true)
+      (permitted : batchRowAllowed mode (.individual (p := bp) e mark) = true) :
+      BatchSlot mode bp i j (.individual e mark)
+  | localAggregate {g : Batch.Group bp} {positive : Positive g}
+      (slot : g.position = i) (eligible : Batch.eligible g = true)
+      (owner : Batch.Residual.associated g (Batch.localBatchView residual) = true)
+      (spends : residual.spendCalls = g.members.map Member.call)
+      (action : ActionLocalSelection.selected bp.mixed.prepared bp.owner.session i (.modern g.modern)
+        (some (.conditional residual)) = true) (conditional : mode = .conditional) :
+      BatchSlot mode bp i (.modern g.modern) (.localAggregate g residual positive)
+
+inductive BatchSlotRows (mode : Mode) (bp : Parallel.Plan) :
+    Nat → List MixedShielded.Job → List (Batch.Reply bp) → Prop where
+  | nil : BatchSlotRows mode bp i [] []
+  | cons : BatchSlot mode bp i j row → BatchSlotRows mode bp (i+1) js rows →
+      BatchSlotRows mode bp i (j :: js) (row :: rows)
+
+private theorem BatchSlotRows.atIndex {mode bp n js rows} (slots : BatchSlotRows mode bp n js rows)
+    {i j row} (atJob : js[i]? = some j) (atRow : rows[i]? = some row) :
+    BatchSlot mode bp (n+i) j row := by
+  induction slots generalizing i j row with
+  | nil => simp at atJob
+  | cons head _ ih =>
+    cases i with
+    | zero =>
+      cases Option.some.inj atJob
+      cases Option.some.inj atRow
+      exact head
+    | succ i =>
+      have tail := ih (List.getElem?_cons_succ ▸ atJob) (List.getElem?_cons_succ ▸ atRow)
+      simpa only [Nat.add_assoc, show 1 + i = i + 1 from Nat.add_comm _ _] using tail
+
+theorem BatchSlotRows.source {mode bp rows} (slots : BatchSlotRows mode bp 0 bp.shielded rows) :
+    BatchShieldedSource (some check) mode bp rows := by
+  have checked {n js rs} (w : BatchSlotRows mode bp n js rs) : BatchRows bp n js rs := by
+    induction w with
+    | nil => exact .nil
+    | cons h _ ih =>
+      cases h with
+      | individual associated accepted => exact .individual associated accepted ih
+      | localAggregate slot eligible owner spends => exact .localAggregate slot eligible owner spends ih
+  refine ⟨checked slots, MixedShielded.owners_complete ?_, MixedShielded.actionOwners_complete ?_, ?_⟩
+  · intro i j row here seen
+    cases slots.atIndex here seen with
+    | individual _ _ sapling => exact sapling
+    | localAggregate => rfl
+  · intro i j row here seen
+    have h := slots.atIndex here seen
+    cases h with
+    | individual _ _ _ action | localAggregate _ _ _ _ action =>
+      exact (Bool.and_eq_true_iff.mp action).2
+  · intro _ i j row here seen
+    cases slots.atIndex here seen with
+    | individual _ _ _ action permitted => exact ⟨permitted,by simpa only [Nat.zero_add,Batch.Reply.action?] using action⟩
+    | localAggregate _ _ _ _ action conditional => exact ⟨by simp [batchRowAllowed,
+        ActionLocalSelection.batchPermitted,conditional],by simpa only [Nat.zero_add,Batch.Reply.action?] using action⟩
 
 private theorem local_schedule_complete {p session read permitted n js} {rows : List α}
     (length : js.length = rows.length)

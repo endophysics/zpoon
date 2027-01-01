@@ -413,12 +413,13 @@ private theorem historicalTryOk {act : IO α} {recover : IO.Error → IO α} {s 
 set_option backward.isDefEq.respectTransparency false in
 private theorem attemptRun {p limit use action c x s w v f localSprout} {original : Branch.Backend BranchProbe.Transport}
     {ok : Branch.Checked c x}
-    (budget : c.generation < limit) (host : BranchProbe.backend p (historicalProofMode action) s = .ok original w)
+    (budget : c.generation < limit) (applicable : p.rejectsNextEra c.active.state = false)
+    (host : BranchProbe.backend p (historicalProofMode action) s = .ok original w)
     (checked : (historicalSelectedChecker p action (use original) localSprout c x).run w = .ok (.ok (.ok ok)) v)
     (report : historicalReport p (historicalProofMode action) ok v = .ok () f) :
     BranchProbe.attemptWith p limit use localSprout action c x s = .ok (.ok ok) f := by
   unfold BranchProbe.attemptWith
-  simp only [Nat.not_le_of_lt budget, ↓reduceIte]
+  simp only [Nat.not_le_of_lt budget, applicable, Bool.false_eq_true, ↓reduceIte]
   unfold historicalSelectedChecker at checked
   refine bind_run (a := .error (.ok ok)) (t := f) ?_ rfl
   apply historicalTryOk
@@ -460,7 +461,9 @@ theorem historical_attempt_prepared_complete {m p use action c x s live after li
   have size := source.admission.shape.1
   obtain ⟨ok,v,checked,same,hv,inspected⟩ := runSelected hprep preauth reached finish gate inspection replay size
   obtain ⟨⟨⟩,f,reported,hf⟩ := report ok v same inspected hv
-  refine ⟨.ok ok,f,attemptRun budget host checked reported,hf,ok,rfl,?_,?_,?_,?_⟩
+  have applicable : p.rejectsNextEra c.active.state = false := by
+    simp [BranchProbe.Providers.rejectsNextEra, service.nativeTransport]
+  refine ⟨.ok ok,f,attemptRun budget applicable host checked reported,hf,ok,rfl,?_,?_,?_,?_⟩
   · change after ⟨ok.result.after,⟨c.generation+1,x.source,c.active.state,ok.result⟩ :: c.active.records⟩
     rw [same]
     exact finish.after
@@ -521,32 +524,65 @@ structure HistoricalLocalMode (m : Meaning) (p : BranchProbe.Providers) (config 
   sinsemilla : m.sinsemilla = Zcash.Primitives.Sinsemilla.tree
   pedersen : m.pedersen = Zcash.Primitives.Pedersen.Protocol.tree
 
-/-- Admissible local work is stated as source facts about the original
-candidate and actual parent. Allocation and diagnostic emission are the
-only effects around the independently validated source plans. -/
+/-- The reached counter transition supplies the single coordinate used by
+the local history and note guards. No wire allocation is involved. -/
+def HistoricalLocalBackendTurns (p : BranchProbe.Providers) (live : World → Prop) (s : World) : Prop :=
+  At (liftM (m := BaseIO) (p.sequence.modifyGet fun n => (n + 1, n + 1)) : IO Nat) s fun job t =>
+    job < 2 ^ 64 ∧ live t ∧ At (IO.mkRef ([] : List Lean.Json)) t (fun _ u => live u)
+
+theorem HistoricalLocalBackendTurns.run {p live s} (service : HistoricalLocalBackendTurns p live s)
+    (mode : Ironwood.ProofMode) :
+    At (BranchProbe.backend p mode) s (fun b t => b.job < 2 ^ 64 ∧ live t) := by
+  unfold BranchProbe.backend
+  refine service.bind (fun _ _ ⟨width,_,trace⟩ => trace.bind (fun _ _ h => At.pure ⟨width,h⟩))
+
+/-- Source facts for the original candidate and actual parent. The finish
+facts concern only the vector produced and folded by the selected plan;
+they neither construct a receipt fold nor constrain unrelated packets. -/
+structure HistoricalLocalCandidateSource (m : Meaning) (p : BranchProbe.Providers) (config : ExecutionConfig)
+    (a : BranchProbe.ActionPolicy) (c : Branch.Controller) (x : Branch.Candidate)
+    (scope : MixedBlockValidation.Prepared) (residual : List Receipt) (after : Branch.Path → Prop) : Prop where
+  input : HistoricalPrepare.Inputs m.sha c.active.state
+    ⟨x.source.raw,0,x.source.raw.size⟩ x.source.receivedAt scope
+  preauthorization : HistoricalPreauthorization (some a) scope
+  authorization : HistoricalLocalAuthorization p (some a) scope
+  era : config.supportsEra scope.prepared.era = true
+  planInput : (BranchProbe.localPlan p a.mode scope).InputSource
+  normalization : HistoricalNormalizationSource p a.mode scope x.receipts residual
+  residualShapes : ExactNativeReceiptShapes scope.prepared (BranchProbe.localPlan p a.mode scope).residualJobs residual
+  cleanResidual : ∀ row ∈ residual, row.scriptExecution = none
+  finish :
+    let plan := BranchProbe.localPlan p a.mode scope
+    ∀ (produced : LocalState.Produced plan) (packet : LocalState.Materialized plan)
+        (tree : LocalTrees.Result scope) (folded : Completion),
+      plan.produce = .ok produced →
+      plan.materialize produced residual = .ok packet →
+      produced.trees = some tree →
+      completeReceipts scope.prepared plan.jobs packet.receipts 0 = .ok folded →
+      ∃ result,
+        HistoricalFinish.Source m (historicalReceiptMode p (some a)) scope packet.receipts result folded ∧
+        HistoricalFinish.SproutSource scope (some tree.sproutReady) folded result.completion ∧
+        after ⟨result.after,⟨c.generation + 1,x.source,c.active.state,result⟩ :: c.active.records⟩
+
+/-- Allocation and diagnostic emission are the only effects around the
+independently validated local source plans. -/
 structure HistoricalLocalAttemptService (m : Meaning) (p : BranchProbe.Providers) (config : ExecutionConfig)
     (a : BranchProbe.ActionPolicy) (c : Branch.Controller) (x : Branch.Candidate)
     (s : World) (live : World → Prop) (after : Branch.Path → Prop) : Prop where
   selection : HistoricalLocalMode m p config a
-  allocate : live s → HistoricalBackendTurns p live s
+  allocate : live s → HistoricalLocalBackendTurns p live s
   bounds : ∀ plan, MixedBlockProjection.planExact ⟨x.source.raw,0,x.source.raw.size⟩ = .ok plan →
     MixedBlockCommitments.Staged.ResourceBound plan
-  source : ∃ scope, HistoricalPrepare.Inputs m.sha c.active.state
-      ⟨x.source.raw,0,x.source.raw.size⟩ x.source.receivedAt scope ∧
-    HistoricalPreauthorization (some a) scope ∧ HistoricalLocalAuthorization p (some a) scope ∧
-    config.supportsEra scope.prepared.era = true ∧
-    (BranchProbe.localPlan p a.mode scope).InputSource ∧
-    ∃ residual, HistoricalNormalizationSource p a.mode scope x.receipts residual ∧
-      ExactNativeReceiptShapes scope.prepared (BranchProbe.localPlan p a.mode scope).residualJobs residual ∧
-      (∀ row ∈ residual, row.scriptExecution = none) ∧
-      ∀ job (packet : LocalState.Materialized (BranchProbe.localPlan p a.mode scope))
-        (tree : LocalTrees.Result scope), packet.residual = residual → packet.produced.trees = some tree →
-        ∃ result folded,
-          HistoricalFinish.Inputs m (historicalReceiptMode p (some a)) job job scope packet.receipts result folded ∧
-          HistoricalFinish.SproutSource scope (some tree.sproutReady) folded result.completion ∧
-          after ⟨result.after,⟨c.generation + 1,x.source,c.active.state,result⟩ :: c.active.records⟩
+  source : ∃ scope residual, HistoricalLocalCandidateSource m p config a c x scope residual after
   report : ∀ (ok : Branch.Checked c x) w, live w →
     At (historicalReport p a.mode ok) w (fun _ z => live z)
+
+theorem HistoricalLocalAttemptService.prepared {m p config a c x s live after}
+    (service : HistoricalLocalAttemptService m p config a c x s live after) :
+    ∃ scope, MixedBlockValidation.prepare m.sha Blake2b256.Model.hash c.active.state
+      ⟨x.source.raw,0,x.source.raw.size⟩ x.source.receivedAt = .ok scope := by
+  obtain ⟨scope,_,source⟩ := service.source
+  exact ⟨scope,source.input.prepare⟩
 
 set_option maxHeartbeats 1500000 in
 /-- Compute and install exactly the result of the selected historical worker.
@@ -564,16 +600,16 @@ theorem historical_local_attempt_complete {m p config a c x s live after limit}
         ∃ job noteJob sprout, HistoricalFinish.sproutFor true ok.result.checked.scope = .ok sprout ∧
           HistoricalFinish.model m (historicalReceiptMode p (some a)) job noteJob
             ok.result.checked.scope ok.result.receipts sprout = .ok ok.result) := by
-  obtain ⟨scope,input,preauth,checks,era,planInput,residual,normal,shapes,clean,finishInputs⟩ := service.source
+  obtain ⟨scope,residual,input,preauth,checks,era,planInput,normal,shapes,clean,finishInputs⟩ := service.source
   have selected : p.execution.isSome = true := by simp [service.selection.execution]
-  obtain ⟨b,w,host,hw⟩ := (service.allocate atStart).run a.mode
+  obtain ⟨b,w,host,width,hw⟩ := (service.allocate atStart).run a.mode
   have prepared : HistoricalPrepareService m b c x w live scope :=
     .ofLocal input service.bounds (.ofBackend service.selection.sha selected service.selection.concrete host)
   obtain ⟨_,u,preparing,rfl,hu⟩ := prepared.run hw
   have original := MixedBlockValidation.prepare_success_source _ _ _ _ _ _ prepared.source
   let plan := BranchProbe.localPlan p a.mode scope
-  obtain ⟨produced,packet,_,made,woven,_,_,_⟩ := LocalState.Plan.complete_from_source original planInput shapes
-  obtain ⟨packetProduced,residualEq,_⟩ := LocalState.Plan.materialize_source woven
+  obtain ⟨produced,packet,folded,made,woven,_,completed,fold⟩ :=
+    LocalState.Plan.complete_from_source original planInput shapes
   have treeSource := (LocalState.Plan.produce_source made).trees
   simp only [BranchProbe.localPlan, service.selection.trees, ↓reduceIte] at treeSource
   obtain ⟨tree,treeMade,treeEq⟩ := treeSource
@@ -597,8 +633,10 @@ theorem historical_local_attempt_complete {m p config a c x s live after limit}
   have authorize : (b.authorize scope x.receipts).run u = .ok (.ok calls) u := by
     rw [BranchProbe.backend_local_authorize selected host, BranchProbe.localAuthorize_run rows]
     rfl
-  obtain ⟨result,folded,finish,sproutSource,installed⟩ :=
-    finishInputs b.job packet tree residualEq ((congrArg (·.trees) packetProduced).trans treeEq)
+  obtain ⟨result,finishSource,sproutSource,installed⟩ :=
+    finishInputs produced packet tree folded made woven treeEq completed
+  have finish : HistoricalFinish.Inputs m (historicalReceiptMode p (some a)) b.job b.job scope
+      packet.receipts result folded := ⟨finishSource,fold,width,width⟩
   have model := finish.selectedWithSprout sproutSource original.admission.shape.1 script
   have pureFinish := MixedBlockValidation.finishForM_success_truthful (historicalReceiptMode p (some a))
     Blake2b256.Model.hash ConcreteBlake.exchange ConcreteBlake.exchange_truth ConcreteBlake.historyExchange
@@ -660,7 +698,13 @@ theorem historical_local_attempt_complete {m p config a c x s live after limit}
     exact transportRun finished rfl
   obtain ⟨⟨⟩,z,reported,hz⟩ := service.report ok v hv
   have sameResult : ok.result = result := same
-  refine ⟨.ok ok,z,attemptRun (use := id) budget host checked reported,hz,ok,rfl,?_,?_,?_,?_⟩
+  have applicable : p.rejectsNextEra c.active.state = false := by
+    have next : MixedBlockValidation.selectNextPolicy c.active.state = .ok scope.selected := by
+      simp [MixedBlockValidation.selectNextPolicy, original.selectedPolicy]
+    have selectedEra : scope.selected.era = scope.prepared.era :=
+      (congrArg (·.era) original.effectivePolicy).symm
+    simp [BranchProbe.Providers.rejectsNextEra, service.selection.execution, next, selectedEra, era]
+  refine ⟨.ok ok,z,attemptRun (use := id) budget applicable host checked reported,hz,ok,rfl,?_,?_,?_,?_⟩
   · change after ⟨ok.result.after,⟨c.generation + 1,x.source,c.active.state,ok.result⟩ :: c.active.records⟩
     rwa [sameResult]
   · rw [sameResult]

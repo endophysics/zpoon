@@ -41,10 +41,10 @@ theorem oversized_action_job (ctx : Zcash.Validation.Historical.NoteTreeStaged.C
 native Equihash. Its actual worker budget cannot be the zero vector. -/
 theorem empty_mixed_native_header {m s g raw i check session job plan r} {p : Zcash.Runtime.NU8Acceptance.Providers}
     (native : p.headerMode ≠ .lean) :
-    ¬ Covers zero (workerNeed m s g raw i p check session job plan r []) := by
+    ¬ Covers zero (workerNeed m s g raw i p check session job plan r) := by
   intro host
   have reached := native_worker_positive (m := m) (s := s) (g := g) (raw := raw) (i := i)
-    (check := check) (session := session) (job := job) (plan := plan) (r := r) (rows := []) native
+    (check := check) (session := session) (job := job) (plan := plan) (r := r) native
   exact Nat.not_lt_of_ge (host .requestBytes) reached
 
 -- Exercise the concrete owner and supervisor references without spawning a child.

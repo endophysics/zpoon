@@ -256,6 +256,21 @@ theorem pure_returns {failure : Type} {a b : α} : Returns (failure := failure) 
   rintro ⟨_,_,r⟩
   exact Except.ok.inj (EST.Out.ok.inj r).1
 
+/-- Successful retained attempts passed the selected deployment gate before
+entering the checker. -/
+theorem attemptWith_era_supported {p limit realize sprout actions c x ok}
+    (ran : Returned (attemptWith p limit realize sprout actions c x) (.ok ok)) :
+    p.rejectsNextEra c.active.state = false := by
+  obtain ⟨s,t,ran⟩ := ran
+  unfold attemptWith at ran
+  by_cases blocked : c.generation ≥ limit
+  · simp only [blocked, ↓reduceIte] at ran
+    cases ran
+  · cases h : p.rejectsNextEra c.active.state
+    · rfl
+    · simp only [blocked, h, ↓reduceIte] at ran
+      cases ran
+
 /-- The live attempt obtained its backend from the configured provider and
 ran the selected validator with the realized backend. In particular neither
 a caught IO exception nor an exhausted budget can produce a checked child. -/
@@ -264,12 +279,13 @@ theorem attemptWith_local_returned {p limit realize sprout mode check c x ok}
     ∃ original, Returned (backend p mode) original ∧
       Returns (validateLocalProofsM check mode p.localSapling
         (realize original) p.script sprout c x) (.ok ok) := by
+  have applicable := attemptWith_era_supported ran
   obtain ⟨s,t,ran⟩ := ran
   unfold attemptWith at ran
   by_cases blocked : c.generation ≥ limit
   · simp only [blocked, ↓reduceIte] at ran
     cases ran
-  · simp only [blocked, ↓reduceIte] at ran
+  · simp only [blocked, applicable, Bool.false_eq_true, ↓reduceIte] at ran
     obtain ⟨ret,_,ran,done⟩ := returned_bind ran
     have eq : ret = .error (.ok ok) ∨ ret = .ok (.ok ok) := by
       cases ret <;> cases (EST.Out.ok.inj done).1 <;> simp

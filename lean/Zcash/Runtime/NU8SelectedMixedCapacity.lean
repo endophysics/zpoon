@@ -37,6 +37,19 @@ open MixedSlot
 def localCovers (action : Bool) (job : MixedShielded.Job) : Bool :=
   action && LocalActionCheck.covers job
 
+/-- Local ownership follows the same branch tests as both individual and
+batch request preparation, before invoking any native encoder. -/
+def localSlot (sapling action : Bool) (job : MixedShielded.Job) : Bool :=
+  localCovers action job || (sapling && job.pool == .sapling)
+
+def residualJobs (sapling action : Bool) (jobs : List MixedShielded.Job) : List MixedShielded.Job :=
+  jobs.filter fun job => !(localSlot sapling action job)
+
+def selectedJobs (mode : SelectedMixed) (plan : MixedShielded.Plan) : List MixedShielded.Job :=
+  match mode with
+  | .ordinary | .compare => MixedShielded.jobs plan
+  | .selectedLocal sapling action => residualJobs sapling action (MixedShielded.jobs plan)
+
 /-- Each slot is the real producer's thunk, or an explicit local no-send
 slot. Projecting the proof inventory does not change the runtime schedule. -/
 def selectedSlots (mode : SelectedMixed) (session : Nat) (plan : MixedShielded.Plan)
@@ -160,6 +173,11 @@ private theorem debit_admit {quota : Nat} (positive : quota ≠ 0) (qs : List Le
       omega
 
 private theorem sizes_total (xs : List Nat) : (Extent.ofSizes xs).bytes = xs.sum := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => simp [Extent.ofSizes,ih]
+
+private theorem sizes_entries (xs : List Nat) : (Extent.ofSizes xs).entries = xs.length := by
   induction xs with
   | nil => rfl
   | cons x xs ih => simp [Extent.ofSizes,ih]
@@ -338,7 +356,7 @@ private theorem slot_compare {session plan k l}
     by simp [NU8RedJubjub.sendJob,b,Except.map]⟩
 
 private theorem slot_local {session plan k l sapling action}
-    (items : MixedItems plan (MixedShielded.jobs plan) (min k.itemBound l.itemBound))
+    (items : MixedItems plan (residualJobs sapling action (MixedShielded.jobs plan)) (min k.itemBound l.itemBound))
     (owners : MixedOwners plan) :
     ∃ slots, NU8LocalSapling.schedule session plan k sapling (localCovers action) = .ok slots ∧
       NU8LocalSapling.schedule session plan l sapling (localCovers action) = .ok slots := by
@@ -348,14 +366,19 @@ private theorem slot_local {session plan k l sapling action}
   · exact ⟨⟨job,i,none⟩,by simp [NU8LocalSapling.makeSlot,skip,pure,Except.pure],
       by simp [NU8LocalSapling.makeSlot,skip,pure,Except.pure]⟩
   · have member := indexed_job seen
-    obtain ⟨shape,atShape,fits⟩ := items job member
+    have native : job ∈ residualJobs sapling action (MixedShielded.jobs plan) := by
+      refine List.mem_filter.mpr ⟨member, ?_⟩
+      change (!(localSlot sapling action job)) = true
+      rw [show localSlot sapling action job = false from Bool.eq_false_of_not_eq_true skip]
+      rfl
+    obtain ⟨shape,atShape,fits⟩ := items job native
     obtain ⟨emit,a,b⟩ := owned_twice (session := session) (i := i) atShape fits (owners job member)
     exact ⟨⟨job,i,some emit⟩,by simp [NU8LocalSapling.makeSlot,skip,a,bind,Except.bind,
         Except.mapError,pure,Except.pure],
       by simp [NU8LocalSapling.makeSlot,skip,b,bind,Except.bind,Except.mapError,pure,Except.pure]⟩
 
 private theorem slot_batch {p : Parallel.Plan} {k l} {sapling action : Bool}
-    (items : MixedItems p.mixed p.shielded (min k.itemBound l.itemBound))
+    (items : MixedItems p.mixed (residualJobs sapling action p.shielded) (min k.itemBound l.itemBound))
     (owners : MixedOwners p.mixed) :
     ∃ slots,
       p.shielded.zipIdx.mapM (if action then NU8BatchWire.requestLocalAction p k sapling
@@ -379,23 +402,25 @@ private theorem slot_batch {p : Parallel.Plan} {k l} {sapling action : Bool}
     · exact ⟨⟨job,i,none,none⟩,by simp [NU8BatchWire.request,s,pure,Except.pure],
         by simp [NU8BatchWire.request,s,pure,Except.pure]⟩
     · have member := indexed_job seen
-      obtain ⟨shape,atShape,fits⟩ := items job member
-      obtain ⟨emit,a,b⟩ := owned_twice (session := p.owner.session) (i := i) atShape fits
+      have native : job ∈ residualJobs sapling action p.shielded := by
+        refine List.mem_filter.mpr ⟨member, ?_⟩
+        change (!(localSlot sapling action job)) = true
+        rw [show localSlot sapling action job = false from Bool.or_eq_false_iff.mpr
+          ⟨Bool.eq_false_of_not_eq_true a, Bool.eq_false_of_not_eq_true s⟩]
+        rfl
+      obtain ⟨shape,atShape,fits⟩ := items job native
+      obtain ⟨emit,first,second⟩ := owned_twice (session := p.owner.session) (i := i) atShape fits
         (owners job (show job ∈ MixedShielded.jobs p.mixed from member))
       let g := (Parallel.SpendBatch.select p i).filter Batch.eligible
       let body := if g.isSome then fun u => (emit u).setObjVal! "skipSpendAuth" (Lean.toJson true) else emit
       refine ⟨⟨job,i,some body,g⟩,?_,?_⟩ <;>
-        simp [NU8BatchWire.request,s,a,b,g,body,bind,Except.bind,pure,Except.pure]
+        simp [NU8BatchWire.request,s,first,second,g,body,bind,Except.bind,pure,Except.pure]
 
 theorem selectedMixed_retains {mode session plan rows host}
     (covered : Covers host (selectedMixedExtent mode session plan rows).vector) :
     (rows.map evidenceRecordBytes).sum ≤ host .recordBytes ∧ rows.length ≤ host .recordEntries := by
-  have entries (xs : List Nat) : (Extent.ofSizes xs).entries = xs.length := by
-    induction xs with
-    | nil => rfl
-    | cons x xs ih => simp [Extent.ofSizes,ih]
   exact ⟨by simpa [selectedMixedExtent,ProviderExtent.vector,sizes_total] using covered .recordBytes,
-    by simpa [selectedMixedExtent,ProviderExtent.vector,entries] using covered .recordEntries⟩
+    by simpa [selectedMixedExtent,ProviderExtent.vector,sizes_entries] using covered .recordEntries⟩
 
 /-- On the actual selected source job inventory, the mutable operation quota
 cannot change the authorized encoding. Every emitted frame, including a
@@ -570,7 +595,8 @@ theorem selectedParallel_spill {dir pool native} {sends : List NU8ParallelWire.L
     (issued : NU8ParallelPool.Produced pool "shielded" sends.zipIdx
       (NU8ParallelWire.store dir limits native) limits.outputBytes result raw)
     (funded : Covers host (selectedParallelRetention e)) :
-    2 * (raw.map fun row => row.toOption.elim 0 (·.retainedBytes)).sum ≤ host .recordBytes := by
+    2 * (raw.map fun row => row.toOption.elim 0 (·.retainedBytes)).sum ≤ host .recordBytes ∧
+      2 * raw.length ≤ host .recordEntries := by
   have fits := NU8ParallelWire.dispatch_extent issued
   have need : NU8ParallelWire.spoolNeed limits sends ≤ e.replies.bytes := by
     unfold NU8ParallelWire.spoolNeed
@@ -581,10 +607,16 @@ theorem selectedParallel_spill {dir pool native} {sends : List NU8ParallelWire.L
     change NU8MixedShieldedWire.processCapacity limits (NU8Framing.line send.packet) ≤ replyBound send.packet
     rw [q]
     exact Nat.le_max_right ..
-  exact (Nat.mul_le_mul_left 2 (fits.trans need)).trans (funded .recordBytes)
+  have count : sends.length = e.replies.entries := by
+    rw [admission.replies, sizes_entries, replySizes_spec, ← wire, List.length_map, List.length_map]
+  have drained : raw.length ≤ e.replies.entries := by
+    rw [← count]
+    simpa only [List.length_zipIdx] using issued.size
+  exact ⟨(Nat.mul_le_mul_left 2 (fits.trans need)).trans (funded .recordBytes),
+    (Nat.mul_le_mul_left 2 drained).trans (funded .recordEntries)⟩
 
 theorem selectedAdequate {mode session plan rows limits}
-    (items : MixedItems plan (MixedShielded.jobs plan)
+    (items : MixedItems plan (selectedJobs mode plan)
       (min NU8MixedShieldedWire.productionLimits.itemBound limits.itemBound))
     (owner : mode ≠ .ordinary → MixedOwners plan)
     (funded : MixedQuotas limits (selectedMixedExtent mode session plan rows)) :
@@ -614,7 +646,7 @@ theorem selectedAdequate {mode session plan rows limits}
     by simp [selectedMixedExtent,eq,replySizes],funded⟩⟩
 
 theorem batchAdequate {plan localSapling localAction rows limits}
-    (items : MixedItems plan.mixed plan.shielded
+    (items : MixedItems plan.mixed (residualJobs localSapling localAction plan.shielded)
       (min NU8MixedShieldedWire.productionLimits.itemBound limits.itemBound))
     (owner : MixedOwners plan.mixed)
     (funded : MixedQuotas limits (batchMixedExtent plan localSapling localAction rows)) :
@@ -625,5 +657,110 @@ theorem batchAdequate {plan localSapling localAction rows limits}
   have eq : (batchSlots plan localSapling localAction NU8MixedShieldedWire.productionLimits).toOption.getD [] =
       slots.map (·.emit) := by simp [batchSlots,a,Except.map,Except.toOption]
   exact ⟨by simp [batchMixedExtent,eq,requestSizes],by simp [batchMixedExtent,eq,replySizes],funded⟩
+
+private theorem mapM_no_send {α β ε : Type} {xs : List α} {f : α → Except ε β} {emit : β → MixedSlot}
+    (point : ∀ a ∈ xs, ∃ b, f a = .ok b ∧ emit b = none) :
+    ∃ ys, xs.mapM f = .ok ys ∧ ys.map emit = List.replicate xs.length none := by
+  induction xs with
+  | nil => exact ⟨[],rfl,rfl⟩
+  | cons a xs ih =>
+    obtain ⟨b,step,omitted⟩ := point a List.mem_cons_self
+    obtain ⟨ys,rest,noSend⟩ := ih (fun x mem => point x (List.mem_cons_of_mem _ mem))
+    exact ⟨b :: ys, by simp [List.mapM_cons,step,rest,bind,Except.bind,pure,Except.pure],
+      by simp [omitted,noSend,List.replicate_succ]⟩
+
+private theorem no_send_sizes (n : Nat) : slotSizes (List.replicate n none) = [] := by
+  induction n with
+  | zero => rfl
+  | succ n ih => simpa only [List.replicate_succ,slotSizes,List.filterMap_cons,packet,Option.map_none] using ih
+
+/-- All-local individual authorization builds actual ordered slots without
+using any native schema, quota or owner envelope. The same schedule also
+feeds the parallel collector, whose native spill reserve is then zero. -/
+theorem local_no_send {plan session limits sapling action rows}
+    (localOnly : ∀ job ∈ MixedShielded.jobs plan, localSlot sapling action job = true) :
+    let mode := SelectedMixed.selectedLocal sapling action
+    let extent := selectedMixedExtent mode session plan rows
+    selectedSlots mode session plan limits = .ok (List.replicate (MixedShielded.jobs plan).length none) ∧
+      MixedAdmission limits extent (List.replicate (MixedShielded.jobs plan).length none) ∧
+      extent.requests = Extent.ofSizes [] ∧ extent.replies = Extent.ofSizes [] ∧
+      selectedParallelRetention extent = zero ∧
+      extent.records = Extent.ofSizes (rows.map evidenceRecordBytes) := by
+  have builds (lim : NU8MixedShieldedWire.Limits) :
+      selectedSlots (.selectedLocal sapling action) session plan lim =
+        .ok (List.replicate (MixedShielded.jobs plan).length none) := by
+    obtain ⟨slots,built,omitted⟩ := mapM_no_send
+      (xs := (MixedShielded.jobs plan).zipIdx)
+      (f := NU8LocalSapling.makeSlot session plan lim sapling (localCovers action))
+      (emit := NU8LocalSapling.Slot.emit) (by
+        rintro ⟨job,i⟩ member
+        have covered := localOnly job (indexed_job member)
+        change (localCovers action job || (sapling && job.pool == .sapling)) = true at covered
+        exact ⟨⟨job,i,none⟩,by simp [NU8LocalSapling.makeSlot,covered,pure,Except.pure],rfl⟩)
+    simp [selectedSlots,NU8LocalSapling.schedule,built,Except.map,Except.mapError,omitted]
+  have request0 : (selectedMixedExtent (.selectedLocal sapling action) session plan rows).requests = Extent.ofSizes [] := by
+    simp [selectedMixedExtent,builds,Except.toOption,no_send_sizes]
+  have reply0 : (selectedMixedExtent (.selectedLocal sapling action) session plan rows).replies = Extent.ofSizes [] := by
+    simp [selectedMixedExtent,builds,Except.toOption,no_send_sizes]
+  refine ⟨builds limits,⟨?_,?_,⟨.inr ?_,.inr ?_⟩⟩,request0,reply0,?_,rfl⟩
+  · simp [request0,requestSizes,no_send_sizes]
+  · simp [reply0,replySizes,no_send_sizes]
+  · rw [request0]; exact Nat.zero_le _
+  · rw [reply0]; exact Nat.zero_le _
+  · funext axis; cases axis <;> simp [selectedParallelRetention,reply0,Extent.ofSizes,zero]
+
+/-- A batch may have eligible local Action groups even when none of its
+requests emits a packet. Keep the actual request list and its typed reply
+storage; admit the empty native inventory at every configured quota. -/
+theorem batch_no_send {plan limits sapling action rows}
+    (localOnly : ∀ job ∈ plan.shielded, localSlot sapling action job = true) :
+    let extent := batchMixedExtent plan sapling action rows
+    ∃ requests, plan.shielded.zipIdx.mapM
+      (if action then NU8BatchWire.requestLocalAction plan limits sapling
+        else NU8BatchWire.request plan limits sapling) = .ok requests ∧
+      requests.map NU8BatchWire.Request.emit = List.replicate plan.shielded.length none ∧
+      NU8ParallelWire.admitFrom limits.requestBytes NU8BatchWire.Request.packet requests = true ∧
+      extent.requests = Extent.ofSizes [] ∧ extent.replies = Extent.ofSizes [] ∧
+      extent.records.bytes = (rows.map batchRecordBytes).sum ∧ extent.records.entries = rows.length := by
+  have builds (lim : NU8MixedShieldedWire.Limits) := mapM_no_send
+    (xs := plan.shielded.zipIdx)
+    (f := if action then NU8BatchWire.requestLocalAction plan lim sapling else NU8BatchWire.request plan lim sapling)
+    (emit := NU8BatchWire.Request.emit) (by
+      rintro ⟨job,i⟩ member
+      have covered := localOnly job (indexed_job member)
+      by_cases picked : localCovers action job = true
+      · have both : action = true ∧ LocalActionCheck.covers job = true := by simpa [localCovers] using picked
+        exact ⟨⟨job,i,none,(Parallel.SpendBatch.select plan i).filter Batch.eligible⟩,
+          by simp [both.1,both.2,NU8BatchWire.requestLocalAction],rfl⟩
+      · have selected : (sapling && job.pool == .sapling) = true := by
+          simpa [localSlot,Bool.eq_false_of_not_eq_true picked] using covered
+        refine ⟨⟨job,i,none,none⟩,?_,rfl⟩
+        cases chosen : action
+        · simp [chosen,NU8BatchWire.request,selected,pure,Except.pure]
+        · have h : LocalActionCheck.covers job = false := by
+            simpa [localCovers,chosen] using Bool.eq_false_of_not_eq_true picked
+          simp [chosen,NU8BatchWire.requestLocalAction,h,NU8BatchWire.request,selected,pure,Except.pure])
+  obtain ⟨requests,built,omitted⟩ := builds limits
+  obtain ⟨production,produced,absent⟩ := builds NU8MixedShieldedWire.productionLimits
+  have noneSent :
+      batchSlots plan sapling action NU8MixedShieldedWire.productionLimits =
+        .ok (List.replicate plan.shielded.length none) := by
+    simp [batchSlots,produced,Except.map,absent]
+  have request0 : (batchMixedExtent plan sapling action rows).requests = Extent.ofSizes [] := by
+    simp [batchMixedExtent,noneSent,Except.toOption,no_send_sizes]
+  have reply0 : (batchMixedExtent plan sapling action rows).replies = Extent.ofSizes [] := by
+    simp [batchMixedExtent,noneSent,Except.toOption,no_send_sizes]
+  have admitted : MixedAdmission limits (batchMixedExtent plan sapling action rows)
+      (requests.map NU8BatchWire.Request.emit) := by
+    rw [omitted,List.length_zipIdx]
+    refine ⟨?_,?_,⟨.inr ?_,.inr ?_⟩⟩
+    · simp [request0,requestSizes,no_send_sizes]
+    · simp [reply0,replySizes,no_send_sizes]
+    · rw [request0]; exact Nat.zero_le _
+    · rw [reply0]; exact Nat.zero_le _
+  refine ⟨requests,built,by simpa only [List.length_zipIdx] using omitted,
+    admit_map requests NU8BatchWire.Request.emit admitted,request0,reply0,?_,?_⟩ <;>
+      simp [batchMixedExtent,noneSent,Except.toOption,no_send_sizes,Extent.serial,Extent.ofSizes,
+        sizes_total,sizes_entries,apply_ite]
 
 end Zcash.Runtime.NU8Capacity.Transport

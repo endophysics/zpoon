@@ -41,10 +41,15 @@ consensus predicates. A logical bound is not an allocator or latency guarantee.
 `Selection.publish_recorded_source` applies the actual saved-command
 and budget checks to an itinerary beginning at the checked predecessor.
 It charges nomination, ticket reads, rewind and settlement even with no
-new block. A historical dispatch costs one historical check and the original
-source bytes, in addition to its spool row. A failed dispatch is included,
-not its unvisited suffix. `PublicationDispatch.budget` gives the existing
-replacement budget on the reached parents, not a second invocation.
+new block. The replacement meter charges one historical dispatch and its
+source bytes. The selected edge also reserves `HistoricalWork.edge` and the
+spool row. `HistoricalWork.startup` composes those local costs over the
+retained startup occurrences. The staged SHA and BLAKE schedule counts
+calls, bytes, padded blocks and batch storage. Proof and signature statements
+come from the original projection; Script events, resolved scripts, recovery
+outputs and frontier payloads come from the selected rows. A failed dispatch
+is included, not its unvisited suffix. `PublicationDispatch.budget` projects
+the replacement tariff on the reached parents, not a second invocation.
 Each reached modern worker is priced at its own parent. Budget
 the selected native payloads (including owner information), retained typed
 evidence, any parallel packet files, and each mandatory spool append.
@@ -68,8 +73,12 @@ actual frame sizes.
 
 Startup uses the configured genesis and file owner. Publication starts at
 the retained common ancestor, including a cut before activation. Both require fresh
-rounds, reference ownership, available provider calls, sufficient configured
-quotas, and a working spool and sink. Deadline confirmation concerns only
+rounds, reference ownership, available calls for any residuals, sufficient configured
+quotas, and a working spool and sink. `Transport.local_no_send` and
+`Transport.batch_no_send` separate retained typed results from native
+packets. Even a nonempty all-local vector needs no native item, request
+or reply capacity. Parallel retention uses the selected sends, not the
+all-native plan. Deadline confirmation concerns only
 the returned worker call. Conditional claims use the reached validation exit
 and journal, not an earlier empty lifetime.
 
@@ -79,6 +88,13 @@ and journal, not an earlier empty lifetime.
 | `--spend-batch audit` | `BatchWorkerInputs.delivered` uses the reached serial or pooled Script/recovery producers and the funded wire. Native authorization retains proof and Binding for eligible groups; local Action authorization uses its local proof/Binding and the selected ordered SpendAuth audit. | Uses the same tree and Script guards as individual validation. The owner needs remaining tickets and individual quota; the audit mode at reached native group starts must agree with the selection. Strict edges contribute no conditional entries. Monetary publication needs no bad-event exclusion when its retained cut and eligible contenders are also free of conditional entries. |
 | `--spend-batch conditional` | Same reached batch producers and owner, with conditional positives or funded ordered fallback. | Wire admission and remaining owner credit are established before use; spent credits are not restored on failure or rewind. Monetary publication retains the bad-event qualification over the installed and eligible paths. |
 | Local/native/comparison choices | Header and recovery follow their selected Lean, native or comparison arms; local Pedersen or Sinsemilla replaces its own tree exchange. Local Sapling uses its original proof rows; RedJubjub compares signatures with native evidence. The CLI RedPallas observer checks the reached comparison gate; an eligible native batch compares Binding only. Complete local Action authorization is an alternative to RedPallas comparison, not a way to skip that comparison. | Local Script ownership needs the same checked event shape but no child for the owned operation; native or comparison arms still require their reached services and agreeing primitive meanings. Unsupported selector combinations are not claimed. |
+
+For a local Action checker, `BatchCollectorSupply.localRealize` derives the
+wire result from the original slots, a funded owner and the reached services.
+It does not require the caller to supply successful authorization. Native
+services apply only to residual slots. A positive conditional group can spend
+credit before the local proof or Binding check fails:
+`NU8LocalBatch.group_residual_refused` retains the charge even on that error.
 
 `replayTo_historical_complete` follows the startup file loop, including
 parsed advances, generation checks, singleton switches, end-of-file and
@@ -120,7 +136,10 @@ receipt policy. `HistoricalPrepare.Inputs.prepare` derives preparation from
 wire framing, commitment identities, the deployed policy, cache geometry,
 coinbase and block predicates, the ordered per-transaction UTXO and pool
 fold, and checked subsidy values. It constructs the canonical jobs on the
-same resolved contexts. A candidate UTXO table alone is not a source. The selected receipt fold, original VM evaluations, local proof equations,
+same resolved contexts. A candidate UTXO table alone is not a source.
+`HistoricalLocalCandidateSource` indexes the finish by the actual produced
+and materialized rows. Width is required for the allocated job, not every
+natural number. The selected receipt fold, original VM evaluations, local proof equations,
 represented note trees and history, header and payout rules, and preflight
 limits establish the guarded reference finish.
 

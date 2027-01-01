@@ -270,7 +270,7 @@ class Session:
         self._write(encoded(request) if original is None else original, deadline)
 
     def exchange_json(self, request, *, capture=None, bind_acceptance=False):
-        """Submit one logical command; optionally bind its acceptance acknowledgement."""
+        """Submit one logical command; bind selected-worker attempts to it."""
         deadline = self._limit()
         if capture is not None:
             for data in iter_wire(request):
@@ -282,7 +282,10 @@ class Session:
             if self.reports.streamed:
                 raise IncompleteReport(self.reports.invocation, None, exc) from exc
             raise
-        return self._receive(deadline, acceptance_request=request if bind_acceptance else UNBOUND_REQUEST)
+        selector = self.reports.session is not None and self.reports.session[1] == 3
+        acceptance = bind_acceptance or (not selector and self.reports.deployment is not None)
+        return self._receive(deadline, acceptance_request=request if acceptance else UNBOUND_REQUEST,
+                             selector_request=request if selector else UNBOUND_REQUEST)
 
     def _frame(self, deadline, limit):
         offset = 0
@@ -307,14 +310,14 @@ class Session:
                 raise ProtocolError('early stdout EOF')
             self._poll(deadline)
 
-    def _receive(self, deadline, *, acceptance_request=UNBOUND_REQUEST):
+    def _receive(self, deadline, *, acceptance_request=UNBOUND_REQUEST, selector_request=UNBOUND_REQUEST):
         try:
             bound = self.reports.frame_bytes
             first_limit = (max(bound, MAX_FRAME) if self.reports.streamed is None and self.streaming_start
                            else bound if self.reports.streamed else MAX_FRAME)
             first, raw = self._frame(deadline, first_limit)
             report = self.reports.take(first, lambda: self._frame(deadline, bound)[0], raw=raw,
-                                       acceptance_request=acceptance_request)
+                                       acceptance_request=acceptance_request, selector_request=selector_request)
         except IncompleteReport:
             raise
         except (OSError, ProtocolError) as exc:

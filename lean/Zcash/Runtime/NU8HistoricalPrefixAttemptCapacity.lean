@@ -18,6 +18,32 @@ abbrev HistoricalAttemptPrefixSupply (m : Acceptance.Meaning) (live : Nat → Wo
   fun p use actions c x s =>
     SelectedHistoricalAttemptService m p c x s (live (c.generation + 1)) (fun _ => True) use actions
 
+/-- At a one-line cut, every admission is the original read after genesis.
+EOF is checked at the world reached by the installed edge. -/
+theorem HistoricalPrefixFile.ofOneLine {setup file use actions lines live supply start x}
+    (cut : setup.last = 1)
+    (decoded : decodeReplayAdvance setup.providers 1 0 (lines 1) = .ok x)
+    (first : At file.getLine start (fun row t =>
+      row = lines 1 ∧ live 1 t ∧ supply setup.providers use actions (historicalPrefixInitial setup) x t))
+    (eof : ∀ s, live 1 s → At file.getLine s (fun row t => row.isEmpty = true ∧ live 1 t)) :
+    HistoricalPrefixFile setup file use actions lines live supply start := by
+  obtain ⟨_,u,read₁,rfl,live₁,service⟩ := first
+  have genesis : HistoricalPrefixReached setup file use actions lines start (historicalPrefixInitial setup) start :=
+    .initial
+  have initial {c s} (reached : HistoricalPrefixReached setup file use actions lines start c s)
+      (room : c.generation < setup.last) : c = historicalPrefixInitial setup ∧ s = start := by
+    exact reached.determined genesis (show c.generation = 0 by omega)
+  refine ⟨?_,?_,?_⟩
+  · intro c s path room _
+    obtain ⟨rfl,rfl⟩ := initial path room
+    exact ⟨_,u,read₁,rfl,live₁⟩
+  · intro c s t path room _ _ ran
+    obtain ⟨rfl,rfl⟩ := initial path room
+    cases (EST.Out.ok.inj (ran.symm.trans read₁)).2
+    exact ⟨x,decoded,service⟩
+  · intro _ s _ _ hs
+    simpa only [cut] using (eof s (cut ▸ hs))
+
 /-- The selected historical producer discharges delivery for the concrete
 receipt schedule, without asking the file contract to assume check success. -/
 theorem historical_attempt_prefix_delivery (m : Acceptance.Meaning) (live : Nat → World → Prop) :

@@ -8,6 +8,7 @@ import all Zcash.Runtime.NU8Selection
 import all Zcash.Runtime.NU8RedJubjubPublication
 import all Zcash.Runtime.Historical.ScriptBackend
 import all Zcash.Runtime.Historical.BranchRuntime
+import Zcash.Runtime.Historical.BranchIO
 import all Zcash.Runtime.Historical.ScriptTrace
 import all Zcash.Runtime.Historical.History
 import all Zcash.Runtime.NU8ProtocolSinsemilla
@@ -317,12 +318,14 @@ private theorem attemptReturned {old cap use sprout c x ok}
         | none => if sprout then Branch.validateSproutM (use b) old.script
           else if old.script.enabled then Branch.validateScriptsM (use b) old.script
           else Branch.validateM (use b)) c x) (.ok ok) := by
+  have applicable := BranchProbe.attemptWith_era_supported (p := old) (limit := cap) (realize := use)
+    (sprout := sprout) (actions := none) (c := c) (x := x) (ok := ok) ran
   obtain ⟨s,t,ran⟩ := ran
   unfold BranchProbe.attemptWith at ran
   by_cases blocked : c.generation ≥ cap
   · simp only [blocked, ↓reduceIte] at ran
     cases ran
-  · simp only [blocked, ↓reduceIte] at ran
+  · simp only [blocked, applicable, Bool.false_eq_true, ↓reduceIte] at ran
     obtain ⟨ret,_,ran,done⟩ := returned_bind ran
     have eq : ret = .error (.ok ok) ∨ ret = .ok (.ok ok) := by
       cases ret <;> cases (EST.Out.ok.inj done).1 <;> simp

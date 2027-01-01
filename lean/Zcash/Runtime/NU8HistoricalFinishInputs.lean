@@ -23,17 +23,15 @@ open Zcash.Validation.Historical.MixedBlockValidation
 open Zcash.Primitives.Historical (Receipt)
 open Zcash.Primitives
 
-/-- Pure source/receipt facts plus the production preflights. The receipt
-fold is over exactly the selected mode and is not an authorization verdict.
-Note preflights supply the inclusive tree geometry and bounded counts.
-No staged success, provider delivery or Script capture replay is assumed. -/
-structure Inputs (m : Meaning) (mode : ReceiptMode) (job noteJob : Nat)
+/-- Pure finish facts for an already assembled receipt vector and its fold.
+Note preflights are about inclusive tree geometry and bounded counts; no
+staged success, provider delivery or Script capture replay is assumed. -/
+structure Source (m : Meaning) (mode : ReceiptMode)
     (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) (result : Accepted)
     (folded : Completion := result.completion) : Prop where
   scope_eq : result.checked.scope = scope
   receipts_eq : result.receipts = receipts
   header : HeaderSource Blake2b256.Model.hash result.checked
-  fold : SourceReceiptCompletion scope.prepared (mode.jobs scope) receipts 0 folded
   sigops : SigopsSource scope receipts
   ironwoodRecovery : Ironwood.Source m.recovery scope receipts folded.ironwoodRecovered
   saplingRecovery : Sapling.Source scope receipts folded.recovered
@@ -42,6 +40,14 @@ structure Inputs (m : Meaning) (mode : ReceiptMode) (job noteJob : Nat)
   authorization : AuthorizationSource mode scope receipts
   joinSplit : JoinSplitSource m scope receipts
   history : HistorySource scope result
+
+/-- The guarded finisher also needs the selected fold and the actual
+allocated coordinates. The local producer establishes these separately. -/
+structure Inputs (m : Meaning) (mode : ReceiptMode) (job noteJob : Nat)
+    (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) (result : Accepted)
+    (folded : Completion := result.completion) : Prop
+    extends Source m mode scope receipts result folded where
+  fold : SourceReceiptCompletion scope.prepared (mode.jobs scope) receipts 0 folded
   historyJob : job < HistoryStaged.jobBound
   treeJob : noteJob < 2 ^ 64
 

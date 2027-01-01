@@ -11,6 +11,8 @@ import Zcash.Runtime.Historical.BranchReport
 public import Zcash.Runtime.Historical.ExecutionConfig
 public import Zcash.Runtime.Historical.BranchReplay
 public import Zcash.Validation.Historical.LocalHeader
+public import Zcash.Validation.Historical.ConcretePedersen
+public import Zcash.Validation.Historical.ConcreteSprout
 public import Zcash.Validation.Historical.SaplingGroth16.Route
 import Zcash.Runtime.FeesProfile
 
@@ -122,6 +124,64 @@ def prepareReplay (input : Inputs) (legacyH600 : Bool) (cut : Option Nat)
     joinSplitSignatures := signatures, localSapling, sproutGroth16 := sprout }
   return ⟨initial, a.consensus, a.deployment, a.last, p⟩
 
+inductive LocalStartupError where
+  | configuration (error : ExecutionConfig.Error)
+  | cutEra (height : Nat)
+  | signatureDeployment (height : Nat)
+  | sproutProfile
+  | saplingProfile
+
+def LocalStartupError.message : LocalStartupError → String
+  | .configuration error => "configuration: " ++ error.message
+  | .cutEra height => s!"unsupported: historical deployment at height {height}"
+  | .signatureDeployment height => s!"unsupported: JoinSplit signature deployment at height {height}"
+  | .sproutProfile => "initialize: sprout-empty-tree"
+  | .saplingProfile => "initialize: sapling-empty-tree"
+
+/-- Admission checks the two exact tree profiles and the selected SDK at
+both ends of the admitted historical interval. The historical selector orders
+the eras, and legacy authority is supported only before Canopy. -/
+structure LocalReplayAdmission (execution : ExecutionConfig) (a : Admission) : Prop where
+  genesis : execution.checkProfile a.deployment = .ok ()
+  cut : ∃ era, Zcash.Upgrades.Historical.eraAt a.deployment.consensus a.last = some era ∧
+    execution.supportsEra era = true
+  sprout : ConcreteSprout.checkProfile a.deployment = true
+  sapling : ConcretePedersen.checkProfile a.deployment = true
+
+def checkLocalReplay (execution : ExecutionConfig) (a : Admission) :
+    Except LocalStartupError (PLift (LocalReplayAdmission execution a)) :=
+  match genesis : execution.checkProfile a.deployment with
+  | .error error => .error (.configuration error)
+  | .ok () =>
+    match cut : Zcash.Upgrades.Historical.eraAt a.deployment.consensus a.last with
+    | none => .error (.cutEra a.last)
+    | some era =>
+      if signature : execution.supportsEra era then
+        if sprout : ConcreteSprout.checkProfile a.deployment then
+          if sapling : ConcretePedersen.checkProfile a.deployment then
+            .ok ⟨⟨genesis, ⟨era, cut, signature⟩, sprout, sapling⟩⟩
+          else .error .saplingProfile
+        else .error .sproutProfile
+      else .error (.signatureDeployment a.last)
+
+structure LocalReplayOpening (execution : ExecutionConfig) where private mk ::
+  admission : Admission
+  checked : LocalReplayAdmission execution admission
+  initial : State
+
+/-- Preflight the requested cut and canonical empty trees, then check the
+original genesis buffer. No key or replay file is opened here. -/
+def openLocalReplay (profile rawGenesis : System.FilePath) (legacyH600 : Bool)
+    (cut : Option Nat) (execution : ExecutionConfig) : IO (LocalReplayOpening execution) := do
+  let a ← IO.ofExcept (admitReplay (← IO.FS.readBinFile profile) legacyH600 cut)
+  let checked ← IO.ofExcept ((checkLocalReplay execution a).mapError (·.message))
+  let raw ← IO.FS.withFile rawGenesis .read fun file => file.read (maxBlockBytes + 1).toUSize
+  let initial ← match localGenesis a raw with
+    | .error error => throw (IO.userError s!"local genesis: {BranchProbe.code (.finish error.toHistorical)}")
+    | .ok state => pure state
+  unless decide (initial.profile = a.deployment) do throw (IO.userError "wrong genesis deployment")
+  return ⟨a, checked.down, initial⟩
+
 /-- The selected backend uses the attempt counters but has no native
 SHA, BLAKE, history, Script or tree command to acquire. -/
 def allocateLocalReplayProviders (supervision : Option NoteTree.Supervision)
@@ -137,23 +197,14 @@ def allocateLocalReplayProviders (supervision : Option NoteTree.Supervision)
     localSapling := some localSapling, sproutGroth16 := sprout, execution := some execution
     sproutPhgr := phgr }
 
-/-- The original buffer, not the native initialization envelope, supplies
-genesis. The state already carries the admitted modern schedule. -/
-def prepareLocalReplay (input : Inputs) (rawGenesis : System.FilePath) (legacyH600 : Bool)
-    (cut : Option Nat) (supervision : Option NoteTree.Supervision)
-    (localSapling : SaplingGroth16.Keys) (sprout : JoinSplitPlan.Groth16Route)
-    (phgr : JoinSplitPlan.PhgrRoute) (execution : ExecutionConfig) : IO ReplaySetup := do
-  let a ← IO.ofExcept (admitReplay (← IO.FS.readBinFile input.profile) legacyH600 cut)
-  match execution.checkProfile a.deployment with
-  | .error _ => throw (IO.userError "local historical deployment")
-  | .ok () => pure ()
-  let raw ← IO.FS.withFile rawGenesis .read fun file => file.read (maxBlockBytes + 1).toUSize
-  let initial ← match localGenesis a raw with
-    | .error error => throw (IO.userError s!"local genesis: {BranchProbe.code (.finish error.toHistorical)}")
-    | .ok state => pure state
-  unless decide (initial.profile = a.deployment) do throw (IO.userError "wrong genesis deployment")
+/-- Pair the checked founding state and admitted schedule with the one
+selected backend. Setup neither rereads the profile nor changes the cut. -/
+def prepareLocalReplay {execution : ExecutionConfig} (opening : LocalReplayOpening execution)
+    (supervision : Option NoteTree.Supervision) (localSapling : SaplingGroth16.Keys)
+    (sprout : JoinSplitPlan.Groth16Route) (phgr : JoinSplitPlan.PhgrRoute) : IO ReplaySetup := do
   let providers ← allocateLocalReplayProviders supervision localSapling sprout phgr execution
-  return ⟨initial, a.consensus, a.deployment, a.last, providers⟩
+  let a := opening.admission
+  return ⟨opening.initial, a.consensus, a.deployment, a.last, providers⟩
 
 abbrev HistoricalUse := Backend BranchProbe.Transport → Backend BranchProbe.Transport
 
@@ -290,6 +341,39 @@ private def startupWork (r : Replay) : StartupWork :=
       | .sproutGroth16 => {count with groth16 := count.groth16 + 1}
       | _ => count
 
+/-- Raw source fingerprints use byte order (unlike displayed block ids). -/
+def sourceDigest (raw : ByteArray) : String :=
+  LegacyIdentity.encodeHex (Acceptance.Digest.sha raw).val
+
+/-- Per-block job coordinates inherit the height, parent, block, profile
+and original raw digest from their enclosing attempt. -/
+def jobOccurrence (job : Zcash.Primitives.Historical.Job) : List Nat :=
+  [Protocol.jobKindJson job.kind, job.txIndex, job.joinSplitIndex]
+
+/-- Residual verdicts are scoped by the actual wire job, not just by the
+position of a kind tag in the current report. -/
+def externalJobOccurrence (job : Zcash.Primitives.Historical.Job) : Json :=
+  Json.mkObj [("height",toJson job.height),("parent",toJson job.parentHash.displayHex),
+    ("block",toJson job.blockHash.displayHex),("raw",toJson job.rawSha256.displayHex),
+    ("profile",toJson job.profileSha256),("job",toJson (jobOccurrence job))]
+
+private def startupResidual (r : Replay) : Document := array fun emit =>
+  Report.chronological r.controller.active.records fun edge => do
+    for receipt in edge.result.receipts do
+      let job := receipt.job
+      if job.kind == .phgr then emit (json (externalJobOccurrence job))
+
+/-- An operation's expected input is separate from the validator's row.
+Known historical/selector parents are read from the retained frames. -/
+def attemptInput (source : Input) (parent : Option String := none) : Document :=
+  object ([("raw",value (sourceDigest source.raw)),("receivedAt",value source.receivedAt)] ++
+    parent.toList.map fun tip => ("parent",value tip))
+
+def attemptPlan (owner : List Nat) (op : String) (height : Nat) (parent : String)
+    (count : Nat) (inputs : Document) (budget : Option Nat := none) : Document :=
+  object [("owner",value owner),("op",value op),("baseHeight",value height),("parent",value parent),
+    ("count",value count),("budget",value budget),("inputs",inputs)]
+
 /-- Mandatory selection readback. A hybrid opening does not advertise a
 local PHGR owner. Work counts come from the installed prefix, not its input
 captures. -/
@@ -298,13 +382,15 @@ def executionFields (r : Replay) (execution : Option ExecutionConfig) : List (St
     let work := startupWork r
     let fields := [("executionProfile",value config.name), ("joinSplitSignatureDeployment",value config.deploymentName),
       ("shaMode",value config.hashMode.name), ("blakeMode",value config.hashMode.name),
+      ("executionProfileSha256",value r.initial.profile.profileSha256),
+      ("nu8Activation",value r.initial.profile.consensus.activations.nu8),
       ("historicalLocalWork",object [
         ("genesisTip",value r.initial.tip.displayHex), ("genesisRawSha256",value r.initial.profile.consensus.genesis.rawSha256.displayHex),
         ("header",value work.header), ("scriptInputs",value work.scriptInput),
         ("saplingRecovered",value work.saplingRecovery), ("orchardRecovered",value work.orchardRecovery),
         ("ironwoodRecovered",value work.ironwoodRecovery), ("sproutGroth16",value work.groth16)] )]
     match config with
-    | .hybrid _ => fields
+    | .hybrid _ => fields ++ [("historicalExternalPhgr",value work.phgr),("historicalExternalJobs",startupResidual r)]
     | .local _ => fields ++ [("sproutPhgrMode",value (JoinSplitPlan.PhgrMode.name config.authorization.sproutPhgr)),
         ("historicalLocalPhgr",value work.phgr)]
 

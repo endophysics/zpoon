@@ -137,6 +137,7 @@ private structure Response where
   detail : Document := json .null
   detailMonetary : Option Document := none
   publication : PublicationEffect := .none
+  attemptPlan : Option Document := none
 
 private def detachResponse (s : Session) (rank : Nat) (full : Bool) : Session × Response :=
   match detach s.book rank with
@@ -145,10 +146,10 @@ private def detachResponse (s : Session) (rank : Nat) (full : Bool) : Session ×
     ({s with book := next}, {status := .checked, rank := some rank, full, publication := .detach true})
 
 private def publishResponse (s : Session) (rank : Nat) (full : Bool)
-    (result : Zcash.Experimental.NU8.Selection.Result) : Session × Response :=
+    (result : Zcash.Experimental.NU8.Selection.Result) (plan : Option Document := none) : Session × Response :=
   ({s with book := result.book, saved := none}, {
     status := result.status, rank := some rank, progress := result.progress, full,
-    publication := .publish (decide (result.status = .published)) })
+    publication := .publish (decide (result.status = .published)), attemptPlan := plan })
 
 private def outcomeFrameData (invocation : Nat) (s : Session) (response : Response) : Report.Outcome :=
   let key := owner s.book
@@ -183,7 +184,8 @@ private def reportDocument (r : NU8Prefix.Replay) (s : Session) (response : Resp
     | none => pure (Report.emptyAttempts, Report.emptyDiagnostics)
     | some a => a.snapshot
   object (reportFields r s response rows diagnostics ++ assurance ++
-    response.detailMonetary.toList.map ("detailMonetary", ·) ++ NU8Prefix.executionFields r execution) write
+    response.detailMonetary.toList.map ("detailMonetary", ·) ++
+    response.attemptPlan.toList.map ("attemptPlan", ·) ++ NU8Prefix.executionFields r execution) write
 
 private def report (r : NU8Prefix.Replay) (s : Session) (response : Response) (invocation frameBytes : Nat)
     (attempts : Option Report.Attempts := none) (execution : Option ExecutionConfig := none) : IO Unit :=
@@ -224,14 +226,16 @@ private def validators (old : BranchProbe.Providers) (modern : NU8Acceptance.Pro
         traces.modify (·.push (.mkObj ([("session",toJson session),("generation",toJson c.generation),
           ("parent",.str c.active.state.tip.displayHex),("height",toJson (c.active.state.height + 1)),
           ("receivedAt",toJson x.source.receivedAt),("profile",.str c.active.state.profile.profileSha256),
-          ("raw",.str (LegacyIdentity.encodeHex (Zcash.Experimental.NU8.Acceptance.Digest.sha x.source.raw).val)),
+          ("raw",.str (NU8Prefix.sourceDigest x.source.raw)),("phase",.str "historical"),
           ("status",.str code)] ++ exchange)))
       if old.execution.isSome then
         let outcome ← historicalLocal old actions budget c x
         let inventory := match outcome with
           | .ok checked =>
-            [("externalJobs",jobKinds (historicalResidual old actions checked.result.checked.scope)),
-              ("receiptKinds",jobKinds (checked.result.receipts.map (·.job)))]
+            let jobs := checked.result.receipts.map (·.job)
+            [("externalJobs",toJson ((historicalResidual old actions checked.result.checked.scope).map NU8Prefix.externalJobOccurrence)),
+              ("receiptKinds",jobKinds jobs),("receiptJobs",toJson (jobs.map NU8Prefix.jobOccurrence)),
+              ("block",toJson checked.result.after.tip.displayHex)]
           | .error _ => []
         observe outcome (NU8Prefix.attemptFields old.execution ++ inventory)
         return outcome
@@ -287,11 +291,11 @@ def observedModernPrepare (old : BranchProbe.Providers) (modern : NU8Acceptance.
   let row := match rows.back? with
     | some row => row
     | none =>
-      let raw := LegacyIdentity.encodeHex (Zcash.Experimental.NU8.Acceptance.Digest.sha q.input.cursor.bytes).val
+      let raw := NU8Prefix.sourceDigest q.input.cursor.bytes
       .mkObj [("session",toJson session),("generation",toJson q.input.job),
         ("height",toJson (q.before.height + 1)),("parent",toJson q.before.tip.displayHex),
         ("receivedAt",toJson q.receivedAt),("profile",toJson q.before.profile.profileSha256),
-        ("earlySource",toJson raw),
+        ("phase",toJson "modern"),("raw",toJson raw),("earlySource",toJson raw),
         ("status",toJson (match result with | .ok _ => "ok" | .error e => (NU8Acceptance.failure e).1))]
   return (result, NU8Prefix.withAttemptFields old.execution ⟨row,← extra.get⟩)
 
@@ -308,11 +312,12 @@ def observedHistoricalPrepare (old : BranchProbe.Providers) (modern : NU8Accepta
   let row := match rows.back? with
     | some row => row
     | none =>
-      let raw := LegacyIdentity.encodeHex (Zcash.Experimental.NU8.Acceptance.Digest.sha x.source.raw).val
+      let raw := NU8Prefix.sourceDigest x.source.raw
       .mkObj [("session",toJson session),("generation",toJson c.generation),
         ("height",toJson (c.active.state.height + 1)),("parent",toJson c.active.state.tip.displayHex),
         ("receivedAt",toJson x.source.receivedAt),("profile",toJson c.active.state.profile.profileSha256),
-        ("raw",toJson raw),("status",toJson (match result with | .ok _ => "ok" | .error e => BranchProbe.code e))]
+        ("phase",toJson "historical"),("raw",toJson raw),
+        ("status",toJson (match result with | .ok _ => "ok" | .error e => BranchProbe.code e))]
   return (result,⟨row,[]⟩)
 
 private def observedValidators (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
@@ -332,6 +337,24 @@ private def observedValidators (old : BranchProbe.Providers) (modern : NU8Accept
       if ← attempts.record row then return result
       NU8Acceptance.close modern
       return .error (.operational "attempt spool") }
+
+/-- Stable, streaming identity of exactly the reached publication inputs.
+The report and its measured demand use this same plan. -/
+def publicationPlan (execution : Option ExecutionConfig) (s : Book) (saved : Ticket)
+    (budget : Nat) (result : Zcash.Experimental.NU8.Selection.Result) : Option Document :=
+  let key := owner s
+  if execution.isNone || result.book.current.generation == key.generation then none else
+    (findTip s saved.rank).map fun target =>
+      let count := saved.required
+      let first := (target.path.frames.drop (count - 1)).head?
+      let baseTip := if count == 0 then tip target.path.image else
+        (first.map fun frame => tip frame.before).getD (tip target.path.image)
+      let reached := min count (result.progress + 1)
+      let inputs := array fun emit =>
+        -- Skip the unreached newest suffix, then stream the reached prefix.
+        Report.chronologicalPrefix (target.path.frames.drop (count - reached)) reached fun frame =>
+          emit (NU8Prefix.attemptInput frame.request.block.source (some (tip frame.before)))
+      NU8Prefix.attemptPlan [key.session,key.generation,key.revision] "publish" saved.height baseTip count inputs (some budget)
 
 private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
     (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
@@ -403,8 +426,15 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
   if op == "check" && obj.size == 6 then
     let .ok rank := j.getObjValAs? Nat "rank" | return refuse .blocked
     let .ok x := j.getObjVal? "block" >>= candidate old | return refuse .blocked
-    let (next,result) ← completeM v s key ⟨rank,x⟩
-    return reply {session with book := next} result (some rank) 0 .null
+    let request := ⟨rank,x⟩
+    let parent := (checkedAt s key request).toOption
+    let (next,result) ← completeM v s key request
+    let (state,response) := reply {session with book := next} result (some rank) 0 .null
+    let plan := if old.execution.isNone then none else parent.map fun p =>
+      let base := p.path.image
+      NU8Prefix.attemptPlan [key.session,key.generation,key.revision] op base.height (tip base) 1
+        (array fun emit => emit (NU8Prefix.attemptInput x.source (some (tip base)))) (some budget)
+    return (state,{response with attemptPlan := plan})
   if op == "publish" && obj.size == 5 then
     let some saved := session.saved | return refuse .stale
     let .ok claimed := j.getObjVal? "ticket" >>= readOwner | return refuse .blocked
@@ -414,7 +444,7 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
     if saved.owner = owner s ∧ saved.withinCapacity (session.capacityFor saved) = false then
       return reply session .blocked (some saved.rank) 0 (cost saved (session.capacityFor saved))
     let result ← publishM v s saved
-    return publishResponse session saved.rank full result
+    return publishResponse session saved.rank full result (publicationPlan old.execution s saved budget result)
   return refuse .blocked
 
 /-- Seal and install the command result, then deliver that result's report. -/

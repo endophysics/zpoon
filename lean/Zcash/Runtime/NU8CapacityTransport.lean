@@ -191,13 +191,17 @@ theorem delivery_mono {rows plan r input report host larger}
     (more : Covers larger host) : Delivered (capacity larger) plan r :=
   delivery shape native (more.trans cover)
 
-/-- Additional retained packets of the actual parallel exchange. The
-cumulative reserve includes replies joined speculatively during retirement,
-even if the ordered decoder never enters their authorization slots. -/
-def parallelRetention (limits : NU8MixedShieldedWire.Limits) (plan : MixedShielded.Plan) : Vector
-  | .recordBytes => 2 * NU8ParallelWireIO.planReplyBound limits plan
-  | .recordEntries => 2 * (MixedShielded.jobs plan).length
-  | _ => 0
+/-- Standalone ordinary native parallel exchange. Count the built sends,
+not unencoded source jobs. Selected hybrid/local workers instead reserve
+the spills of their own residual schedule. -/
+def parallelRetention (limits : NU8MixedShieldedWire.Limits) (plan : MixedShielded.Plan) : Vector :=
+  match NU8ParallelWire.shieldedSends limits plan with
+  | .error _ => zero
+  | .ok sends => fun axis =>
+    match axis with
+    | .recordBytes => 2 * NU8ParallelWire.spoolNeed limits sends
+    | .recordEntries => 2 * sends.length
+    | _ => 0
 
 theorem parallel_retained_bound {pool limits exe plan packet rows host}
     (reached : NU8ParallelWireIO.Entered pool limits exe plan packet rows)
@@ -205,8 +209,14 @@ theorem parallel_retained_bound {pool limits exe plan packet rows host}
     (NU8ParallelResults.measure rows).output ≤ host .recordBytes := by
   have observed := NU8ParallelWireIO.response_bound reached
   have reserved := cover .recordBytes
-  change 2 * NU8ParallelWireIO.planReplyBound limits plan ≤ host .recordBytes at reserved
-  omega
+  cases built : NU8ParallelWire.shieldedSends limits plan with
+  | error reason =>
+    simp [NU8ParallelWireIO.planReplyBound,built] at observed
+    omega
+  | ok sends =>
+    simp only [NU8ParallelWireIO.planReplyBound,built] at observed
+    simp only [parallelRetention,built] at reserved
+    omega
 
 /-- A 32-byte physical minimum per counted item inside the original
 two-megabyte block is already stronger than the native adapter's ABI limit.
@@ -428,42 +438,35 @@ theorem native_of_coordinates {view plan rows original}
       change schema.items = row.1 at items
       omega
 
-theorem mixedItems_of_projection {plan : MixedShielded.Plan} {rows : List (Nat × Lean.Json)}
-    {limits : NU8MixedShieldedWire.Limits}
-    (shape : (MixedShielded.jobs plan).mapM (project plan.prepared) = .ok rows)
+theorem mixedItems_of_projection {plan : MixedShielded.Plan} {jobs : List MixedShielded.Job}
+    {rows : List (Nat × Lean.Json)} {limits : NU8MixedShieldedWire.Limits}
+    (shape : jobs.mapM (project plan.prepared) = .ok rows)
     (native : NativeDomain rows)
     (configured : ∀ row ∈ rows, row.1 < limits.itemBound) :
-    MixedItems plan (MixedShielded.jobs plan)
-      (min NU8MixedShieldedWire.productionLimits.itemBound limits.itemBound) := by
-  suffices all : ∀ (jobs : List MixedShielded.Job) rendered,
-      jobs.mapM (project plan.prepared) = .ok rendered →
-      NativeDomain rendered → (∀ row ∈ rendered, row.1 < limits.itemBound) →
-      MixedItems plan jobs (min NU8MixedShieldedWire.productionLimits.itemBound limits.itemBound) from
-    all _ _ shape native configured
-  intro jobs
-  induction jobs with
+    MixedItems plan jobs (min NU8MixedShieldedWire.productionLimits.itemBound limits.itemBound) := by
+  induction jobs generalizing rows with
   | nil => simp [MixedItems]
   | cons j js ih =>
-    intro rows mapped abi quota job member
+    intro job member
     cases checked : NU8MixedShieldedWire.schema plan.prepared j with
-    | error e => simp [List.mapM_cons,project,checked,bind,Except.bind] at mapped
+    | error e => simp [List.mapM_cons,project,checked,bind,Except.bind] at shape
     | ok row =>
       cases rest : js.mapM (project plan.prepared) with
-      | error e => simp [List.mapM_cons,project,checked,rest,bind,Except.bind,pure,Except.pure] at mapped
+      | error e => simp [List.mapM_cons,project,checked,rest,bind,Except.bind,pure,Except.pure] at shape
       | ok tail =>
-        simp [List.mapM_cons,project,checked,rest,bind,Except.bind,pure,Except.pure] at mapped
+        simp [List.mapM_cons,project,checked,rest,bind,Except.bind,pure,Except.pure] at shape
         subst rows
         rcases List.mem_cons.mp member with rfl | later
-        · exact ⟨row,checked,lt_min (abi _ List.mem_cons_self) (quota _ List.mem_cons_self)⟩
-        · exact ih _ rest (fun p hit => abi p (List.mem_cons_of_mem _ hit))
-            (fun p hit => quota p (List.mem_cons_of_mem _ hit)) job later
+        · exact ⟨row,checked,lt_min (native _ List.mem_cons_self) (configured _ List.mem_cons_self)⟩
+        · exact ih rest (fun p hit => native p (List.mem_cons_of_mem _ hit))
+            (fun p hit => configured p (List.mem_cons_of_mem _ hit)) job later
 
-theorem mixedItems_of_abi {plan : MixedShielded.Plan} {rows : List (Nat × Lean.Json)}
-    {limits : NU8MixedShieldedWire.Limits}
-    (shape : (MixedShielded.jobs plan).mapM (project plan.prepared) = .ok rows)
+theorem mixedItems_of_abi {plan : MixedShielded.Plan} {jobs : List MixedShielded.Job}
+    {rows : List (Nat × Lean.Json)} {limits : NU8MixedShieldedWire.Limits}
+    (shape : jobs.mapM (project plan.prepared) = .ok rows)
     (native : NativeDomain rows)
     (configured : NU8MixedShieldedWire.productionLimits.itemBound ≤ limits.itemBound) :
-    MixedItems plan (MixedShielded.jobs plan)
+    MixedItems plan jobs
       (min NU8MixedShieldedWire.productionLimits.itemBound limits.itemBound) :=
   mixedItems_of_projection shape native (fun r member => (native r member).trans_le configured)
 

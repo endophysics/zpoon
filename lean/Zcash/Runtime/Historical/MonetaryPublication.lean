@@ -29,12 +29,13 @@ private theorem attemptWith_native_returned {p providers realize limit c x} {ok 
     (laws : NativeIOExchanges p providers realize)
     (ran : Returned (attemptWith providers limit realize false none c x) (.ok ok)) :
     ∃ b, Returned (backend providers) b ∧ Returns (validateM (realize b) c x) (.ok ok) := by
+  have applicable := attemptWith_era_supported ran
   obtain ⟨s,t,ran⟩ := ran
   unfold attemptWith at ran
   by_cases blocked : c.generation ≥ limit
   · simp only [blocked, ↓reduceIte] at ran
     cases ran
-  · simp only [blocked, ↓reduceIte] at ran
+  · simp only [blocked, applicable, Bool.false_eq_true, ↓reduceIte] at ran
     obtain ⟨ret,_,ran,done⟩ := returned_bind ran
     have eq : ret = .error (.ok ok) ∨ ret = .ok (.ok ok) := by
       cases ret <;> cases (EST.Out.ok.inj done).1 <;> simp

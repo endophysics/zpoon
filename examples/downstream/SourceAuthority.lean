@@ -23,14 +23,14 @@ theorem publicDebit {primitives} {parent : Path} {input : Input}
   exact ⟨installed.reserve_eq_payout, installed.preDebit⟩
 
 /-- Select the actual V5 and V6 occurrences from one newly checked edge. -/
-theorem mixedPresence {sha hash sinsemilla pedersen base fresh tip} {edge : Edge} {i j : Nat}
+theorem mixedPresence {p check keys} {edge : Edge} {i j : Nat}
     {v5 : Zcash.Transaction.V5.View} {v6 : Zcash.Transaction.V6.View}
-    (run : Forward sha hash sinsemilla pedersen base fresh tip) (member : edge ∈ fresh)
+    (rechecked : LocalProofObserved p check .fullLocal (some keys) edge)
     (first : edge.result.commitments.projection.view.transactions[i]? = some (.v5 v5))
     (second : edge.result.commitments.projection.view.transactions[j]? = some (.v6 v6)) :
     v5.cursor.bytes = edge.source.raw ∧ V5Inputs v5 ∧ V5Outputs v5 ∧
     v6.cursor.bytes = edge.source.raw ∧ V6Inputs v6 ∧ V6Outputs v6 := by
-  have observed := (run.sourceAuthority.2 edge member).2
+  have observed := rechecked.sourceAuthority.2
   obtain ⟨raw, inputs, outputs⟩ := observed.v5 first
   exact ⟨raw, inputs, outputs, observed.v6 second⟩
 

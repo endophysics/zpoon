@@ -1,6 +1,11 @@
 module
 
 import all Zcash.Runtime.NU8AttemptCapacity
+import all Zcash.Runtime.NU8AttemptCapacityBatch
+import all Zcash.Runtime.NU8Acceptance
+import all Zcash.Runtime.NU8LocalBatchOwnerSupply
+import all Zcash.Runtime.NU8LocalBatchSupply
+public import Zcash.Runtime.NU8LocalBatchConsumers
 public import Zcash.Runtime.NU8WorkerCapacity
 public import Zcash.Runtime.NU8GateSupply
 public import Zcash.Runtime.NU8ScriptSupply
@@ -78,9 +83,16 @@ theorem WorkerInputs.delivered {m check session q x plan original r live job sta
 
 open Resources.RouteCapacity
 
-/-- Batch-specific proper effects. The Script and recovery continuations are
-constructed from their producer inputs; the funded wire remains a separate
-native/local authorization contract. -/
+@[no_expose] def localBatchObserver (config : BatchSetup) : NU8LocalAction.Observer :=
+  NU8Acceptance.actionObserver config.log
+
+@[no_expose] def localBatchFullCheck (config : BatchSetup) (p : NU8Acceptance.Providers)
+    (verify : LocalActionCheck.Checker) : NU8BatchWire.ExtraCheck :=
+  NU8Acceptance.batchFullCheck p (config.toSetup.observers p (some verify))
+
+/-- Batch-specific operating inputs. Only the original native mode supplies
+a wire exchange; selected local slots are constructed from their source
+judgments, synchronized owner transitions and reached effects. -/
 structure BatchCollectorSupply (m : Meaning) {live : World → Prop} (refs : References live)
     (config : BatchSetup) (p : NU8Acceptance.Providers) (h : NU8BatchOwner.Handle)
     (check : Action) (mode : Parallel.SpendBatch.Mode) (lock : NU8BatchOwner.LockModel h)
@@ -101,13 +113,18 @@ structure BatchCollectorSupply (m : Meaning) {live : World → Prop} (refs : Ref
   beginOwner : ∀ pool limits trace s,
     BatchBeginAt config p bp entry pool coins (NU8ScriptSupply.BatchInputs.scripts p bp r) limits trace s →
     live s → At (batchBegin h check mode bp) s (fun out t => live t ∧ ∃ token, out = .ok token)
-  wire : ∀ pool limits trace token s,
+  nativeWire : check = none → ∀ pool limits trace token s,
     BatchWireAt config p h check mode bp entry pool coins (NU8ScriptSupply.BatchInputs.scripts p bp r)
       limits trace token s →
     BatchWireAdmission p check bp limits →
     ∀ groups, batchGroups p check bp limits = .ok groups → Funded h lock groups s → live s →
     At (batchWire config p h check token limits trace) s (fun out t =>
       live t ∧ ∃ rows, out = .ok rows ∧ BatchShieldedSource check mode bp rows)
+  localWire : ∀ verify, check = some verify → ∀ pool limits trace token s,
+    BatchWireAt config p h check mode bp entry pool coins (NU8ScriptSupply.BatchInputs.scripts p bp r)
+      limits trace token s → live s →
+    Nonempty (NU8LocalBatch.Supply live lock token mode verify p.localSapling
+      (localBatchObserver config) config.localSapling limits p.shielded trace (localBatchFullCheck config p verify) s)
   recoveryModel : p.recoveryMode.mode ≠ .native →
     m.recovery = Zcash.Pools.Orchard.Recovery.LocalExec.primitives
   recovery : NU8RecoverySupply.BatchServices refs config p h check mode bp r entry coins
@@ -120,6 +137,46 @@ structure BatchCollectorSupply (m : Meaning) {live : World → Prop} (refs : Ref
     (trace.get : IO (List Json)) readAt = .ok diagnostics logAt →
     logBatchRecovery config diagnostics logAt = .ok () t → live t →
     At pool.report t (fun _ next => live next)
+
+theorem BatchCollectorSupply.localRealize {m live config p h mode lock bp r entry coins verify pool limits trace token s}
+    {refs : References live}
+    (d : BatchCollectorSupply m refs config p h (some verify) mode lock bp r entry coins)
+    (reached : BatchWireAt config p h (some verify) mode bp entry pool coins
+      (NU8ScriptSupply.BatchInputs.scripts p bp r) limits trace token s)
+    (admission : BatchWireAdmission p (some verify) bp limits)
+    {groups} (schedule : batchGroups p (some verify) bp limits = .ok groups)
+    (funded : Funded h lock groups s) (hs : live s) :
+    At (batchWire config p h (some verify) token limits trace) s (fun out t =>
+      live t ∧ ∃ rows, out = .ok rows ∧ BatchShieldedSource (some verify) mode bp rows ∧
+        BatchWireUse lock (some verify) mode token rows t) := by
+  obtain ⟨requests,built,admitted⟩ := admission
+  simp only [Option.isSome_some,↓reduceIte] at built
+  have exactGroups : groups = requests.filterMap (·.group) := by
+    unfold batchGroups at schedule
+    simp only [built,bind,Except.bind,pure,Except.pure,Except.ok.injEq] at schedule
+    exact schedule.symm
+  subst groups
+  obtain ⟨io⟩ := d.localWire verify rfl pool limits trace token s reached hs
+  unfold batchWire
+  exact io.run (residual := NU8Acceptance.batchResidualCheck (config.toSetup.observers p (some verify)))
+    hs built admitted funded.1 funded.2
+
+theorem BatchCollectorSupply.wire {m live config p h check mode lock bp r entry coins}
+    {refs : References live}
+    (d : BatchCollectorSupply m refs config p h check mode lock bp r entry coins)
+    (pool limits trace token s)
+    (reached : BatchWireAt config p h check mode bp entry pool coins
+      (NU8ScriptSupply.BatchInputs.scripts p bp r) limits trace token s)
+    (admission : BatchWireAdmission p check bp limits)
+    (groups) (schedule : batchGroups p check bp limits = .ok groups)
+    (funded : Funded h lock groups s) (hs : live s) :
+    At (batchWire config p h check token limits trace) s (fun out t =>
+      live t ∧ ∃ rows, out = .ok rows ∧ BatchShieldedSource check mode bp rows) := by
+  cases check with
+  | none => exact d.nativeWire rfl pool limits trace token s reached admission groups schedule funded hs
+  | some verify =>
+    exact (d.localRealize reached admission schedule funded hs).weaken
+      fun _ _ ⟨ht,rows,returned,source,_⟩ => ⟨ht,rows,returned,source⟩
 
 abbrev BatchWorkerInputs (m : Meaning) {live : World → Prop} (refs : References live)
     (p : NU8Acceptance.Providers) (h : NU8BatchOwner.Handle) (mode : Parallel.SpendBatch.Mode)
@@ -169,17 +226,15 @@ theorem individual_worker_complete {m s g raw i live check session} {p : NU8Acce
         NU8SelectedEvidence.Realization m p.localSapling check jobs)
     (noConflict : (p.localRedJubjub && p.localSapling.isSome) = false) (actionMode : NU8AttemptCapacity.ActionMode p check)
     (profile : NU8AttemptCapacity.Profile p (scope s g raw)) (effects : NU8AttemptCapacity.Effects p live) :
-    ∃ trees mmr plan r rows, SourceHistory.Canonical m s g raw i trees mmr ∧
+    ∃ trees mmr plan r, SourceHistory.Canonical m s g raw i trees mmr ∧
       Obligations m (scope s g raw) (i.fill trees mmr) plan p.scripts.pq.identity r ∧
-      (MixedShielded.jobs plan).mapM (NU8ResourceTransport.project plan.prepared) = .ok rows ∧
       ∀ job host traces record atWorld, live atWorld →
       NU8AttemptCapacity.Individual p live atWorld → WorkerRounds p live atWorld job →
-      (wholeLocal p check = false → Transport.OldCoordinates plan raw.raw.size) →
-      Covers host (workerNeed m s g raw i p check session job plan r rows) →
+      Covers host (workerNeed m s g raw i p check session job plan r) →
       NU8AttemptCapacity.RecordOutput live traces record →
-      (CoveredWorker host p check m (scope s g raw) i.block session job plan r →
+      (CoveredIndividual host p check m (scope s g raw) i.block session job plan r →
         WorkerPrimitives live p check m (scope s g raw) (i.fill trees mmr) session job atWorld) →
-      (CoveredWorker host p check m (scope s g raw) i.block session job plan r →
+      (CoveredIndividual host p check m (scope s g raw) i.block session job plan r →
         WorkerInputs m effects.refs p check (scope s g raw) (i.fill trees mmr) session job plan r atWorld) →
       At (NU8AttemptCapacity.selectedWorker p check session traces record (scope s g raw)) atWorld
         (fun result next => live next ∧
@@ -187,11 +242,9 @@ theorem individual_worker_complete {m s g raw i live check session} {p : NU8Acce
   obtain ⟨trees,mmr,plan,original,canonical,prior⟩ := domain.admitted valid
   obtain ⟨r,selected⟩ := (realization _ _ _ _ prior).admitted session prior
   have source := selected.admitted
-  obtain ⟨rows,shape⟩ := NU8ResourceTransport.projected plan.prepared source.obligations.shielded
-  refine ⟨trees,mmr,plan,r,rows,canonical,source.obligations,shape,?_⟩
-  intro job host traces record atWorld liveAt individual rounds coordinates cover output primitives available
-  have native := fun compatibility => domain.native_of_coordinates source.obligations.schedule (coordinates compatibility) shape
-  have funded := worker_covered domain source.obligations.schedule.prepared (fun _ => shape) native cover
+  refine ⟨trees,mmr,plan,r,canonical,source.obligations,?_⟩
+  intro job host traces record atWorld liveAt individual rounds cover output primitives available
+  have funded := worker_individual_covered domain source.obligations.schedule.prepared cover
   have delivered := WorkerInputs.delivered selected sessionWidth domain.generationABI (available funded)
   have run := NU8AttemptCapacity.individual_complete (traces := traces) noConflict actionMode profile effects individual rounds
     source domain.faithful domain.initialS domain.initialM valid.time (primitives funded)

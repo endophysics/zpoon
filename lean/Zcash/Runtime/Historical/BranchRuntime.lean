@@ -58,6 +58,14 @@ and challenge switches are not execution profiles. -/
     | some (.standalone sdk) => decide (sdk = config.deployment)
     | _ => false
 
+/-- Only check the selected deployment against an actual successor policy.
+Policy and cutoff refusals still come from the historical preparation. -/
+public def Providers.rejectsNextEra (p : Providers) (parent : State) : Bool :=
+  p.execution.any fun config =>
+    match MixedBlockValidation.selectNextPolicy parent with
+    | .error _ => false
+    | .ok policy => !config.supportsEra policy.era
+
 /-- Both standalone and NU8 prefix/replacement workers select the historical
     Action checker before preparing the parent-specific receipt inventory. -/
 public structure ActionPolicy where
@@ -153,7 +161,8 @@ edge authorizes the new occurrence. -/
 @[expose] public def localRows (p : Providers) (mode : Zcash.Validation.Historical.Ironwood.ProofMode)
     (scope : MixedBlockValidation.Prepared) (rows : List Receipt) : Except Failure (List Receipt) := do
   let some config := p.execution | throw .provider
-  unless config.supportsEra scope.prepared.era && p.readyFor mode config do throw .provider
+  unless config.supportsEra scope.prepared.era do throw .signatureDeployment
+  unless p.readyFor mode config do throw .provider
   let plan := localPlan p mode scope
   let produced ← plan.produce.mapError produceFailure
   let residual ← localResidual p plan rows
@@ -236,6 +245,7 @@ public def attemptWith (p : Providers) (limit : Nat)
     (realize : Backend Transport → Backend Transport) (localSprout : Bool := false)
     (actions : Option ActionPolicy := none) : Checker IO := fun c input => do
   if c.generation ≥ limit then return .error .resource
+  if p.rejectsNextEra c.active.state then return .error .signatureDeployment
   try
     let mode := (actions.map ActionPolicy.mode).getD .native
     let active := realize (← backend p mode)
@@ -327,6 +337,7 @@ public def observe (initial : State) (consensus : Json) (s : State) : IO Json :=
 public def code : Failure → String
   | .stale => "stale" | .record => "record" | .unavailable => "unavailable"
   | .provider => "provider" | .resource => "resource"
+  | .signatureDeployment => "joinsplit-signature-unsupported"
   | .prepare (.prepare (.unsupported .nu8)) => "capability"
   | .prepare (.prepare .localFuture) => "local-future"
   | .prepare (.prepare (.rejected _ .headerTime)) => "header-time"
@@ -381,6 +392,7 @@ public def prepare (p : Providers) (c : Controller) (source : Input)
     | .error e => return .error e
     | .ok (.error e) => return .error (.prepare e)
     | .ok (.ok scope) =>
+      if p.execution.any (fun config => !config.supportsEra scope.prepared.era) then return .error .signatureDeployment
       match actions with
       | some action => return pendingWithLocalActions action.check action.mode p.localSapling.isSome c source scope
       | none => return .ok (pending c source scope (mode.receiptMode p.localSapling.isSome))

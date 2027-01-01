@@ -37,7 +37,7 @@ def RecoveryFailure.contractFailure : RecoveryFailure → Bool
   | .orchard _ _ stop | .ironwood _ _ stop => decide (stop.stage = .transcript ∨ stop.stage = .actionWidth)
 
 inductive Failure where
-  | stale | record | unavailable | resource | provider
+  | stale | record | unavailable | resource | provider | signatureDeployment
   | prepare (reason : MixedBlockValidation.Error)
   | finish (reason : MixedBlockValidation.Error)
   | localSapling (job : Job) (reason : SaplingFailure)

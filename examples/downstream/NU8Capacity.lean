@@ -69,17 +69,15 @@ theorem exact_recorded_modern {m s g raw i live action session old attempts memo
     (confirm : ∀ sup, p.sapling.supervision = some sup →
       ModernConfirmation live p action session (scope s g raw) atWorld sup)
     (start : live atWorld) :
-    ∃ trees mmr jobs records rows, SourceHistory.Canonical m s g raw i trees mmr ∧
+    ∃ trees mmr jobs records, SourceHistory.Canonical m s g raw i trees mmr ∧
       Obligations m (scope s g raw) (i.fill trees mmr) jobs p.scripts.pq.identity records ∧
-      (MixedShielded.jobs jobs).mapM (project jobs.prepared) = .ok rows ∧
       ∀ job (host : Resources.RouteCapacity.Vector) cut width,
-      (∀ r pool, MixedShielded.Job.old r pool ∉ MixedShielded.jobs jobs) →
       ModernRun p live atWorld job →
-      Covers host (serial (workerNeed m s g raw i p action session job jobs records rows)
+      Covers host (serial (workerNeed m s g raw i p action session job jobs records)
         (spoolRowNeed cut width)) →
       SpoolSupply live attempts (modernPreparation old p action memo budget session (scope s g raw))
         atWorld cut width (host .attemptSpoolBytes) →
-      (CoveredWorker host p action m (scope s g raw) i.block session job jobs records →
+      (CoveredIndividual host p action m (scope s g raw) i.block session job jobs records →
         ∀ u, ModernStart atWorld u →
           WorkerPrimitives live p action m (scope s g raw) (i.fill trees mmr) session job u ∧
           WorkerInputs m effects.refs p action (scope s g raw) (i.fill trees mmr) session job jobs records u) →
@@ -89,12 +87,11 @@ theorem exact_recorded_modern {m s g raw i live action session old attempts memo
           out.after.balances = i.proposal.economics.after ∧
           out.after.nsmValueBalance = i.proposal.economics.change.child) := by
   obtain ⟨trees,mmr,jobs,prior,records,canonical,_,selected⟩ := exact_edge session domain allowed localProofs
-  obtain ⟨rows,shape⟩ := projected jobs.prepared selected.admitted.obligations.shielded
-  refine ⟨trees,mmr,jobs,records,rows,canonical,selected.admitted.obligations,shape,?_⟩
-  intro job host cut width modern allocated room spool service
-  refine (reached_source_at (job := job) (host := host) domain allowed selected.admitted (fun _ => shape) attemptRoom ready
+  refine ⟨trees,mmr,jobs,records,canonical,selected.admitted.obligations,?_⟩
+  intro job host cut width allocated room spool service
+  refine (reached_source_at (job := job) (host := host) domain allowed selected.admitted attemptRoom ready
     compatible mode profile effects
-    ⟨allocated,fun _ => Transport.OldCoordinates.of_modern modern,room.trans (left _ _),spool.modern (room.trans (right _ _)),
+    ⟨allocated,room.trans (left _ _),spool.modern (room.trans (right _ _)),
       fun cover u opened => (service cover u opened).1,
       fun cover u opened => WorkerInputs.delivered selected sessionWidth domain.generationABI (service cover u opened).2,
       confirm⟩ start).weaken ?_
@@ -108,7 +105,7 @@ and the reached owner's remaining credit, before sending any packet. -/
 theorem exact_batch_packets {p : NU8Acceptance.Providers} {check : NU8AttemptCapacity.Action}
     {bp : Parallel.Plan} {limits : NU8MixedShieldedWire.Limits} {h : NU8BatchOwner.Handle}
     {lock : NU8BatchOwner.LockModel h} {s} {host : Resources.RouteCapacity.Vector}
-    (items : Transport.MixedItems bp.mixed bp.shielded
+    (items : Transport.MixedItems bp.mixed (Transport.residualJobs p.localSapling.isSome check.isSome bp.shielded)
       (min NU8MixedShieldedWire.productionLimits.itemBound limits.itemBound))
     (owner : Transport.MixedOwners bp.mixed)
     (room : Covers host (Transport.batchMixedExtent bp p.localSapling.isSome check.isSome []).vector)
@@ -315,7 +312,12 @@ raw block and positioned source lines, not an already initialized prefix. -/
 theorem local_worker_startup {options startup profileBytes raw cut live paths m lines s monitor}
     (input : WorkerOpening options startup profileBytes raw cut live)
     (config : startup.config = .local .modern)
-    (data : input.Prefix m lines paths) (initial : live s) :
+    (data : input.Prefix m lines paths) (initial : live s)
+    (host : Resources.RouteCapacity.Vector)
+    (resources : ∀ setup, input.Established setup → ∀ c : Zcash.Chain.Historical.Branch.Controller, c.generation = setup.last →
+      HistoricalPrefix m (historicalReceiptMode setup.providers
+        (options.authorization.action.map NU8Acceptance.historicalAction)) setup lines c →
+      ∀ tag, Covers host (HistoricalWork.startup m.sha startup.config tag c.active)) :
     At (do
       let setup ← NU8Acceptance.prepareWorkerReplay options paths cut monitor
       let replay ← NU8Acceptance.replayPrepared options paths setup
@@ -323,6 +325,7 @@ theorem local_worker_startup {options startup profileBytes raw cut live paths m 
         setup.providers.execution = some (.local .modern) ∧
         Zcash.Validation.Historical.LocalHeader.GenesisSource setup.deployment raw replay.initial ∧
         SelectedPrefixParent replay.controller.active ∧
+        (∀ tag, Covers host (HistoricalWork.startup m.sha (.local .modern) tag replay.controller.active)) ∧
         ∀ session limits (recipes : SourcePlan) (paid : OwnedEntry → Prop),
           RetainedBook m recipes replay.controller.active paid
             (Zcash.Experimental.NU8.Selection.start replay.controller session limits)) := by
@@ -331,7 +334,28 @@ theorem local_worker_startup {options startup profileBytes raw cut live paths m 
   apply (data.replay opened ht).bind
   rintro replay u ⟨_,_,history,genesis,parent⟩
   exact At.pure ⟨opened.1.trans (congrArg some config),genesis,parent,
+    by rw [← config]; exact resources setup opened replay.controller history.cut history.spine,
     fun session limits recipes paid => RetainedBook.started recipes paid session limits history⟩
+
+open Zcash.Runtime Zcash.Runtime.NU8Prefix in
+/-- The nonempty case constructs the line service, rather than assuming a
+prefix validator. Price every actual preparation tag on the retained H1. -/
+theorem first_raw_startup {options startup profileBytes raw cut live m lines paths check monitor s}
+    {input : WorkerOpening options startup profileBytes raw cut live}
+    (data : input.OneLine m lines paths check) (initial : live s) :
+    At (do
+      let setup ← NU8Acceptance.prepareWorkerReplay options paths cut monitor
+      let replay ← NU8Acceptance.replayPrepared options paths setup
+      pure (setup, replay)) s (fun (setup, replay) _ => input.Replayed m lines setup replay ∧
+        replay.controller.active.state.height = 1 ∧ ∃ e, e ∈ replay.controller.active.records ∧
+        ∀ tag, HistoricalWork.proofCalls startup.config e ≤
+          HistoricalWork.startup m.sha startup.config tag replay.controller.active (.work .shieldedProofs)) := by
+  refine (data.startup (monitor := monitor) initial).weaken ?_
+  rintro ⟨setup,replay⟩ _ ⟨_,replayed,one,inhabited⟩
+  obtain ⟨e,occurred⟩ := List.exists_mem_of_ne_nil _ inhabited
+  exact ⟨replayed,one,e,occurred,fun tag => HistoricalWork.selected_proofs
+    (HistoricalWork.startup_edge (Covers.refl (HistoricalWork.startup m.sha startup.config tag
+      replay.controller.active)) occurred)⟩
 
 open Zcash.Runtime.NU8Prefix Zcash.Chain.Historical in
 /-- Start the public retained book from the returned raw-genesis replay,
@@ -435,7 +459,8 @@ open Zcash.Chain.Historical Zcash.Validation.Historical.MixedBlockValidation in
 /-- A nonempty local historical tip with an actually omitted Sapling job.
 Its residual receipts stay on the retained stack through the fresh
 activation publication. A native all-jobs observation would not suffice. -/
-theorem local_tip_activation {m recipes root paid book tip p g x y s} {v : Validators IO}
+theorem local_tip_activation {m recipes root paid book tip p g x y s budget live price after}
+    {host : Resources.RouteCapacity.Vector} (e : Endpoint)
     (domain : SupportedBook m recipes root paid book tip)
     (registered : RegisteredInputs book 0 (Zcash.Experimental.NU8.Selection.sequence book.current.active))
     (prior : RetainedPath m recipes root paid book.current.session p)
@@ -443,34 +468,38 @@ theorem local_tip_activation {m recipes root paid book tip p g x y s} {v : Valid
     (accepted : Branch.Checked (historicalParent ⟨p,g,book.current.session⟩) x.block)
     (wasHistorical : route p.image = .ok .historical)
     (image : old.image = ⟨(Branch.install accepted).active,[]⟩)
-    (source : HistoricalSource .localOnly m (Branch.recorded accepted))
-    (ranked : recipes x.rank = .historical .localOnly accepted.result.checked.scope accepted.result.receipts)
+    (source : HistoricalSource (.actionFull true) m (Branch.recorded accepted) true)
+    (ranked : recipes x.rank = .historical (.actionFull true) accepted.result.checked.scope accepted.result.receipts true)
     (omitted : ∃ job, job ∈ accepted.result.checked.scope.prepared.jobs ∧
-      job ∉ ReceiptMode.localOnly.jobs accepted.result.checked.scope)
+      job ∉ (ReceiptMode.actionFull true).jobs accepted.result.checked.scope)
     (cut : rewind book.current.session book.current.generation book.current.active
       (handles book.current.active tip.path) = .ok (install old).active)
     (one : replacement book.current.active tip.path = [y])
     (activation : route (install old).active.image = .ok .activation)
     (empty : y.block.receipts.isEmpty = true)
-    (worker : At (v.modern book.current.session
-      (modernScope ⟨(install old).active,book.current.generation,book.current.session⟩ y)) s
-        (fun r t => ∃ ready, r = .ok ready ∧ (∀ entry ∈ ready.assurance.entries, paid entry) ∧
-          SourceStep m (recipes y.rank) (install old).active.image.phase book.current.generation y.block.source
-            (.modern ready.after))) :
-    ReceiptMode.localOnly.jobs accepted.result.checked.scope ≠ accepted.result.checked.scope.prepared.jobs ∧
-    At (publishM v book (ticket book tip)) s (fun r _ => r.status = .published ∧ r.progress = 1 ∧
+    (ready : ModernReady e.providers)
+    (compatible : (e.providers.localRedJubjub && e.providers.localSapling.isSome) = false)
+    (mode : Zcash.Runtime.NU8AttemptCapacity.ActionMode e.providers e.action)
+    (effects : Zcash.Runtime.NU8AttemptCapacity.Effects e.providers live)
+    (initial : live s) (room : book.current.generation < budget) (funded : Covers host price)
+    (supply : EdgeSupply recipes e budget m True effects.refs (host .attemptSpoolBytes)
+      ⟨(install old).active,book.current.generation,book.current.session⟩ y s price after) :
+    (ReceiptMode.actionFull true).jobs accepted.result.checked.scope ≠ accepted.result.checked.scope.prepared.jobs ∧
+    At (publishM (e.validators budget) book (ticket book tip)) s (fun r _ => r.status = .published ∧ r.progress = 1 ∧
       Matches r.book.current.active tip.path ∧
       RetainedPath m recipes root paid book.current.session r.book.current.active) := by
   obtain ⟨job,member,missing⟩ := omitted
   refine ⟨fun h => missing (h.symm ▸ member),?_⟩
   have past := prior.historical old accepted wasHistorical image source ranked
-  have published := publish_activation_replacement (v := v) (s := s)
+  have worker := delivered_modern ready compatible mode effects _ _ _ _ _ supply initial room funded
+  have published := publish_activation_replacement (v := e.validators budget) (s := s)
     (post := fun ready _ => (∀ entry ∈ ready.assurance.entries, paid entry) ∧
       SourceStep m (recipes y.rank) (install old).active.image.phase book.current.generation y.block.source
         (.modern ready.after)) domain.history
     (RetainedSettlement.ofHistory domain.history domain.nominated registered)
     domain.nominated cut one activation empty
-    (worker.weaken fun _ _ ⟨out,ran,charges,step⟩ => ⟨out,ran,⟨charges,step⟩,step⟩)
+    (worker.weaken fun _ _ ⟨_,out,ran,_,step,noBatch⟩ =>
+      ⟨out,ran,⟨fun entry mem => by simp [noBatch trivial] at mem,step⟩,step⟩)
   apply published.weaken
   rintro r _ ⟨status,progress,matchTip,ok,ready,current,extended,charges,step⟩
   refine ⟨status,progress,matchTip,?_⟩
@@ -510,6 +539,53 @@ theorem stopped_dispatch {m v line book tip base s t stop demand parents cost ho
     Resources.Replacement.budget meter (replacement book.current.active tip.path) parents = cost ∧
     ∀ axis, administrationAt book tip stop.progress axis + cost axis ≤ host (.work axis) :=
   ⟨priced.stopped,priced.budget meter,publication_prefix_covered cover priced⟩
+
+open Zcash.Runtime Zcash.Runtime.NU8MonetaryPublication in
+/-- A modern contender replaces the selected local history. Project both
+activation and the actual installed inventory from the returned session. -/
+theorem installed_selection {options paths height s m params lines startup profileBytes raw live recipes deterministic check}
+    {boundary : Boundary m params}
+    (opening : WorkerOpening options startup profileBytes raw (some height) live)
+    (data : opening.Prefix m lines paths)
+    (services : SelectorWorkerServices opening paths s)
+    (localConfig : startup.config = .local .modern)
+    (chosen : options.authorization.action = some check)
+    (nonzero : 0 < opening.admission.last)
+    (reports : ∀ setup replay, opening.Replayed m lines setup replay →
+      ∀ session batch modern stream t, services.opened session batch modern stream t →
+      let initial := selectorInitial replay session batch
+      At (selectorStartupReport replay initial setup.providers) t (fun _ => services.opened session batch modern stream) ∧
+        ∀ u, services.opened session batch modern stream u → At (IO.mkRef initial) u (fun installed z =>
+          Nonempty (SelectorMoneyFrame boundary recipes deterministic (fun tip => tip.path.image.recent ≠ []) check setup replay modern stream installed live z))) :
+    At (NU8Selection.runWorker options paths height id (fun _ => none)) s (fun returned _ =>
+      ReturnedSelectorMoney opening lines boundary recipes deterministic
+        (fun tip => tip.path.image.recent ≠ []) check returned ∧
+      (returned.book.current.active.image.recent ≠ [] ∧ AtActivation returned.book.current.active.image.past) ∧
+      ∃ inventory, ImageAccounting boundary returned.book.current.active.image inventory) := by
+  exact (selector_worker_local_money opening data services localConfig chosen nonzero reports).weaken
+    (fun _ _ delivered => ⟨delivered,delivered.activation,delivered.accounting⟩)
+
+open Zcash.Runtime AcceptanceWorker in
+/-- Derive the installed controller, not an accepted command supplied by a caller. -/
+theorem installed_acceptance {options startup profileBytes genesis live paths check m lines
+    headerCommand deadline limits oldLimit source i s}
+    (opening : WorkerOpening options startup profileBytes genesis none live)
+    (config : startup.config = .local .modern)
+    (data : opening.Prefix m lines paths)
+    (action : options.authorization.action = some check)
+    (positive : 0 < opening.admission.last)
+    (scheduled : opening.admission.deployment.consensus.activations.nu8 = some (opening.admission.last + 1))
+    (service : WorkerServices opening paths check m lines headerCommand deadline limits oldLimit source i)
+    (initial : live s) :
+    At (NU8Acceptance.runWorker options paths id .historical headerCommand deadline limits oldLimit) s
+      (fun returned _ => ∃ setup replay,
+        opening.Replayed m lines setup replay ∧
+        HistoricalReplay m (.actionFull true) setup lines replay ∧
+        replay.controller.active.records ≠ [] ∧ setup.providers.execution = some (.local .modern) ∧
+        InstalledActivation m replay.controller.active.state source i returned) := by
+  refine (runWorker_activation opening data action positive scheduled service initial).weaken ?_
+  rintro _ _ ⟨setup,replay,origin,hist,nonempty,installed⟩
+  exact ⟨setup,replay,origin,hist,nonempty,origin.1.1.trans (congrArg some config),installed⟩
 
 /-- At the automatic replay limit, individual and strict-audit edges can
 publish the exact monetary snapshot without a probabilistic exclusion.
@@ -814,6 +890,15 @@ theorem conditional_retry {d : NU8BatchPublication.Deployment} {e : Endpoint} {s
 #print axioms serveLine_publication
 #print axioms selector_serve_complete
 #print axioms selector_worker_local_complete
+#print axioms first_raw_startup
+#print axioms installed_selection
+#print axioms installed_acceptance
+#print axioms Zcash.Runtime.NU8Capacity.BatchCollectorSupply.localRealize
+#print axioms Zcash.Runtime.NU8LocalBatch.group_residual_refused
+#print axioms Zcash.Runtime.NU8LocalBatch.funded_single_positive
+#print axioms Zcash.Runtime.NU8LocalBatch.funded_single_invalid_proof
+#print axioms Zcash.Runtime.NU8LocalBatch.counterfactual
+#print axioms historicalEdgeNeed_covers
 #print axioms two_line_startup
 #print axioms no_substituted_coin
 #print axioms fresh_v7_recipe
@@ -838,3 +923,48 @@ theorem conditional_retry {d : NU8BatchPublication.Deployment} {e : Endpoint} {s
 #print axioms conditional_retry
 
 end NU8CapacityConsumer
+
+namespace Zcash.Downstream.NU8Capacity
+open Zcash.Experimental.NU8 Acceptance Resources.RouteCapacity
+open Zcash.Runtime NU8Capacity.Transport
+
+/-- Even a literal zero native-item budget and one-byte wire ceilings do
+not suppress an all-local nonempty authorization schedule. Batch rows are
+still priced as typed records, not as provider replies. -/
+theorem tiny_batch_no_send {plan : Parallel.Plan} {job : MixedShielded.Job}
+    (present : job ∈ plan.shielded)
+    (selected : ∀ j ∈ plan.shielded, localSlot true true j = true)
+    (row : Batch.Reply plan) :
+    let limits : NU8MixedShieldedWire.Limits := { itemBound := 0, requestBytes := 1, outputBytes := 1 }
+    let extent := batchMixedExtent plan true true [row]
+    ¬ MixedItems plan.mixed plan.shielded limits.itemBound ∧
+      (∃ requests, plan.shielded.zipIdx.mapM (NU8BatchWire.requestLocalAction plan limits true) = .ok requests ∧
+        requests.map NU8BatchWire.Request.emit = List.replicate plan.shielded.length none ∧
+        NU8ParallelWire.admitFrom limits.requestBytes NU8BatchWire.Request.packet requests = true) ∧
+      extent.requests.bytes = 0 ∧ extent.replies.bytes = 0 ∧ extent.records.entries = 1 := by
+  let limits : NU8MixedShieldedWire.Limits := { itemBound := 0, requestBytes := 1, outputBytes := 1 }
+  obtain ⟨requests,built,absent,admitted,request0,reply0,_,records⟩ :=
+    batch_no_send (limits := limits) (rows := [row]) selected
+  refine ⟨?_,⟨requests,built,absent,admitted⟩,congrArg Extent.bytes request0,congrArg Extent.bytes reply0,records⟩
+  intro native
+  exact Nat.not_lt_zero _ (native job present).choose_spec.2
+
+/-- Individual and pooled local authorization share the same no-send
+schedule and reserve no native wave entries even at a literal zero item cap. -/
+theorem tiny_parallel_no_send {plan : MixedShielded.Plan} {job : MixedShielded.Job} (session : Nat)
+    (present : job ∈ MixedShielded.jobs plan)
+    (selected : ∀ j ∈ MixedShielded.jobs plan, localSlot true true j = true)
+    (row : MixedShielded.Evidence) :
+    let limits : NU8MixedShieldedWire.Limits := { itemBound := 0, requestBytes := 1, outputBytes := 1 }
+    let mode := SelectedMixed.selectedLocal true true
+    let extent := selectedMixedExtent mode session plan [row]
+    ¬ MixedItems plan (MixedShielded.jobs plan) limits.itemBound ∧
+      MixedAdmission limits extent (List.replicate (MixedShielded.jobs plan).length none) ∧
+      selectedParallelRetention extent = zero ∧ extent.records.bytes = evidenceRecordBytes row := by
+  let limits : NU8MixedShieldedWire.Limits := { itemBound := 0, requestBytes := 1, outputBytes := 1 }
+  obtain ⟨_,admitted,_,_,spill,records⟩ := local_no_send (session := session) (limits := limits) (rows := [row]) selected
+  refine ⟨?_,admitted,spill,by simpa [Extent.ofSizes] using congrArg Extent.bytes records⟩
+  intro native
+  exact Nat.not_lt_zero _ (native job present).choose_spec.2
+
+end Zcash.Downstream.NU8Capacity

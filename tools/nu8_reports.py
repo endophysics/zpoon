@@ -1,4 +1,5 @@
 """NU8 report-v1 outcome validation and capture compatibility."""
+from hashlib import sha256
 from report_transport import (FRAME_BYTES, HEX, LEGACY_FRAME_BYTES, LEGACY_TOTAL_BYTES, PAYLOAD_BYTES,
                               UNBOUND_REQUEST, ProtocolError, Report, ReportFile, SpoolArray,
                               array, canonical_sha, decode_frame, identical, iter_wire, logical_file, nat,
@@ -82,50 +83,294 @@ def check_acceptance_outcome(outcome, request=UNBOUND_REQUEST):
 
 
 _STARTUP = frozenset(('executionProfile', 'joinSplitSignatureDeployment', 'shaMode', 'blakeMode',
-                      'sproutPhgrMode', 'historicalLocalWork', 'historicalLocalPhgr'))
+                      'sproutPhgrMode', 'historicalLocalWork', 'historicalLocalPhgr',
+                      'historicalExternalPhgr', 'historicalExternalJobs', 'executionProfileSha256', 'nu8Activation'))
 
 
-def _execution(body, deployment, opening):
-    """Bind every spooled attempt to the selection announced before the first command."""
-    if _STARTUP.intersection(body):
-        mode, sdk = body.get('executionProfile'), body.get('joinSplitSignatureDeployment')
-        require(opening and mode in ('local', 'hybrid') and sdk in ('modern', 'legacy')
-                and body.get('shaMode') == body.get('blakeMode') == 'local', 'NU8 startup selection')
-        if mode == 'local':
-            require(body.get('sproutPhgrMode') == 'local' and nat(body.get('historicalLocalPhgr')),
-                    'missing local PHGR authority')
-        else:
-            require('sproutPhgrMode' not in body and 'historicalLocalPhgr' not in body,
-                    'hybrid startup claimed local PHGR')
-        work = body.get('historicalLocalWork')
-        require(isinstance(work, dict) and all(type(work.get(k)) is str and len(work[k]) == 64
-                and HEX.fullmatch(work[k]) for k in ('genesisTip', 'genesisRawSha256'))
-                and all(nat(work.get(k)) for k in ('header', 'scriptInputs', 'saplingRecovered',
-                        'orchardRecovered', 'ironwoodRecovered', 'sproutGroth16')), 'NU8 startup local work')
-        deployment = mode, sdk
-    attempts = body.get('attempts', [])
-    require(array(attempts), 'NU8 attempt inventory')
-    for row in attempts:
-        require(isinstance(row, dict), 'NU8 attempt record')
-        if deployment is None:
-            require('execution' not in row and 'signatureDeployment' not in row, 'unannounced NU8 selection')
+def _digest(text):
+    return type(text) is str and len(text) == 64 and HEX.fullmatch(text) is not None
+
+
+def _job(job):
+    return type(job) is list and len(job) == 3 and all(map(nat, job)) and job[0] <= 19
+
+
+_JOB_SCOPE = ('height', 'parent', 'block', 'raw', 'profile')
+
+
+def _ordered_phgr(last, height, job):
+    _, tx, js = job
+    require((height, tx) >= last[:2] and js == (last[2] + 1 if (height, tx) == last[:2] else 0),
+            'out-of-order or duplicate historical PHGR occurrence')
+    return height, tx, js
+
+
+def _opening(body, owner):
+    mode, sdk = body.get('executionProfile'), body.get('joinSplitSignatureDeployment')
+    profile, activation, height = (body.get(k) for k in ('executionProfileSha256', 'nu8Activation', 'height'))
+    require(mode in ('local', 'hybrid') and sdk in ('modern', 'legacy')
+            and body.get('shaMode') == body.get('blakeMode') == 'local'
+            and _digest(profile) and nat(height) and nat(activation) and height < activation,
+            'NU8 startup selection')
+    require(body['status'] == ('initialized' if len(owner) == 2 else 'checked') and body['progress'] == 0
+            and owner[1:] == ([0] if len(owner) == 2 else [height, 0]), 'NU8 startup owner or phase')
+    if mode == 'local':
+        require(body.get('sproutPhgrMode') == 'local' and nat(body.get('historicalLocalPhgr'))
+                and not {'historicalExternalPhgr', 'historicalExternalJobs'}.intersection(body),
+                'missing local PHGR authority')
+    else:
+        jobs = body.get('historicalExternalJobs')
+        require('sproutPhgrMode' not in body and 'historicalLocalPhgr' not in body
+                and array(jobs) and identical(body.get('historicalExternalPhgr'), len(jobs)),
+                'missing or inconsistent historical startup PHGR residual')
+        last, edge = (0, 0, -1), None
+        for row in jobs:
+            require(isinstance(row, dict) and set(row) == {*_JOB_SCOPE, 'job'}
+                    and nat(row['height']) and 0 < row['height'] <= height and _job(row['job'])
+                    and row['job'][0] == 3 and row['profile'] == profile
+                    and all(_digest(row[k]) for k in ('parent', 'block', 'raw')),
+                    'invalid historical startup PHGR occurrence')
+            current = (row['parent'], row['block'], row['raw'])
+            if row['height'] == last[0]:
+                require(current == edge, 'foreign historical startup PHGR scope')
+            elif row['height'] == last[0] + 1 and edge is not None:
+                require(row['parent'] == edge[1], 'foreign historical startup PHGR parent')
+            last, edge = _ordered_phgr(last, row['height'], row['job']), current
+    work = body.get('historicalLocalWork')
+    require(isinstance(work, dict) and all(_digest(work.get(k)) for k in ('genesisTip', 'genesisRawSha256'))
+            and all(nat(work.get(k)) for k in ('header', 'scriptInputs', 'saplingRecovered',
+                    'orchardRecovered', 'ironwoodRecovered', 'sproutGroth16')), 'NU8 startup local work')
+    return mode, sdk, profile, activation
+
+
+def _inventory(row, mode, historical):
+    ok = row['status'] == 'ok'
+    if historical:
+        require('externalOperations' not in row, 'modern inventory on historical attempt')
+        if not ok:
+            require(not {'externalJobs', 'receiptJobs', 'receiptKinds'}.intersection(row),
+                    'historical receipt inventory on refused attempt')
+            return
+        kinds, receipts, jobs = (row.get(k) for k in ('receiptKinds', 'receiptJobs', 'externalJobs'))
+        require(all(map(array, (kinds, receipts, jobs))) and len(kinds) == len(receipts) and len(kinds) > 0,
+                'missing historical job inventory')
+        external, last = iter(jobs), (0, 0, -1)
+        for kind, job in zip(kinds, receipts):
+            require(_job(job) and identical(kind, job[0]), 'invalid historical job occurrence')
+            if kind == 3:
+                last = _ordered_phgr(last, 0, job)
+                if mode == 'hybrid':
+                    actual = next(external, None)
+                    require(isinstance(actual, dict) and set(actual) == {*_JOB_SCOPE, 'job'}
+                            and identical(actual['job'], job)
+                            and all(identical(actual[k], row.get(k)) for k in _JOB_SCOPE),
+                            'missing or foreign historical PHGR job')
+        require(next(external, UNBOUND_REQUEST) is UNBOUND_REQUEST, 'surplus historical job')
+    else:
+        require(not {'externalJobs', 'receiptJobs', 'receiptKinds'}.intersection(row),
+                'historical inventory on modern attempt')
+        if ok or 'externalOperations' in row:
+            require(identical(row.get('externalOperations'), []), 'missing or external modern operation')
+
+
+def _source(source, accepted):
+    require(isinstance(source, dict) and nat(source.get('receivedAt')), 'invalid NU8 request source')
+    request = source.get('request', source)
+    text = request.get('sourceHex') if isinstance(request, dict) else None
+    require(type(text) is str and len(text) % 2 == 0 and (not text or HEX.fullmatch(text)),
+            'invalid NU8 request source bytes')
+    digest = sha256()
+    header = sha256() if accepted else None
+    end = 0
+    if accepted:
+        # The 140-byte fixed header is followed by a CompactSize and the
+        # Equihash solution. Hash just that original extent, not the block.
+        require(len(text) >= 284, 'missing NU8 request header')
+        tag = int(text[280:282], 16)
+        width = 0 if tag < 253 else 2 << (tag - 253)
+        start = 141 + width
+        size = tag if width == 0 else int.from_bytes(bytes.fromhex(text[282:2 * start]), 'little')
+        require((width == 0 or size >= {2: 253, 4: 2**16, 8: 2**32}[width])
+                and 2 * (start + size) < len(text), 'invalid NU8 request header extent')
+        end = start + size
+    for i in range(0, len(text), 8192):
+        part = bytes.fromhex(text[i:i + 8192])
+        digest.update(part)
+        if i // 2 < end:
+            header.update(memoryview(part)[:end - i // 2])
+    if not accepted:
+        return digest.hexdigest(), source['receivedAt'], None, None
+    block = sha256(header.digest()).digest()[::-1].hex()
+    parent = bytes.fromhex(text[8:72])[::-1].hex()
+    return digest.hexdigest(), source['receivedAt'], block, parent
+
+
+def _plan_request(plan, request, selector, body, prior):
+    """Bind available command evidence without reconstructing a staged switch."""
+    previous, prior_height, prior_tip, ticket = prior
+    op = plan['op']
+    if selector:
+        if op == 'publish':
+            require(identical(ticket, (previous, plan['baseHeight'], body.get('rank'))),
+                    'selector publication ticket mismatch')
+    elif op == 'resume' or plan['baseHeight'] == prior_height:
+        require(plan['baseHeight'] == prior_height and plan['parent'] == prior_tip,
+                'acceptance attempt parent mismatch')
+    if request is UNBOUND_REQUEST:
+        return None
+    require(isinstance(request, dict) and request.get('op') == op, 'NU8 command/attempt mismatch')
+    if selector:
+        require(identical(request.get('owner'), previous) and identical(request.get('budget'), plan['budget']),
+                'selector command attempt owner or budget mismatch')
+        if op == 'publish':
+            require(identical(request.get('ticket'), previous), 'selector command ticket mismatch')
+            return None
+        require(identical(request.get('rank'), body.get('rank')), 'selector command rank mismatch')
+    else:
+        require(identical([request.get('session'), request.get('generation')], previous),
+                'acceptance command attempt owner mismatch')
+        if op == 'switch':
+            detach, blocks = request.get('detach'), request.get('blocks')
+            require(array(detach) and array(blocks) and len(blocks) == plan['count']
+                    and prior_height - len(detach) == plan['baseHeight'], 'acceptance switch attempt cut or count mismatch')
+            return iter(blocks)
+    return iter((request.get('block'),))
+
+
+def _ticket(body, selector):
+    if not selector or body.get('ticket') is None:
+        return None
+    ticket = body['ticket']
+    require(isinstance(ticket, dict), 'invalid selector ticket')
+    key, cut, rank = (ticket.get(k) for k in ('owner', 'cut', 'rank'))
+    require(type(key) is list and len(key) == 3 and all(map(nat, key)) and nat(cut) and nat(rank),
+            'invalid selector ticket coordinates')
+    return key.copy(), cut, rank
+
+
+def _attempts(body, owner, prior, deployment, request):
+    rows = body.get('attempts', [] if deployment is None else None)
+    require(array(rows), 'NU8 attempt inventory')
+    if deployment is None:
+        require('attemptPlan' not in body, 'unannounced NU8 attempt plan')
+        for row in rows:
+            require(isinstance(row, dict) and 'execution' not in row and 'signatureDeployment' not in row,
+                    'unannounced NU8 selection')
+        return None
+
+    mode, sdk, profile, activation = deployment
+    selector = len(owner) == 3
+    require('diagnostics' in body, 'missing NU8 attempt diagnostics')
+    height, tip, phase = (body.get(k) for k in ('height', 'tip', 'phase'))
+    progress, status = body['progress'], body['status']
+    published = status == ('published' if selector else 'ok')
+    operation = body.get('operation')
+    require(nat(height) and _digest(tip) and phase == ('historical' if height < activation else 'modern'),
+            'invalid NU8 installed phase or tip')
+    plan = body.get('attemptPlan')
+    current = owner.copy(), height, tip, _ticket(body, selector)
+    if prior is None:
+        require(not rows and 'attemptPlan' not in body, 'attempts before NU8 command')
+        return current
+
+    previous, prior_height, prior_tip, _ = prior
+    advance = owner[1] - previous[1]
+    require(status != 'initialized' and advance >= 0 and (not selector or 0 <= owner[2] - previous[2] <= 1),
+            'stale NU8 report owner')
+    if plan is None:
+        entered_check = (selector and advance == 1 and operation is None and body.get('rank') is not None
+                         and body.get('detail') != 'cancelled')
+        require('attemptPlan' not in body and not rows and progress == 0 and advance <= 1
+                and not (selector and published) and not entered_check, 'missing NU8 attempt plan')
+        if isinstance(request, dict):
+            if not selector and published:
+                require(request.get('op') not in ('switch', 'resume'), 'missing acceptance command attempt plan')
+            if selector and status == 'checked':
+                require(request.get('op') != 'check', 'missing selector check attempt plan')
+        require(status != 'stale' or owner == previous, 'stale command changed the NU8 owner')
+        installs = selector and operation == 'detach' and status == 'checked'
+        require(installs or (height, tip) == (prior_height, prior_tip), 'attempt-free NU8 response changed the tip')
+        return current
+
+    require(isinstance(plan, dict) and set(plan) == {'op', 'owner', 'baseHeight', 'parent', 'count', 'inputs', 'budget'}
+            and identical(plan['owner'], previous), 'NU8 attempt plan owner mismatch')
+    op, base, parent, count, inputs, budget = (plan[k] for k in ('op', 'baseHeight', 'parent', 'count', 'inputs', 'budget'))
+    check = op == 'check'
+    require(op in (('check', 'publish') if selector else ('resume', 'switch'))
+            and (not selector or operation == (None if check else op))
+            and nat(base) and _digest(parent) and nat(count) and array(inputs)
+            and (nat(budget) if selector else budget is None)
+            and (op not in ('check', 'resume') or count == 1)
+            and (check or base <= prior_height), 'invalid NU8 attempt plan')
+    expected_sources = _plan_request(plan, request, selector, body, prior)
+    successes = int(status == 'checked') if check else progress
+    require((not check or progress == 0) and successes <= count
+            and (check or not published or successes == count)
+            and len(inputs) == min(count, successes + 1), 'NU8 attempt plan/progress mismatch')
+    require(advance == (1 if check else max(1, count) if published else successes + 1)
+            and (not selector or owner[2] == previous[2] + int(check)), 'NU8 attempt generation or revision mismatch')
+    require(successes <= len(rows) <= min(count, successes + int(check or not published)),
+            'NU8 attempt rows do not cover progress')
+
+    attempts = iter(rows)
+    omitted = 0
+    for index, source in enumerate(inputs):
+        raw, received = (source.get('raw'), source.get('receivedAt')) if isinstance(source, dict) else (None, None)
+        require(_digest(raw) and nat(received) and received < 2**64, 'invalid NU8 plan source')
+        good = index < successes
+        source_block = None
+        if expected_sources is not None:
+            request_raw, request_received, source_block, source_parent = _source(next(expected_sources, None), good)
+            require((raw, received) == (request_raw, request_received), 'NU8 command source mismatch')
+            require(not good or source_parent == parent, 'NU8 command header parent mismatch')
+        if selector:
+            require(source.get('parent') == parent, 'selector attempt parent mismatch')
+        if index >= len(rows):
+            # A deployment or budget preflight can refuse the next edge
+            # without entering either validator or emitting a provider row.
+            require((selector and (status in ('unsupported', 'stale') or status == 'blocked' and index == budget))
+                    or (not selector and status == 'stale' and progress == 0), 'missing reached NU8 attempt')
             continue
-        require((row.get('execution'), row.get('signatureDeployment')) == deployment,
-                'changed NU8 execution selection')
-        if 'externalJobs' in row or 'receiptKinds' in row:
-            kinds, jobs = row.get('receiptKinds'), row.get('externalJobs')
-            require('externalOperations' not in row and array(kinds) and array(jobs), 'historical inventory')
-            external = iter(jobs)
-            for kind in kinds:
-                require(nat(kind) and kind <= 19, 'invalid historical job kind')
-                if deployment[0] == 'hybrid' and kind == 3:
-                    require(identical(next(external, None), kind), 'missing historical PHGR job')
-            require(next(external, UNBOUND_REQUEST) is UNBOUND_REQUEST, 'surplus historical job')
-        elif 'externalOperations' in row:
-            require(identical(row['externalOperations'], []), 'external modern operation')
-        else:
-            require(row.get('status') != 'ok', 'missing successful NU8 attempt inventory')
-    return deployment
+        row = next(attempts)
+        historical = base + index + 1 < activation
+        require(selector or not historical, 'historical attempt in acceptance response')
+        require(isinstance(row, dict) and (row.get('execution'), row.get('signatureDeployment')) == (mode, sdk)
+                and identical(row.get('session'), owner[0])
+                and identical(row.get('generation'), previous[1] + index)
+                and identical(row.get('height'), base + index + 1)
+                and row.get('parent') == parent and row.get('profile') == profile
+                and row.get('raw') == raw and identical(row.get('receivedAt'), received)
+                and row.get('phase') == ('historical' if historical else 'modern'),
+                'NU8 attempt owner, source, parent, profile, height or phase mismatch')
+        detail = row.get('diagnosticsOmitted')
+        require(('diagnosticsOmitted' not in row or detail in ('limit', 'spool'))
+                and type(row.get('status')) is str and bool(row['status'])
+                and (row['status'] == 'ok' and detail != 'spool') == good
+                and (not selector or index < budget or historical and not good and row['status'] == 'resource'),
+                'NU8 attempt status does not cover progress or budget')
+        if not selector and not good and detail != 'spool':
+            require(row['status'] == status, 'NU8 refusal does not match the terminal attempt')
+        omitted += detail is not None
+        _inventory(row, mode, historical)
+        if 'earlySource' in row:
+            require(row['earlySource'] == raw, 'NU8 early source mismatch')
+        if 'scope' in row:
+            scope = row['scope']
+            require(not historical and isinstance(scope, dict) and identical(scope.get('session'), owner[0])
+                    and identical(scope.get('generation'), previous[1] + index) and scope.get('fingerprint') == raw
+                    and _digest(scope.get('block')) and (row['status'] != 'ok' or scope['block'] == row.get('block')),
+                    'foreign modern attempt scope')
+        if row['status'] == 'ok':
+            require(_digest(row.get('block')) and (source_block is None or row['block'] == source_block),
+                    'missing or foreign NU8 attempt block identity')
+            if good:
+                parent = row['block']
+    require(body['diagnostics']['dropped'] == omitted, 'NU8 diagnostics omission mismatch')
+    if check or not published:
+        require((height, tip) == (prior_height, prior_tip), 'failed or private NU8 attempt changed installed tip')
+    else:
+        require((height, tip) == (base + successes, parent), 'NU8 publication does not match completed attempts')
+    return current
 
 
 class ReportReader:
@@ -136,8 +381,10 @@ class ReportReader:
         self.session = None
         self.streamed = None
         self.deployment = None
+        self.prior = None
 
-    def take(self, first, read_frame, *, raw=None, acceptance_request=UNBOUND_REQUEST):
+    def take(self, first, read_frame, *, raw=None, acceptance_request=UNBOUND_REQUEST,
+             selector_request=UNBOUND_REQUEST):
         row, volume = first
         version = row.get('protocol') if isinstance(row, dict) else None
         if isinstance(version, str) and version.startswith('nu8-report-'):
@@ -146,7 +393,8 @@ class ReportReader:
         require(self.streamed is None or streamed == self.streamed, 'changed NU8 report protocol mid-session')
         self.streamed = streamed
         if not streamed:
-            require(acceptance_request is UNBOUND_REQUEST, 'acceptance command requires framed output')
+            require(acceptance_request is UNBOUND_REQUEST and selector_request is UNBOUND_REQUEST,
+                    'bound command requires framed output')
             return Report(row, volume, logical=raw)
         outcome = None
         commitment = None
@@ -181,8 +429,14 @@ class ReportReader:
                 require(row['committed'] == (published or (operation == 'detach' and status == 'checked')),
                         'contradictory selector publication outcome')
                 require(acceptance_request is UNBOUND_REQUEST, 'acceptance command received a selector outcome')
+                if self.deployment is not None and selector_request is not UNBOUND_REQUEST and row['committed']:
+                    require(isinstance(selector_request, dict) and selector_request.get('op') == operation
+                            and identical(selector_request.get('owner'), self.prior[0])
+                            and (operation != 'publish' or identical(selector_request.get('ticket'), self.prior[0])),
+                            'selector command publication owner mismatch')
                 commitment = _commitment(row)
             else:
+                require(selector_request is UNBOUND_REQUEST, 'selector command received an acceptance outcome')
                 commitment = check_acceptance_outcome(row, acceptance_request)
             outcome = row
             body, high, owned, volume = read_report(read_frame, check, volume)
@@ -194,7 +448,13 @@ class ReportReader:
                 commitment = None
                 raise ProtocolError('NU8 report outcome/body mismatch')
             try:
-                self.deployment = _execution(body, self.deployment, self.invocation == 0)
+                deployment = self.deployment
+                if _STARTUP.intersection(body):
+                    require(self.invocation == 0, 'changed NU8 startup selection')
+                    deployment = _opening(body, owner)
+                request = selector_request if len(owner) == 3 else acceptance_request
+                self.prior = _attempts(body, owner, self.prior, deployment, request)
+                self.deployment = deployment
             except ProtocolError:
                 owned.close()
                 raise
@@ -205,10 +465,16 @@ class ReportReader:
         return Report(body, volume, outcome, high, owned, commitment)
 
 
-def captured(stream, *, frame_bytes=FRAME_BYTES, legacy_limit=LEGACY_TOTAL_BYTES, allow_legacy=True):
-    """Read exact physical report evidence, or its explicitly bounded legacy form."""
+def captured(stream, *, frame_bytes=FRAME_BYTES, legacy_limit=LEGACY_TOTAL_BYTES, allow_legacy=True, requests=None):
+    """Read physical evidence and, if supplied, bind each post-startup logical request.
+
+    Without requests the selected reports still bind prior owners, retained
+    parents, input digests and progress. Matching an independently submitted
+    source (including the child header for private checks) requires requests.
+    """
     reader = ReportReader(frame_bytes=frame_bytes)
     legacy_bytes = 0
+    commands = None if requests is None else iter(requests)
 
     def frame():
         raw = stream.readline(frame_bytes + 1)
@@ -220,9 +486,25 @@ def captured(stream, *, frame_bytes=FRAME_BYTES, legacy_limit=LEGACY_TOTAL_BYTES
                  else max(frame_bytes, LEGACY_FRAME_BYTES))
         raw = stream.readline(bound + 1)
         if not raw:
+            require(commands is None or next(commands, UNBOUND_REQUEST) is UNBOUND_REQUEST,
+                    'surplus captured NU8 request')
             return
         require(len(raw) <= bound, 'worker frame too large')
-        report = reader.take(decode_frame(raw), frame, raw=raw)
+        first = decode_frame(raw)
+        accept = select = UNBOUND_REQUEST
+        if commands is not None:
+            owner = first[0].get('owner') if isinstance(first[0], dict) else None
+            require(type(owner) is list and len(owner) in (2, 3), 'request capture requires framed NU8 outcome')
+            if reader.invocation > 0:
+                command = next(commands, UNBOUND_REQUEST)
+                require(command is not UNBOUND_REQUEST, 'missing captured NU8 request')
+                if len(owner) == 3:
+                    select = command
+                else:
+                    accept = command
+            elif len(owner) == 2:
+                accept = None
+        report = reader.take(first, frame, raw=raw, acceptance_request=accept, selector_request=select)
         if report.outcome is None:
             require(allow_legacy, 'expected framed NU8 report, not a legacy logical line')
             require(report.wire_bytes <= LEGACY_FRAME_BYTES, 'legacy output frame too large')

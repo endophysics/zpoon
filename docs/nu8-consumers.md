@@ -56,8 +56,10 @@ absent activation is not a schedule. `--legacy-h600` explicitly selects only
 the pinned unscheduled fixture overlay. The acceptance worker replays to the
 predecessor. The selector can start earlier and rechecks the winner's original
 suffix against its common ancestor, including historical blocks. The selected
-era and fixed SDK determine the JoinSplit signature rule. `legacy` cannot
-validate a Canopy-or-later historical block.
+era and fixed SDK determine the JoinSplit signature rule. The worker checks
+canonical empty Sprout and Sapling roots and frontiers, and rejects a `legacy`
+cut reaching Canopy before acquiring keys. A later extension through Canopy
+is unsupported, not an invalid block or a missing provider.
 
 | Route | Authorization and remaining operations |
 |---|---|
@@ -70,9 +72,14 @@ validate a Canopy-or-later historical block.
 Opening fields `executionProfile`, `joinSplitSignatureDeployment`, `shaMode`,
 `blakeMode` and `historicalLocalWork` describe the admitted prefix. Local PHGR
 also reports `sproutPhgrMode` and `historicalLocalPhgr`. Counts describe
-installed operations, not provider calls. `tools/nu8_reports.py` binds the
-spooled attempts to that selection, checks `externalJobs` against historical
-`receiptKinds` and checks modern `externalOperations`. Publication advice
+installed operations, not provider calls. A hybrid opening supplies the count
+and ordered original PHGR occurrences (`historicalExternalPhgr` and
+`historicalExternalJobs`). `tools/nu8_reports.py` checks the reached attempt
+plan, session, generation, parent, source, phase and progress. It compares
+`externalJobs` with the ordered residual of historical `receiptJobs`, not
+just the kind numbers, and checks modern `externalOperations`. Pass the
+original commands to `captured(..., requests=...)` to bind a recording to
+those inputs; without them it checks internal consistency. Publication advice
 comes from the outcome frame, even when trailing diagnostics are incomplete.
 
 Use the `NU8Capacity` and `NU8MonetaryPublication` consumers for returned
@@ -234,11 +241,15 @@ selection through the concrete historical Action checker and the returned
 worker, import `Zcash.Runtime.NU8ReturnedSelection` from a file without a
 `module` header. `WorkerOpening.prepare` and `WorkerOpening.Prefix.replay`
 consume the admitted raw inputs, provisioned keys and positioned source
-turns. `SelectorFrames.lastPublication` carries the served result through
-spool cleanup, EOF and both reads of the installed cell;
-`selector_worker_local_complete` returns the session from `runWorker`.
-File delivery, coherent reference reads, output and cleanup remain host
-obligations, not additional validation verdicts.
+turns. `WorkerOpening.OneLine.startup` constructs the nonempty H1 service
+from those inputs. `AcceptanceWorker.runWorker_activation` returns the
+controller after installation of the first modern edge and EOF.
+`selector_worker_local_money` carries the publication, selected accounting
+and charge policy through spool cleanup, EOF and both installed-cell reads.
+See `installed_acceptance` and `installed_selection` in the `NU8Capacity`
+client. File delivery, coherent reference reads, output and retirement of
+the actual allocated monitor remain host obligations, not additional
+validation verdicts.
 `Coins.AssessmentSource.complete` constructs the assessed successor from
 source economics and the resolved parent, not a supplied success or a cap
 on aggregate V7 turnover. `NU8Acceptance`, `NU8Capacity` and

@@ -671,12 +671,13 @@ private theorem operate_publish {r ss line key budget full old p attempts memo a
     NU8Selection.operate r ss line old p attempts id (fun _ => none) memo action =
       if key.owner = owner ss.book ∧ key.withinCapacity (ss.capacityFor key) = false then
         pure (ss, ⟨.blocked, some key.rank, 0, full,
-          Report.json (NU8Selection.cost key (ss.capacityFor key)), none, .publish false⟩)
+          Report.json (NU8Selection.cost key (ss.capacityFor key)), none, .publish false, none⟩)
       else do
         let result ← publishM
           (recordedValidators old p action attempts id (fun _ => none) memo (ss.book.current.generation + budget))
           ss.book key
-        return NU8Selection.publishResponse ss key.rank full result := by
+        return NU8Selection.publishResponse ss key.rank full result
+          (NU8Selection.publicationPlan old.execution ss.book key budget result) := by
   cases h : command.value.getObj? with
   | error reason =>
     have shape := command.shape

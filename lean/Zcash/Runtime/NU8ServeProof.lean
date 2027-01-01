@@ -34,17 +34,17 @@ def AttemptSpoolOpened (attempts : Report.Attempts) (s u : World) : Prop :=
 /-- Only per-line allocation and cleanup surround the exact served
 publication. The endpoint receives the spool allocated for this command,
 not a replacement log or a second call to the validator. -/
-theorem serveLine_publication {e : Endpoint} {replay installed state invocation line s}
+theorem serveLine_publication {old modern action memo replay installed state invocation line s}
     {live : World → Prop} {post : NU8Selection.Session → World → Prop}
     {after : NU8Selection.Session → World → Prop}
     (refs : NU8AttemptCapacity.References live) (initial : live s)
     (publication : ∀ attempts t, AttemptSpoolOpened attempts s t → live t →
-      At (servedPublication {e with attempts} replay installed state line invocation) t post)
+      At (servedPublication ⟨old,modern,action,attempts,memo⟩ replay installed state line invocation) t post)
     (dispose : ∀ attempts atWorld next t, AttemptSpoolOpened attempts s atWorld →
-      servedPublication {e with attempts} replay installed state line invocation atWorld = .ok next t →
+      servedPublication ⟨old,modern,action,attempts,memo⟩ replay installed state line invocation atWorld = .ok next t →
       post next t → At (discardSpool attempts) t (fun _ u => after next u)) :
-    At (NU8Selection.serveLine replay installed state e.historical e.providers e.action id
-      (fun _ => none) e.memo invocation (line.utf8ByteSize + 1) line) s
+    At (NU8Selection.serveLine replay installed state old modern action id
+      (fun _ => none) memo invocation (line.utf8ByteSize + 1) line) s
       (fun _ u => ∃ next, after next u) := by
   unfold NU8Selection.serveLine Report.withAttempts
   obtain ⟨file,t,opened,ht⟩ := refs.alloc (none : Option (Except IO.Error (IO.FS.Handle × System.FilePath))) s initial
@@ -64,8 +64,8 @@ theorem serveLine_publication {e : Endpoint} {replay installed state invocation 
   have finishCore : (do
       let fresh ← (IO.mkRef ({} : Report.AttemptStats) : IO _)
       discard <| Report.publishThenReport (do
-        let result ← NU8Selection.operate replay state line e.historical e.providers
-          ⟨file,fresh,16 * 1024 * 1024⟩ id (fun _ => none) e.memo e.action
+        let result ← NU8Selection.operate replay state line old modern
+          ⟨file,fresh,16 * 1024 * 1024⟩ id (fun _ => none) memo action
         installed.set result.1
         return result) fun (next,response) =>
           NU8Selection.report replay next response invocation (line.utf8ByteSize + 1)
@@ -73,8 +73,8 @@ theorem serveLine_publication {e : Endpoint} {replay installed state invocation 
     refine bind_run allocated ?_
     change EST.bind _ (fun _ => EST.pure ()) u = _
     have observed : Report.publishThenReport (do
-        let result ← NU8Selection.operate replay state line e.historical e.providers
-          ⟨file,stats,16 * 1024 * 1024⟩ id (fun _ => none) e.memo e.action
+        let result ← NU8Selection.operate replay state line old modern
+          ⟨file,stats,16 * 1024 * 1024⟩ id (fun _ => none) memo action
         installed.set result.1
         return result) (fun (next,response) =>
           NU8Selection.report replay next response invocation (line.utf8ByteSize + 1)
@@ -97,7 +97,7 @@ structure WorkerOpening (options : NU8Acceptance.WorkerOptions) (startup : Execu
   phgrKeys : Service live (JoinSplitProofs.initializePhgrRoute startup.config.authorization.sproutPhgr) phgr
   profile : Service live (IO.FS.readBinFile startup.profile) profileBytes
   admitted : admitReplay profileBytes options.legacyH600 cut = .ok admission
-  supported : startup.config.checkProfile admission.deployment = .ok ()
+  supported : ∃ checked, checkLocalReplay startup.config admission = .ok checked
   genesis : LocalHeader.GenesisInput admission.deployment raw
   rawFile : Service live (IO.FS.withFile startup.raw .read fun file =>
     file.read (USize.ofNat (Zcash.Types.maxBlockBytes + 1))) raw
@@ -122,15 +122,17 @@ theorem WorkerOpening.prepare {options startup profileBytes raw cut live paths m
     obtain ⟨setup,u,ran,hu,config,keys,genesis⟩ := run
     exact ⟨setup,u,ran,hu,config,keys,genesis,paths,monitor,s,u,initial,ran⟩
   unfold NU8Acceptance.prepareWorkerReplay
-  apply (input.grothKeys s initial).bind
-  rintro _ t ⟨rfl,ht⟩
-  apply (input.saplingKeys t ht).bind
-  rintro _ u ⟨rfl,hu⟩
   rw [input.selected]
-  apply (input.phgrKeys u hu).bind
+  refine (openLocalReplay_complete (input.profile s initial) input.admitted input.supported
+    input.genesis input.rawFile).bind ?_
+  rintro opening t ⟨ht,admitted,initialized,genesis⟩
+  apply (input.grothKeys t ht).bind
+  rintro _ u ⟨rfl,hu⟩
+  apply (input.saplingKeys u hu).bind
   rintro _ v ⟨rfl,hv⟩
-  exact prepareLocalReplay_complete (input.profile v hv) input.admitted input.supported
-    input.genesis input.rawFile (input.allocate monitor)
+  apply (input.phgrKeys v hv).bind
+  rintro _ w ⟨rfl,hw⟩
+  exact prepareLocalReplay_complete hw admitted initialized genesis (input.allocate monitor)
 
 /-- The selected startup portion of the actual acceptance and selection
 workers. The file wrapper cannot choose any other historical exchange or
@@ -225,6 +227,20 @@ inductive SelectorFrames (turn : Nat → IO (Option Nat)) (installed : IO.Ref NU
   | next (ran : turn next s = .ok (some (next + 1)) t)
       (tail : SelectorFrames turn installed post (next + 1) t) : SelectorFrames turn installed post next s
 
+/-- Earlier actual turns can reach a publication command without assuming
+anything about what the loop will return. -/
+inductive SelectorLead (turn : Nat → IO (Option Nat)) : Nat → World → Nat → World → Prop where
+  | here : SelectorLead turn next s next s
+  | next (ran : turn next s = .ok (some (next + 1)) t)
+      (tail : SelectorLead turn (next + 1) t finishAt u) : SelectorLead turn next s finishAt u
+
+theorem SelectorLead.finish {turn installed post i s j t}
+    (lead : SelectorLead turn i s j t) (last : SelectorFrames turn installed post j t) :
+    SelectorFrames turn installed post i s := by
+  induction lead with
+  | here => exact last
+  | next ran _ ih => exact .next ran (ih last)
+
 /-- At the final command the reader returns EOF and both reads of the
 installed cell see the exact delivered value. No consensus fact or
 property of the final book is part of this operational obligation. -/
@@ -233,20 +249,21 @@ def ReadThroughEOF (installed : IO.Ref NU8Selection.Session) (reader : Frames.Re
   ∃ t u v, (installed.get : IO _) s = .ok next t ∧ reader.readMeasured t = .ok .eof u ∧
     (installed.get : IO _) u = .ok next v
 
-theorem SelectorFrames.lastPublication {e : Endpoint} {replay state invocation line s t u}
+theorem SelectorFrames.lastPublication {old modern action memo replay state invocation line s t u}
     {installed : IO.Ref NU8Selection.Session} {reader : Frames.Reader}
     {live : World → Prop} {good : NU8Selection.Session → Prop}
     (readState : (installed.get : IO _) s = .ok state t)
     (readLine : reader.readMeasured t = .ok (.line line (line.utf8ByteSize + 1)) u)
     (refs : NU8AttemptCapacity.References live) (initial : live u)
     (publication : ∀ attempts w, AttemptSpoolOpened attempts u w → live w →
-      At (servedPublication {e with attempts} replay installed state line invocation) w (fun next _ => good next))
+      At (servedPublication ⟨old,modern,action,attempts,memo⟩ replay installed state line invocation) w
+        (fun next _ => good next))
     (dispose : ∀ attempts w next z, AttemptSpoolOpened attempts u w →
-      servedPublication {e with attempts} replay installed state line invocation w = .ok next z →
+      servedPublication ⟨old,modern,action,attempts,memo⟩ replay installed state line invocation w = .ok next z →
       At (discardSpool attempts) z (fun _ => ReadThroughEOF installed reader next)) :
-    SelectorFrames (NU8Selection.serveIteration replay installed e.historical e.providers e.action id
-      (fun _ => none) e.memo reader) installed (fun next _ => good next) invocation s := by
-  have lineRun := serveLine_publication (e := e) (replay := replay) (installed := installed)
+    SelectorFrames (NU8Selection.serveIteration replay installed old modern action id
+      (fun _ => none) memo reader) installed (fun next _ => good next) invocation s := by
+  have lineRun := serveLine_publication (replay := replay) (installed := installed)
     (state := state) (invocation := invocation) (line := line)
     (after := fun next v => good next ∧ ReadThroughEOF installed reader next v)
     refs initial publication (fun attempts w next z opened ran valid =>
@@ -324,6 +341,45 @@ private theorem preserveFinally {act : IO α} {cleanup : IO Unit} {s : World}
 
 def closeSelectorProviders (modern : NU8Acceptance.Providers) : IO Unit := NU8Acceptance.close modern
 
+def selectorInitial (replay : Replay) (session : Nat) (batch : Option NU8BatchOwner.Handle) :
+    NU8Selection.Session :=
+  {book := start replay.controller session ⟨.missing,0,none⟩, batch}
+
+/-- Host obligations for the selected worker. Both retirement callbacks
+refer to the allocated monitor and to the world returned by the real
+operation; modern teardown precedes the final historical teardown. -/
+structure SelectorWorkerServices {options startup profileBytes raw height live}
+    (input : WorkerOpening options startup profileBytes raw (some height) live)
+    (paths : NU8Acceptance.WorkerPaths) (s : World) where
+  ownerAt : Nat → Option NU8BatchOwner.Handle → World → Prop
+  ready : Nat → Option NU8BatchOwner.Handle → NU8Acceptance.Providers → World → Prop
+  opened : Nat → Option NU8BatchOwner.Handle → NU8Acceptance.Providers → Frames.Reader → World → Prop
+  monitorRef : At (IO.mkRef false) s (fun _ t => live t)
+  retireReplay : ∀ broken t setup u replay v,
+    (IO.mkRef false : IO _) s = .ok broken t →
+    NU8Acceptance.prepareWorkerReplay options paths (some height) (some {broken}) t = .ok setup u →
+    NU8Acceptance.replayPrepared options paths setup u = .ok replay v → live v →
+    At (NU8Prefix.stopReplay setup.providers (some {broken})) v (fun _ w => live w)
+  random : ∀ t, live t → At (IO.getRandomBytes 8) t (fun _ u => live u)
+  owner : ∀ session t, live t →
+    At (options.spendBatch.mapM (NU8BatchOwner.create session)) t (ownerAt session)
+  setupModern : ∀ setup, input.Established setup → ∀ session monitor batch t, ownerAt session batch t →
+    At (NU8Acceptance.setupProviders options paths setup.providers.localSapling (some monitor) batch
+      #["python3","-I","-S","-B","tools/nu8_header_provider.py"] 60000
+      NU8MixedShieldedWire.productionLimits NU8OldScript.maxTranscriptBytes) t (ready session batch)
+  reader : ∀ session batch modern t, ready session batch modern t →
+    At (do Frames.Reader.ofStream (← IO.getStdin) (options.frameBytes - 1)) t
+      (opened session batch modern)
+  close : ∀ broken t setup u,
+    (IO.mkRef false : IO _) s = .ok broken t →
+    NU8Acceptance.prepareWorkerReplay options paths (some height) (some {broken}) t = .ok setup u →
+    ∀ replay v, NU8Acceptance.replayPrepared options paths setup u = .ok replay v →
+    ∀ session batch modern stream r, opened session batch modern stream r →
+    ∀ next v, NU8Selection.serve replay (selectorInitial replay session batch) setup.providers modern
+      options.authorization.action id (fun _ => none) none stream r = .ok next v →
+    At (closeSelectorProviders modern) v fun _ w =>
+      At (NU8Prefix.stopReplay setup.providers (some {broken})) w (fun _ _ => True)
+
 /-- The selected `runWorker` route keeps exactly the historical provider used
 during startup. No native replacement lifetime or memo can be inserted before
 the actual returned session; only real operational effects surround the loop. -/
@@ -331,66 +387,62 @@ theorem selector_worker_local_complete
     {options : NU8Acceptance.WorkerOptions} {paths : NU8Acceptance.WorkerPaths}
     {height s m lines startup profileBytes raw} {live : World → Prop}
     {good : NU8Selection.Session → Prop}
-    {ownerAt : Nat → Option NU8BatchOwner.Handle → World → Prop}
-    {ready : Nat → Option NU8BatchOwner.Handle → NU8Acceptance.Providers → World → Prop}
-    {opened : Nat → Option NU8BatchOwner.Handle → NU8Acceptance.Providers → Frames.Reader → World → Prop}
     (input : WorkerOpening options startup profileBytes raw (some height) live)
     (data : input.Prefix m lines paths)
-    (monitorRef : At (IO.mkRef false) s (fun _ t => live t))
-    (retireReplay : ∀ setup, input.Established setup → ∀ monitor t, live t →
-      At (NU8Prefix.stopReplay setup.providers (some monitor)) t (fun _ u => live u))
-    (random : ∀ t, live t → At (IO.getRandomBytes 8) t (fun _ u => live u))
-    (owner : ∀ session t, live t →
-      At (options.spendBatch.mapM (NU8BatchOwner.create session)) t (ownerAt session))
-    (setupModern : ∀ setup, input.Established setup → ∀ session monitor batch t, ownerAt session batch t → At
-      (NU8Acceptance.setupProviders options paths setup.providers.localSapling (some monitor) batch
-        #["python3","-I","-S","-B","tools/nu8_header_provider.py"] 60000
-        NU8MixedShieldedWire.productionLimits NU8OldScript.maxTranscriptBytes)
-      t (ready session batch))
-    (reader : ∀ session batch modern t, ready session batch modern t →
-      At (do Frames.Reader.ofStream (← IO.getStdin) (options.frameBytes - 1)) t
-        (opened session batch modern))
+    (services : SelectorWorkerServices input paths s)
     (reports : ∀ setup replay, input.Replayed m lines setup replay →
-      ∀ session batch modern stream t, opened session batch modern stream t →
-      let initial : NU8Selection.Session :=
-        {book := start replay.controller session ⟨.missing,0,none⟩, batch}
-      At (selectorStartupReport replay initial setup.providers) t (fun _ => opened session batch modern stream) ∧
-        ∀ u, opened session batch modern stream u → At (IO.mkRef initial) u (fun installed z =>
+      ∀ session batch modern stream t, services.opened session batch modern stream t →
+      let initial := selectorInitial replay session batch
+      At (selectorStartupReport replay initial setup.providers) t (fun _ => services.opened session batch modern stream) ∧
+        ∀ u, services.opened session batch modern stream u → At (IO.mkRef initial) u (fun installed z =>
           SelectorFrames (NU8Selection.serveIteration replay installed setup.providers modern
-            options.authorization.action id (fun _ => none) none stream) installed (fun next _ => good next) 1 z))
-    (closeModern : ∀ session batch modern q, ready session batch modern q →
-      ∀ t, At (closeSelectorProviders modern) t (fun _ _ => True))
-    (closeHistorical : ∀ setup, input.Established setup → ∀ monitor t,
-      At (NU8Prefix.stopReplay setup.providers (some monitor)) t (fun _ _ => True)) :
+            options.authorization.action id (fun _ => none) none stream) installed (fun next _ => good next) 1 z)) :
     At (NU8Selection.runWorker options paths height id (fun _ => none)) s (fun returned _ => good returned) := by
   unfold NU8Selection.runWorker
-  apply monitorRef.bind
-  intro broken t ht
+  obtain ⟨broken,t,allocated,ht⟩ := services.monitorRef
+  refine At.bind (p := fun b v => b = broken ∧ v = t) ⟨broken,t,allocated,rfl,rfl⟩ ?_
+  rintro b v ⟨sameRef,sameWorld⟩
+  subst b v
   let monitor : NoteTree.Supervision := {broken}
-  apply (input.prepare (paths := paths) (monitor := some monitor) ht).bind
-  rintro setup u ⟨hu,established⟩
-  have replayAt := data.replay established hu
-  apply (preserveFinally (q := fun replay w => live w ∧ input.Replayed m lines setup replay)
-    replayAt (fun _ w h => (retireReplay setup established monitor w h.1).weaken
-      fun _ _ ok => ⟨ok,h.2⟩)).bind
-  rintro replay v ⟨hv,source⟩
+  obtain ⟨setup,u,prepared,hu,established⟩ := input.prepare (paths := paths) (monitor := some monitor) ht
+  refine At.bind (p := fun a v => a = setup ∧ v = u) ⟨setup,u,prepared,rfl,rfl⟩ ?_
+  rintro a v ⟨sameSetup,sameWorld⟩
+  subst a v
+  obtain ⟨replay,replayedAt,replayed,hw,source⟩ := data.replay established hu
+  have replayDone : At (tryFinally (NU8Acceptance.replayPrepared options paths setup)
+      (NU8Prefix.stopReplay setup.providers (some monitor))) u (fun r v => r = replay ∧ live v) := by
+    refine preserveFinally (p := fun r v => r = replay ∧ v = replayedAt) ⟨replay,replayedAt,replayed,rfl,rfl⟩ ?_
+    rintro r v ⟨sameReplay,sameWorld⟩
+    subst r v
+    exact (services.retireReplay broken t setup u replay replayedAt allocated prepared replayed hw).weaken
+      fun _ _ alive => ⟨rfl,alive⟩
+  apply replayDone.bind
+  rintro r v ⟨sameReplay,hv⟩
+  subst r
   have localStartup : options.startup.isSome = true := by simp [input.selected]
   have absent : options.startup.isNone = false := by simp [input.selected]
   simp only [localStartup, absent, Bool.false_and, ↓reduceIte, loop_pure_bind]
-  apply preserveFinally (p := fun next _ => good next) _
-    (fun _ w h => (closeHistorical setup established monitor w).weaken fun _ _ _ => h)
-  apply (random v hv).bind
+  apply preserveFinally (p := fun next w => good next ∧
+    At (NU8Prefix.stopReplay setup.providers (some monitor)) w (fun _ _ => True)) _
+    (fun _ _ ⟨kept,close⟩ => close.weaken fun _ _ _ => kept)
+  apply (services.random v hv).bind
   intro bytes w hw
   let session := bytes.toUInt64LE!.toNat
-  apply (owner session w hw).bind
+  apply (services.owner session w hw).bind
   intro batch z hz
-  apply (setupModern setup established session monitor batch z hz).bind
+  apply (services.setupModern setup established session monitor batch z hz).bind
   intro modern q hq
-  apply preserveFinally (p := fun next _ => good next) _
-    (fun _ w h => (closeModern session batch modern q hq w).weaken fun _ _ _ => h)
-  apply (reader session batch modern q hq).bind
+  apply preserveFinally (p := fun next w => ∃ stream r, services.opened session batch modern stream r ∧
+    NU8Selection.serve replay (selectorInitial replay session batch) setup.providers modern
+      options.authorization.action id (fun _ => none) none stream r = .ok next w ∧ good next) _
+    (fun next v ⟨stream,r,opened,ran,kept⟩ =>
+      (services.close broken t setup u allocated prepared replay replayedAt replayed
+        session batch modern stream r opened next v ran).weaken
+        fun _ _ close => ⟨kept,close⟩)
+  apply (services.reader session batch modern q hq).bind
   intro stream r hr
   obtain ⟨printed,frames⟩ := reports setup replay source session batch modern stream r hr
-  exact selector_serve_complete printed frames
+  obtain ⟨next,w,ran,kept⟩ := selector_serve_complete printed frames
+  exact ⟨next,w,ran,stream,r,hr,ran,kept⟩
 
 end Zcash.Runtime.NU8Capacity.Selection

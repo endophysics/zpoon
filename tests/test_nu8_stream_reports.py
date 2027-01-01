@@ -48,37 +48,168 @@ class Reports(unittest.TestCase):
                                   'nullifiers': [[i, i] for i in range(173)],
                                   'lockboxes': [7, 11], 'note': 'é 🐝 \\"\r\n'}}
 
-    def test_framed_execution_binds_startup_to_spooled_attempts(self):
-        work = dict(genesisTip='01' * 32, genesisRawSha256='23' * 32, header=599, scriptInputs=1,
+    def selected_opening(self, height, *, selector=False, hybrid=False):
+        work = dict(genesisTip='01' * 32, genesisRawSha256='23' * 32, header=height, scriptInputs=1,
                     saplingRecovered=3, orchardRecovered=1, ironwoodRecovered=1, sproutGroth16=4)
-        start = dict(session=7, generation=0, status='initialized', progress=0, executionProfile='local',
-                     joinSplitSignatureDeployment='modern', shaMode='local', blakeMode='local',
-                     historicalLocalWork=work, historicalLocalPhgr=1, sproutPhgrMode='local')
-        old = dict(execution='local', signatureDeployment='modern', status='ok', externalJobs=[],
-                   receiptKinds=[1, 3, 5, 3, 14])
-        new = dict(execution='local', signatureDeployment='modern', status='ok', externalOperations=[])
+        owner = dict(owner=[7, height, 0]) if selector else dict(session=7, generation=0)
+        return dict(owner, status='checked' if selector else 'initialized', progress=0, height=height,
+                    tip='ab' * 32, phase='historical', attempts=[],
+                    executionProfile='hybrid' if hybrid else 'local', executionProfileSha256='cd' * 32,
+                    nu8Activation=600, joinSplitSignatureDeployment='modern', shaMode='local', blakeMode='local',
+                    historicalLocalWork=work, **(dict(historicalExternalPhgr=0, historicalExternalJobs=[]) if hybrid
+                                                 else dict(historicalLocalPhgr=1, sproutPhgrMode='local')))
 
-        def replies(opening, *rows):
-            raw = b''.join(physical(opening)) + b''.join(physical(dict(self.body, attempts=rows), invocation=1))
-            return list(captured(BytesIO(raw)))
-
-        first, second = replies(start, old, new)
-        self.assertTrue(identical(second.body['attempts'], [old, new]))
-        first.logical.close()
-        second.logical.close()
-        for changed in (dict(new, signatureDeployment='legacy'), dict(new, externalOperations=['equihash']),
-                        dict(old, externalJobs=[3]), dict(old, receiptKinds=[True])):
-            with self.assertRaises(IncompleteReport) as err:
-                replies(start, changed)
-            self.assertTrue(err.exception.committed)
-        hybrid = dict(start, executionProfile='hybrid')
-        del hybrid['sproutPhgrMode'], hybrid['historicalLocalPhgr']
-        residual = dict(old, execution='hybrid', externalJobs=[3, 3])
-        for report in replies(hybrid, residual):
+    def verify_selected(self, *bodies, requests=None):
+        def wire(body, i):
+            installs = body['status'] in ('ok', 'published') and body['progress'] > 0
+            details = dict(retained=len(body['attempts']), dropped=0, retainedBytes=0, spoolBytes=0)
+            return physical(dict(body, diagnostics=body.get('diagnostics', details)), invocation=i, committed=installs)
+        raw = b''.join(frame for i, body in enumerate(bodies) for frame in wire(body, i))
+        for report in captured(BytesIO(raw), requests=requests):
             report.logical.close()
-        for jobs in ([3], [3, 3, 3], [3, 5]):
+
+    def submitted_block(self, parent, marker, received):
+        # The short header exercises the one-byte CompactSize form; the
+        # longer one exercises the offset beyond a multi-byte CompactSize.
+        solution = (b'\x01' + bytes([marker]) if marker == 0 else b'\xfd\x40\x05' + bytes(1344))
+        header = bytes(4) + bytes.fromhex(parent)[::-1] + bytes(104) + solution
+        child = hashlib.sha256(hashlib.sha256(header).digest()).digest()[::-1].hex()
+        return dict(sourceHex=(header + b'\x01').hex(), receivedAt=received), child
+
+    def selector_crossing(self, *, hybrid=False):
+        start = self.selected_opening(598, selector=True, hybrid=hybrid)
+        mode = start['executionProfile']
+        ticket = dict(owner=[7, 600, 4], rank=2, cut=598, length=0, modern=True)
+        prior = dict(owner=ticket['owner'], status='checked', rank=2, height=598, progress=0,
+                     tip=start['tip'], phase='historical', attempts=[], ticket=ticket)
+        first, first_id = self.submitted_block(start['tip'], 0, 20)
+        second, second_id = self.submitted_block(first_id, 1, 21)
+        raw = [hashlib.sha256(bytes.fromhex(block['sourceHex'])).hexdigest() for block in (first, second)]
+        sites = [[3, 1, 0], [3, 1, 1]]
+        old = dict(session=7, generation=600, parent=start['tip'], profile=start['executionProfileSha256'],
+                   raw=raw[0], receivedAt=20, height=599, phase='historical', block=first_id, status='ok',
+                   execution=mode, signatureDeployment='modern', receiptKinds=[0, 1, 3, 3, 4],
+                   receiptJobs=[[0, 0, 0], [1, 1, 0], *sites, [4, 0, 0]],
+                   externalJobs=[])
+        if hybrid:
+            edge = {k: old[k] for k in ('height', 'parent', 'block', 'raw', 'profile')}
+            old['externalJobs'] = [dict(edge, job=site) for site in sites]
+        new = dict(session=7, generation=601, parent=old['block'], profile=old['profile'],
+                   raw=raw[1], receivedAt=21, height=600, phase='modern', block=second_id,
+                   status='ok', execution=mode, signatureDeployment='modern', externalOperations=[])
+        plan = dict(op='publish', owner=ticket['owner'], baseHeight=598, parent=start['tip'], count=2,
+                    budget=2, inputs=[dict(raw=row['raw'], parent=row['parent'], receivedAt=row['receivedAt'])
+                                      for row in (old, new)])
+        installed = dict(owner=[7, 602, 4], status='published', rank=2, height=600, progress=2,
+                         phase='modern', tip=new['block'], operation='publish', attempts=[old, new], attemptPlan=plan)
+        return start, prior, installed, old, new
+
+    def test_framed_crossing_binds_owner_and_successful_prefix(self):
+        start, prior, installed, old, new = self.selector_crossing()
+        # The prior owner was reached by two private checks; keep every
+        # invocation in the capture rather than seeding the reader with it.
+        bodies = self.crossing_setup(start, prior, old, new)
+        plan = installed['attemptPlan']
+        command = dict(op='publish', owner=plan['owner'], ticket=plan['owner'], budget=2, observe=True)
+        self.verify_selected(*bodies, installed)
+        for changed in (dict(old, session=8), dict(old, generation=598), dict(old, parent='00' * 32),
+                        dict(old, height=600), dict(old, receivedAt=3), dict(old, raw='00' * 32),
+                        dict(old, profile='00' * 32), dict(old, phase='modern'),
+                        dict(old, signatureDeployment='legacy'), dict(old, status='provider')):
+            with self.subTest(changed=changed), self.assertRaises(IncompleteReport) as err:
+                self.verify_selected(*bodies, dict(installed, attempts=[changed, new]))
+            self.assertTrue(err.exception.committed)
+        for rows in ([new, old], [old, old], [old], [old, new, new],
+                     [old, dict(new, externalOperations=['equihash'])]):
+            with self.assertRaises(IncompleteReport):
+                self.verify_selected(*bodies, dict(installed, attempts=rows))
+        commands = self.crossing_commands(bodies, old, new) + [command]
+        self.verify_selected(*bodies, installed, requests=commands)
+        foreign = dict(bodies[2], attempts=[dict(bodies[2]['attempts'][0], block='00' * 32)])
+        with self.assertRaisesRegex(IncompleteReport, 'foreign NU8 attempt block identity'):
+            self.verify_selected(*bodies[:2], foreign, *bodies[3:], installed, requests=commands)
+        with self.assertRaisesRegex(IncompleteReport, 'command publication owner'):
+            self.verify_selected(*bodies, installed,
+                                 requests=self.crossing_commands(bodies, old, new) + [dict(command, owner=[7, 598, 0])])
+        # The private prefix can succeed without entering the validator
+        # for the next edge when the selector's actual budget is exhausted.
+        blocked = dict(installed, status='blocked', progress=1, height=598, phase='historical', tip=start['tip'],
+                       attempts=[old], attemptPlan=dict(plan, budget=1))
+        self.verify_selected(*bodies, blocked)
+        with self.assertRaisesRegex(IncompleteReport, 'missing reached'):
+            self.verify_selected(*bodies, dict(blocked, attemptPlan=plan))
+
+    def crossing_setup(self, start, prior, old, new):
+        # Receive then check each candidate, advancing the revision on each
+        # reception and the generation on each completed private check.
+        replies = [start]
+        for i, row in enumerate((old, new)):
+            rev, gen = 2 * i, 598 + i
+            pending = dict(owner=[7, gen, rev + 1], status='pending', rank=i + 1,
+                           height=598, tip=start['tip'], phase='historical', progress=0, attempts=[])
+            plan = dict(owner=pending['owner'], op='check', baseHeight=row['height'] - 1, parent=row['parent'],
+                        count=1, budget=1, inputs=[dict(raw=row['raw'], parent=row['parent'],
+                                                      receivedAt=row['receivedAt'])])
+            replies += [pending, dict(pending, owner=[7, gen + 1, rev + 2], status='checked', attemptPlan=plan,
+                                      attempts=[dict(row, generation=gen)])]
+        return [*replies, prior]
+
+    def crossing_commands(self, bodies, old, new):
+        commands = []
+        for i, row in enumerate((old, new)):
+            block, _ = self.submitted_block(row['parent'], i, row['receivedAt'])
+            commands += [dict(op='receive', owner=bodies[2*i]['owner'], parent=i, notice=block),
+                         dict(op='check', owner=bodies[2*i + 1]['owner'], rank=i + 1, block=block, budget=1)]
+        return commands + [dict(op='plan', owner=bodies[-2]['owner'])]
+
+    def test_hybrid_phgr_inventory_is_ordered_by_occurrence(self):
+        start, _, installed, old, _ = self.selector_crossing(hybrid=True)
+        sites = old['externalJobs']
+        startup = dict(height=10, parent='02' * 32, block='03' * 32, raw='04' * 32, profile=old['profile'])
+        jobs = [dict(startup, job=[3, 1, js]) for js in range(40)]
+        start['historicalExternalJobs'] = jobs
+        start['historicalExternalPhgr'] = len(jobs)
+        # Use the historical result itself as a private check with a fresh owner.
+        plan = dict(op='check', owner=start['owner'], baseHeight=598, parent=start['tip'], count=1,
+                    budget=1, inputs=installed['attemptPlan']['inputs'][:1])
+        old = dict(old, generation=598)
+        checked = dict(owner=[7, 599, 1], status='checked', rank=1, height=598, phase='historical',
+                       tip=start['tip'], progress=0, attempts=[old], attemptPlan=plan)
+        self.verify_selected(start, checked)
+        for changed in (sites[::-1], [sites[0], sites[0]], [dict(sites[0], job=[3, 9, 0]), sites[1]],
+                        [dict(sites[0], raw=startup['raw']), sites[1]], sites[:1], sites + sites[:1]):
+            with self.subTest(jobs=changed), self.assertRaisesRegex(IncompleteReport, 'historical'):
+                self.verify_selected(start, dict(checked, attempts=[dict(old, externalJobs=changed)]))
+        for changed in (jobs[::-1], jobs[:-1], [*jobs[:-1], jobs[-2]], [*jobs[:-1], dict(jobs[-1], raw='05' * 32)]):
             with self.assertRaisesRegex(IncompleteReport, 'historical'):
-                replies(hybrid, dict(residual, externalJobs=jobs))
+                self.verify_selected(dict(start, historicalExternalJobs=changed), checked)
+
+    def test_acceptance_rejects_foreign_sources_and_historical_rows(self):
+        start = self.selected_opening(599)
+        block, child = self.submitted_block(start['tip'], 1, 9)
+        raw = hashlib.sha256(bytes.fromhex(block['sourceHex'])).hexdigest()
+        row = dict(session=7, generation=0, parent=start['tip'], height=600, phase='modern',
+                   profile=start['executionProfileSha256'], raw=raw, receivedAt=9, block=child, status='ok',
+                   scope=dict(session=7, generation=0, fingerprint=raw, block=child),
+                   diagnosticsOmitted='limit', execution='local', signatureDeployment='modern', externalOperations=[])
+        plan = dict(op='switch', owner=[7, 0], baseHeight=599, parent=start['tip'], count=1, budget=None,
+                    inputs=[dict(raw=raw, receivedAt=9)])
+        diagnostics = dict(retained=0, dropped=1, retainedBytes=0, spoolBytes=30)
+        installed = dict(session=7, generation=1, status='ok', progress=1, height=600, phase='modern',
+                         tip=row['block'], attempts=[row], attemptPlan=plan, diagnostics=diagnostics)
+        command = dict(op='switch', session=7, generation=0, detach=[], blocks=[block])
+        self.verify_selected(start, installed, requests=[command])
+        with self.assertRaisesRegex(IncompleteReport, 'command source mismatch'):
+            foreign = dict(block, sourceHex=block['sourceHex'][:-2] + '02')
+            self.verify_selected(start, installed, requests=[dict(command, blocks=[foreign])])
+        for changed in (dict(row, phase='historical'), dict(row, receiptJobs=[]),
+                        dict(row, scope=dict(row['scope'], generation=11))):
+            with self.assertRaises(IncompleteReport):
+                self.verify_selected(start, dict(installed, attempts=[changed]))
+        with self.assertRaisesRegex(IncompleteReport, 'historical attempt in acceptance'):
+            self.verify_selected(dict(start, height=598), dict(installed,
+                                 attemptPlan=dict(plan, baseHeight=598)))
+
     def test_fragmented_utf8_and_escaping(self):
         # Single-byte payload fragments split UTF-8, escapes, keys and numbers.
         for width in (1, 67, 4096):
