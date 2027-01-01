@@ -2,7 +2,7 @@ module
 
 public import Zcash.Chain.Historical.BranchExec
 public import Zcash.Chain.Historical.Monetary.Ledger
-public import Zcash.Validation.Historical.LocalStateTrees
+public import Zcash.Validation.Historical.LocalStateVerdicts
 
 @[expose] public section
 
@@ -71,5 +71,66 @@ theorem LocalStateObserved.trees {p state authorization edge}
   rw [sinsemilla, pedersen] at finished
   obtain ⟨tree, _, source, effects⟩ := done.trees original selected finished
   exact ⟨scope, tree, done.scope_eq.symm, source, effects⟩
+
+/-- Export the original-byte binding of the actual returned preparation for
+clients consuming the typed verdict and recovery readbacks. -/
+theorem LocalStateObserved.original {p state authorization edge}
+    (observed : LocalStateObserved p state authorization edge) :
+    MixedBlockValidation.PreparedSource p.sha p.blake edge.before
+      ⟨edge.source.raw, 0, edge.source.raw.size⟩ edge.source.receivedAt edge.result.checked.scope := by
+  obtain ⟨_, _, prepared, _, done, _⟩ := observed
+  exact done.scope_eq.symm ▸ prepared
+
+/-- The installed count charges legacy bytes and each source Script's
+additional P2SH count, with no count from an unrelated residual job. -/
+theorem LocalStateObserved.sigops {p state authorization edge}
+    (observed : LocalStateObserved p state authorization edge) :
+    ∃ plan, Sigops.fromOriginal edge.result.commitments.projection edge.result.prepared = some plan ∧
+      Sigops.Replies plan edge.result.receipts ∧ edge.result.completion.sigops = plan.total := by
+  obtain ⟨_, _, _, _, done, _, finished⟩ := observed
+  simpa only [MixedBlockValidation.Accepted.commitments, MixedBlockValidation.Accepted.prepared, done.scope_eq] using
+    done.sigops finished
+
+open Zcash.Primitives.Historical (Job) in
+/-- The selected header witness belongs to the actual edge and the same
+source-bound preparation, not to an independently replayed contender. -/
+theorem LocalStateObserved.headerAt {p state authorization edge}
+    (observed : LocalStateObserved p state authorization edge)
+    {i : Nat} {job : Job} (scheduled : (authorization.jobs edge.result.checked.scope)[i]? = some job)
+    (selected : state.owner job.kind = .header) :
+    ∃ w, LocalHeader.Source edge.result.checked.scope job w ∧ edge.result.receipts[i]? = some w.receipt := by
+  obtain ⟨_, _, _, _, done, _⟩ := observed
+  rw [done.scope_eq] at scheduled
+  obtain ⟨w, original, row⟩ := done.headerAt scheduled selected
+  exact ⟨w, done.scope_eq.symm ▸ original, row⟩
+
+open Zcash.Primitives.Historical (Job) in
+/-- The real accepted Script row retains the locally executed VM path and
+additional count from that original transaction and its resolved outputs. -/
+theorem LocalStateObserved.scriptsAt {p state authorization edge}
+    (observed : LocalStateObserved p state authorization edge)
+    {i : Nat} {job : Job} (scheduled : (authorization.jobs edge.result.checked.scope)[i]? = some job)
+    (selected : state.owner job.kind = .scripts) :
+    ∃ w, LocalScript.Source edge.result.checked.scope job w ∧ edge.result.receipts[i]? = some w.receipt := by
+  obtain ⟨_, _, _, _, done, _⟩ := observed
+  rw [done.scope_eq] at scheduled
+  obtain ⟨w, original, row⟩ := done.scriptsAt scheduled selected
+  exact ⟨w, done.scope_eq.symm ▸ original, row⟩
+
+open Zcash.Primitives.Historical (Job) in
+/-- The accepted commitment uses the retained parent's pre-advance history
+root and the edge's ordered authorization leaves, even on a history reset. -/
+theorem LocalStateObserved.commitmentAt {p state authorization edge}
+    (observed : LocalStateObserved p state authorization edge)
+    (blake : p.blake = Zcash.Primitives.Blake2b256.hash)
+    {i : Nat} {job : Job} (scheduled : (authorization.jobs edge.result.checked.scope)[i]? = some job)
+    (selected : state.owner job.kind = .commitment) :
+    ∃ w, LocalCommitment.Source edge.result.checked.scope job w ∧ edge.result.receipts[i]? = some w.receipt ∧
+      edge.result.checked.combined = some w.combined ∧ edge.result.completion.blockCommitment = some w.combined := by
+  obtain ⟨_, _, _, _, done, _, finished⟩ := observed
+  rw [done.scope_eq] at scheduled
+  rw [blake] at finished
+  obtain ⟨w, original, row, combined, installed⟩ := done.commitmentInstalledAt finished scheduled selected
+  exact ⟨w, done.scope_eq.symm ▸ original, row, combined, installed⟩
 
 end Zcash.Chain.Historical.Branch

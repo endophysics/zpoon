@@ -2,7 +2,9 @@
 import Zcash.Runtime.Historical.BranchStateIO
 import Zcash.Runtime.Historical.LocalAcceptanceIO
 import Zcash.Runtime.Historical.RetainedReplay
+import Zcash.Runtime.Historical.WorkerPublicationProofs
 import Zcash.Chain.Historical.LocalState
+import Zcash.Chain.Historical.SelectionProofs
 
 namespace Zcash.Runtime.Historical.BranchProbe
 
@@ -178,6 +180,41 @@ namespace Zcash.Chain.Historical.Selection
 
 open Branch Zcash.Validation.Historical Zcash.Validation.Historical.Ironwood
 open Zcash.Runtime.Historical.BranchProbe
+
+open Zcash.Runtime.Historical.BranchProbe.WorkerPublication in
+/-- Read state production from the actual spool-wrapped actor return. Each
+fresh edge was admitted to private replay only after its attempt spool
+acknowledged the checker result; selection is greatest over the registered
+eligible work, not over a second copy of the replay. -/
+theorem streamed_state_local {p root providers realize mode limit context spool failed book key result}
+    (registry : Registry p root book)
+    (laws : LocalIOExchanges p providers (replayBackend providers realize) mode)
+    (ownsState : ∀ b, StateAuthorizer providers.state providers.receiptMode (realize b))
+    (sprout : providers.state.trees = true → providers.localSprout = true)
+    (ran : Returned (chooseRetained providers realize (persistAttempt context spool failed) limit book key) result)
+    (published : result.status = .published) :
+    ∃ tip base fresh, key = ticket book tip ∧ Greatest book.tips book.limits book.current.active tip ∧
+      Matches result.book.current.active tip.path ∧
+      rewind book.current.generation book.current.active (handles book tip) = .ok base ∧
+      Suffix base fresh result.book.current.active ∧ fresh.map Edge.source = (replacement book tip).map Candidate.source ∧
+      result.progress = (replacement book tip).length ∧
+      ∀ e ∈ fresh, LocalProofObserved p LocalDecision.check mode providers.localSapling e ∧
+        LocalStateObserved p providers.state providers.receiptMode e := by
+  obtain ⟨tip,base,fresh,picked,owned,matched,cut,suffix,sources,seen,progress⟩ :=
+    publishM_returned (observed := fun e => LocalProofObserved p LocalDecision.check mode providers.localSapling e ∧
+      LocalStateObserved p providers.state providers.receiptMode e)
+      (fun _ _ _ done => attemptWith_state_local laws
+        (fun b => replayBackend_state_authorizer (ownsState b)) sprout (persistAttempt_readback done)) ran published
+  exact ⟨tip,base,fresh,owned,greatest registry (nomination picked).1,matched,cut,suffix,sources,progress,seen⟩
+
+open Zcash.Runtime.Historical.BranchProbe.WorkerPublication in
+/-- A refusal in private replay (including a failed attempt spool) cannot
+replace the incumbent's source edges or their existing cut openings. -/
+theorem streamed_state_refused {providers realize limit context spool failed book key result}
+    (ran : Returned (chooseRetained providers realize (persistAttempt context spool failed) limit book key) result)
+    (refused : result.status ≠ .published) :
+    result.book.current.active = book.current.active ∧ result.book.tips = book.tips :=
+  publishM_refused ran refused
 
 private theorem publishStateReplay {providers realize limit book key result} {observed : Edge → Prop}
     (checked : ∀ c x (ok : Checked c x),

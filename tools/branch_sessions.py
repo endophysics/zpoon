@@ -28,6 +28,24 @@ def encode(value):
     return (json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
 
 
+def local_validator_init(initialize):
+    """Project a legacy fixture to consensus configuration only; genesis is a separate original."""
+    return {name: initialize[name] for name in
+            ('schemaVersion', 'command', 'profileId', 'profileSha256', 'consensus', 'zebraCompatible')}
+
+
+def local_validator_candidate(candidate, *, standalone_signatures=False):
+    """Project an original candidate, retaining only the ordered native residual.
+
+    This is for fresh submissions. A retained replay passes its installed
+    inventory to the actor, which drops all locally owned rows internally.
+    """
+    finalize = candidate['finalize']
+    residual = (3,) if standalone_signatures else (2, 3)
+    rows = [r for r in finalize['receipts'] if r['job']['kind'] in residual]
+    return candidate | {'finalize': finalize | {'receipts': rows}}
+
+
 def iter_rows(path):
     """Ordinary JSONL inputs and projected evidence, never actor envelopes."""
     with path.open('rb') as stream:

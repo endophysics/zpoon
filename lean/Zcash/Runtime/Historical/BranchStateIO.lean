@@ -41,8 +41,17 @@ theorem withState_authorize_returned {state authorization base scope rows exchan
     | error => cases ok
     | ok x => exact congrArg Except.ok (Except.ok.inj ok)
   refine ⟨calls, produced, packet, checked production, replied, checked woven, ?_⟩
-  cases selected : state.trees <;> simp only [selected, ↓reduceIte] at rerun <;>
-    cases (pure_returns rerun) <;> exact ⟨rfl, rfl⟩
+  cases pure_returns rerun
+  cases trees : state.trees <;> simp [stateExchanges, trees]
+
+/-- A local refusal returns at the original world, before any residual
+authorizer or inspector is entered. No native verdict can rescue it. -/
+theorem withState_authorize_refusal {state authorization base scope rows error}
+    (enabled : state.enabled = true)
+    (refused : (LocalState.Plan.produce ⟨state, authorization, scope⟩) = .error error) :
+    (withState state authorization base).authorize scope rows = throw (produceFailure error) := by
+  simp only [withState, enabled, Bool.not_true, Bool.false_eq_true, ↓reduceIte, refused]
+  rfl
 
 /-- Primitive reply laws of a selected local-state run, independent of which
 authorization roles the worker performs locally. -/

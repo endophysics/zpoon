@@ -26,6 +26,12 @@ structure AuthorizationMode where
 
 namespace AuthorizationMode
 
+/-- One complete validator selection, not an alias for the older proof-only
+or comparison switches. PHGR and unselected JoinSplit signatures stay external. -/
+def covered : AuthorizationMode := {
+  action := .fullLocal, sapling := .fullLocal, sproutGroth16 := .standalone
+  state := {trees := true, recovery := true, orchardRecovery := true, verdicts := true} }
+
 def stateFlag (flag : String) : Bool :=
   flag == "--local-state-trees" || flag == "--local-coinbase-recovery"
 
@@ -38,8 +44,9 @@ def isFlag (flag : String) : Bool :=
 def select (flags : List String) : Option AuthorizationMode := do
   let (operations, flags) := flags.partition stateFlag
   guard (operations.eraseDups.length == operations.length)
-  let state : LocalState.Mode := ⟨operations.contains "--local-state-trees",
-    operations.contains "--local-coinbase-recovery"⟩
+  let state : LocalState.Mode := {
+    trees := operations.contains "--local-state-trees"
+    recovery := operations.contains "--local-coinbase-recovery" }
   let (sprout, flags) := flags.partition JoinSplitPlan.Groth16Mode.isFlag
   let sproutGroth16 ← JoinSplitPlan.Groth16Mode.select sprout
   let (actions, sapling) := flags.partition Ironwood.ProofMode.isFlag

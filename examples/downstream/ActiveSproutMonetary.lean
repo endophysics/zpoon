@@ -12,7 +12,23 @@ open Zcash.Validation.Historical Zcash.Validation.Historical.Ironwood
 open Zcash.Pools.Sprout.Statement
 
 private def worker (providers : Providers) (equihash : Bool) (backend : Backend Transport) : Backend Transport :=
-  withState providers.state providers.receiptMode (if equihash then withEquihash backend else backend)
+  WorkerAuthorization.configured providers equihash false backend
+
+private theorem worker_base (providers : Providers) (equihash : Bool) (base : Backend Transport) :
+    worker providers equihash base = withState providers.state providers.receiptMode
+      (if equihash && !providers.state.verdicts then withEquihash base else base) := by
+  cases gate : (equihash && !providers.state.verdicts) <;>
+    simp [worker, WorkerAuthorization.configured, gate]
+
+private theorem workerProof {p b} (equihash : Bool) (selected : p.sproutGroth16.mode ≠ .native)
+    (issued : Returned (backend p) b) : JoinSplitProofAuthorizer p (worker p equihash b) := by
+  rw [worker_base]
+  exact worker_sproutAuthorizer selected issued (equihash && !p.state.verdicts)
+
+private theorem workerSignature {p b mode} (equihash : Bool) (selected : p.joinSplitSignatures = some mode)
+    (issued : Returned (backend p) b) : JoinSplitSignatureAuthorizer mode.deployment (worker p equihash b) := by
+  rw [worker_base]
+  exact worker_signatureAuthorizer selected issued (equihash && !p.state.verdicts)
 
 /-- The selected local Groth16 equation is tied to the exact original row
 at this returned edge, independently of extraction and the cut holdings. -/
@@ -25,7 +41,7 @@ theorem original_equation_on_replay {p providers equihash limit book key result}
     (fresh : ReplayScope book key result call.edge) (covered : call.row.input.revision = .groth16) :
     call.row.OriginalGroth16 call.tx.authorization call.edge.source.raw := by
   obtain ⟨_, _, _, _, owned, _, rewound, suffix, _, verified, _⟩ :=
-    publishRetained_groth16 laws (fun _ issued => worker_sproutAuthorizer selected issued equihash) ran success
+    publishRetained_groth16 laws (fun _ issued => workerProof equihash selected issued) ran success
   exact (verified call.edge (fresh.on_suffix owned rewound suffix)).checked
     (by simpa only [hash] using call.checked) covered
 
@@ -59,10 +75,10 @@ def Conservation (c : CertifiedCircuit) : Prop :=
     (sproutKnowledge : ReplaySproutKnowledge p c book key result)
     (sproutSecurity : ReplaySproutSecurity ctx
       (sproutKnowledge.route ⟨laws.resources, laws.preparation, laws.completion⟩ trees
-        (fun _ issued => replayBackend_sproutAuthorizer (worker_sproutAuthorizer proofs issued equihash))
+        (fun _ issued => replayBackend_sproutAuthorizer (workerProof equihash proofs issued))
         hash ran success (fun e mem => (security e mem).era)
         (localReplaySproutSignatureOfReturned ⟨laws.resources, laws.preparation, laws.completion⟩ modeSelected
-          (fun _ issued => worker_signatureAuthorizer modeSelected issued equihash) ran success))
+          (fun _ issued => workerSignature equihash modeSelected issued) ran success))
       base initialSprout cutOpenings),
     ∃ (origin : Path) (atOrigin liveSprout : SproutInventory) (live : Inventory) (edges : List Edge),
       ∃ (retained : SproutInventoryContext p providers.script native (selectedCircuit c.artifact) Ed25519.concreteSha512 result.book.current.active),
@@ -88,11 +104,11 @@ theorem conservation_on_local_replay (c : CertifiedCircuit) : Conservation c := 
   obtain ⟨_, origin, prior, _, fresh, _, live, held, liveSprout, _, _, _, retained,
     _, _, _, _, _, _, _, _, _, _, _, _, atOld, atNew, history, _, conserved⟩ :=
     publishFullLocalGroth16Opened laws trees proofs
-      (fun _ issued => replayBackend_sproutAuthorizer (worker_sproutAuthorizer proofs issued equihash))
+      (fun _ issued => replayBackend_sproutAuthorizer (workerProof equihash proofs issued))
       keysSelected pedersen hash cut incumbent old before contenders withinCut ran success extract selection security
       sprout
       (localReplaySproutSignatureOfReturned ⟨laws.resources, laws.preparation, laws.completion⟩ modeSelected
-        (fun _ issued => worker_signatureAuthorizer modeSelected issued equihash) ran success)
+        (fun _ issued => workerSignature equihash modeSelected issued) ran success)
       sproutKnowledge.extract sproutSecurity
   exact ⟨origin, held, liveSprout, live, prior ++ fresh, retained, atOld, atNew, history,
     by simpa only [history.pools.loss_zero, Int.add_zero] using conserved,
@@ -427,6 +443,25 @@ open Zcash.Runtime.Historical
 open WorkerPublication WorkerReplay WorkerAttempt WorkerAuthorization WorkerSelected
 open Zcash.Runtime.ReportRefinement
 
+/-- On the spool-wrapped route, refusal preserves the same openings and
+Sprout assignment family, even if a private replacement prefix ran. -/
+theorem reuse_cut_after_stream_refusal {p primitives authority script native circuit sha512 providers realize
+    context spool failed limit book key result base initial initialSprout cutOpenings edges live liveSprout}
+    (incumbent : ExtractedSuffix p primitives authority base initial book.current.active edges live)
+    (ctx : SproutInventoryContext p script native circuit sha512 book.current.active)
+    (sprout : SproutInventory.History ctx base initialSprout cutOpenings book.current.active liveSprout)
+    (ran : Returned (chooseRetained providers realize (persistAttempt context spool failed) limit book key) result)
+    (refused : result.status ≠ .published) :
+    ∃ same : result.book.current.active = book.current.active,
+      let kept : SproutInventoryContext p script native circuit sha512 result.book.current.active := same.symm ▸ ctx
+      OpenedHistory kept base initial initialSprout cutOpenings edges live liveSprout ∧ result.book.tips = book.tips := by
+  obtain ⟨same, tips⟩ := streamed_state_refused ran refused
+  refine ⟨same, ?_, tips⟩
+  generalize book.current.active = previous at incumbent ctx sprout same
+  generalize result.book.current.active = current at same ⊢
+  cases same
+  exact ⟨incumbent.history, sprout⟩
+
 /-- The selected source, its reached services and the storage supplied before
 publication determine the book first. Conditional openings then refer to that
 book and only its fresh suffix. No successful publication is an input. -/
@@ -440,8 +475,9 @@ theorem conservation_on_streamed_replay {p root providers equihash live} {contex
     (command : PublishCommand run frame (ticket run.book tip) none)
     (registry : Registry p root run.book) (selected : nominate run.book = .ok tip)
     (history : Certified p run.book.current.active)
+    (verdicts : providers.state.verdicts = true)
     (route : ∀ base, rewind run.book.current.generation run.book.current.active (handles run.book tip) = .ok base →
-      Itinerary (LocalSource p providers equihash true) base.state (replacement run.book tip) final)
+      Itinerary (OwnedSource p providers true) base.state (replacement run.book tip) final)
     (agrees : ConsensusEq final tip.path.state)
     (services : LocalServices p providers equihash true live)
     (rows : CommandRows)
@@ -480,6 +516,7 @@ theorem conservation_on_streamed_replay {p root providers equihash live} {contex
       (WorkerServed.observed frame) select) s (fun _ t =>
         ∃ result u, Returned (choose limit run.book key) result ∧
           result.status = .published ∧ Matches result.book.current.active tip.path ∧
+          Greatest run.book.tips run.book.limits run.book.current.active tip ∧
           SelectedAcknowledged origin rows checker context spool failed run key
             (historicalOutcome context.invocation context.owner context.operation) (choose limit run.book key) result u ∧
           WorkerActor.Delivered sink snapshot ref actor context spool (line.utf8ByteSize + 1)
@@ -510,23 +547,26 @@ theorem conservation_on_streamed_replay {p root providers equihash live} {contex
               ReplaySproutSecurity ctx route base initialSprout cutOpenings),
             ∃ route : SproutReplayRoute p providers.script native
               (selectedCircuit c.artifact) Ed25519.concreteSha512 book key result,
+              (∀ e, ReplayScope book key result e → LocalStateObserved p providers.state providers.receiptMode e) ∧
               PublishedOpened key result incumbent sprout route ReplaySelected selection.Chosen) := by
   obtain ⟨_,_,_,_,reached⟩ := WorkerServed.serve_local_original wire funded current opened op owner
-    command registry selected history route agrees services rows storage decisionStorage initial issuances measured output
-  have same : configured providers equihash false = worker providers equihash := by
-    cases equihash <;> rfl
-  simp only [same] at reached
+    command registry selected history (fun base cut => owned_itinerary (route base cut) equihash) agrees services
+    rows storage decisionStorage initial issuances measured output
   apply reached.weaken
-  rintro _ t ⟨result,u,published,⟨ran,matched,acknowledged⟩,delivered⟩
-  refine ⟨result,u,ran,published,matched,acknowledged,delivered,?_⟩
+  rintro _ t ⟨result,u,published,⟨ran,matched,greatest,_,acknowledged⟩,delivered⟩
+  refine ⟨result,u,ran,published,matched,greatest,acknowledged,delivered,?_⟩
   intro book key keys base primitives notes witnesses subsequent oldEdges oldInventory native initialSprout cutOpenings
     incumbentSprout mode laws trees proofs keysSelected pedersen hash cut incumbent old before contenders withinCut
     extract selection security ctx sprout modeSelected sproutKnowledge sproutSecurity
-  exact streamedFullLocalOpened laws trees
-    (fun _ issued => replayBackend_sproutAuthorizer (worker_sproutAuthorizer proofs issued equihash))
-    modeSelected (fun _ issued => worker_signatureAuthorizer modeSelected issued equihash)
+  obtain ⟨sproutRoute, monetary⟩ := streamedFullLocalOpened laws trees
+    (fun _ issued => replayBackend_sproutAuthorizer (workerProof equihash proofs issued))
+    modeSelected (fun _ issued => workerSignature equihash modeSelected issued)
     keysSelected pedersen hash cut incumbent old before contenders withinCut ran published extract selection security
     sprout sproutKnowledge.extract sproutSecurity
+  have enabled : providers.state.enabled = true := by simp [LocalState.Mode.enabled, verdicts]
+  obtain ⟨_, _, _, owned, _, _, rewound, suffix, _, _, seen⟩ := streamed_state_local registry laws
+    (fun _ => by rw [worker_base]; exact withState_authorizer enabled) (fun _ => trees) ran published
+  exact ⟨sproutRoute, (fun e fresh => (seen e (fresh.on_suffix owned rewound suffix)).2), monetary⟩
 
 #print axioms conservation_on_streamed_replay
 

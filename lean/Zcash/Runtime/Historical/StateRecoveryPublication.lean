@@ -3,7 +3,10 @@ import Zcash.Runtime.Historical.StatePublication
 import Zcash.Runtime.Historical.PedersenChecks
 import Zcash.Runtime.Historical.RecoveryKeysProofs
 import Zcash.Validation.Historical.RecoveryKeysProofs
+import Zcash.Validation.Historical.LocalStateVerdicts
 import Zcash.Runtime.Historical.LocalStateWire
+import Zcash.Runtime.Historical.WorkerPublicationProofs
+import Zcash.Chain.Historical.RecoverySelected
 
 namespace Zcash.Runtime.Historical.BranchProbe
 open Zcash.Chain.Historical.Branch Zcash.Validation.Historical
@@ -121,3 +124,82 @@ theorem pedersenRecovery_failedPrefix {p : LocalState.Plan} (packet : LocalState
     rfl
 
 end Zcash.Runtime.Historical.BranchProbe
+
+namespace Zcash.Runtime.Historical.BranchProbe.WorkerPublication
+
+open Zcash.Chain.Historical.Branch Zcash.Chain.Historical.Selection
+open Zcash.Validation.Historical Zcash.Validation.Historical.LocalState
+open Zcash.Primitives.Historical
+
+/-- Orchard proofs on the private replay belong to the same fresh suffix
+that the selected publisher returns, not to the contender's earlier checks. -/
+structure OrchardReplay (p : Interpreters) (providers : Providers) (book : Book) (key : Ticket)
+    (result : Result) : Prop where
+  fresh : ∃ tip common edges, key = ticket book tip ∧
+    rewind book.current.generation book.current.active (handles book tip) = .ok common ∧
+    Suffix common edges result.book.current.active ∧
+    edges.map Edge.source = (replacement book tip).map Candidate.source ∧
+    ∀ edge ∈ edges, LocalStateObserved p providers.state providers.receiptMode edge
+
+theorem OrchardReplay.atJob {p providers book key result}
+    (proof : OrchardReplay p providers book key result) :
+    ∃ tip common edges, key = ticket book tip ∧
+      rewind book.current.generation book.current.active (handles book tip) = .ok common ∧
+      Suffix common edges result.book.current.active ∧
+      edges.map Edge.source = (replacement book tip).map Candidate.source ∧
+      ∀ edge ∈ edges, ∀ {i : Nat} {job : Job},
+        (providers.receiptMode.jobs edge.result.checked.scope)[i]? = some job →
+        providers.state.owner job.kind = .orchardRecovery →
+        edge ∈ result.book.current.active.records ∧
+          ∃ w, OrchardInstallation edge.result i job w ∧
+            MixedBlockValidation.PreparedSource p.sha p.blake edge.before
+              ⟨edge.source.raw, 0, edge.source.raw.size⟩ edge.source.receivedAt edge.result.checked.scope := by
+  obtain ⟨tip, common, edges, ticketEq, cut, suffix, sources, observed⟩ := proof.fresh
+  exact ⟨tip, common, edges, ticketEq, cut, suffix, sources,
+    fun _ member {_ _} scheduled selected => suffix.localOrchard observed member scheduled selected⟩
+
+/-- Project the actual checks from the mandatory attempt spool, preserving
+the checked return, replay-derived parent, and installed state. -/
+theorem chooseRetained_orchard {p root providers realize mode context spool failed limit book key result}
+    (registry : Registry p root book)
+    (ownsState : ∀ b, StateAuthorizer providers.state providers.receiptMode (realize b))
+    (sprout : providers.state.trees = true → providers.localSprout = true)
+    (laws : LocalIOExchanges p providers (replayBackend providers realize) mode)
+    (ran : Returned (chooseRetained providers realize (persistAttempt context spool failed) limit book key) result)
+    (published : result.status = .published) :
+    OrchardReplay p providers book key result := by
+  obtain ⟨tip, common, edges, ticketEq, _, _, cut, suffix, sources, _, observed⟩ :=
+    streamed_state_local registry laws ownsState sprout ran published
+  exact ⟨tip, common, edges, ticketEq, cut, suffix, sources, fun e mem => (observed e mem).2⟩
+
+/-- This is the same spool-wrapped route used by `chooseRetained_orchard`.
+A rejected recovery attempt in a private suffix cannot publish its prefix. -/
+theorem chooseRetained_refused_keeps {providers realize context spool failed limit book key result}
+    (ran : Returned (chooseRetained providers realize (persistAttempt context spool failed) limit book key) result)
+    (refused : result.status ≠ .published) :
+    result.book.current.active = book.current.active ∧ result.book.tips = book.tips :=
+  publishM_refused ran refused
+
+/-- On the streamed publish command, an acknowledged decision gives Orchard
+evidence for the very transition the actor may install. Report delivery
+comes after installation and neither changes nor generates this evidence. -/
+theorem sealed_orchard {p root providers realize mode context spool failed run frame key budget decode evidence step row}
+    (registry : Registry p root run.book)
+    (ownsState : ∀ b, StateAuthorizer providers.state providers.receiptMode (realize b))
+    (sprout : providers.state.trees = true → providers.localSprout = true)
+    (laws : LocalIOExchanges p providers (replayBackend providers realize) mode)
+    (command : PublishCommand run frame key budget)
+    (sealed : Returned (sealSelected spool failed
+      (SelectionProbe.operate decode
+        (fun n => persistAttempt context spool failed (attemptWith providers n realize))
+        (chooseRetained providers realize (persistAttempt context spool failed))
+        run.book.current (some run) frame) evidence) (step, true))
+    (published : step.status = .published) (decision : evidence step = some row) :
+    ∃ result, step = publishTransition key result ∧ OrchardReplay p providers run.book key result ∧
+      Returned (persistPublication spool failed row) true := by
+  obtain ⟨result, actual, same, publishedResult⟩ := sealed_publish_readback command sealed published
+  have wrote := (sealSelected_readback sealed).2
+  rw [decision] at wrote
+  exact ⟨result, same, chooseRetained_orchard registry ownsState sprout laws actual publishedResult, wrote⟩
+
+end Zcash.Runtime.Historical.BranchProbe.WorkerPublication

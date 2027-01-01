@@ -121,4 +121,49 @@ theorem ScriptSource.checked {hash scope rows} (source : ScriptSource hash scope
     simp [ScriptExecution.messages, all w List.mem_cons_self, ih (fun v mem => all v (List.mem_cons_of_mem _ mem)),
       Except.mapError, bind, Except.bind]
 
+/-- The locally created trace has the exact input inventory and signing
+messages accepted by the shared replay. Concatenation preserves their
+order and does not change any transaction context. -/
+def ScriptChecks (hash : Interpretation) (scope : MixedBlockValidation.Prepared) (rows : List Receipt) : Prop :=
+  ∀ r ∈ rows, ∃ work, ScriptExecution.inspect scope.commitments.projection scope.prepared r = .ok work ∧
+    ScriptExecution.messages hash work = .ok ()
+
+theorem ScriptChecks.checked {hash scope rows} (source : ScriptChecks hash scope rows) :
+    ScriptExecution.check hash scope.commitments.projection scope.prepared rows = .ok () := by
+  have append {first last : List ScriptExecution.Work}
+      (a : ScriptExecution.messages hash first = .ok ()) (b : ScriptExecution.messages hash last = .ok ()) :
+      ScriptExecution.messages hash (first ++ last) = .ok () := by
+    induction first with
+    | nil => exact b
+    | cons w tail ih =>
+      cases head : ScriptDigest.check hash w.tx w.job.previousOutputs w.input w.events w.signing with
+      | error error => simp [ScriptExecution.messages, head, Except.mapError, bind, Except.bind] at a
+      | ok ok =>
+        have rest : ScriptExecution.messages hash tail = .ok () := by
+          simpa [ScriptExecution.messages, head, Except.mapError, bind, Except.bind] using a
+        simp [ScriptExecution.messages, head, Except.mapError, bind, Except.bind, ih rest]
+  have all : ∃ work, ScriptExecution.collect scope.commitments.projection scope.prepared rows = .ok work ∧
+      ScriptExecution.messages hash work = .ok () := by
+    induction rows with
+    | nil => exact ⟨[], rfl, rfl⟩
+    | cons row rest ih =>
+      obtain ⟨work, first, a⟩ := source row List.mem_cons_self
+      obtain ⟨tail, last, b⟩ := ih (fun r mem => source r (List.mem_cons_of_mem _ mem))
+      exact ⟨work ++ tail, by simp [ScriptExecution.collect, first, last, bind, Except.bind, pure, Except.pure], append a b⟩
+  obtain ⟨work, ran, checked⟩ := all
+  simpa only [ScriptExecution.check, ran] using checked
+
+/-- Legacy captured input uses original VM and signing observations; local
+input uses the successful exact transcript derived by the Script producer. -/
+inductive ScriptEvidence (hash : Interpretation) (scope : MixedBlockValidation.Prepared)
+    (rows : List Receipt) : Prop where
+  | captured : ScriptSource hash scope rows → ScriptEvidence hash scope rows
+  | produced : ScriptChecks hash scope rows → ScriptEvidence hash scope rows
+
+theorem ScriptEvidence.checked {hash scope rows} (source : ScriptEvidence hash scope rows) :
+    ScriptExecution.check hash scope.commitments.projection scope.prepared rows = .ok () :=
+  match source with
+  | .captured facts => facts.checked
+  | .produced facts => facts.checked
+
 end Zcash.Runtime.Historical.BranchProbe.WorkerCompletion

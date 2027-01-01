@@ -48,7 +48,7 @@ structure Source (p : Interpreters) (mode : ReceiptMode) (scope : MixedBlockVali
   receipts_eq : result.receipts = rows
   accepted : ∃ before cursor receivedAt, SourceWith mode p.sha p.blake before cursor receivedAt result
   preparedFold : SourcePreparedFold scope.prepared.before scope.prepared.block scope.prepared
-  sigops : SigopsSource scope rows
+  sigops : SigopsEvidence scope rows
   ironwoodRecovery : ∃ prim, Ironwood.Source prim scope rows result.completion.ironwoodRecovered
   saplingRecovery : Sapling.Source scope rows result.completion.recovered
   trees : ∀ native, SourceReceiptCompletion scope.prepared (mode.jobs scope) rows 0 native →
@@ -56,7 +56,7 @@ structure Source (p : Interpreters) (mode : ReceiptMode) (scope : MixedBlockVali
     SaplingSource p scope.prepared scope.commitments.projection native ∧
     SproutAgreement sprout native result.completion
   authorization : AuthorizationSource p.blake mode scope rows
-  script : ScriptSource p.blake scope rows
+  script : ScriptEvidence p.blake scope rows
   joinSplit : JoinSplitSource p scope rows
   history : HistorySource p.blake scope result
 

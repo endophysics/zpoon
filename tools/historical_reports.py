@@ -172,6 +172,57 @@ def _check_local_sites(attempt, job):
         check_sites(action['sites'], {11: 'orchard', 15: 'ironwood'})
 
 
+def _check_local_schedule(attempt, header):
+    mode = attempt['mode']
+    if 'verdicts' not in mode and 'orchardRecovery' not in mode:
+        return
+    require(all(mode.get(k) == 'local' for k in ('verdicts', 'treeOperations', 'coinbaseRecovery',
+                                                  'orchardRecovery', 'sproutGroth16Mode', 'hash'))
+            and mode['localSapling'] and mode.get('localSprout') is True
+            and mode['action'] == 'local-action-authorization' and mode.get('script') == 'combined'
+            and mode.get('joinSplitSignatures') in (None, 'local'), 'inconsistent local historical profile')
+    # The publication checker enters with the installed inventory. Its replay
+    # adapter removes local rows internally. Every fresh entry has wire rows only.
+    replay = attempt.get('operation') == 'workPublish'
+    external = (3,) if mode.get('joinSplitSignatures') == 'local' else (2, 3)
+    supplied = iter(attempt['supplied'])
+    scripts = 0
+    for ordinal, row in enumerate(attempt['normalized']):
+        job = row.get('job') if isinstance(row, dict) else None
+        require(isinstance(job, dict) and row.get('ok') is True and nat(job.get('kind'))
+                and all(identical(job.get(k), header[k]) for k in
+                        ('height', 'parentHash', 'blockHash', 'profileSha256', 'rawSha256')),
+                'local historical row has a different block occurrence')
+        kind = job['kind']
+        require((kind == 0) == (ordinal == 0) and kind <= 17 and kind not in (6, 11, 15),
+                'unexpected normalized local job')
+        if replay or kind in external:
+            incoming = next(supplied, None)
+            require(isinstance(incoming, dict) and identical(incoming.get('job'), job),
+                    'missing or misordered historical input job')
+        if kind == 1:
+            trace = row.get('scriptExecution')
+            require(identical(job.get('txIndex'), scripts) and isinstance(trace, dict)
+                    and identical(trace.get('job'), job) and array(trace.get('inputs'))
+                    and array(job.get('previousOutputs')) and len(trace['inputs']) == len(job['previousOutputs'])
+                    and all(isinstance(item, dict) and identical(item.get('inputIndex'), i)
+                            for i, item in enumerate(trace['inputs'])), 'missing or misbound local Script execution')
+            scripts += 1
+        elif kind == 14:
+            outputs = row.get('recoveredOutputs')
+            notes = row.get('orchardPlaintexts')
+            require(array(outputs) and array(notes) and len(outputs) == len(notes) > 0,
+                    'missing local Orchard V2 recovery')
+            for i, (output, note) in enumerate(zip(outputs, notes)):
+                require(isinstance(output, dict) and identical(output.get('outputIndex'), i)
+                        and identical(output.get('plaintextVersion'), 2) and type(note) is str and len(note) == 1128
+                        and note.startswith('02') and type(output.get('recipient')) is str
+                        and output['recipient'][:22] == note[2:24] and nat(output.get('value'))
+                        and output['value'] < 2**64 and output['value'].to_bytes(8, 'little').hex() == note[24:40],
+                        'misbound local Orchard V2 plaintext')
+    require(scripts > 0 and next(supplied, UNBOUND_REQUEST) is UNBOUND_REQUEST, 'missing local Script job or surplus historical input')
+
+
 def _source_sha256(source_hex):
     digest = sha256()
     for offset in range(0, len(source_hex), READ_BYTES):
@@ -225,6 +276,7 @@ def _check_evidence(body, outcome, request, planned):
                 require(_source_sha256(row['sourceHex']) == job['rawSha256'],
                         'historical receipts have different original bytes')
                 _check_local_sites(row, job)
+                _check_local_schedule(row, job)
                 checked += 1
                 last_tip, last_height = job['blockHash'], row['height']
             else:

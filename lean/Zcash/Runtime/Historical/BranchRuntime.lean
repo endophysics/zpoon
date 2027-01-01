@@ -54,7 +54,9 @@ public def Providers.wireJobs (p : Providers) (jobs : List Job) : List Job :=
 
 public def stateFields (state : LocalState.Mode) : List (String × Json) :=
   (if state.trees then [("treeOperations", .str "local")] else []) ++
-  (if state.recovery then [("coinbaseRecovery", .str "local")] else [])
+  (if state.recovery then [("coinbaseRecovery", .str "local")] else []) ++
+  (if state.orchardRecovery then [("orchardRecovery", .str "local")] else []) ++
+  (if state.verdicts then [("verdicts", .str "local")] else [])
 
 public abbrev Transport := ExceptT Failure IO
 
@@ -83,8 +85,9 @@ private def captureAttempt (p : Providers) (job : Nat) (scope : MixedBlockValida
     (rows : List Receipt) (jobs : List Job) :
     IO (Except Failure { run : ScriptTrace.Capture // ScriptTrace.ReceiptOrigins rows run.receipts }) :=
   try
-    (Except.ok ·) <$> ScriptTrace.captureWithOrigins p.note.path job scope.commitments.projection scope.prepared
-      rows p.localHash false p.script jobs
+    (Except.ok ·) <$> (if p.state.verdicts then ScriptTrace.vacantCapture rows p.localHash p.script.enabled
+      else ScriptTrace.captureWithOrigins p.note.path job scope.commitments.projection scope.prepared
+        rows p.localHash false p.script jobs)
   catch e =>
     if e.toString.contains "script-backend resource:" then pure (.error .resource) else throw e
 

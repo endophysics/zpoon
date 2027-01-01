@@ -20,6 +20,27 @@ signature normalization. Only this further, ordered subsequence is external. -/
 def Plan.wireJobs (p : Plan) (signatureMode : Option LocalSignatureMode) : List Job :=
   JoinSplitSignatures.wireJobs signatureMode p.residualJobs
 
+theorem Plan.wire_sublist (p : Plan) (signatureMode : Option LocalSignatureMode) :
+    (p.wireJobs signatureMode).Sublist p.residualJobs := by
+  cases signatureMode with
+  | none => exact List.Sublist.refl _
+  | some mode =>
+    cases mode with
+    | standalone => exact List.filter_sublist
+    | compare => exact List.Sublist.refl _
+
+/-- Standalone signature selection only removes more residual work; it never
+reintroduces a state-owned verdict at the actual external boundary. -/
+theorem Plan.wire_no_verdicts {p : Plan} {signatureMode : Option LocalSignatureMode}
+    (selected : p.mode.verdicts = true) {job : Job} (listed : job ∈ p.wireJobs signatureMode) :
+    job.kind ≠ .header ∧ job.kind ≠ .scripts ∧ job.kind ≠ .historyAuthCommitment :=
+  Plan.residual_no_verdicts selected ((p.wire_sublist signatureMode).subset listed)
+
+theorem Plan.wire_no_orchardRecovery {p : Plan} {signatureMode : Option LocalSignatureMode}
+    (selected : p.mode.orchardRecovery = true) {job : Job} (listed : job ∈ p.wireJobs signatureMode) :
+    job.kind ≠ .orchardCoinbaseRecovery :=
+  Plan.residual_no_orchardRecovery selected ((p.wire_sublist signatureMode).subset listed)
+
 def Plan.WireMeanings (p : Plan) (signatureMode : Option LocalSignatureMode)
     (primitives : HistoricalPrimitives) (raw : ByteArray) (wire : List Receipt) : Prop :=
   ExactNativeMeanings primitives
@@ -161,10 +182,8 @@ private theorem unsigned_slot {p trees job slot}
     cases history : tree.history <;> simp [history] at found
     subst row
     rfl
-  · obtain ⟨w, _, same⟩ := source
-    cases Option.some.inj (same.symm.trans owned)
-    rfl
-  · obtain ⟨w, _, same⟩ := source
+  all_goals
+    obtain ⟨w, _, same⟩ := source
     cases Option.some.inj (same.symm.trans owned)
     rfl
 

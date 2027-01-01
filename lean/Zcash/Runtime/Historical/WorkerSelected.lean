@@ -4,6 +4,7 @@ public import Zcash.Runtime.Historical.BranchProbe
 public import Zcash.Runtime.Historical.WorkerPublicationProofs
 public import Zcash.Runtime.Historical.WorkerAttempt
 public import Zcash.Runtime.Historical.WorkerResources
+public import Zcash.Chain.Historical.SelectionProofs
 import all Zcash.Runtime.Historical.BranchProbe
 import all Zcash.Runtime.Historical.WorkerDocumentProofs
 import all Zcash.Runtime.ReportDocumentProofs
@@ -125,6 +126,9 @@ theorem local_selected_from_source {p root providers equihash live context spool
         ∃ result, sealed = (publishTransition (ticket run.book tip) result,true) ∧
           Returned (choose limit run.book (ticket run.book tip)) result ∧
           result.status = .published ∧ Matches result.book.current.active tip.path ∧
+          Greatest run.book.tips run.book.limits run.book.current.active tip ∧
+          (∃ base fresh, rewind run.book.current.generation run.book.current.active (handles run.book tip) = .ok base ∧
+            Suffix base fresh result.book.current.active ∧ fresh.map Edge.source = (replacement run.book tip).map Candidate.source) ∧
           (selectedInstall run.book.current (some run) sealed.1 sealed.2).controller = result.book.current ∧
           (selectedInstall run.book.current (some run) sealed.1 sealed.2).selection = some ⟨result.book,none⟩ ∧
           SelectedAcknowledged (ReplayOrigin.selected run.book tip job priorBytes s) rows
@@ -141,9 +145,10 @@ theorem local_selected_from_source {p root providers equihash live context spool
     (fun _ retired => selectedEvidence_some retired) decisionStorage.supply
     (fun base cut => WorkerResources.initialLive (initial base cut) issuances (rows.initial_le priorBytes))
     measured).weaken ?_
-  rintro _ _ ⟨result,rfl,ran,published,matched,_,_,_,acknowledged⟩
+  rintro _ _ ⟨result,rfl,ran,published,matched,_,_,⟨base,fresh,cut,suffix,originals,_⟩,acknowledged⟩
   obtain ⟨installed,session,_⟩ := selectedInstall_exact (run := run) (key := ticket run.book tip) published
-  exact ⟨result,rfl,ran,published,matched,installed,session,acknowledged⟩
+  exact ⟨result,rfl,ran,published,matched,greatest registry (nomination selected).1,
+    ⟨base,fresh,cut,suffix,originals⟩,installed,session,acknowledged⟩
 
 /-- The selected non-replay local worker spends the allowance of this
 stage and persists each entered answer. Raising an adequate allowance

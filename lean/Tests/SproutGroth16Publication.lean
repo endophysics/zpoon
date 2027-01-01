@@ -22,7 +22,7 @@ example (template : Job) :
       Groth16Mode.compare.wireJobs jobs = jobs := ⟨rfl, rfl⟩
 
 example : AuthorizationMode.retained ["--local-state-trees", "--local-sapling", "--local-sprout-groth16"] =
-    some ⟨.native, .fullLocal, ⟨true, false⟩, .standalone⟩ := rfl
+    some ⟨.native, .fullLocal, {trees := true}, .standalone⟩ := rfl
 
 example : AuthorizationMode.select ["--local-sprout-groth16", "--compare-sprout-groth16"] = none := rfl
 

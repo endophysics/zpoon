@@ -5,7 +5,9 @@ public import Zcash.Runtime.Historical.BranchReplay
 public import Zcash.Runtime.Historical.WorkerCompletion
 public import Zcash.Runtime.Historical.BranchState
 public import Zcash.Runtime.Historical.WorkerScriptVM
+public import Zcash.Validation.Historical.LocalStateSchedule
 import all Zcash.Runtime.Historical.BranchRuntime
+import all Zcash.Runtime.Historical.JoinSplitSignatures
 import all Zcash.Runtime.Historical.NoteTree
 import all Zcash.Runtime.Historical.ScriptTrace
 import all Zcash.Validation.Historical.JoinSplitPlan.Groth16Schedule
@@ -140,14 +142,32 @@ theorem proofRows_from_source {p scope supplied rows}
 
 @[no_expose] def callsFor := @authorizeExchanges
 
+theorem callsFor_blake (p : Providers) (fallback : List Blake2b256.Batch.Request → Transport (List Blake2b256.Batch.Reply))
+    (capture : ScriptTrace.Capture) (rounds : IO.Ref (Array Lean.Json)) (noteJob : Nat) (rows : List Receipt) :
+    (callsFor p fallback capture rounds noteJob rows).blake = capture.exchange fallback := by
+  unfold callsFor authorizeExchanges
+  rfl
+
+@[no_expose] def selectedCapture (p : Providers) (job : Nat) (scope : MixedBlockValidation.Prepared)
+    (rows : List Receipt) (jobs : List Job) :=
+  if p.state.verdicts then ScriptTrace.vacantCapture rows p.localHash p.script.enabled
+  else ScriptTrace.captureWithOrigins p.note.path job scope.commitments.projection scope.prepared
+    rows p.localHash false p.script jobs
+
+private theorem vacantEffects {rows concrete localSha s u t position mismatch}
+    (cursor : IO.mkRef (0 : Nat) s = .mk position u)
+    (flag : IO.mkRef false u = .mk mismatch t) :
+    ScriptTrace.vacantCapture rows concrete localSha s =
+      .ok ⟨⟨rows,#[],position,concrete,mismatch,localSha,#[]⟩, ScriptTrace.ReceiptOrigins.refl rows⟩ t := by
+  simp [ScriptTrace.vacantCapture, io_bind, EST.bind, refIO_at cursor, refIO_at flag, io_pure]
+
 /-- The authorizer's real capture leaf. The vacant proof constructs this from
 cells; nonempty scripts construct it from per-VM capture turns. The scoped
 backend is not allowed to supply a successful authorizer or checked child. -/
 structure CaptureAt (p : Providers) (job : Nat) (scope : MixedBlockValidation.Prepared) (rows : List Receipt)
     (s : World) (post : ScriptTrace.Capture → World → Prop) : Prop where
   capture : ∃ run t,
-    ScriptTrace.captureWithOrigins p.note.path job scope.commitments.projection scope.prepared rows p.localHash false
-      p.script (externalJobs p.state (p.receiptMode.jobs scope)) s = .ok run t ∧
+    selectedCapture p job scope rows (externalJobs p.state (p.receiptMode.jobs scope)) s = .ok run t ∧
     (p.script.enabled && !run.val.shaBound run.val.receipts) = false ∧ post run.val t
 
 theorem CaptureAt.vacant {p : Providers} {scope : MixedBlockValidation.Prepared} {job rows s u t position mismatch}
@@ -159,7 +179,12 @@ theorem CaptureAt.vacant {p : Providers} {scope : MixedBlockValidation.Prepared}
     CaptureAt p job scope rows s post := by
   obtain ⟨run,captured,same⟩ := capture_vacant (p := p) (job := job)
     (jobs := externalJobs p.state (p.receiptMode.jobs scope)) vacant cursor flag
-  exact ⟨run,t,captured,by simp [profile],by simpa only [same] using ready⟩
+  cases mode : p.state.verdicts
+  · exact ⟨run,t,by simpa only [selectedCapture, mode, Bool.false_eq_true, ↓reduceIte] using captured,
+      by simp [profile],by simpa only [same] using ready⟩
+  · exact ⟨_,t,by simpa only [selectedCapture, mode, ↓reduceIte] using
+      (vacantEffects (rows := rows) (concrete := p.localHash) (localSha := p.script.enabled) cursor flag),
+      by simp [profile],ready⟩
 
 open Zcash.Runtime.Historical.WorkerScriptCapture Zcash.Runtime.Historical.WorkerScriptVM in
 /-- Capture provision consists of the reached allocations for a vacant
@@ -174,11 +199,19 @@ inductive CaptureSupply (p : Providers) (job : Nat) (scope : MixedBlockValidatio
       (flag : IO.mkRef false u = .mk mismatch t)
       (continued : post ⟨rows,#[],position,p.localHash,mismatch,p.script.enabled,#[]⟩ t) :
       CaptureSupply p job scope rows s post
+  | locallyProduced {u t position mismatch}
+      (selected : p.state.verdicts = true)
+      (clean : ∀ row ∈ rows, row.scriptExecution = none)
+      (cursor : IO.mkRef (0 : Nat) s = .mk position u)
+      (flag : IO.mkRef false u = .mk mismatch t)
+      (continued : post ⟨rows,#[],position,p.localHash,mismatch,p.script.enabled,#[]⟩ t) :
+      CaptureSupply p job scope rows s post
   | scripted {live sha raw prim}
       {source : CaptureSource scope.commitments.projection scope.prepared rows
         (externalJobs p.state (p.receiptMode.jobs scope))}
       (service : CaptureService live p.note.path job scope.commitments.projection scope.prepared rows
         p.localHash false p.script (externalJobs p.state (p.receiptMode.jobs scope)) source)
+      (native : p.state.verdicts = false)
       (selected : source.fact = VMFact sha raw scope.commitments.projection scope.prepared prim job p.script false)
       (entered : live s)
       (nonvacant : ScriptTrace.vacantPlan scope.commitments.projection scope.prepared rows = false)
@@ -195,7 +228,14 @@ theorem CaptureSupply.available {p job scope rows s post} (supply : CaptureSuppl
     CaptureAt p job scope rows s post := by
   cases supply with
   | vacant profile noScript cursor flag continued => exact CaptureAt.vacant profile noScript cursor flag continued
-  | @scripted live sha raw prim source service selected entered nonvacant clean continued =>
+  | locallyProduced selected clean cursor flag continued =>
+    refine ⟨_,_,by simpa only [selectedCapture, selected, ↓reduceIte] using
+      (vacantEffects (rows := rows) (concrete := p.localHash) (localSha := p.script.enabled) cursor flag),?_,continued⟩
+    cases enabled : p.script.enabled <;>
+      simp [ScriptTrace.Capture.shaBound, enabled, List.flatMap_eq_nil_iff]
+    intro row mem
+    simp [clean row mem]
+  | @scripted live sha raw prim source service native selected entered nonvacant clean continued =>
     obtain ⟨run,t,ran,receipts,replies,concrete,localSha,hashes,cursor,flag,alive⟩ :=
       service.capture s entered nonvacant
     have vm : ∃ inventory : ReceiptInventory
@@ -206,14 +246,14 @@ theorem CaptureSupply.available {p job scope rows s post} (supply : CaptureSuppl
       exact ⟨source.inventory, clean⟩
     obtain ⟨inventory, clean⟩ := vm
     have associated := WorkerScriptVM.capture_shaBound inventory clean run.val receipts localSha hashes
-    exact ⟨run,t,ran,by simpa using associated,continued run.val t receipts replies concrete cursor flag alive⟩
+    exact ⟨run,t,by simpa only [selectedCapture, native, Bool.false_eq_true, ↓reduceIte] using ran,
+      by simpa using associated,continued run.val t receipts replies concrete cursor flag alive⟩
 
 private theorem captureAttempt_at {p job scope rows jobs s run t}
-    (captured : ScriptTrace.captureWithOrigins p.note.path job scope.commitments.projection scope.prepared rows
-      p.localHash false p.script jobs s = .ok run t) :
+    (captured : selectedCapture p job scope rows jobs s = .ok run t) :
     captureAttempt p job scope rows jobs s = .ok (.ok run) t := by
   unfold captureAttempt
-  change EST.tryCatch (EST.bind _ _) _ s = _
+  change EST.tryCatch (EST.bind (selectedCapture p job scope rows jobs) _) _ s = _
   simp only [EST.tryCatch, EST.bind, captured]
   rfl
 
@@ -308,12 +348,47 @@ theorem backend_authorize_from_source {p b scope supplied proof signed s post}
     simp only [withSproutGroth16,native,↓reduceIte,transport_bind_at,transport_bind_raw,EST.bind,ExceptT.bindCont,
       ExceptT.run, ExceptT.mk, io_pure, transport_pure_raw, normal,opened,sealSproutProofSchedule,positive]
 
+/-- Applying the independent signature and proof owners is still a stable
+subsequence of the original state residual; no later owner can restore a
+header, Script, history commitment or Orchard recovery job. -/
+theorem wireJobs_state_sublist (p : Providers) (scope : MixedBlockValidation.Prepared)
+    (enabled : p.state.enabled = true) :
+    (p.wireJobs (p.receiptMode.jobs scope)).Sublist (LocalState.Plan.residualJobs ⟨p.state,p.receiptMode,scope⟩) := by
+  let jobs := externalJobs p.state (p.receiptMode.jobs scope)
+  have signed : (JoinSplitSignatures.wireJobs p.joinSplitSignatures jobs).Sublist jobs := by
+    cases selected : p.joinSplitSignatures with
+    | none => simpa only [JoinSplitSignatures.wireJobs, selected] using List.Sublist.refl jobs
+    | some mode => cases mode <;> simp [JoinSplitSignatures.wireJobs, selected, List.filter_sublist]
+  have projected := (p.sproutGroth16.mode.wireJobs_sublist _).trans signed
+  simpa only [Providers.wireJobs, jobs, externalJobs, enabled, ↓reduceIte, LocalState.Plan.residualJobs,
+    LocalState.Plan.jobs] using projected
+
+theorem wireJobs_has_native_owner {p : Providers} {scope job}
+    (enabled : p.state.enabled = true) (dispatched : job ∈ p.wireJobs (p.receiptMode.jobs scope)) :
+    p.state.owner job.kind = .native :=
+  (LocalState.Plan.mem_residualJobs.mp ((wireJobs_state_sublist p scope enabled).subset dispatched)).2
+
+theorem wireJobs_excludes_verdicts {p : Providers} {scope job}
+    (selected : p.state.verdicts = true) (dispatched : job ∈ p.wireJobs (p.receiptMode.jobs scope)) :
+    job.kind ≠ .header ∧ job.kind ≠ .scripts ∧ job.kind ≠ .historyAuthCommitment := by
+  have enabled : p.state.enabled = true := by simp [LocalState.Mode.enabled, selected]
+  have owner := wireJobs_has_native_owner enabled dispatched
+  refine ⟨?_, ?_, ?_⟩ <;> (intro kind; simp [kind, LocalState.Mode.owner, selected] at owner)
+
+theorem wireJobs_excludes_orchardRecovery {p : Providers} {scope job}
+    (selected : p.state.orchardRecovery = true) (dispatched : job ∈ p.wireJobs (p.receiptMode.jobs scope)) :
+    job.kind ≠ .orchardCoinbaseRecovery := by
+  have enabled : p.state.enabled = true := by simp [LocalState.Mode.enabled, selected]
+  have owner := wireJobs_has_native_owner enabled dispatched
+  intro kind
+  simp [kind, LocalState.Mode.owner, selected] at owner
+
 /-- The selected realization for ordinary historical or retained replay
 when no optional external decorator is selected. It orders the existing
 Equihash gate, local-state adapter and replay receipt projection exactly as
 the branch actor does. -/
 def configured (p : Providers) (equihash replay : Bool) (b : Backend Transport) : Backend Transport :=
-  let build := withState p.state p.receiptMode ∘ if equihash then withEquihash else id
+  let build := withState p.state p.receiptMode ∘ if equihash && !p.state.verdicts then withEquihash else id
   if replay then replayBackend p build b else build b
 
 def suppliedRows (p : Providers) (replay : Bool) (original : List Receipt) : List Receipt :=
@@ -322,7 +397,8 @@ def suppliedRows (p : Providers) (replay : Bool) (original : List Receipt) : Lis
 private theorem configuredCall (p : Providers) (equihash replay : Bool) (b : Backend Transport)
     (scope : MixedBlockValidation.Prepared) (original : List Receipt) :
     (configured p equihash replay b).authorize scope original =
-      (withState p.state p.receiptMode ((if equihash then withEquihash else id) b)).authorize scope
+      (withState p.state p.receiptMode
+        ((if equihash && !p.state.verdicts then withEquihash else id) b)).authorize scope
         (suppliedRows p replay original) := by
   cases replay <;> rfl
 
@@ -335,46 +411,76 @@ private theorem gatedFromSource {base : Backend Transport} {equihash : Bool}
   · exact run
   · simpa only [↓reduceIte, withEquihash, gate rfl] using run
 
-def stateCalls (state : LocalState.Mode) (calls : Exchanges Transport) (rows : List Receipt) : Exchanges Transport :=
-  if state.trees then
-    { calls with
-      receipts := rows
-      history := fun call req => pure (ConcreteBlake.historyExchange call req)
-      note := fun req => pure (ConcreteSinsemilla.exchange req)
-      sapling := fun req => pure (ConcretePedersen.exchange req) }
-  else { calls with receipts := rows }
 
 private theorem stateAt {state : LocalState.Mode} {mode base scope rows produced calls packet s t}
     (enabled : state.enabled = true)
     (made : LocalState.Plan.produce ⟨state,mode,scope⟩ = .ok produced)
     (issued : ((base : Backend Transport).authorize scope rows).run s = .ok (.ok calls) t)
     (woven : LocalState.Plan.materialize ⟨state,mode,scope⟩ produced calls.receipts = .ok packet) :
-    ((withState state mode base).authorize scope rows).run s = .ok (.ok (stateCalls state calls packet.receipts)) t := by
+    ((withState state mode base).authorize scope rows).run s = .ok (.ok (stateExchanges state calls packet.receipts)) t := by
   change base.authorize scope rows s = _ at issued
-  cases trees : state.trees <;>
-    simp only [withState, enabled, Bool.not_true, Bool.false_eq_true, ↓reduceIte, made,
-      Except.mapError, transport_bind_at, transport_bind_raw, io_bind, EST.bind, ExceptT.bindCont, ExceptT.run,
-      ExceptT.mk, io_pure, transport_pure_raw, issued, woven, trees, stateCalls] <;> rfl
+  simp only [withState, enabled, Bool.not_true, Bool.false_eq_true, ↓reduceIte, made,
+    Except.mapError, transport_bind_at, transport_bind_raw, io_bind, EST.bind, ExceptT.bindCont, ExceptT.run,
+    ExceptT.mk, io_pure, transport_pure_raw, issued, woven]
 
 /-- State production and weaving are independently checked on the actual
 scope. If disabled, the exact base bundle remains in force. -/
 inductive StateTurns (p : Providers) (scope : MixedBlockValidation.Prepared)
     (post : Exchanges Transport → World → Prop) : (Exchanges Transport → World → Prop) → Prop where
-  | external (off : p.state.enabled = false) : StateTurns p scope post post
+  | external {prior} (off : p.state.enabled = false)
+      (continued : ∀ calls t, prior calls t → post calls t) : StateTurns p scope post prior
   | state {produced : LocalState.Produced ⟨p.state,p.receiptMode,scope⟩} {prior}
       (on : p.state.enabled = true)
       (made : LocalState.Plan.produce ⟨p.state,p.receiptMode,scope⟩ = .ok produced)
       (woven : ∀ calls t, prior calls t → ∃ packet,
         LocalState.Plan.materialize ⟨p.state,p.receiptMode,scope⟩ produced calls.receipts = .ok packet ∧
-        post (stateCalls p.state calls packet.receipts) t) :
+        post (stateExchanges p.state calls packet.receipts) t) :
       StateTurns p scope post prior
+
+/-- The expected exchange bundle for either source schedule, after the base
+capture returns. Only selected state mode can replace any field. -/
+def completedCalls (state : LocalState.Mode) (calls : Exchanges Transport) (rows : List Receipt) :=
+  if state.enabled then stateExchanges state calls rows else calls
+
+/-- All normalization before the finite-stage finisher is tied to the
+source plan; the service witness does not get to pick another packet. -/
+inductive StateRows (p : Providers) (scope : MixedBlockValidation.Prepared) :
+    List Receipt → List Receipt → Prop where
+  | external (off : p.state.enabled = false) (rows : List Receipt) : StateRows p scope rows rows
+  | assembled {out : LocalState.Produced ⟨p.state,p.receiptMode,scope⟩}
+      {packet : LocalState.Materialized ⟨p.state,p.receiptMode,scope⟩} {residual}
+      (on : p.state.enabled = true)
+      (made : LocalState.Plan.produce ⟨p.state,p.receiptMode,scope⟩ = .ok out)
+      (woven : LocalState.Plan.materialize ⟨p.state,p.receiptMode,scope⟩ out residual = .ok packet) :
+      StateRows p scope residual packet.receipts
+
+theorem StateRows.completedReceipts {p scope captured rows calls} (source : StateRows p scope captured rows)
+    (same : calls.receipts = captured) :
+    (completedCalls p.state calls rows).receipts = rows := by
+  cases source with
+  | external off _ => simpa [completedCalls, off] using same
+  | assembled on _ _ => cases trees : p.state.trees <;> simp [completedCalls, on, stateExchanges, trees]
+
+theorem StateRows.turns {p scope captured rows prior post} (source : StateRows p scope captured rows)
+    (ready : ∀ calls t, prior calls t →
+      calls.receipts = captured ∧ post (completedCalls p.state calls rows) t) :
+    StateTurns p scope post prior := by
+  cases source with
+  | external off _ =>
+    exact .external off (fun calls t before => by
+      simpa only [completedCalls, off, Bool.false_eq_true, ↓reduceIte] using (ready calls t before).2)
+  | assembled on made woven =>
+    refine .state on made (fun calls t before => ?_)
+    obtain ⟨same, done⟩ := ready calls t before
+    exact ⟨_, same.symm ▸ woven, by simpa only [completedCalls, on, ↓reduceIte] using done⟩
 
 /-- Full selected authorization, including state/recovery, Equihash and
 retained input projection. The only IO inputs are the reached primitive
 turns in `Turns`, not a successful authorizer or completion. -/
 theorem configured_authorize_from_source {p b scope original proof signed s post prior equihash replay}
     (issued : Returned (backend p) b)
-    (gate : equihash = true → ConcreteEquihash.checkCandidate scope (suppliedRows p replay original) = .ok ())
+    (gate : (equihash && !p.state.verdicts) = true →
+      ConcreteEquihash.checkCandidate scope (suppliedRows p replay original) = .ok ())
     (proofs : proofRows p scope (suppliedRows p replay original) = .ok proof)
     (signatures : signedRows p scope proof = .ok signed)
     (turns : ∀ base, b = withSproutGroth16 p base → Turns p base.job base.blake scope signed s prior)
@@ -386,11 +492,12 @@ theorem configured_authorize_from_source {p b scope original proof signed s post
   have selected := gatedFromSource gate run
   rw [configuredCall]
   cases state with
-  | external off => exact ⟨calls,t,by simpa only [withState,off,Bool.not_false,↓reduceIte] using selected,abi,ready⟩
+  | external off continued =>
+    exact ⟨calls,t,by simpa only [withState,off,Bool.not_false,↓reduceIte] using selected,abi,continued calls t ready⟩
   | state on made woven =>
     obtain ⟨packet,bound,done⟩ := woven calls t ready
-    refine ⟨stateCalls p.state calls packet.receipts,t,stateAt on made selected bound,?_,done⟩
-    cases trees : p.state.trees <;> simpa only [stateCalls,trees,Bool.false_eq_true,↓reduceIte] using abi
+    refine ⟨stateExchanges p.state calls packet.receipts,t,stateAt on made selected bound,?_,done⟩
+    cases trees : p.state.trees <;> simpa only [stateExchanges,trees,Bool.false_eq_true,↓reduceIte] using abi
 
 open Zcash.Chain.Historical.Selection (Book Tip replacement)
 open WorkerScriptCapture WorkerScriptVM
@@ -421,7 +528,7 @@ theorem retained_coinbase_authorize {p b scope equihash live sha raw prim s}
     (retained : suppliedRows p true (replacement book tip)[edge].receipts =
       leading ++ { r with scriptExecution := some ⟨r.job, oldVersion, oldBranch, []⟩ } :: original)
     (issued : Returned (backend p) b)
-    (gate : equihash = true → ConcreteEquihash.checkCandidate scope
+    (gate : (equihash && !p.state.verdicts) = true → ConcreteEquihash.checkCandidate scope
       (suppliedRows p true (replacement book tip)[edge].receipts) = .ok ())
     (proofMode : p.sproutGroth16.mode = .native) (signatureMode : p.joinSplitSignatures = none)
     (stateMode : p.state.enabled = false) (challenge : p.scriptChallenge = none)
@@ -452,13 +559,15 @@ theorem retained_coinbase_authorize {p b scope equihash live sha raw prim s}
   have signatures : SignatureSource p scope supplied supplied := .native signatureMode supplied
   have positive : supplied.all (·.ok) = true := (ordered_successful exact).1
   refine configured_authorize_from_source (prior := fun calls _ => calls.receipts = fresh)
-    issued gate ?_ signatures.complete ?_ positive (.external stateMode)
+    issued gate ?_ signatures.complete ?_ positive (.external stateMode (fun _ _ h => h))
   · simp only [proofRows, proofMode, ↓reduceIte, retained, supplied, row]
   · intro base route
     have same : b = base := by simpa only [withSproutGroth16, proofMode, ↓reduceIte] using route
     subst base
     obtain ⟨noteJob,u,v,note,sapling,ready,⟨service⟩⟩ := services
-    refine ⟨challenge,noteJob,u,v,note,sapling,.scripted service rfl ready ?_ ?_ ?_⟩
+    have native : p.state.verdicts = false := by
+      cases verdicts : p.state.verdicts <;> simp [LocalState.Mode.enabled, verdicts] at stateMode ⊢
+    refine ⟨challenge,noteJob,u,v,note,sapling,.scripted service native rfl ready ?_ ?_ ?_⟩
     · exact nonvacant_of_selected (r := row) (by simp [supplied]) chosen
     · exact ReceiptInventory.SurvivorsClean.prependUnselected
         (ReceiptInventory.Survivors.selected (r := row) (chosen := chosen) (allowed := admission)

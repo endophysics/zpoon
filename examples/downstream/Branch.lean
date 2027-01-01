@@ -63,6 +63,16 @@ open Zcash.Chain.Historical.Selection Zcash.Chain.Historical.Monetary
 open Zcash.Runtime.Historical.BranchProbe
 open Zcash.Runtime.Historical.BranchProbe.WorkerPublication
 
+/-- The CLI uses this same actor with the pinned Action checker. INIT has
+only the configured profile; the root and every candidate use original bytes.
+This variant retains PHGR and JoinSplit signatures when present. -/
+def validateLocal (check : Zcash.Primitives.Ironwood.Input →
+    Zcash.Validation.Historical.Ironwood.LocalAuthorization.Verdict)
+    (sha blake native init genesis : System.FilePath) : IO UInt32 :=
+  run check [sha.toString, blake.toString, native.toString, init.toString, "local", "--local-validator", genesis.toString]
+
+def localRoot := Zcash.Validation.Historical.LocalHeader.initializeGenesis
+
 /-- A downstream client can follow a sealed `workPublish` back to the exact
 book returned by the spool-wrapped worker, with the old ticket cleared. -/
 theorem selected_book {run frame key budget decode checker providers realize context spool failed evidence step}

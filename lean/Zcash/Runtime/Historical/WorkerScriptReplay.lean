@@ -2,6 +2,7 @@ module
 
 public import Zcash.Runtime.Historical.WorkerScriptVM
 public import Zcash.Runtime.Historical.BranchRuntime
+public import Zcash.Runtime.Historical.BranchState
 public import Zcash.Validation.Historical.ScriptExecutionProofs
 import all Init.System.ST
 import all Zcash.Runtime.Historical.BranchRuntime
@@ -678,5 +679,45 @@ theorem replay {hash : Interpretation}
     (receipts.flatMap (receiptWork projection prepared)) #[]).2
   rw [check, ← replyEq] at turn
   exact turn s entry (Prefix.refl _)
+
+private def Stateless (act : Transport α) (model : StateM ReplyStream α) : Prop :=
+  ∀ prior s, act.run s = .ok (.ok (model prior).1) s
+
+private theorem statelessLaws : RecordLaws Stateless where
+  pure := fun _ _ _ => rfl
+  bind := by
+    intro _ _ act model next tail ran done prior s
+    exact bindTransport (ran prior s) (done (model prior).1 (model prior).2 s)
+
+/-- Every reached Script digest request lies in the local signing lane.
+Executing the synthesized trace neither calls the fallback nor advances the
+residual capture, on successful and unsuccessful VM paths alike. -/
+theorem localReplay {hash : Interpretation} (exactHash : hash = Model.hash)
+    (other : List Request → Transport (List Reply))
+    (job : Nat) (projection : MixedBlockProjection.Projection) (prepared : Prepared) (rows : List Receipt) (s : World) :
+    (ScriptExecution.checkM (BranchProbe.localScriptBlake other) job projection prepared rows).run s =
+      .ok (.ok (ScriptExecution.checkM (m := Id) (Batch.ideal hash) job projection prepared rows)) s := by
+  have exchangeEq : Batch.ideal hash = ConcreteBlake.exchange := by
+    unfold Batch.ideal ConcreteBlake.exchange
+    rw [exactHash, ConcreteBlake.hash_model]
+  rw [exchangeEq]
+  have messages (work : List ScriptExecution.Work) :
+      (ScriptExecution.messagesM (BranchProbe.localScriptBlake other) job work).run s =
+        .ok (.ok (ScriptExecution.messagesM (m := Id) ConcreteBlake.exchange job work)) s := by
+    have ran := checkMessages statelessLaws (exchange := BranchProbe.localScriptBlake other)
+      (fun requests tag prior world => by
+        simpa only [BranchProbe.localScriptBlake, show 4 ≤ _ from tag, ↓reduceIte] using
+          (show (pure (ConcreteBlake.exchange requests) : Transport (List Reply)).run world =
+            .ok (.ok (recordBlake requests prior).1) world from rfl))
+      job work #[] s
+    rw [ran, checkMessages eraseLaws (exchange := ConcreteBlake.exchange) (fun _ _ _ => rfl) job work #[]]
+  unfold ScriptExecution.checkM
+  split
+  · rename_i err pos cause _
+    exact bindTransport (messages _) (by
+      cases ScriptExecution.messagesM (m := Id) ConcreteBlake.exchange job
+        (ScriptExecution.failedPrefix projection prepared rows) <;> rfl)
+  · rfl
+  · exact messages _
 
 end Zcash.Runtime.Historical.WorkerScriptReplay

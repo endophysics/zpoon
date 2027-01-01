@@ -4,6 +4,10 @@ public import Zcash.Validation.Historical.LocalStateMode
 public import Zcash.Validation.Historical.LocalTrees
 public import Zcash.Validation.Historical.LocalSaplingRecovery
 public import Zcash.Validation.Historical.LocalIronwoodRecovery
+public import Zcash.Validation.Historical.LocalOrchardRecovery
+public import Zcash.Validation.Historical.LocalHeader
+public import Zcash.Validation.Historical.LocalScript
+public import Zcash.Validation.Historical.LocalCommitment
 public import Zcash.Validation.Historical.NativeSpec
 
 @[expose] public section
@@ -31,6 +35,10 @@ inductive Error where
   | tree (error : LocalTrees.Error)
   | sapling (job : Job) (error : LocalSaplingRecovery.Refusal)
   | ironwood (job : Job) (error : LocalIronwoodRecovery.Error)
+  | orchard (job : Job) (error : LocalOrchardRecovery.Error)
+  | header (job : Job) (error : LocalHeader.Error)
+  | scripts (job : Job) (error : LocalScript.Error)
+  | commitment (job : Job) (error : LocalCommitment.Error)
   | localAssociation (job : Job)
   | residualAssociation (expected received : Option Job)
 
@@ -38,20 +46,33 @@ def Error.validation : Error → MixedBlockValidation.Error
   | .tree error => error.toHistorical
   | .sapling _ error => error.toHistorical
   | .ironwood _ error => error.toHistorical
+  | .orchard _ error => error.toHistorical
+  | .header _ error => error.toHistorical
+  | .scripts _ error => error.toHistorical
+  | .commitment _ error => error.toHistorical
   | .localAssociation _ | .residualAssociation _ _ => .completion .receipt
 
 /-- The tree row is a writer-format compatibility value. Recovery witnesses
 retain the entire authenticated plaintext and its original source, not just
-the recipient/value projection consumed by the ordinary receipt fold. -/
+the recipient/value projection consumed by the ordinary receipt fold.
+Full verdict witnesses likewise retain the local computation's evidence. -/
 inductive LocalResult where
   | tree (compatibility : Receipt)
   | sapling (witness : LocalSaplingRecovery.Produced)
   | ironwood (witness : LocalIronwoodRecovery.Witness)
+  | orchard (witness : LocalOrchardRecovery.Witness)
+  | header (witness : LocalHeader.Witness)
+  | scripts (witness : LocalScript.Witness)
+  | commitment (witness : LocalCommitment.Witness)
 
 def LocalResult.receipt : LocalResult → Receipt
   | .tree row => row
   | .sapling witness => witness.receipt
   | .ironwood witness => witness.receipt
+  | .orchard witness => witness.receipt
+  | .header witness => witness.receipt
+  | .scripts witness => witness.receipt
+  | .commitment witness => witness.receipt
 
 structure Slot where
   job : Job
@@ -80,6 +101,14 @@ private def produceSlot (p : Plan) (trees : Option (LocalTrees.Result p.scope))
         (LocalSaplingRecovery.produce p.scope.commitments.projection p.scope.prepared job).mapError (Error.sapling job)
     | .ironwoodRecovery => (some ∘ LocalResult.ironwood) <$>
         (LocalIronwoodRecovery.produce p.scope job).mapError (Error.ironwood job)
+    | .orchardRecovery => (some ∘ LocalResult.orchard) <$>
+        (LocalOrchardRecovery.produce p.scope job).mapError (Error.orchard job)
+    | .header => (some ∘ LocalResult.header) <$>
+        (LocalHeader.produce p.scope job).mapError (Error.header job)
+    | .scripts => (some ∘ LocalResult.scripts) <$>
+        (LocalScript.produce p.scope job).mapError (Error.scripts job)
+    | .commitment => (some ∘ LocalResult.commitment) <$>
+        (LocalCommitment.produce p.scope job).mapError (Error.commitment job)
   return ⟨job, result⟩
 
 /-- Run before requesting any residual work. Every selected producer is local

@@ -74,9 +74,11 @@ structure LocalPlan (p : Interpreters) (providers : Providers) (equihash replay 
   rawSize : x.source.raw.size ≤ Zcash.Types.maxBlockBytes
   sprout : Option (MixedBlockValidation.SproutReady scope)
   sprouted : (if providers.localSprout then some <$> MixedBlockValidation.prepareSprout scope else .ok none) = .ok sprout
-  header : equihash = true → ConcreteEquihash.checkCandidate scope (suppliedRows providers replay x.receipts) = .ok ()
+  header : (equihash && !providers.state.verdicts) = true →
+    ConcreteEquihash.checkCandidate scope (suppliedRows providers replay x.receipts) = .ok ()
   proofRows : List Zcash.Primitives.Historical.Receipt
   signedRows : List Zcash.Primitives.Historical.Receipt
+  capturedRows : List Zcash.Primitives.Historical.Receipt
   finishedRows : List Zcash.Primitives.Historical.Receipt
   proofSchedule : JoinSplitPlan.Groth16Route.Source scope
     (JoinSplitSignatures.wireJobs providers.joinSplitSignatures
@@ -84,6 +86,8 @@ structure LocalPlan (p : Interpreters) (providers : Providers) (equihash replay 
     providers.sproutGroth16 (suppliedRows providers replay x.receipts) proofRows
   positive : proofRows.all (·.ok) = true
   signatureSchedule : SignatureSource providers scope proofRows signedRows
+  stateSchedule : StateRows providers scope capturedRows finishedRows
+  scriptCheck : providers.state.verdicts = true → providers.script.check finishedRows = true
   result : MixedBlockValidation.Accepted
   completion : WorkerCompletion.Source p providers.receiptMode scope finishedRows sprout result
   localAuthorization : WorkerCompletion.LocalAuthorizationSource providers scope
@@ -142,19 +146,19 @@ structure LocalServices (p : Interpreters) (providers : Providers)
       PreparationSupply providers.localHash (demand p (configured providers equihash replay b) x.source)
         u (live (.prepared x) c tail job bytes)
   authorize : ∀ (c : Controller) (x : Candidate) (after : State) (b : Backend Transport) tail job bytes s,
-    LocalSource p providers equihash replay c.active.state x after →
+    (source : LocalPlan p providers equihash replay c.active.state x after) →
     Returned (backend providers) b → b.job = job → live (.prepared x) c tail job bytes s →
-    ∃ (source : LocalPlan p providers equihash replay c.active.state x after)
-      (prior : Exchanges Transport → World → Prop),
+    ∃ (prior : Exchanges Transport → World → Prop),
       (∀ base, b = withSproutGroth16 providers base →
         WorkerAuthorization.Turns providers base.job base.blake source.scope source.signedRows s prior) ∧
-      StateTurns providers source.scope (fun calls t => calls.receipts = source.finishedRows ∧
+      ∀ calls t, prior calls t → calls.receipts = source.capturedRows ∧
+        let calls := completedCalls providers.state calls source.finishedRows
         ∃ (before after : World → Prop), before t ∧
           WorkerScriptDelivery.Captured p.blake providers.script source.scope
             (configured providers equihash replay b).job calls.receipts calls.blake calls.inspect before after
             (live (.inspected x) c tail job bytes) ∧
           WorkerCompletion.PrimitiveTurns before after p calls providers.receiptMode
-            (configured providers equihash replay b).job source.scope) prior
+            (configured providers equihash replay b).job source.scope
   diagnostic : ∀ c x (ok : Checked c x) tail job bytes s, live (.inspected x) c tail job bytes s →
     At (reportAttempt providers c ok) s (fun _ t => live (.checked x) c tail job bytes t)
 
@@ -188,15 +192,25 @@ theorem localDelivery {p providers equihash replay live quota limit}
   have compatible : (configured providers equihash replay b).job < HistoryStaged.jobBound := by
     have sameJob : (configured providers equihash replay b).job = b.job := by
       cases equihash <;> cases replay <;> cases enabled : providers.state.enabled <;>
-        simp [configured, replayBackend, withState, withEquihash, enabled]
+        cases verdicts : providers.state.verdicts <;>
+        simp [configured, replayBackend, withState, withEquihash, enabled, verdicts]
     rwa [sameJob, jobEq]
   obtain ⟨v,ready,alive⟩ := prepare_at (c := c) (x := x.source) original.prepared original.rawSize
     (turns.needs (demand_from_source p (configured providers equihash replay b) (c := c) (x := x.source)
       original.prepared original.rawSize compatible))
   have issued : Returned (backend providers) b := ⟨s,u,host⟩
-  obtain ⟨source,prior,turns,state⟩ := services.authorize c x after b tail (job + 1) bytes v ⟨original⟩ issued jobEq alive
-  have sameScope := Except.ok.inj (original.prepared.symm.trans source.prepared)
-  rw [sameScope] at ready
+  let source := original
+  obtain ⟨prior,turns,reached⟩ := services.authorize c x after b tail (job + 1) bytes v source issued jobEq alive
+  have state := source.stateSchedule.turns (prior := prior) (post := fun calls t =>
+      calls.receipts = source.finishedRows ∧
+      ∃ (before after : World → Prop), before t ∧
+        WorkerScriptDelivery.Captured p.blake providers.script source.scope
+          (configured providers equihash replay b).job calls.receipts calls.blake calls.inspect before after
+          (live (.inspected x) c tail (job + 1) bytes) ∧
+        WorkerCompletion.PrimitiveTurns before after p calls providers.receiptMode
+          (configured providers equihash replay b).job source.scope) (fun calls t before => by
+    obtain ⟨rows, done⟩ := reached calls t before
+    exact ⟨rows, source.stateSchedule.completedReceipts rows, done⟩)
   obtain ⟨calls,w,supplied,noteABI,rows,_,_,readyFinish,scripts,primitive⟩ :=
     configured_authorize_from_source issued source.header (proofRows_from_source source.proofSchedule)
       source.signatureSchedule.complete turns source.positive state

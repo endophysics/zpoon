@@ -1,8 +1,10 @@
 module
 
 public import Zcash.Runtime.Historical.WorkerActor
+public import Zcash.Runtime.Historical.WorkerAttemptOwned
 public import Zcash.Runtime.Historical.WorkerSelected
 import all Zcash.Runtime.Historical.BranchProbe
+import all Zcash.Runtime.Historical.WorkerActor
 import all Zcash.Runtime.ReportRefinement
 
 @[expose] public section
@@ -95,6 +97,9 @@ theorem serve_local_original {p root providers equihash live} {context : Attempt
     At (selectedCommand sink snapshot ref actor context spool failed (line.utf8ByteSize + 1) (observed frame) select) s
       (fun _ t => ∃ result u, result.status = .published ∧
         (Returned (choose origin.limit run.book key) result ∧ Matches result.book.current.active tip.path ∧
+          Greatest run.book.tips run.book.limits run.book.current.active tip ∧
+          (∃ base fresh, rewind run.book.current.generation run.book.current.active (handles run.book tip) = .ok base ∧
+            Suffix base fresh result.book.current.active ∧ fresh.map Edge.source = (replacement run.book tip).map Candidate.source) ∧
           SelectedAcknowledged origin rows checker context spool failed run key
             (historicalOutcome context.invocation context.owner context.operation)
             (choose origin.limit run.book key) result u) ∧
@@ -110,6 +115,9 @@ theorem serve_local_original {p root providers equihash live} {context : Attempt
       origin.limit run.book (ticket run.book tip)
     apply selectedCommand_served (key := ticket run.book tip) (meaning := fun result t =>
       Returned choose result ∧ Matches result.book.current.active tip.path ∧
+        Greatest run.book.tips run.book.limits run.book.current.active tip ∧
+        (∃ base fresh, rewind run.book.current.generation run.book.current.active (handles run.book tip) = .ok base ∧
+          Suffix base fresh result.book.current.active ∧ fresh.map Edge.source = (replacement run.book tip).map Candidate.source) ∧
         SelectedAcknowledged origin rows checker context spool failed run (ticket run.book tip)
           (historicalOutcome context.invocation context.owner context.operation) choose result t)
     · have derivation := local_selected_from_source command registry selected history route agrees services storage
@@ -117,9 +125,75 @@ theorem serve_local_original {p root providers equihash live} {context : Attempt
       rw [current,opened,op]
       rw [op] at derivation
       exact derivation.weaken (by
-        rintro _ _ ⟨result,eq,ran,published,matched,_,_,acknowledged⟩
-        exact ⟨result,eq,published,ran,matched,acknowledged⟩)
-    · exact fun result u published meaning sealed => output result u published sealed meaning.2.2
+        rintro _ _ ⟨result,eq,ran,published,matched,greatest,fresh,_,_,acknowledged⟩
+        exact ⟨result,eq,published,ran,matched,greatest,fresh,acknowledged⟩)
+    · exact fun result u published meaning sealed => output result u published sealed meaning.2.2.2.2
+
+@[no_expose] def outputFailureNotice (sink : String → IO Unit) (o : Report.Outcome) : IO Unit :=
+  try sink (frameError o) catch _ => pure ()
+
+/-- The selected actor is stored before the first output. If reporting then
+fails, the same actor is marked incomplete; neither storage nor selection
+is re-entered, even if emitting the error frame also fails. -/
+theorem present_output_refused {sink} {ref : IO.Ref Actor} {actor : Actor} {o width attempts diagnostics body
+    s stored torn reported t error}
+    (write : (ref.set (actor.installed o) : IO Unit) s = .ok () stored)
+    (emitted : (emit sink o width (WorkerActor.plan actor o width attempts diagnostics body).document : IO Extent) stored =
+      .error error torn)
+    (notice : outputFailureNotice sink o torn = .ok () reported)
+    (mark : (ref.set (actor.delivered o false) : IO Unit) reported = .ok () t) :
+    present sink ref actor o width attempts diagnostics body s = .ok () t := by
+  unfold present
+  rw [bindIO_apply, installAndReport_after_install write]
+  dsimp only [WorkerActor.plan] at emitted
+  unfold outputFailureNotice at notice
+  simp only [catchIO_apply, bindIO_apply, discardIO_apply, emitted, pureIO_apply] at notice ⊢
+  simp only [notice, mark]
+
+/-- Postpublication delivery refusal records the published state, not the
+mandatory-spool rollback. This is the same chosen result later reported by
+`reportStatus`, with `complete` false. -/
+theorem selection_output_refused {actor : Actor} {context : AttemptContext} {result : Result} {key : Ticket}
+    (published : result.status = .published) :
+    let step := publishTransition key result
+    let chosen := selectedInstall actor.controller actor.selection step true
+    let o := selectionOutcome context step chosen
+    let updated := actor.afterSelection step chosen
+    let marked := updated.delivered o false
+    o.committed = true ∧ marked.controller = result.book.current ∧
+      marked.selection = some ⟨result.book,none⟩ ∧ marked.incomplete = marked.last ∧
+      marked.incomplete.map Delivery.complete = some false ∧
+      marked.latestPublication = WorkerPublication.identity context.invocation result.book.current := by
+  obtain ⟨committed,installed,session,_,_,identity,_⟩ :=
+    selection_stored (actor := actor) (context := context) (key := key) published
+  exact ⟨committed, installed, session, rfl, rfl, identity⟩
+
+/-- Physical operations reached after an acknowledged winning decision.
+The refused output has no channel for changing the chosen book. -/
+def SelectedOutputRefusal (sink : String → IO Unit) (snapshot : State → IO Document) (ref : IO.Ref Actor)
+    (actor : Actor) (context : AttemptContext) (spool : Attempts) (width : Nat) (full : Bool)
+    (key : Ticket) (result : Result) (s t : WorkerReplay.World) : Prop :=
+  let step := publishTransition key result
+  let chosen := selectedInstall actor.controller actor.selection step true
+  let updated := actor.afterSelection step chosen
+  let outcome := selectionOutcome context step chosen
+  let body := selectedBody snapshot updated context full step true
+  ∃ attempts diagnostics frozen stored torn reported error,
+    spool.snapshot s = .ok (attempts,diagnostics) frozen ∧
+    (ref.set (updated.installed outcome) : IO Unit) frozen = .ok () stored ∧
+    (emit sink outcome width (WorkerActor.plan updated outcome width attempts diagnostics body).document : IO Extent) stored =
+      .error error torn ∧ outputFailureNotice sink outcome torn = .ok () reported ∧
+    (ref.set (updated.delivered outcome false) : IO Unit) reported = .ok () t
+
+theorem selected_command_output_refused {sink snapshot ref actor context spool failed width full select key result s u t}
+    (sealed : sealSelected spool failed select (selectionEvidence actor.controller actor.selection context.operation
+      (historicalOutcome context.invocation context.owner context.operation)) s =
+      .ok (publishTransition key result,true) u)
+    (report : SelectedOutputRefusal sink snapshot ref actor context spool width full key result u t) :
+    selectedCommand sink snapshot ref actor context spool failed width full select s = .ok () t := by
+  obtain ⟨_,_,_,_,_,_,_,read,stored,emitted,noticed,marked⟩ := report
+  simp only [selectedCommand, bindIO_apply, sealed, presentSelected, read]
+  exact present_output_refused stored emitted noticed marked
 
 /-- Actual `switchCommit` gate, for the case with no pending plan or trial.
 A zero-block retirement can advance the generation without publishing. -/

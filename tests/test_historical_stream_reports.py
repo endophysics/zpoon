@@ -283,6 +283,43 @@ class HistoricalReports(unittest.TestCase):
                     reader.read(io.BytesIO(b''.join(frames)), advance())
                 self.assertIsNone(caught.exception.committed)
 
+    def test_local_validator_distinguishes_fresh_inputs_from_installed_replay(self):
+        def local(row, replay):
+            row['mode'].update(hash='local', localSprout=True, treeOperations='local', coinbaseRecovery='local',
+                               orchardRecovery='local', script='combined', verdicts='local', sproutGroth16Mode='local')
+            header = row['normalized'][0]
+            job = header['job'] | dict(kind=1, previousOutputs=[])
+            script = dict(job=job, ok=True, scriptExecution=dict(job=job, inputs=[]))
+            proof = dict(job=job | dict(kind=3, txIndex=1), ok=True)
+            row['normalized'].extend([script, proof])
+            row['supplied'] = row['normalized'] if replay else [proof]
+
+        for replay, mistake in ((False, None), (True, None), (False, 'native'), (False, 'missing'),
+                                (True, 'missing'), (False, 'trace')):
+            with self.subTest(replay=replay, mistake=mistake):
+                def amend(body):
+                    row = body['attempts'][0]
+                    local(row, replay)
+                    if mistake == 'native':
+                        row['supplied'].insert(0, row['normalized'][0])
+                    elif mistake == 'missing':
+                        row['supplied'] = []
+                    elif mistake == 'trace':
+                        row['normalized'][1]['scriptExecution'].update(job={})
+
+                reader = HistoricalReader()
+                reader.read(io.BytesIO(b''.join(physical(0, [0]))), None)
+                request = work('workPublish', owner=[0, 0]) if replay else advance()
+                extra = dict(status='published', rank=1) if replay else {}
+                frames = physical(1, [0, 0] if replay else [0], operation=request['op'], generation=1,
+                                  committed=True, alter_body=amend, **extra)
+                stream = io.BytesIO(b''.join(frames))
+                if mistake:
+                    with self.assertRaisesRegex(IncompleteReport, 'historical input job|local Script execution'):
+                        reader.read(stream, request)
+                else:
+                    self.assertTrue(reader.read(stream, request).commitment)
+
     def test_noncommitting_replay_requires_its_refusal_and_associated_decision(self):
         for alter, message in (
             (None, None),

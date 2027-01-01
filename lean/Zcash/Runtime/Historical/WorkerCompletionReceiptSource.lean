@@ -76,18 +76,24 @@ open Zcash.Chain.Historical.Branch (Interpreters)
 open Zcash.Validation.Historical Zcash.Primitives Zcash.Primitives.Historical
 open Zcash.Upgrades.Historical
 
-/-- The sigop plan comes from the original ordered transparent fields and
-resolved parent scripts. Native counts are associated against its ordered rows. -/
-structure SigopsSource (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) : Prop where
+/-- Ordered resolved contexts cover all original transactions, with no
+spending context for coinbase and exact input cardinality otherwise. -/
+structure SigopsAlignment (scope : MixedBlockValidation.Prepared) : Prop where
   contexts : scope.prepared.scriptContexts.length = scope.commitments.projection.view.transactions.length
   aligned : ∀ i tx coins, scope.commitments.projection.view.transactions[i]? = some tx →
     scope.prepared.scriptContexts[i]? = some coins → coins.length = if i = 0 then 0 else tx.inputs.length
+
+/-- Legacy counts are interpreted against the original ordered source plan. -/
+structure SigopsSource (scope : MixedBlockValidation.Prepared) (receipts : List Receipt) : Prop
+    extends SigopsAlignment scope where
   replies : Sigops.Replies
     ⟨(scope.commitments.projection.view.transactions.zip scope.prepared.scriptContexts).mapIdx
       (fun i (tx, previous) => Sigops.transaction scope.commitments.projection.view.cursor.bytes i tx previous)⟩ receipts
 
-theorem SigopsSource.checked {scope receipts} (source : SigopsSource scope receipts) :
-    Sigops.agrees scope.commitments.projection scope.prepared receipts = true := by
+theorem SigopsAlignment.build {scope} (source : SigopsAlignment scope) :
+    Sigops.fromOriginal scope.commitments.projection scope.prepared = some
+      ⟨(scope.commitments.projection.view.transactions.zip scope.prepared.scriptContexts).mapIdx
+        (fun i (tx, previous) => Sigops.transaction scope.commitments.projection.view.cursor.bytes i tx previous)⟩ := by
   let txs := scope.commitments.projection.view.transactions
   let ctx := scope.prepared.scriptContexts
   let rows := (txs.zip ctx).mapIdx fun i (tx, previous) =>
@@ -106,11 +112,27 @@ theorem SigopsSource.checked {scope receipts} (source : SigopsSource scope recei
       simp only [pair, Option.map_some, Option.some.injEq] at hit
       subst row
       simp [Sigops.transaction, amount]
-  have formed : Sigops.fromOriginal scope.commitments.projection scope.prepared = .some ⟨rows⟩ := by
-    change Sigops.build _ txs ctx = _
-    simpa [Sigops.build, show ctx.length = txs.length from source.contexts, rows] using congrArg
-      (fun b => if b then some (⟨rows⟩ : Sigops.Plan) else none) aligned
-  simp [Sigops.agrees, formed, (Sigops.checkReplies_iff ⟨rows⟩ receipts).mpr source.replies]
+  change Sigops.build _ txs ctx = some ⟨rows⟩
+  simpa [Sigops.build, show ctx.length = txs.length from source.contexts, rows] using congrArg
+    (fun b => if b then some (⟨rows⟩ : Sigops.Plan) else none) aligned
+
+theorem SigopsSource.checked {scope receipts} (source : SigopsSource scope receipts) :
+    Sigops.agrees scope.commitments.projection scope.prepared receipts = true := by
+  simp [Sigops.agrees, source.toSigopsAlignment.build, (Sigops.checkReplies_iff _ _).mpr source.replies]
+
+/-- The locally assembled schedule derives the legacy and additional counts
+from one original inventory, rather than assuming a native count relation. -/
+inductive SigopsEvidence (scope : MixedBlockValidation.Prepared) (rows : List Receipt) : Prop where
+  | native : SigopsSource scope rows → SigopsEvidence scope rows
+  | owned {plan : Sigops.Plan} :
+      Sigops.fromOriginal scope.commitments.projection scope.prepared = some plan →
+      Sigops.Replies plan rows → SigopsEvidence scope rows
+
+theorem SigopsEvidence.checked {scope rows} (facts : SigopsEvidence scope rows) :
+    Sigops.agrees scope.commitments.projection scope.prepared rows = true := by
+  cases facts with
+  | native source => exact source.checked
+  | @owned plan inventory source => simp [Sigops.agrees, inventory, (Sigops.checkReplies_iff plan rows).mpr source]
 
 /-- Exact, exclusive JoinSplit call association for the inventory fixed by the
 original wire. Only the source grammar and row meanings are supplied. -/

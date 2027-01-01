@@ -658,20 +658,35 @@ private inductive Request where
   | snapshot
   | close
 
+private def profileFields := ["schemaVersion", "command", "profileId", "profileSha256", "consensus", "zebraCompatible"]
+
+private def profileOf (exact : JObject) : Decode Profile := do
+  if (← u32 (← required exact "schemaVersion")) != workerSchemaVersion then fail "unsupported transport schema"
+  let profileId ← string (← required exact "profileId")
+  let profileSha256 ← hex64 (← required exact "profileSha256")
+  let consensus ← consensus (← required exact "consensus")
+  let zebraCompatible ← boolean (← required exact "zebraCompatible")
+  pure { profileId, profileSha256, consensus, zebraCompatible }
+
+/-- A local root has exactly one source: the separately supplied original
+buffer. In particular a projected block or a genesis receipt is not input. -/
+def decodeProfileLine (line : String) : Decode Profile := do
+  if line.utf8ByteSize > maxFrameBytes then fail "frame exceeds operational limit"
+  let json ← Json.parse line |>.mapError (fun _ => .malformed "malformed JSON")
+  let exact ← exactObject profileFields json
+  unless (← string (← required exact "command")) == "initialize" do fail "expected initialization"
+  profileOf exact
+
 private def decodeRequest (worker : Worker) (json : Json) (compareJoinSplitSignature : Bool := false) : Decode Request := do
   let object ← json.getObj?.mapError (fun _ => .malformed "request must be an object")
   let command ← string (← required object "command")
   match command with
   | "initialize" =>
-      let exact ← exactObject ["schemaVersion", "command", "profileId", "profileSha256", "consensus", "zebraCompatible", "block", "receipt"] json
-      if (← u32 (← required exact "schemaVersion")) != workerSchemaVersion then fail "unsupported transport schema"
-      let profileId ← string (← required exact "profileId")
-      let profileSha256 ← hex64 (← required exact "profileSha256")
-      let consensus ← consensus (← required exact "consensus")
-      let zebraCompatible ← boolean (← required exact "zebraCompatible")
+      let exact ← exactObject (profileFields ++ ["block", "receipt"]) json
+      let profile ← profileOf exact
       let block ← decodeBlockProjection (← required exact "block")
       let receipt ← receipt (← required exact "receipt")
-      pure (.initialize { profileId, profileSha256, consensus, zebraCompatible } block receipt)
+      pure (.initialize profile block receipt)
   | "prepare" =>
       let exact ← exactObject ["schemaVersion", "command", "block", "receivedAt"] json
       if (← u32 (← required exact "schemaVersion")) != workerSchemaVersion then fail "unsupported transport schema"

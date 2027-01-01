@@ -50,6 +50,58 @@ theorem ironwood_plaintext {p state authorization edge} {index : Nat} {job : Job
   obtain ⟨witness, source, atRow, paid⟩ := done.ironwoodAt scheduled selected
   exact ⟨witness, done.scope_eq.symm ▸ source, atRow, paid⟩
 
+/-- Earlier Orchard recovery installs the full V2 source witness and its
+indexed projection on the same returned edge, with the original byte proof. -/
+theorem orchard_plaintext {p state authorization edge} {index : Nat} {job : Job}
+    (observed : LocalStateObserved p state authorization edge)
+    (scheduled : (authorization.jobs edge.result.checked.scope)[index]? = some job)
+    (selected : state.owner job.kind = .orchardRecovery) :
+    ∃ w, OrchardInstallation edge.result index job w ∧
+      MixedBlockValidation.PreparedSource p.sha p.blake edge.before
+        ⟨edge.source.raw, 0, edge.source.raw.size⟩ edge.source.receivedAt edge.result.checked.scope :=
+  observed.orchard scheduled selected
+
+theorem header_verdict {p state authorization edge} {index : Nat} {job : Job}
+    (observed : LocalStateObserved p state authorization edge)
+    (scheduled : (authorization.jobs edge.result.checked.scope)[index]? = some job)
+    (selected : state.owner job.kind = .header) :
+    ∃ w, LocalHeader.Source edge.result.checked.scope job w ∧ edge.result.receipts[index]? = some w.receipt := by
+  obtain ⟨_, _, _, _, done, _⟩ := observed
+  rw [done.scope_eq] at scheduled
+  obtain ⟨w, source, atRow⟩ := done.headerAt scheduled selected
+  exact ⟨w, done.scope_eq.symm ▸ source, atRow⟩
+
+theorem script_verdict {p state authorization edge} {index : Nat} {job : Job}
+    (observed : LocalStateObserved p state authorization edge)
+    (scheduled : (authorization.jobs edge.result.checked.scope)[index]? = some job)
+    (selected : state.owner job.kind = .scripts) :
+    ∃ w, LocalScript.Source edge.result.checked.scope job w ∧ edge.result.receipts[index]? = some w.receipt := by
+  obtain ⟨_, _, _, _, done, _⟩ := observed
+  rw [done.scope_eq] at scheduled
+  obtain ⟨w, source, atRow⟩ := done.scriptsAt scheduled selected
+  exact ⟨w, done.scope_eq.symm ▸ source, atRow⟩
+
+theorem commitment_verdict {p state authorization edge} {index : Nat} {job : Job}
+    (observed : LocalStateObserved p state authorization edge)
+    (hash : p.blake = Zcash.Primitives.Blake2b256.hash)
+    (scheduled : (authorization.jobs edge.result.checked.scope)[index]? = some job)
+    (selected : state.owner job.kind = .commitment) :
+    ∃ w, LocalCommitment.Source edge.result.checked.scope job w ∧ edge.result.receipts[index]? = some w.receipt ∧
+      edge.result.checked.combined = some w.combined ∧ edge.result.completion.blockCommitment = some w.combined := by
+  obtain ⟨_, _, _, _, done, _, finished⟩ := observed
+  rw [done.scope_eq] at scheduled
+  rw [hash] at finished
+  obtain ⟨w, source, atRow, checked, installed⟩ := done.commitmentInstalledAt finished scheduled selected
+  exact ⟨w, done.scope_eq.symm ▸ source, atRow, checked, installed⟩
+
+theorem installed_sigops {p state authorization edge}
+    (observed : LocalStateObserved p state authorization edge) :
+    ∃ plan, Sigops.fromOriginal edge.result.commitments.projection edge.result.prepared = some plan ∧
+      Sigops.Replies plan edge.result.receipts ∧ edge.result.completion.sigops = plan.total := by
+  obtain ⟨_, _, _, _, done, _, finished⟩ := observed
+  simpa only [MixedBlockValidation.Accepted.commitments, MixedBlockValidation.Accepted.prepared, done.scope_eq]
+    using done.sigops finished
+
 /-- The state used in selection is the replayed state. An ancestry proof of
 the common cut extends over exactly the fresh original occurrences. -/
 theorem fresh_local_replay {p providers realize limit book key result}
@@ -77,7 +129,7 @@ theorem fresh_local_replay {p providers realize limit book key result}
 /-- The selected Pedersen worker publishes one fresh suffix. The exchange
 laws and return both use Pedersen outside the state materializer. -/
 theorem pedersen_joint_installation {p providers extended profile localSprout limit book key result}
-    (joint : providers.state = ⟨true, true⟩)
+    (joint : providers.state = { trees := true, recovery := true, orchardRecovery := true, verdicts := true })
     (sprout : providers.localSprout = true)
     (laws : LocalIOExchanges p providers (replayBackend providers
       (withPedersenChecks none profile localSprout providers.receiptMode ∘

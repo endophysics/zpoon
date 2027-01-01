@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from branch_sessions import HistoricalTranscript, executables
+from branch_sessions import HistoricalTranscript, executables, local_validator_candidate
 from report_transport import identical, require
 
 
@@ -33,6 +33,40 @@ def staged_switch(actor, command, *, abort=False):
     return actor.report(dict(common, op='switchAbort' if abort else 'switchCommit', owner=owner))
 
 
+def local_retry(actor, switch, installed):
+    """Replace a real first successor through the owner-bound staging path."""
+    block, = switch['blocks']
+    header = block['request']
+    raw = bytearray.fromhex(header['sourceHex'])
+    # The solution starts after the 140-byte header and CompactSize length.
+    # Change its last byte, not the transaction sequence or Merkle root.
+    offset = 141 if raw[140] < 253 else 143
+    size = int.from_bytes(raw[141:143], 'little') if offset == 143 else raw[140]
+    require(size in (36, 1344) and offset + size < len(raw), 'expected a supported Equihash solution')
+    raw[offset + size - 1] ^= 1
+    bad = block | {'request': header | {'sourceHex': raw.hex()}}
+    stable = ('height', 'tip', 'head')
+    current = installed.body
+    command = switch | {'undo': [current['head']], 'generation': current['generation']}
+    refused = staged_switch(actor, command | {'blocks': [bad]})
+    require(not refused.commitment and refused.body['status'] == 'refused' and refused.body['code'] == 'finish'
+            and all(current[k] == refused.body[k] for k in stable), 'invalid solution replaced the incumbent')
+    status = actor.ask(dict(op='reportStatus'))
+    require(identical(status['latestPublication'], current['publication']) and not status['outcome']['committed'],
+            'refusal displaced the previous publication')
+    retry = staged_switch(actor, command | {'generation': refused.body['generation']})
+    require(retry.commitment and retry.body['tip'] == current['tip'] and retry.body['head'] != current['head'],
+            'fresh staged owner did not reapply the original')
+    attempt = retry.body['attempts'][0]
+    require(not attempt['supplied'] and attempt['mode']['verdicts'] == 'local'
+            and attempt['normalized'][0]['job']['kind'] == 0 and attempt['normalized'][1]['job']['kind'] == 1,
+            'covered successor depended on an external verdict')
+    status = actor.ask(dict(op='reportStatus'))
+    require(status['outcome']['complete'] and status['outcome']['committed']
+            and identical(status['latestPublication'], retry.body['publication']), 'wrong installed retry')
+    return retry
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('initialize', type=Path, help='existing checked genesis request')
@@ -41,6 +75,7 @@ def main():
     cli.add_argument('--commands', type=int, default=4100)
     cli.add_argument('--switch', type=Path, help='optional genuine genesis replacement command to stage and install')
     cli.add_argument('--mode', choices=('local', 'native'), default='native')
+    cli.add_argument('--local-validator', type=Path, help='original genesis; use a profile-only INIT and one H1 switch')
     cli.add_argument('--frame-bytes', type=int, help='explicit positive input-frame byte quota')
     cli.add_argument('--truncate', action='store_true', help='also close a second input after staging an uncommitted prefix')
     args = cli.parse_args()
@@ -49,6 +84,10 @@ def main():
     root = args.root.resolve()
     binary, sha, blake, native = executables(root)
     command = [binary, sha, blake, native, args.initialize.resolve(), args.mode]
+    if args.local_validator is not None:
+        if args.switch is None or args.mode != 'local':
+            cli.error('--local-validator needs --mode local and a one-block --switch')
+        command.extend(['--local-validator', args.local_validator.resolve()])
     if args.frame_bytes is not None:
         command += ['--frame-bytes', str(args.frame_bytes)]
     with HistoricalTranscript(args.output, command, cwd=root / 'lean', timeout=120).open() as actor:
@@ -82,8 +121,12 @@ def main():
         if args.switch is not None:
             switch = json.loads(args.switch.read_bytes())
             switch.update(generation=final.body['generation'], observe=False)
+            if args.local_validator is not None:
+                switch['blocks'] = [local_validator_candidate(candidate) for candidate in switch['blocks']]
             final = staged_switch(actor, switch)
             require(final.commitment and final.body['stage'] is None, 'genuine staged replacement did not publish')
+            if args.local_validator is not None:
+                final = local_retry(actor, switch, final)
         summary = dict(invocations=actor.reader.invocation, finalGeneration=final.body['generation'],
                        finalHeight=final.body['height'], finalTip=final.body['tip'],
                        outputFrameBytes=final.high_water['outputFrameBytes'])

@@ -27,12 +27,13 @@ inductive SaplingFailure where
 /-- Preserve the actual locally reached prefix at the original recovery slot. -/
 inductive RecoveryFailure where
   | sapling (job : Job) (index : Nat) (stop : Zcash.Pools.Sapling.Recovery.Local.Stop)
+  | orchard (job : Job) (index : Nat) (stop : Zcash.Pools.Orchard.Recovery.LocalExec.Stop)
   | ironwood (job : Job) (index : Nat) (stop : Zcash.Pools.Orchard.Recovery.LocalExec.Stop)
   deriving DecidableEq
 
 def RecoveryFailure.contractFailure : RecoveryFailure → Bool
   | .sapling _ _ stop => stop.contractFailure
-  | .ironwood _ _ stop => decide (stop.stage = .transcript ∨ stop.stage = .actionWidth)
+  | .orchard _ _ stop | .ironwood _ _ stop => decide (stop.stage = .transcript ∨ stop.stage = .actionWidth)
 
 inductive Failure where
   | stale | record | unavailable | resource | provider

@@ -91,6 +91,33 @@ inductive Captured (hash : Blake2b256.Interpretation) (profile : ScriptLocal.Pro
       Captured hash profile scope job rows (capture.exchange fallback)
         (callsFor p fallback capture rounds noteJob rows).inspect
         (Indexed cells capture 0) (Indexed cells capture capture.replies.size) next
+  | locallyProduced {live} {next : WorkerReplay.World → Prop}
+      (checked : profile.check rows = true)
+      (cells : HistoricalCaptureCells live) (capture : ScriptTrace.Capture)
+      (vacant : capture.replies = #[]) (exactHash : hash = Blake2b256.Model.hash)
+      (fallback : List Blake2b256.Batch.Request → Transport (List Blake2b256.Batch.Reply))
+      (p : Providers) (rounds : IO.Ref (Array Lean.Json)) (noteJob : Nat)
+      (retire : ∀ t, live t → next t) :
+      Captured hash profile scope job rows (localScriptBlake (capture.exchange fallback))
+        (callsFor p fallback capture rounds noteJob capture.receipts).inspect
+        (Indexed cells capture 0) (Indexed cells capture 0) next
+
+/-- Provider-disabled capture has only the vacant cursor and inspection
+leaves. The synthesized rows use the pure signing lane even if the
+residual `fallback` cannot answer any Script request. -/
+theorem Captured.ofLocalState {p : Providers} {scope job rows live next fallback rounds noteJob}
+    (selected : p.state.verdicts = true) (checked : p.script.check rows = true)
+    (cells : HistoricalCaptureCells live) (capture : ScriptTrace.Capture)
+    (empty : capture.replies = #[]) (retire : ∀ t, live t → next t) :
+    let calls := completedCalls p.state (callsFor p fallback capture rounds noteJob capture.receipts) rows
+    Captured Blake2b256.hash p.script scope job rows calls.blake calls.inspect
+      (Indexed cells capture 0) (Indexed cells capture 0) next := by
+  have enabled : p.state.enabled = true := by simp [LocalState.Mode.enabled, selected]
+  have source := Captured.locallyProduced (scope := scope) (job := job)
+    checked cells capture empty ConcreteBlake.hash_model fallback p rounds noteJob retire
+  cases trees : p.state.trees <;>
+    simpa only [completedCalls, enabled, stateExchanges, selected, trees, Bool.false_eq_true, ↓reduceIte,
+      callsFor_blake] using source
 
 theorem Captured.turn {hash profile scope job rows send inspect before after next}
     (captured : Captured hash profile scope job rows send inspect before after next) :
@@ -108,5 +135,15 @@ theorem Captured.turn {hash profile scope job rows send inspect before after nex
       obtain ⟨u,ran,alive⟩ := inspect_turn (p := p) (fallback := fallback) (rounds := rounds)
         (noteJob := noteJob) (rows := rows) cells result t entry
       exact ⟨u,ran,retire u alive⟩
+  | locallyProduced checked cells capture vacant exactHash fallback p rounds noteJob retire =>
+    refine ⟨checked, ?_, ?_⟩
+    · intro result s accepted entry
+      exact ⟨s, accepted ▸ WorkerScriptReplay.localReplay exactHash (capture.exchange fallback) job
+        scope.commitments.projection scope.prepared rows s, entry⟩
+    · intro result s entry
+      have exhausted : Indexed cells capture capture.replies.size s := by simpa only [vacant, Array.size_empty] using entry
+      obtain ⟨t, ran, alive⟩ := inspect_turn (p := p) (fallback := fallback) (rounds := rounds)
+        (noteJob := noteJob) (rows := capture.receipts) cells result s exhausted
+      exact ⟨t,ran,retire t alive⟩
 
 end Zcash.Runtime.Historical.BranchProbe.WorkerScriptDelivery

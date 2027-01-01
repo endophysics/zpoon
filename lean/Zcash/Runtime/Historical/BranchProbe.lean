@@ -4,7 +4,9 @@ public import Zcash.Runtime.Historical.WorkerPublication
 public import Zcash.Runtime.Historical.WorkerStage
 import Zcash.Runtime.Historical.BranchState
 import Zcash.Runtime.Historical.BranchDiagnostics
-import Zcash.Runtime.Historical.AuthorizationMode
+public import Zcash.Runtime.Historical.AuthorizationMode
+public import Zcash.Validation.Historical.LocalHeader
+import Zcash.Validation.Historical.ScriptLocal
 import Zcash.Runtime.Historical.BranchReplay
 public import Zcash.Runtime.Historical.SelectionProbe
 public import Zcash.Runtime.Historical.WitnessProbe
@@ -191,7 +193,7 @@ private def operate (p : Providers) (c : Controller) (plan : Option Pending) (ca
     if op == "trial" then
       let .ok kind := frame.getObjValAs? String "failure" | return refuse .record
       unless obj.size == 6 && !blocks.isEmpty && (["receipt", "resource", "provider"].contains kind ||
-          (kind == "wrong-result" && p.script.verify.isSome)) do
+          (kind == "wrong-result" && p.script.verify.isSome && !p.state.verdicts)) do
         return refuse .record
       capture.set {}
       let result ← switchM (wrap (recording p capture (c.generation + blocks.length - 1) kind realize)) c keys blocks
@@ -224,20 +226,28 @@ private def auditFields (c : Controller) (k : Nat) (r : Seed.Report) : List (Str
     ("logicalBound", value r.logicalBound),
     ("entries", array (fun emit => Report.chronological c.active.records (emit ∘ auditEntry)))]
 
-private def genesis (line : String) (original : Option System.FilePath) : IO State := do
+private def genesis (line : String) (original : Option System.FilePath) (localHeader : Bool) : IO State := do
   match original with
   | none =>
+    if localHeader then throw (IO.userError "initialize: original genesis required")
     let (.ready initial none, .single output) := Protocol.processLine .cold line
       | throw (IO.userError "expected valid checked genesis")
     unless (output.getObjValAs? String "outcome").toOption == some "initialized" do
       throw (IO.userError "genesis refused")
     return initial
   | some path =>
+    let raw ← IO.FS.withFile path .read (fun file => file.read 2100001)
+    if raw.size > 2100000 then throw (IO.userError "resource: equihash-genesis-size")
+    if localHeader then
+      let profile ← match Protocol.decodeProfileLine line with
+        | .ok row => pure row
+        | .error (.malformed detail) => throw (IO.userError detail)
+      match LocalHeader.initializeGenesis profile raw with
+      | .ok state => return state
+      | .error error => throw (IO.userError s!"local genesis: {code (.finish error.toHistorical)}")
     let (profile, block, receipt) ← match Protocol.decodeGenesisLine line with
       | .ok row => pure row
       | .error (.malformed detail) => throw (IO.userError detail)
-    let raw ← IO.FS.withFile path .read (fun file => file.read 2100001)
-    if raw.size > 2100000 then throw (IO.userError "resource: equihash-genesis-size")
     match ConcreteEquihash.initializeRaw profile raw block receipt with
     | .ok state => return state
     | .error error => throw (IO.userError s!"equihash genesis: {code (equihashFailure error)}")
@@ -571,13 +581,13 @@ private def serve (p : Providers) (path : System.FilePath) (original : Option Sy
     (afterState : MixedBlockValidation.ReceiptMode → Backend Transport → Backend Transport)
     (frameBytes : Nat) : IO Unit := do
   let line ← IO.FS.readFile path
-  let initial ← genesis line original
+  let initial ← genesis line original p.state.verdicts
   if p.localSprout && !ConcreteSprout.checkProfile initial.profile then
     throw (IO.userError "initialize: sprout-empty-tree")
   if checkProfile.any (fun check => !check initial.profile) ||
       (p.state.trees && !ConcretePedersen.checkProfile initial.profile) then
     throw (IO.userError "initialize: sapling-empty-tree")
-  let extended := if original.isSome then withEquihash ∘ extend else extend
+  let extended := if original.isSome && !p.state.verdicts then withEquihash ∘ extend else extend
   let realize := afterState p.receiptMode ∘ withState p.state p.receiptMode ∘ extended
   let consensus ← IO.ofExcept ((Json.parse line).bind (·.getObjVal? "consensus"))
   let c : Controller := ⟨⟨initial, []⟩, 0⟩
@@ -608,6 +618,27 @@ public def inputFrameOptions (args : List String) : Except String (Nat × List S
     if remaining.contains "--frame-bytes" then throw "duplicate frame byte limit"
     return (size, before ++ remaining)
 
+/-- The unified selector is deliberately disjoint from the independently
+composable proof-only, comparison and primitive flags. Only an explicit
+standalone signature deployment may refine its residual schedule. -/
+public def route (mode : String) (options : List String) :
+    Option (AuthorizationMode × Option JoinSplitPlan.LocalSignatureMode × Option System.FilePath) := do
+  guard (mode == "local" || mode == "native")
+  let (proofFlags, extra) := options.partition JoinSplitPlan.Groth16Mode.isFlag
+  let (extra, signatures) ← JoinSplitSignatures.options extra
+  match extra with
+  | ["--local-validator", path] =>
+    guard (mode == "local" && proofFlags.isEmpty && !path.isEmpty && !path.startsWith "--")
+    if let some (.compare _) := signatures then failure
+    return (.covered, signatures, some (.mk path))
+  | _ =>
+    let (flags, extra) := extra.partition AuthorizationMode.isFlag
+    let auth ← AuthorizationMode.retained (proofFlags ++ flags)
+    match extra with
+    | [] => return (auth, signatures, none)
+    | ["--local-equihash", path] => return (auth, signatures, some (.mk path))
+    | _ => failure
+
 public def runWith (check : Zcash.Primitives.Ironwood.Input →
       Zcash.Validation.Historical.Ironwood.LocalAuthorization.Verdict)
     (extend : MixedBlockValidation.ReceiptMode → Backend Transport → Backend Transport)
@@ -617,15 +648,9 @@ public def runWith (check : Zcash.Primitives.Ironwood.Input →
     IO UInt32 := do
   let .ok (frameBytes, args) := inputFrameOptions args | return 2
   let sha :: blake :: native :: init :: mode :: extra := args | return 2
-  unless mode == "local" || mode == "native" do return 2
-  let (proofFlags, extra) := extra.partition JoinSplitPlan.Groth16Mode.isFlag
-  let some (extra, joinSplitSignatures) := JoinSplitSignatures.options extra | return 2
-  let (flags, extra) := extra.partition AuthorizationMode.isFlag
-  let some auth := AuthorizationMode.retained (proofFlags ++ flags) | return 2
-  let original ← match extra with
-    | [] => pure none
-    | ["--local-equihash", path] => pure (some (System.FilePath.mk path))
-    | _ => return 2
+  let some (auth, joinSplitSignatures, original) := route mode extra | return 2
+  if auth.state.verdicts && (checkProfile.isSome || localSprout || profile.enabled) then return 2
+  let profile := if auth.state.verdicts then ScriptLocal.combined else profile
   let keys ← if auth.sapling == .fullLocal then some <$> RedJubjub.selectedKeys else pure none
   let sproutGroth16 ← JoinSplitProofs.initializeRoute auth.sproutGroth16
   let p : Providers := ⟨sha, blake, ← History.Backend.create blake, ← NoteTree.Backend.create native,

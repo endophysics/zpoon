@@ -14,6 +14,63 @@ namespace Zcash.Validation.Historical.LocalState
 open Zcash.Primitives Zcash.Primitives.Historical
 open MixedBlockValidation (Accepted PreparedSource SproutReady)
 
+theorem receipt_jobs_eq {prepared jobs rows} (shapes : ExactNativeReceiptShapes prepared jobs rows) :
+    rows.map Receipt.job = jobs := by
+  induction jobs generalizing rows with
+  | nil => cases rows with | nil => rfl | cons => exact shapes.elim
+  | cons job jobs ih =>
+    cases rows with
+    | nil => exact shapes.elim
+    | cons row rest => simp [shapes.1.1.1, ih shapes.2]
+
+private theorem completeReceipts_of_shapes {prepared jobs rows}
+    (shapes : ExactNativeReceiptShapes prepared jobs rows) (sigops : Nat) :
+    ∃ completion, completeReceipts prepared jobs rows sigops = .ok completion := by
+  induction jobs generalizing rows sigops with
+  | nil =>
+    cases rows with
+    | nil => exact ⟨_, rfl⟩
+    | cons => exact shapes.elim
+  | cons job jobs ih =>
+    cases rows with
+    | nil => exact shapes.elim
+    | cons row rest =>
+      obtain ⟨head, tail⟩ := shapes
+      obtain ⟨completed, done⟩ := ih tail (sigops + row.sigops)
+      have good := head.successful
+      have present {α : Type} (value : Option α) (h : value.isSome = true) : ∃ v, value = some v :=
+        Option.isSome_iff_exists.mp h
+      cases kind : job.kind <;>
+        simp only [SourceReceiptShape, kind] at head <;>
+        simp only [completeReceipts, good, Bool.not_true, Bool.false_eq_true, ↓reduceIte, kind,
+          bind, Except.bind, done, Except.map] <;> try exact ⟨_, rfl⟩
+      · obtain ⟨root, hr⟩ := present row.sproutRoot head.2.2.2.2.1
+        obtain ⟨frontier, hf⟩ := present row.sproutFrontier head.2.2.2.2.2.1
+        rw [hr, hf]
+        exact ⟨_, rfl⟩
+      · obtain ⟨root, hr⟩ := present row.saplingRoot head.2.2.2.2.2.2.1
+        obtain ⟨frontier, hf⟩ := present row.saplingFrontier head.2.2.2.2.2.2.2.1
+        rw [hr, hf]
+        exact ⟨_, rfl⟩
+      · obtain ⟨history, eq⟩ := present row.history head.2.2.2.2.2.2.2.2.2.1
+        rw [eq]
+        exact ⟨_, rfl⟩
+      · obtain ⟨root, hr⟩ := present row.orchardRoot head.2.2.2.2.2.2.2.2.2.2.2.1
+        obtain ⟨frontier, hf⟩ := present row.orchardFrontier head.2.2.2.2.2.2.2.2.2.2.2.2.1
+        rw [hr, hf]
+        exact ⟨_, rfl⟩
+      · obtain ⟨root, hr⟩ := present row.ironwoodRoot head.2.2.2.1
+        obtain ⟨frontier, hf⟩ := present row.ironwoodFrontier head.2.2.2.2.1
+        rw [hr, hf]
+        exact ⟨_, rfl⟩
+
+/-- Compatibility rows that meet the exact ordered shapes complete the
+receipt fold. The subsequent original-source checks still own installation. -/
+theorem Plan.complete_of_shapes (p : Plan) {rows}
+    (shapes : ExactNativeReceiptShapes p.scope.prepared p.jobs rows) :
+    ∃ completion, completeReceipts p.scope.prepared p.jobs rows 0 = .ok completion :=
+  completeReceipts_of_shapes shapes 0
+
 /-- Read the actual compatibility fold without treating it as a vector of
 external observations. Local and native results have different origins even
 though both feed the ordinary consensus completion. -/
