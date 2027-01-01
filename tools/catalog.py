@@ -622,6 +622,81 @@ def _validate_assurance_anchor(root: Path, value: Any, label: str, errors: list[
                  f"{label} anchor is missing: {path_value}#{anchor}", errors)
 
 
+_SCOPE_REASONS = {
+    "wallet-construction", "wallet-scanning", "wallet-key-import", "public-history-evidence",
+    "consensus-rule", "networking", "governance", "wallet-and-relay", "networking-and-undeployed",
+}
+
+
+def _validate_route_scope(root, scope, operations, obligations, primitives, errors):
+    """Validate route references without promoting any registration to observed runtime evidence."""
+    if not isinstance(scope, dict) or set(scope) != {"milestone", "routes", "uses", "obligation_reasons"}:
+        errors.append("route_scope must contain milestone, routes, uses and obligation_reasons")
+        return
+    _require(isinstance(scope["milestone"], str) and scope["milestone"], "route milestone is empty", errors)
+    if not isinstance(scope["routes"], list) or not isinstance(scope["uses"], list) or not scope["uses"]:
+        errors.append("route scope requires route and operation-use arrays")
+        return
+    routes = _unique_ids(scope["routes"], "route", errors)
+    accelerated = {"offline-setup", "offline-sapling-setup"}
+    offline = accelerated | {"offline-reference"}
+    _require(set(routes) == {"local", "hybrid", "positional", "comparison"} | offline,
+             "route scope must enumerate dedicated, older, comparison and offline runtime routes", errors)
+    for name, row in routes.items():
+        where = f"route {name}"
+        _require(set(row) == {"id", "entrypoints", "adoption", "applicability", "host", "ffi"},
+                 f"{where} has unknown or missing fields", errors)
+        for field in ("adoption", "applicability", "host"):
+            _require(isinstance(row.get(field), str) and row[field], f"{where} lacks {field}", errors)
+        anchors = row.get("entrypoints")
+        _require(isinstance(anchors, list) and anchors, f"{where} lacks source entrypoints", errors)
+        if isinstance(anchors, list):
+            for anchor in anchors:
+                _validate_assurance_anchor(root, anchor, where, errors)
+        ffi = row.get("ffi")
+        _require(isinstance(ffi, list) and all(isinstance(item, str) and item for item in ffi)
+                 and bool(ffi) == (name in accelerated), f"{where} has incorrect offline FFI scope", errors)
+
+    operation_ids = {row["id"] for row in operations if isinstance(row, dict) and isinstance(row.get("id"), str)}
+    job_ids = {row["id"] for row in primitives["jobs"]}
+    seen = set()
+    for use in scope["uses"]:
+        if not isinstance(use, dict) or not isinstance(use.get("route"), str):
+            errors.append("route use requires an object with a route identifier")
+            continue
+        route = use["route"]
+        where = f"route use {route}"
+        _require(set(use) == {"route", "operations", "external_jobs", "formal_link", "scope"},
+                 f"{where} has unknown or missing fields", errors)
+        _require(route in routes, f"{where} is unregistered", errors)
+        linked = use.get("operations")
+        jobs = use.get("external_jobs")
+        _require(isinstance(jobs, list) and all(isinstance(job, str) and job in job_ids for job in jobs)
+                 and len(jobs) == len(set(jobs)),
+                 f"{where} references unknown or repeated external jobs", errors)
+        _require(route != "local" and route not in offline or not jobs,
+                 f"{where} cannot consume a per-input external verdict", errors)
+        _require(route != "hybrid" or jobs in ([], ["job:phgr"]),
+                 f"{where} can consume only original PHGR jobs", errors)
+        _require(use.get("formal_link") in {"operation", "component-only", "not-registered"},
+                 f"{where} lacks a scoped formal link", errors)
+        _require(isinstance(use.get("scope"), str) and use["scope"], f"{where} lacks selected use scope", errors)
+        if not isinstance(linked, list) or not linked or not all(isinstance(value, str) for value in linked):
+            errors.append(f"{where} has no operations")
+            continue
+        for operation in linked:
+            key = route, operation
+            _require(operation in operation_ids and key not in seen,
+                     f"{where} references unknown or repeated operation {operation}", errors)
+            seen.add(key)
+    _require({route for route, _ in seen} == set(routes), "every route needs a registered operation use", errors)
+    reasons = scope["obligation_reasons"]
+    required = {row["id"] for row in obligations if row.get("support") in {"unknown", "excluded"}}
+    _require(isinstance(reasons, dict) and set(reasons) == required
+             and all(isinstance(reason, str) and reason in _SCOPE_REASONS for reason in reasons.values()),
+             "route scope must classify every unknown or excluded obligation", errors)
+
+
 def _validate_operation_provisions(
     operation_id: str,
     operation: dict[str, Any],
@@ -987,8 +1062,13 @@ def _validate_theorem_roles(
         _require(isinstance(row, dict), f"{label} must be an object", errors)
         if not isinstance(row, dict):
             continue
-        _require(set(row) == {"operation", "claim", "role", "direction", "source_predicates",
-                              "executable_predicates"}, f"{label} has unknown or missing fields", errors)
+        _require(set(row) - {"assures"} == {"operation", "claim", "role", "direction", "source_predicates",
+                                            "executable_predicates"}, f"{label} has unknown or missing fields", errors)
+        if "assures" in row:
+            roles = row["assures"]
+            _require(isinstance(roles, list) and roles and all(isinstance(value, str) and value in
+                     {"constructive-realization", "state-preservation", "session-composition"} for value in roles)
+                     and len(roles) == len(set(roles)), f"{label} has invalid formal assurance labels", errors)
         operation_id = row.get("operation")
         claim_id = row.get("claim")
         role = row.get("role")
@@ -1349,6 +1429,7 @@ def load(root: Path) -> dict[str, Any]:
     try:
         backlog = semantic_inventory.backlog(model.get("semantics_backlog"), {rule["id"] for rule in rules})
         historical_primitives = native_semantics.load(root)
+        _validate_route_scope(root, model.get("route_scope"), operations, obligations, historical_primitives, errors)
     except (OSError, ValueError) as error:
         errors.append(str(error))
     if errors:
@@ -1367,6 +1448,7 @@ def load(root: Path) -> dict[str, Any]:
         "historical_primitives": historical_primitives,
         "semantics_backlog": backlog,
         "semantics_deployments": deployments,
+        "route_scope": model["route_scope"],
     }
 
 
@@ -1395,6 +1477,7 @@ def missing_coverage(catalog: dict[str, Any]) -> dict[str, list[Any]]:
                 "obligation": obligation["id"],
                 "support": obligation["support"],
                 "gaps": obligation["unknown_gaps"],
+                "scope_reason": catalog["route_scope"]["obligation_reasons"].get(obligation["id"]),
             })
     for rule in catalog["rules"]:
         if not rule["operations"]:
@@ -1657,6 +1740,17 @@ def graph(catalog: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
             edge(scenario_id, rule_id, "test_coverage")
         for discrepancy_id in rule.get("discrepancies", []):
             edge(discrepancy_id, rule_id, "live_discrepancy")
+    for route in catalog["route_scope"]["routes"]:
+        node(f"route:{route['id']}", "assurance_route", **{key: value for key, value in route.items() if key != "id"})
+    jobs = {row["id"]: row for row in catalog["historical_primitives"]["jobs"]}
+    for use in catalog["route_scope"]["uses"]:
+        route = f"route:{use['route']}"
+        for operation in use["operations"]:
+            edge(route, operation, "route_operation", scope=use["scope"], formal_link=use["formal_link"])
+            for job in use["external_jobs"]:
+                node(job, "historical_external_job", constructor=jobs[job]["constructor"],
+                     source_clause=jobs[job]["source_clause"])
+                edge(operation, job, "route_external_job", route=route)
     return {"nodes": nodes, "edges": edges}
 
 
@@ -1668,6 +1762,7 @@ def view(
     affected: str | None = None,
     source: str | None = None,
     obligation: str | None = None,
+    operation: str | None = None,
     missing: bool = False,
 ) -> dict[str, Any]:
     """Return derived domain, upgrade, affected, source, and obligation views."""
@@ -1678,6 +1773,11 @@ def view(
         raise CatalogError(f"unknown canonical upgrade query: {upgrade}")
     selected_obligations = obligation_view(catalog, obligation_id=obligation, source=source)["obligations"]
     rules = catalog["rules"]
+    if operation is not None:
+        row = next((row for row in catalog["operations"] if row["id"] == operation), None)
+        if row is None:
+            raise CatalogError(f"unknown operation query: {operation}")
+        rules = [rule for rule in rules if rule["id"] == row["rule"]]
     if domain is not None:
         rules = [rule for rule in rules if rule["domain"] == domain]
     if upgrade is not None:
@@ -1742,11 +1842,13 @@ def view(
         operation for rule in rules for operation in rule["operations"]
         if upgrade is None or upgrade in _effective_upgrades(operation["upgrades"], canonical_upgrades)
     ]
+    if operation is not None:
+        operations = [row for row in operations if row["id"] == operation]
     owner_operations = [operation for operation in operations
                         if owner_ids is None or operation["rule"] in owner_ids]
     if exact_operation_ids is not None:
         operations = [operation for operation in operations if operation["id"] in exact_operation_ids]
-    if upgrade is not None:
+    if upgrade is not None or operation is not None:
         by_rule = defaultdict(list)
         for operation in operations:
             by_rule[operation["rule"]].append(operation)
@@ -1756,7 +1858,8 @@ def view(
                   "scenarios": [scenario_id for scenario_id in rule["scenarios"]
                                 if scenario_id in scenario_ids]}
                  for rule in rules]
-    sources = [row for row in catalog["sources"] if row["id"] in source_ids]
+    unfiltered = all(value is None for value in (domain, upgrade, source, obligation, operation, affected))
+    sources = catalog["sources"] if unfiltered else [row for row in catalog["sources"] if row["id"] in source_ids]
     result: dict[str, Any] = {
         "upgrade_identities": [identity_by_label[upgrade]] if upgrade is not None else [],
         "rules": rules,
@@ -1777,6 +1880,7 @@ def view(
                 if (not isinstance(item, dict)
                     or item.get("rule") in rule_ids
                     or item.get("obligation") in obligation_ids)
+                and (operation is None or key != "operation_gaps" or item["operation"] == operation)
             ]
             for key, values in gaps.items()
         }

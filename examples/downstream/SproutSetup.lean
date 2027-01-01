@@ -18,15 +18,14 @@ theorem selected (c : CertifiedCircuit) :
   ⟨c.toFileCertificate.association, c.cert.publicFacts.keyPrefix.trans c.key.exactBytes, c.cert.algebraic⟩
 
 /-- Initialize once and pass the returned circuit to the installed, retained
-or frozen theorem. This is executable production, not a ground theorem that
-the four offline inputs exist or pass. -/
-@[no_expose] def loadSelected (matrix params radix radixOne : System.FilePath)
-    (eval : BellmanSetupPairing.Evaluator := .lean) :
+or frozen theorem. This uses the Lean reference loader, not a foreign
+execution receipt or a ground theorem that the four offline inputs pass. -/
+@[no_expose] def loadSelected (files : Zcash.Pools.SetupInputFiles) :
     IO (Except CertifiedCircuit.LoadError
       { c : CertifiedCircuit // HistoricalSetup.Association c.key c.artifact ∧
         c.raw.extract 0 (keySize (sproutArity + 1)) = sproutKeyBytes ∧
         HistoricalSetup.Algebraic c.key c.artifact c.raw }) := do
-  return (← CertifiedCircuit.load matrix params radix radixOne eval).map fun c => ⟨c, selected c⟩
+  return (← CertifiedCircuit.loadReference files).map fun c => ⟨c, selected c⟩
 
 /-- The two original G2 slots determine the same public τ point used by
 all the selected radix's queries, not just some unrelated domain root. -/

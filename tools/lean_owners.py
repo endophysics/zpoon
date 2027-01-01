@@ -28,6 +28,30 @@ PALLAS_PORT = frozenset({
     'CompElliptic.Isogenies.Homomorphism', 'CompElliptic.Isogenies.VeluCertificates',
 })
 IRONWOOD_LEGACY = frozenset({
+    'Zcash.Primitives.Ironwood.Deployment.Producer',
+    'Zcash.Primitives.Ironwood.Deployment.ProducerBytes',
+    'Zcash.Runtime.Historical.CanonicalKeys',
+    'Zcash.Runtime.Historical.LocalDecisionDomain',
+    'Zcash.Runtime.Historical.LocalDecisionDomainSigops',
+    'Zcash.Runtime.Historical.LocalSourceRead',
+    'Zcash.Runtime.Historical.LocalSourceReadSprout',
+    'Zcash.Runtime.Historical.LocalSourceReadTrees',
+    'Zcash.Runtime.Historical.ReturnedOpeningFamily',
+    'Zcash.Validation.Historical.Ironwood.Producer',
+    'Zcash.Validator.Historical.AttemptStorage',
+    'Zcash.Validator.Historical.Canonical',
+    'Zcash.Validator.Historical.Correspondence',
+    'Zcash.Validator.Historical.CorrespondenceReadback',
+    'Zcash.Validator.Historical.DecisionDomain',
+    'Zcash.Validator.Historical.DecisionDomainReadback',
+    'Zcash.Validator.Historical.DecisionLoss',
+    'Zcash.Validator.Historical.Lifecycle',
+    'Zcash.Validator.Historical.MonetaryCut',
+    'Zcash.Validator.Historical.MonetaryHistory',
+    'Zcash.Validator.Historical.MonetaryPublication',
+    'Zcash.Validator.Historical.Reception',
+    'Zcash.Validator.Historical.SelectionSteps',
+    'Zcash.Validator.Historical.Session',
     'Zcash.Runtime.Historical.LocalHeaderRefusal',
     'Zcash.Runtime.Historical.LocalHistory',
     'Zcash.Runtime.Historical.LocalHistoryInterrupted',
@@ -96,6 +120,30 @@ IRONWOOD_LEGACY_WORKERS = frozenset({
 })
 IRONWOOD_META = 'Zcash.Meta.IronwoodAudit'
 NU8_IRONWOOD_LEGACY = frozenset({
+    'Zcash.Primitives.Ironwood.Deployment.Producer',
+    'Zcash.Primitives.Ironwood.Deployment.ProducerBytes',
+    'Zcash.Runtime.Historical.CanonicalKeys',
+    'Zcash.Runtime.Historical.LocalDecisionDomain',
+    'Zcash.Runtime.Historical.LocalDecisionDomainSigops',
+    'Zcash.Runtime.Historical.LocalSourceRead',
+    'Zcash.Runtime.Historical.LocalSourceReadSprout',
+    'Zcash.Runtime.Historical.LocalSourceReadTrees',
+    'Zcash.Runtime.Historical.ReturnedOpeningFamily',
+    'Zcash.Validation.Historical.Ironwood.Producer',
+    'Zcash.Validator.Historical.AttemptStorage',
+    'Zcash.Validator.Historical.Canonical',
+    'Zcash.Validator.Historical.Correspondence',
+    'Zcash.Validator.Historical.CorrespondenceReadback',
+    'Zcash.Validator.Historical.DecisionDomain',
+    'Zcash.Validator.Historical.DecisionDomainReadback',
+    'Zcash.Validator.Historical.DecisionLoss',
+    'Zcash.Validator.Historical.Lifecycle',
+    'Zcash.Validator.Historical.MonetaryCut',
+    'Zcash.Validator.Historical.MonetaryHistory',
+    'Zcash.Validator.Historical.MonetaryPublication',
+    'Zcash.Validator.Historical.Reception',
+    'Zcash.Validator.Historical.SelectionSteps',
+    'Zcash.Validator.Historical.Session',
     'Zcash.Experimental.NU8.Authorization.Shielded.Ironwood.Formal',
     'Zcash.Experimental.NU8.Authorization.Shielded.Ironwood.Knowledge',
     'Zcash.Experimental.NU8.Acceptance.Ironwood',
@@ -103,11 +151,14 @@ NU8_IRONWOOD_LEGACY = frozenset({
 
 
 LEGACY_PROOF_CLIENTS = {
-    'HistoricalValidator': 'Zcash.Validator.Historical.Outcomes',
+    'ActionProducer': 'Zcash.Validation.Historical.Ironwood.Producer',
+    'HistoricalCorrespondence': 'Zcash.Validator.Historical.Correspondence',
+    'HistoricalRejection': 'Zcash.Validator.Historical.DecisionDomain',
+    'HistoricalValidator': 'Zcash.Validator.Historical.Canonical',
     'NativeScriptCapacity': 'Zcash.Runtime.Historical.ScriptTraceCapacity',
     'LocalStatePublication': 'Zcash.Runtime.Historical.StateRecoveryPublication',
-    'MonetaryPublication': 'Zcash.Runtime.Historical.MonetaryPublication',
-    'ActiveSproutMonetary': 'Zcash.Runtime.Historical.SproutAssurance',
+    'MonetaryPublication': 'Zcash.Validator.Historical.MonetaryPublication',
+    'ActiveSproutMonetary': 'Zcash.Runtime.Historical.ReturnedOpeningFamily',
     'LocalExecution': 'Zcash.Runtime.Historical.WorkerLocalExecution',
 }
 
@@ -202,7 +253,7 @@ def permitted_legacy_modules(package: Path, vendor: dict[str, str]) -> set[str]:
         # The standalone probe imports the pre-module Orchard arithmetic.
         # It is not a library owner eligible for native certificate allowances.
         legacy.update({'Tests.PoseidonProbe', 'Tests.IronwoodLocalRetained', 'Tests.OrchardHistoricalAuthorization'})
-        legacy.add('Tests.HistoricalExperimentalReservation')
+        legacy.update({'Tests.HistoricalExperimentalReservation', 'Tests.PastaOrder'})
         if (package / 'Zcash/Experimental/NU8.lean').is_file():
             legacy.update(NU8_IRONWOOD_LEGACY)
     return legacy

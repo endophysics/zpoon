@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 from hashlib import sha256
-from itertools import pairwise
+from itertools import pairwise, zip_longest
 import json
 import os
 import re
@@ -369,6 +369,27 @@ def _require_references(
     return sorted(values)
 
 
+_CLAIM_FIELDS = ("rule", "declaration", "kind", "scope")
+
+
+def _registrations(rules: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    claims: dict[str, dict[str, Any]] = {}
+    for rule in rules:
+        raw_claims = rule.get("claims")
+        if not isinstance(raw_claims, list):
+            raise IntegrityError(f"rule {rule['id']}.claims must be an array")
+        for index, row in enumerate(raw_claims):
+            if not isinstance(row, dict):
+                raise IntegrityError(f"rule {rule['id']}.claims[{index}] must be an object")
+            claim_id = _required_string(row.get("id"), f"rule {rule['id']} claim id")
+            if claim_id in claims:
+                raise IntegrityError(f"claims have duplicate id {claim_id!r}")
+            for field in ("declaration", "kind", "scope"):
+                _required_string(row.get(field), f"claim {claim_id}.{field}")
+            claims[claim_id] = {**row, "rule": rule["id"]}
+    return claims
+
+
 def _claim_rows(
     rules: Sequence[Mapping[str, Any]],
     declarations: Mapping[str, Mapping[str, Any]],
@@ -376,54 +397,36 @@ def _claim_rows(
     violations: list[str],
 ) -> list[dict[str, Any]]:
     claims: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for rule in rules:
-        raw_claims = rule.get("claims")
-        if not isinstance(raw_claims, list):
-            raise IntegrityError(f"rule {rule['id']}.claims must be an array")
-        for index, raw_claim in enumerate(raw_claims):
-            if not isinstance(raw_claim, dict):
-                raise IntegrityError(f"rule {rule['id']}.claims[{index}] must be an object")
-            claim_id = _required_string(raw_claim.get("id"), f"rule {rule['id']} claim id")
-            if claim_id in seen:
-                raise IntegrityError(f"claims have duplicate id {claim_id!r}")
-            seen.add(claim_id)
-            declaration_name = _required_string(
-                raw_claim.get("declaration"), f"claim {claim_id}.declaration"
+    registrations = _registrations(rules)
+    for claim_id in sorted(registrations):
+        registration = registrations[claim_id]
+        declaration_name = registration["declaration"]
+        declaration = declarations.get(declaration_name)
+        if declaration is None:
+            violations.append(f"claim {claim_id} references missing declaration {declaration_name}")
+            continue
+        if declaration["kind"] != "thm":
+            violations.append(
+                f"claim {claim_id} declaration {declaration_name} is {declaration['kind']}, not thm"
             )
-            kind = _required_string(raw_claim.get("kind"), f"claim {claim_id}.kind")
-            scope = _required_string(raw_claim.get("scope"), f"claim {claim_id}.scope")
-            declaration = declarations.get(declaration_name)
-            if declaration is None:
-                violations.append(f"claim {claim_id} references missing declaration {declaration_name}")
-                continue
-            if declaration["kind"] != "thm":
-                violations.append(
-                    f"claim {claim_id} declaration {declaration_name} is {declaration['kind']}, not thm"
-                )
-            if declaration.get("exported") is False or declaration.get("meta") is True:
-                violations.append(f"claim {claim_id} requires a public runtime-phase theorem: {declaration_name}")
-            actual_axioms = sorted(declaration["axioms"])
-            allowed = _allowed_for_claim(allowed_axioms, claim_id)
-            unexpected = sorted(set(actual_axioms) - allowed)
-            if unexpected:
-                violations.append(
-                    f"claim {claim_id} uses unallowed axioms: {', '.join(unexpected)}"
-                )
-            claims.append(
-                {
-                    "id": claim_id,
-                    "rule": rule["id"],
-                    "declaration": declaration_name,
-                    "kind": kind,
-                    "scope": scope,
-                    "statement": declaration["type"],
-                    "premises": declaration["premises"],
-                    "statement_dependencies": declaration["dependencies"]["type"],
-                    "axioms": actual_axioms,
-                }
+        if declaration.get("exported") is False or declaration.get("meta") is True:
+            violations.append(f"claim {claim_id} requires a public runtime-phase theorem: {declaration_name}")
+        actual_axioms = sorted(declaration["axioms"])
+        allowed = _allowed_for_claim(allowed_axioms, claim_id)
+        unexpected = sorted(set(actual_axioms) - allowed)
+        if unexpected:
+            violations.append(
+                f"claim {claim_id} uses unallowed axioms: {', '.join(unexpected)}"
             )
-    return sorted(claims, key=lambda row: row["id"])
+        claims.append({
+            **{field: registration[field] for field in _CLAIM_FIELDS},
+            "id": claim_id,
+            "statement": declaration["type"],
+            "premises": declaration["premises"],
+            "statement_dependencies": declaration["dependencies"]["type"],
+            "axioms": actual_axioms,
+        })
+    return claims
 
 def _theorem_role_dependency_violations(
     rows: Any, claims: Sequence[Mapping[str, Any]]
@@ -801,8 +804,6 @@ def _export_integrity_violations(export: Mapping[str, Any], declarations: Mappin
 # These certificate declarations are justified separately at the bridge
 # endpoints, including origin and the actual native evaluation closure.
 _NATIVE_CERTIFICATES = {
-    "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1": "CompElliptic.Curves.PastaOrder",
-    "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1": "CompElliptic.Curves.PastaOrder",
     "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1": "Ironwood.Snark.Keygen.Certificate",
 }
 
@@ -969,9 +970,106 @@ def _row_differences(label: str, before: Mapping[str, Any], after: Mapping[str, 
     for identifier in sorted(after_rows.keys() - before_rows.keys()):
         differences.append(f"{singular} added: {identifier}")
     for identifier in sorted(before_rows.keys() & after_rows.keys()):
-        if canonical_json(before_rows[identifier]) != canonical_json(after_rows[identifier]):
-            differences.append(f"{singular} changed: {identifier}")
+        left, right = before_rows[identifier], after_rows[identifier]
+        if left != right:
+            fields = sorted(field for field in left.keys() | right.keys() if left.get(field) != right.get(field))
+            differences.append(f"{singular} changed: {identifier} ({', '.join(fields)})")
+            for field in fields:
+                if field in {"application_conditions", "native_premises", "upgrades", "transaction_formats"}:
+                    differences.append(f"{singular} {identifier}: {field}: "
+                                       f"{_format_delta(left.get(field), right.get(field))}")
     return differences
+
+
+def _format_delta(before: Any, after: Any) -> str:
+    def shown(value: Any) -> str:
+        return "<absent>" if value is None else canonical_json(value).decode("utf-8")
+
+    return f"{shown(before)} -> {shown(after)}"
+
+
+def _keyed_differences(label: str, before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
+    return [f"{label} {key}: {_format_delta(before.get(key), after.get(key))}"
+            for key in sorted(before.keys() | after.keys()) if before.get(key) != after.get(key)]
+
+
+def _registration_differences(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
+    result = []
+    for action, old, new in (("removed", before, after), ("added", after, before)):
+        for identifier in sorted(old.keys() - new.keys()):
+            row = old[identifier]
+            result.append(f"claim {action}: {identifier} ({row['declaration']}, {row['rule']}, {row['kind']})")
+    for identifier in sorted(before.keys() & after.keys()):
+        if before[identifier] != after[identifier]:
+            result.extend(_keyed_differences(f"claim {identifier}: catalog", before[identifier], after[identifier]))
+    return result
+
+
+def _role_differences(before: Iterable[dict], after: Iterable[dict]) -> list[str]:
+    def by_operation_claim(rows: Iterable[dict]) -> dict[tuple[str, str], list[dict]]:
+        result: dict[tuple[str, str], list[dict]] = {}
+        for row in rows:
+            key = row["operation"], row["claim"]
+            result.setdefault(key, []).append(row)
+        for items in result.values():
+            items.sort(key=lambda row: row["direction"])
+        return result
+
+    def roles(items: Iterable[dict]) -> list[dict]:
+        return [{k: v for k, v in row.items() if k not in ("operation", "claim")} for row in items]
+
+    result = []
+    left, right = by_operation_claim(before), by_operation_claim(after)
+    for operation, claim in sorted(left.keys() | right.keys()):
+        key = operation, claim
+        if left.get(key) == right.get(key):
+            continue
+
+        delta = _format_delta(roles(left.get(key, ())), roles(right.get(key, ())))
+        result.append(f"theorem role {operation} / {claim}: {delta}")
+    return result
+
+
+def _policy_differences(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
+    result = _keyed_differences(
+        "configuration input", before.get("configuration", {}).get("inputs", {}),
+        after.get("configuration", {}).get("inputs", {}),
+    )
+    left, right = before.get("allowed_axioms", {}), after.get("allowed_axioms", {})
+    if left.get("global") != right.get("global"):
+        result.append(f"global allowed axioms: {_format_delta(left.get('global'), right.get('global'))}")
+    result.extend(_keyed_differences(
+        "claim allowed axioms", {row["claim"]: row["axioms"] for row in left.get("claims", ())},
+        {row["claim"]: row["axioms"] for row in right.get("claims", ())},
+    ))
+    result.extend(_keyed_differences(
+        "Ironwood certificate axioms", before.get("ironwood_certificate_axioms", {}),
+        after.get("ironwood_certificate_axioms", {}),
+    ))
+    left, right = before.get("runtime_partial_loops"), after.get("runtime_partial_loops")
+    if left != right:
+        result.append(f"runtime partial-loop allowances: {_format_delta(left, right)}")
+    return result
+
+
+def _premise_description(premise: dict | None) -> str:
+    if premise is None:
+        return "<absent>"
+    expression = premise["type"]
+    head = expression
+    while "app" in head or "forallE" in head:
+        head = head["app"][0] if "app" in head else head["forallE"]["body"]
+    name = head.get("const")
+    parts = []
+    while isinstance(name, dict):
+        parent, component = name["str"] if "str" in name else name["num"]
+        parts.append(str(component))
+        name = parent
+    if isinstance(name, str):
+        parts.append(name)
+    label = ".".join(reversed(parts)) if parts else next(iter(head), "expression")
+    # Keep the head readable while distinguishing changed arguments/universes.
+    return f"{premise['binder_info']} {label} [{digest(expression)[:12]}]"
 
 
 def differences(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
@@ -986,27 +1084,32 @@ def differences(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
         right = after.get("requirements", {}).get(label)
         if canonical_json(left) != canonical_json(right):
             result.append(f"{label.replace('_', ' ')} changed")
-    if canonical_json(before.get("requirements", {}).get("theorem_roles")) != canonical_json(
-        after.get("requirements", {}).get("theorem_roles")
-    ):
-        result.append("theorem role metadata changed")
+    before_requirements, after_requirements = before["requirements"], after["requirements"]
+    before_registrations = _registrations(before_requirements["rules"])
+    after_registrations = _registrations(after_requirements["rules"])
+    result.extend(_registration_differences(before_registrations, after_registrations))
+    result.extend(_role_differences(before_requirements.get("theorem_roles", ()),
+                                    after_requirements.get("theorem_roles", ())))
 
     before_claims = _rows_by_id(before, ("claims",))
     after_claims = _rows_by_id(after, ("claims",))
-    for identifier in sorted(before_claims.keys() - after_claims.keys()):
-        result.append(f"claim removed: {identifier}")
-    for identifier in sorted(after_claims.keys() - before_claims.keys()):
-        result.append(f"claim added: {identifier}")
+    for identifier in sorted((before_claims.keys() - after_claims.keys()) & after_registrations.keys()):
+        result.append(f"claim {identifier}: no longer in the elaborated export")
+    for identifier in sorted((after_claims.keys() - before_claims.keys()) & before_registrations.keys()):
+        result.append(f"claim {identifier}: now in the elaborated export")
     for identifier in sorted(before_claims.keys() & after_claims.keys()):
         left, right = before_claims[identifier], after_claims[identifier]
-        if canonical_json(left.get("statement")) != canonical_json(right.get("statement")):
+        if left["statement"] != right["statement"]:
             result.append(f"claim {identifier}: elaborated statement changed")
-        elif canonical_json(left.get("premises")) != canonical_json(right.get("premises")):
-            result.append(f"claim {identifier}: elaborated premises changed")
-        if left.get("axioms") != right.get("axioms"):
-            result.append(f"claim {identifier}: actual axioms changed")
-        if left.get("scope") != right.get("scope") or left.get("kind") != right.get("kind"):
-            result.append(f"claim {identifier}: catalog association changed")
+        if left["premises"] != right["premises"]:
+            for index, (old, new) in enumerate(zip_longest(left["premises"], right["premises"]), 1):
+                if old != new:
+                    result.append(f"claim {identifier}: premise {index}: "
+                                  f"{_premise_description(old)} -> {_premise_description(new)}")
+        for field in ("axioms", "statement_dependencies"):
+            if left.get(field) != right.get(field):
+                label = "actual axioms" if field == "axioms" else "statement dependencies"
+                result.append(f"claim {identifier}: {label}: {_format_delta(left.get(field), right.get(field))}")
 
     before_declarations = _rows_by_id(before, ("declarations",), key="name_text")
     after_declarations = _rows_by_id(after, ("declarations",), key="name_text")
@@ -1039,14 +1142,12 @@ def differences(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
         ):
             result.append(f"definition {identifier}: semantic body or owned dependency changed")
 
-    for label in ("allowed_axioms", "runtime_partial_loops", "import_policy", "import_graph",
-                  "ironwood_certificate_axioms"):
-        if canonical_json(before.get(label)) != canonical_json(after.get(label)):
+    for label in ("import_policy", "import_graph"):
+        if before.get(label) != after.get(label):
             result.append(f"{label.replace('_', ' ')} changed")
-    if canonical_json(before.get("configuration")) != canonical_json(after.get("configuration")):
-        result.append("configuration inputs changed")
+    result.extend(_policy_differences(before, after))
     if before.get("toolchain") != after.get("toolchain"):
-        result.append("toolchain changed")
+        result.append(f"toolchain: {_format_delta(before.get('toolchain'), after.get('toolchain'))}")
     return result
 
 
@@ -1162,6 +1263,24 @@ def read_contract(path: Path) -> dict[str, Any]:
     return value
 
 
+def _comparison(selected: dict[str, Any], expected_digest: str | None,
+                diff: list[str], violations: list[str]) -> ContractCheck:
+    selected_digest = selected["digest"]
+    expected = None if expected_digest is None else _required_string(expected_digest, "expected contract digest")
+    if expected is not None and expected != selected_digest:
+        violations.append(
+            f"external expected digest {expected} does not match selected contract {selected_digest}"
+        )
+    return ContractCheck(
+        ok=not diff and not violations,
+        differences=diff,
+        violations=sorted(violations),
+        expected_digest=expected,
+        selected_digest=selected_digest,
+        expected_digest_used=expected is not None,
+    )
+
+
 def check(
     root: Path,
     catalog: dict[str, Any],
@@ -1172,24 +1291,55 @@ def check(
     """Compare without writing contract data or refreshing any expectation."""
     candidate = propose(root, catalog, export)
     selected = read_contract(selected_contract)
-    selected_digest = selected["digest"]
-    expected = None if expected_digest is None else _required_string(expected_digest, "expected contract digest")
     diff = differences(selected, candidate)
-    violations = list(candidate["integrity"]["violations"])
-    if expected is not None and expected != selected_digest:
-        violations.append(
-            f"external expected digest {expected} does not match selected contract {selected_digest}"
-        )
-    if not diff and selected_digest != candidate["digest"]:
+    if not diff and selected["digest"] != candidate["digest"]:
         diff.append("structured current contract digest changed")
-    return ContractCheck(
-        ok=not diff and not violations,
-        differences=diff,
-        violations=sorted(violations),
-        expected_digest=expected,
-        selected_digest=selected_digest,
-        expected_digest_used=expected is not None,
-    )
+    return _comparison(selected, expected_digest, diff, list(candidate["integrity"]["violations"]))
+
+
+def consistency(catalog: dict[str, Any], selected_contract: Path,
+                expected_digest: str | None = None) -> ContractCheck:
+    """Compare registrations and measured pins only; no elaboration or writes."""
+    selected = read_contract(selected_contract)
+    requirements = selected["requirements"]
+    before, current = _registrations(requirements["rules"]), _registrations(catalog["rules"])
+    diff = _registration_differences(before, current)
+    diff.extend(_role_differences(requirements.get("theorem_roles", ()), catalog.get("theorem_roles", ())))
+
+    claims = _rows_by_id(selected, ("claims",))
+    binding = selected["binding"]["claims"]
+    violations = list(selected["integrity"]["violations"])
+    if sorted(binding) != sorted(claims) or len(claims) != len(selected["claims"]):
+        violations.append("selected claim records disagree with the claim binding")
+    # A claim present only in stored catalog metadata is not an elaborated claim.
+    for identifier in sorted(before.keys() - claims.keys()):
+        violations.append(f"selected registration has no elaborated claim: {identifier} ({before[identifier]['declaration']})")
+    for identifier in sorted(claims.keys() - before.keys()):
+        violations.append(f"selected elaborated claim has no stored registration: {identifier}")
+    declarations = set(selected["binding"]["declarations"])
+    for identifier in sorted(before.keys() & claims.keys()):
+        row = claims[identifier]
+        if row.get("declaration") not in declarations:
+            violations.append(f"selected claim {identifier} has no bound declaration: {row.get('declaration')}")
+        registration = before[identifier]
+        if any(row.get(field) != registration[field] for field in _CLAIM_FIELDS):
+            violations.extend(_keyed_differences(
+                f"selected claim {identifier} disagrees with stored registration on",
+                {field: row.get(field) for field in _CLAIM_FIELDS},
+                {field: registration[field] for field in _CLAIM_FIELDS},
+            ))
+
+    pins = _normalise_configuration_inputs(catalog)
+    policy: dict[str, Any] = {"configuration": {"inputs": pins or {}}}
+    # Without an explicit catalog policy these allowances are observed by
+    # propose, not known without elaboration.
+    policy["allowed_axioms"] = (_normalise_allowed_axioms(catalog, {}) if "allowed_axioms" in catalog
+                                else selected["allowed_axioms"])
+    if "ironwood_certificate_axioms" in catalog:
+        policy["ironwood_certificate_axioms"] = catalog["ironwood_certificate_axioms"]
+    policy["runtime_partial_loops"] = sorted(catalog.get("runtime_partial_loops", ()))
+    diff.extend(_policy_differences(selected, policy))
+    return _comparison(selected, expected_digest, diff, violations)
 
 
 def apply(path: Path, candidate: Mapping[str, Any]) -> None:

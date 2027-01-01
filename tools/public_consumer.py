@@ -439,7 +439,7 @@ _SAPLING_CERT_TARGET = "sapling_setup_certificate_client"
 _SAPLING_CERT_NATIVE_TARGET = "sapling_setup_certificate_accelerated"
 _SAPLING_CERT_TARGETS = {_SAPLING_CERT_TARGET, _SAPLING_CERT_NATIVE_TARGET}
 _CERTIFICATE_LINK_FILES = ("setup_pairing.o", "libsapling_setup.a")
-_SAPLING_CERT_IMPORT = "Zcash.Pools.Sapling.Circuit.HistoricalSetupCertificate"
+_SAPLING_CERT_IMPORT = "Zcash.Pools.Sapling.Circuit.HistoricalSetupOffline"
 _CERTIFICATE_FILES = ("spend.r1cs", "sapling-spend.params", "phase1radix2m17",
                       "output.r1cs", "sapling-output.params", "phase1radix2m13", "phase1radix2m1")
 _NU8_LOCAL_SAPLING_TARGET = "nu8_local_sapling_client"
@@ -718,14 +718,40 @@ def _stage_input(source: Path, destination: Path) -> dict:
     return {"path": str(destination), "sha256": _hash(destination), "bytes": destination.stat().st_size}
 
 
-def _run_sapling_certificate(binary: Path, consumer: Path, timeout: int) -> dict:
+def _sapling_execution_boundary(native: bool) -> dict:
+    return {"mode": "ffi-accelerated" if native else "lean-reference",
+            "evidence": "compiled-execution-observation",
+            "ffi_contracts": ["sapling-packed-pairing-equals-lean"] if native else []}
+
+
+def _check_sapling_setup_output(output: str, role: str, files: tuple[str, ...],
+                                inputs: dict, boundary: dict) -> None:
+    matrix, params, radix, radix_one = files
+    def described(path):
+        return {"path": path, "sha256": inputs[path]["sha256"]}
+    expected = {"schema": "zpoon-offline-setup-observation-v1", "check": "selected-association",
+                **boundary, "role": role, "outcome": "passed",
+                "inputs": {"matrix": described(matrix), "parameters": described(params),
+                           "phase1_radix": described(radix) | {"exponent": {"spend": 17, "output": 13}[role]},
+                           "phase1_radix_one": described(radix_one) | {"exponent": 1}}}
+    actual = json.loads(output, object_pairs_hook=unique)
+    if actual != expected or any(type(actual["inputs"][key]["exponent"]) is not int
+                                 for key in ("phase1_radix", "phase1_radix_one")):
+        raise ValueError(f"Sapling setup {role}: observation disagrees with mode, contract or original inputs")
+
+
+def _run_sapling_certificate(binary: Path, consumer: Path, timeout: int, inputs: dict, boundary: dict) -> dict:
     observations = {}
     for role, offset in (("spend", 0), ("output", 3)):
-        print(f"linked Sapling setup certificate: {role}", flush=True)
+        print(f"linked Sapling setup {boundary['mode']}: {role}", flush=True)
         args = _CERTIFICATE_FILES[offset:offset + 3] + (_CERTIFICATE_FILES[-1],)
-        observations[role] = _run_expected(binary, consumer, f"Sapling setup {role} certificate",
-                                           f"certified role={role}", timeout, role, *args)
-        print(observations[role]["output"], flush=True)
+        start = time.monotonic()
+        result = _run([str(binary), role, *args], consumer, offline=True, timeout=timeout, capture_stdout=True)
+        elapsed = _elapsed_ms(start)
+        output = result.stdout.strip()
+        _check_sapling_setup_output(output, role, args, inputs, boundary)
+        observations[role] = {"elapsed_ms": elapsed, "timeout_seconds": timeout, "output": output}
+        print(output, flush=True)
     return observations
 
 
@@ -913,10 +939,11 @@ def run_consumer(*, git_url: str | None = None, revision: str | None = None,
                         raise ValueError("original Sapling proof block changed during consumer execution")
                     observation["proof_block"] = proof_block_identity
                 elif target in _SAPLING_CERT_TARGETS:
-                    observation["linked"] = _run_sapling_certificate(
-                        binary, consumer, sapling_cert_timeout or _SAPLING_CERT_TIMEOUT)
                     native = target == _SAPLING_CERT_NATIVE_TARGET
-                    observation["certificate_evaluator"] = "native-pairing-substitution" if native else "lean"
+                    boundary = _sapling_execution_boundary(native)
+                    observation["certificate_execution"] = boundary
+                    observation["linked"] = _run_sapling_certificate(
+                        binary, consumer, sapling_cert_timeout or _SAPLING_CERT_TIMEOUT, certificate_inputs, boundary)
                     observation["certificate_inputs"] = certificate_inputs
                     observed_inputs = certificate_inputs
                     if native:

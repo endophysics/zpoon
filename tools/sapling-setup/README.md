@@ -104,33 +104,42 @@ The successful observation has `format: zpoon-sprout-setup-origin-v1` and `check
 * The reconstructed initial Bellman serialization is hashed and checked against the exact original transcript root. Each contribution uses the archived BLAKE2b-512 prefix and pairing `0.14.2`/rand `0.4.2` challenge map. Both its response ratio and its cumulative delta transition are checked. Intermediate proving keys are not in the original suffix; final H/L are checked independently at **every** slot against the initial one and final delta, not the upstream random linear combination.
 * Standalone Rust execution relies on the selected compiler, SDK BLS12-381 implementation and portable `blst` pairing equality; historical circuit capture relies on the archived compiler interface and recorder. The native JSON is an observation about the chosen bytes, not a Lean proof term, not execution of the logical Lean checker, and not a kernel-checked ground historical certificate. Neither execution establishes general recorder/compiler correctness, ceremony honesty/erasure, or knowledge extraction.
 
-### Compiled Lean Sprout certificate
+### Offline Sprout Groth16 setup checker
 
-From the repository root, on Linux with the pinned Lean and Cargo caches,
-use the **same** directory `P` containing `sprout.r1cs`,
-`sprout-groth16.params`, `phase1radix2m21` and `phase1radix2m1`:
+From the repository root, build `sprout_setup_reference` normally with
+Lean. Build `sprout_setup_certificate` separately, on Linux with the
+pinned Lean and Cargo caches:
 
 ```sh
-python3 -B tools/sapling-setup/build-sprout-certificate "$OUT/lean-sprout"
+python3 -B tools/sapling-setup/build-sprout-certificate --mode lean-reference "$OUT/lean-sprout"
+python3 -B tools/sapling-setup/build-sprout-certificate --mode ffi-accelerated "$OUT/lean-sprout"
+"$OUT/lean-sprout/sprout_setup_reference" --controls
 "$OUT/lean-sprout/sprout_setup_certificate" --controls
-"$OUT/lean-sprout/sprout_setup_certificate" "$P"
 ```
 
-This opt-in link is separate from transaction validation. Lean executes
-`HistoricalSetup.certifyFiles` and passes the returned dependent file
-certificate directly to `CertifiedCircuit.ofFileCertificate`, including
-recognition of the ordered JoinSplit circuit. The type-level soundness
-results describe the logical checker. The run additionally trusts the
-selected file bytes, compiler/runtime, native representation conversions,
-accelerated group, field, hash and pairing operations and their agreement
-with those definitions. See the exact link symbols in
-`build-sprout-certificate` and `lean_sprout.c`. The controls check the ABI
-and small equations only. Do not treat them, the challenge transcript,
-the separate Rust scan or a printed success line as a reusable proof term.
-The full run is expensive. It is not a kernel proof over embedded bytes,
-ceremony honesty or an extractor for historical private witnesses.
+For the expensive selected setup check, either executable takes a directory
+containing `sprout.r1cs`, `sprout-groth16.params`, `phase1radix2m21` and
+`phase1radix2m1`, or those four original paths in that order. Both check
+the setup association and recognize the same ordered JoinSplit artifact.
+Use `CertifiedCircuit.loadReference` with `SetupInputFiles` to consume the
+dependent result in Lean, not the command's stdout.
 
-### Optional compiled Lean pairing comparison
+The reference executable uses Lean pairing and does not link the Sprout
+wrappers. The accelerated executable additionally assumes that the C/Rust
+projective pairing, field arithmetic, subgroup tests, point encoding,
+SHA-256 and BLAKE2b-512 implement the corresponding Lean operations,
+including the Lean ABI. The linker wrappers act throughout that executable;
+there is no reference switch inside it. The printed JSON identifies the
+mode, foreign contracts, role and original input identities. It is a
+compiled observation, not a kernel-checked certificate, a claim of
+ceremony honesty or knowledge, or execution of the separate Rust scanner.
+
+The bounded controls require genuine finite/infinity pairing positives and
+negatives and check a synthetic two-slot basis before and after a finite
+point substitution. Accelerated mode also runs the linked ABI controls.
+These observations do not establish universal agreement with Lean.
+
+### Offline Sapling setup checkers
 
 The integrated source includes `lean_pairing.c` and `libsapling_setup.a` for the **offline** Lean checker only. Build the archive and shim explicitly; the portable logical checker and kernel proof do not depend on these C symbols. The compiled caller substituting the extern trusts the numeric equality of the two pairing evaluations after canonical Jacobian conversion. The primitive consumes exactly 864 bytes of big-endian `G1, G2, G1, G2` coordinates in XYZ order, Fp2 c1 before c0, and recognizes zero Z as identity. The caller admits the subgroup points; the primitive is not a wire admission interface. The shim uses a borrowed byte array and ignores the borrowed logical fallback.
 ```sh
@@ -141,4 +150,16 @@ LEAN_PREFIX=$(cd lean && lean --print-prefix)
 cc -O2 -Wall -Wextra -Werror -I"$LEAN_PREFIX/include" -c "$T/lean_pairing.c" -o "$OUT/setup_pairing.o"
 ```
 
-Link `setup_pairing.o` and then `target/release/libsapling_setup.a` with the host's ordered `native-static-libs` flags. On the pinned Darwin arm64 build these were `-liconv -lSystem -lc -lm`; obtain the Linux flags from the on-host command rather than using Darwin's flags. The focused ABI control compares independently evaluated pairings on nonunit Jacobian G1/G2 coordinates, one changed equation and the two different identity sides. Do not add these objects to any consensus acceptance worker.
+Link `setup_pairing.o` and then `target/release/libsapling_setup.a` into
+`sapling_setup_certificate_accelerated`, with the host's ordered
+`native-static-libs` flags. On the pinned Darwin arm64 build these were
+`-liconv -lSystem -lc -lm`; obtain the Linux flags from the on-host command.
+Use the normal `sapling_setup_certificate_client` target for Lean reference
+execution. Both accept `--controls` or `spend|output MATRIX PARAMS
+PHASE1_RADIX PHASE1_M1`. The selected radix is m17 for Spend and m13 for
+Output; m1 is a distinct common input. Both print mode-tagged observations.
+Only accelerated mode assumes that the packed pairing primitive agrees
+with Lean. The common bounded pairing and radix controls exercise both
+verdicts; the accelerated control also distinguishes the linked packed
+primitive from its logical fallback. Do not link these objects into any
+consensus acceptance worker.

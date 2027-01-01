@@ -20,6 +20,91 @@ python3 -B tools/zpoon.py query --upgrade "$UPGRADE" --missing
 python3 -B tools/zpoon.py query --upgrade "$UPGRADE" --semantics --missing
 ```
 
+For a single original operation, inspect the route instead of treating a
+theorem or native worker as proof of the whole validator:
+
+```sh
+OP=operation:validation:sprout-original-calls
+python3 -B tools/zpoon.py query --operation "$OP" --report routes
+python3 -B tools/zpoon.py query --operation "$OP" --route hybrid --report availability
+python3 -B tools/zpoon.py query --report exclusions
+python3 -B tools/zpoon.py query --report evidence
+```
+
+`--report directions` separates realization, both refinement directions,
+scoped equivalence, state preservation and session composition. A theorem
+scoped to an operation or component cannot establish a sibling route's
+whole-validator correspondence. `--report adoption` identifies public
+entrypoints and the scope in which they consume a result. Selected theorem
+axioms are formal dependencies, not runtime receipts. `--report gaps` keeps
+missing implementation, proof direction, fixed artifact and runtime trust,
+application assumptions, excluded behavior, and unexecuted evidence
+separate. No rule total is a completeness denominator. Some whole source
+containers have no completed disposition, and a reviewed container may
+still have unindexed portions.
+
+### Evidence freshness
+
+A required scenario or coverage plan is not a recorded execution.
+`query --report evidence --observations REPORT` checks the existing
+observation format against the selected contract, source closure, toolchain,
+actual input/executable/receipt files, and required scenario families.
+An observation of a configured profile alone does not establish that a
+particular local, hybrid or comparison worker was used. Record the exact
+invocation/route and profile, input, and executable identities for any new
+worker evidence. Offline reference/FFI setup results are compiled
+observations, not kernel proof artifacts, and do not qualify per-block
+validation.
+
+The report separately labels records from the existing
+[delivery applicability metadata](../maintenance/applicability.json).
+Original executions retain their original bindings; rereading original
+receipts is reconsumption, not fresh execution. An unchanged-dependency
+reuse decision needs an explicit impact argument at the selected source,
+configuration, route and tools for the claim being carried forward;
+the report retains the delivery's argument and scope rather than
+revalidating it against the current tree. Unavailable inputs and work
+not run are separate. Regenerating this document or a selected contract
+does not refresh old receipts. A proof-only change does not by itself
+require a rerun of an otherwise unchanged native workload.
+
+## Experimental NU8 source assessment
+
+Read-only assessment of `experimental/nu8` at
+`64cc57f2b8d9f553584d73fc4cf386e9e00624a7`, compared to the main delivery
+base `facb98d9e52f93f50e61f283c5534f7f218a5b24` (common ancestor
+`a36fc3b908c2c08dc737a4a6c1576077ced35bb4`). The branch was read from its
+own Git objects, not from main's NU8 documentation. The Lean toolchain and
+Zebra gitlink are unchanged between those revisions; the Lake build and
+selected integrity contracts differ. The shared stable `Zcash` umbrella is
+unchanged between those tips and does not export the NU8 modules. Main's
+historical checks stop at configured NU7; its NU8 registry is metadata
+and its supported historical route refuses NU8.
+
+| Dimension | Experimental branch at this revision |
+|---|---|
+| Source and applicability | `Zcash.Network.NU8` keeps draft ZIP 248/280 metadata (unpublished Mainnet, proposed Testnet 4,726,000) separate from the configured overlay. `Experimental/NU8/Policy/SelectionSpec.lean` selects an explicit activation, exclusive successor bound if present, original parent/header and old history root. V5/V6/V7 are checked in the supported modern interval with V7-specific bundle and sighash policy. Sprout JoinSplits and Sapling/Orchard coinbase are not admitted there; historical blocks on the same path use the historical rules. No activation or deployment on a public chain is inferred. |
+| Construction and direction | `Experimental/NU8/Acceptance/Admissibility.lean` defines `Prescription.after`, `RawTransition` and `ScopedProgress` separately; indexed source realization in `NU8SourceAction*` and `NU8SourceSapling*` feeds the original proof and signing sites. `NU8LateWorker.lean` connects supported reached refusals to the selected worker under explicit stage services. This is not a proof of every malformed or unsupported path. |
+| Adoption and composition | `NU8SelectionMain.lean` invokes the selected worker with the local Action checker. `NU8SourceOpening.lean` binds raw genesis, historical input positions and key selection to startup. `selector_worker_concrete_source_session` and `selector_worker_concrete_recorded_source_session` (`NU8SelectionSessionConcrete.lean`) follow actual retained commands and reached stops; the latter retains the same live owner's reached debit history. The supplied host includes file and ordered attempt effects, not a guarantee of persistence or future availability. |
+| Local, hybrid, positional, comparison | The branch's `nu8_acceptance` and `nu8_selection` are opt-in. Dedicated local checks the covered original historical and modern operations in process; dedicated hybrid retains ordered historical kind-3 PHGR only. Positional defaults and optional comparison retain their selected native authorization, header, recovery or tree operations. Component-only comparison cannot override local failure or establish a consensus negative on disagreement. |
+| Residual boundary | The branch separates selected keys and deployment, compiled host and reached service conditions, and finite eligible selection from accepted public ancestry. Individual and audit modes still check every applicable SpendAuth. Only conditional V7 Ironwood SpendAuth can skip individuals on eligible positives; the charged bad-event/owner/entropy/transport premises are separate from valid-input progress. The original proof and Binding still run. Installed private-state monetary conclusions need extraction, binding, authenticated starting inventory and backing; public accounting does not observe private openings. |
+| Evidence | Source inspection and Git comparison only. No branch elaboration, verification run, binary, offline checker, public activation evidence or axioms census was re-established. No main receipt was attributed to this branch. |
+
+The branch model has 289 operation registrations (252 shared IDs with the
+base, 37 branch-only and six base-only); seven shared operation records
+differ. The branch has 1,819 claim registrations, of which 508 IDs are
+branch-only and 26 base IDs are absent from the branch. Its stored
+contract lists 1,756 claims at selected digest
+`dc0f01ec343f2eb28b6364846b626f3d99f57db7596c7ab9d3564d3e01451eb9`;
+63 branch registrations are not in that selection. These are stored-source
+counts, not a current elaborated audit. Shared
+IDs do not imply identical executable dependencies. The branch adds
+mixed V7/PQ and active-value economics and their live selection proofs;
+it also changes shared historical sources. It neither inherits the
+main delivery's new proofs by name nor qualifies main's stable route.
+
+## Source and execution boundaries
+
 Record the pinned authority, every affected provision, and any deliberate
 disagreement with the native reference. Identify the selected branch,
 activation parameters, applicable predecessor, and first unsupported

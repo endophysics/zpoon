@@ -3,6 +3,46 @@
 Run commands from the repository root unless noted otherwise. See
 [native check setup](native-checks.md) for toolchains, inputs, and corpus generation.
 
+## Typed local command effects
+
+An `Except.ok` publication is not a commitment. Inspect `committed`,
+`refusal`, `progress`, `installed` and `delivery` together. The public
+[session theorem](../lean/Zcash/Validator/Historical/Session.lean) uses
+the actual public IO calls, including the error arms. Its scope is the
+closed list of supplied cases, not every possible defect or host failure.
+No rule relies on the spelling of a diagnostic string.
+
+| Reached case | Installed state and retained data | Counters, ownership and delivery |
+|---|---|---|
+| Raw genesis | Original genesis at rank zero | Live owner; generation zero. The selected keys are fixed in the canonical specialization. |
+| Read, missing rank, local residual, stale token, wrong receipt mode or caller bounds | Same index. A ready local residual is empty; a nonempty external receipt list is not a local verdict. | No command report. In particular a foreign or stale capability is not a negative consensus result. |
+| Undecodable bytes, repeated notice or already checked rank | No new notice or edge. A repeated notice uses its existing ordinal; checking an occupied rank is a duplicate. | `ReportOnly` keeps the selection session, rank and nomination; reported progress zero. |
+| Fresh receipt, then successful validation | Register a notice; retain the exact child of its parent without installing it. A checked side tip can compete later. | Reacquire current coordinates after book changes. Validation reports no publication and zero replacement progress. |
+| Reached semantic refusal, time deferral, context failure or zero attempt quota | Keep incumbent, ranks, notices and limits. Record the reached cause at the submitted ordinal. Only the applicable semantic cases exclude an allowed successor. | `RefusedAt`: generation and revision each advance once; the saved slot may remain but old coordinates are stale. Zero progress. |
+| Mandatory receipt, election, configuration, rewind or validation storage refusal | Keep incumbent, tips, notices, limits and prior refusal history. No pending candidate becomes checked. A denied attempt and a denied final decision are distinct. | Generation advances once; revision unchanged. Clear the saved ticket. Report no commit and zero progress. |
+| Election or policy refusal | Compare only eligible retained paths. Election returns the greatest-work ticket; refusal leaves the book and clears the slot. A denied rewind does not install. | A new nomination replaces the old token even for the same winner. Policy refusal is not invalidity. |
+| Private replacement stopped after `k` successful blocks | Retain the old incumbent, tips and notices, including on failure of the next mandatory append. No suffix of the private replacement becomes active. | `InterruptedAt`: progress `k`, generation advances by `k + 1`, same revision, saved ticket cleared. |
+| Final publication decision not sealed | Entire replacement withheld even after every private check. | `WithheldAt`: progress is the full suffix length. Retire the generation past the old one and by at least the private progress, same revision, no ticket. |
+| Committed publication, including optional sink failure | Install the nominated winner at its actual cut, with the original ordered suffix. Retained comparison data survives. `current` and `observe` read this state. | New generation and exact installed rank/revision. Full progress. Incomplete delivery records the report without rollback. |
+| Configuration or permitted rewind | Configuration changes limits, not the incumbent. Rewind restores the selected ancestor, keeping retained tips. Equal height does not commit a change. | Configuration increments revision. Rewind increments generation even at equal height and keeps revision. |
+| Checkpoint and reopen | Move the book, provider, rank, observation and sink through a checked cut. Do not copy a caller snapshot. | Old handle and then cut are spent. The new owner has no saved ticket; fresh-key separation prevents old submissions being used. |
+| Handle or cut close | Release the owned cell even when a modeled cleanup fails. | Repeated close succeeds; using a spent cell fails closed under the primitive release contract. |
+
+`ReportedAt` advances the invocation once, records the actual command,
+generation, commit bit, progress and delivery, and preserves the previous
+incomplete marker unless this delivery is itself incomplete. A checked
+prefix, a returned error and a committed state with missing output have
+different continuation certificates. `install_committed_replay` identifies
+the winning comparison and replay from the actual committed return;
+`install_returned_at` ties it to a live index under the reached host laws.
+
+Sequential memory, allocation, reference identity, mutex operations,
+private work budgets, reached storage, report and cleanup services remain
+assumptions. No claim is made for concurrent reentry, process termination,
+allocation failure outside that model, unmodeled cleanup exceptions,
+crash recovery or durable storage. The typed results cover historical
+V1–V6 through configured NU7, not NU8 or full hybrid completeness.
+
 ## Historical branch controller
 
 [Branch.lean](../examples/downstream/Branch.lean) replaces a retained suffix using
@@ -309,6 +349,16 @@ rejections, and an unavailable worker or exhausted process budget supplies
 no consensus verdict. See [the concrete proof and acceptance API](ironwood.md).
 
 ### Historical Sapling setup association
+
+Use `sapling_setup_certificate_client` or `sprout_setup_reference` for
+Lean pairing without the setup substitutions. The accelerated Sapling
+client uses the linked packed-pairing implementation; the GNU-linked
+`sprout_setup_certificate` also assumes the wrapped arithmetic, encoding,
+subgroup, hash and ABI controls. A `zpoon-offline-setup-observation-v1`
+receipt distinguishes execution modes and binds the matrix, parameters,
+role-specific phase-one radix and separate radix-one input. Neither mode's
+stdout is a proof term. Agreement on controls is not universal FFI
+correctness or evidence of honest ceremony execution.
 
 `SaplingEquationCircuit.selection keys artifact` fixes the concrete setup
 relation for both proof roles. It is not a predicate the verifier caller

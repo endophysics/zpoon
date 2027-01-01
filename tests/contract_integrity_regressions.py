@@ -304,7 +304,10 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
             }
         ]
         after = self.proposed(catalog(), changed)
-        self.assertIn("claim claim.acceptance: elaborated statement changed", integrity.differences(before, after))
+        delta = integrity.differences(before, after)
+        self.assertIn("claim claim.acceptance: elaborated statement changed", delta)
+        self.assertTrue(any(line.startswith("claim claim.acceptance: premise 1: <absent> -> instImplicit Prop")
+                            for line in delta))
 
     def test_rule_and_its_scenario_cannot_disappear_from_selected_contract(self):
         before = self.proposed(catalog(), export())
@@ -320,22 +323,22 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         self.assertIn("operation removed: operation.coinbase", differences)
         self.assertIn("rule removed: rule.acceptance", differences)
         self.assertIn("scenario removed: scenario.reject", differences)
-        self.assertIn("claim removed: claim.acceptance", differences)
+        self.assertIn("claim removed: claim.acceptance (Zcash.Proofs.acceptance, rule.acceptance, soundness)", differences)
 
     def test_ironwood_certificate_trust_is_exact_and_owned(self):
-        axiom = 'CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1'
-        endpoint = 'Zcash.Primitives.Ironwood.Input.check_iff'
+        axiom = 'Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1'
+        endpoint = 'Zcash.Primitives.Ironwood.Deployment.key'
         environment = export()
         theorem = declaration(endpoint, 'thm', constant('Prop'), axioms=(axiom,))
-        theorem['home_module'] = 'Zcash.Primitives.Ironwood.Invocation'
+        theorem['home_module'] = 'Zcash.Primitives.Ironwood.Deployment'
         environment['declarations'].append(theorem)
-        environment['axiom_modules'] = {axiom: 'CompElliptic.Curves.PastaOrder'}
+        environment['axiom_modules'] = {axiom: 'Ironwood.Snark.Keygen.Certificate'}
         selected = {**catalog(), 'ironwood_certificate_axioms': {endpoint: [axiom]}}
         self.assertEqual(self.proposed(selected, environment)['integrity']['violations'], [])
         environment['axiom_modules'][axiom] = 'Zcash.Other'
         self.assertTrue(any('unapproved module' in problem
                             for problem in self.proposed(selected, environment)['integrity']['violations']))
-        environment['axiom_modules'][axiom] = 'CompElliptic.Curves.PastaOrder'
+        environment['axiom_modules'][axiom] = 'Ironwood.Snark.Keygen.Certificate'
         theorem['axioms'] = []
         self.assertTrue(any('allowance differs' in problem
                             for problem in self.proposed(selected, environment)['integrity']['violations']))
@@ -349,16 +352,16 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
 
     def test_bridge_certificate_trust_does_not_follow_reassigned_claims(self):
         from zpoon import _certificate_claims
-        axiom = 'CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1'
-        owner = 'Zcash.Pools.Orchard.Statement.Ironwood'
-        endpoints = [owner + '.poseidonCompatible', owner + '.concreteNullifier']
+        axiom = 'Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1'
+        owner = 'Zcash.Validation.Historical.Ironwood.FormalUse'
+        endpoints = [owner + '.poseidonAlternatives', owner + '.alternatives']
         document, environment = catalog(), export()
         certificates = {name: [axiom] for name in endpoints}
         document['ironwood_certificate_axioms'] = certificates
-        environment['axiom_modules'] = {axiom: 'CompElliptic.Curves.PastaOrder'}
+        environment['axiom_modules'] = {axiom: 'Ironwood.Snark.Keygen.Certificate'}
         for name in endpoints:
             theorem = declaration(name, 'thm', constant('Prop'), axioms=(axiom,))
-            theorem['home_module'] = owner + '.Poseidon'
+            theorem['home_module'] = 'Zcash.Validation.Historical.Ironwood.Formal'
             environment['declarations'].append(theorem)
         claim = document['rules'][0]['claims'][0]
 
@@ -367,10 +370,17 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
             document['allowed_axioms']['claims'] = _certificate_claims(document['rules'], certificates)
             return self.proposed(document, environment)['integrity']['violations']
 
-        bridge = 'claim:orchard:poseidon-compatible'
+        bridge = 'claim:orchard:accepted-concrete-nullifier'
         self.assertEqual(violations(bridge, endpoints[0]), [])
         for identifier, endpoint in [(bridge, endpoints[1]), ('claim:orchard:poseidon-schedule', endpoints[0])]:
             self.assertIn(f'claim {identifier} uses unallowed axioms: {axiom}', violations(identifier, endpoint))
+
+    def test_pasta_order_cannot_reenter_the_native_certificate_policy(self):
+        for owner in ('Pallas.q_nsmul_Gpt', 'Vesta.p_nsmul_Gpt'):
+            axiom = 'CompElliptic.Curves.Pasta.' + owner + '._native.native_decide.ax_1_1'
+            selected = {**catalog(), 'ironwood_certificate_axioms': {'Zcash.Primitives.Ironwood.Input.check_iff': [axiom]}}
+            with self.assertRaisesRegex(integrity.IntegrityError, 'invalid Ironwood native certificate allowance'):
+                self.proposed(selected, export())
 
     def test_real_forbidden_import_path_is_rejected(self):
         policy = {
@@ -672,7 +682,10 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         self.assertFalse(baseline["integrity"]["violations"])
         document["theorem_roles"][0]["source_predicates"] = ["Zcash.Proofs.acceptance"]
         changed = self.proposed(document, environment)
-        self.assertIn("theorem role metadata changed", integrity.differences(baseline, changed))
+        delta = integrity.differences(baseline, changed)
+        self.assertTrue(any(line.startswith("theorem role operation.coinbase / claim.acceptance:")
+                            and '["Zcash.Spec.semanticGuard"]' in line and '["Zcash.Proofs.acceptance"]' in line
+                            for line in delta))
         self.assertIn("theorem role 0 endpoint Zcash.Proofs.acceptance is absent from elaborated "
                       "statement for claim.acceptance", changed["integrity"]["violations"])
 
@@ -691,12 +704,86 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
             baseline["configuration"],
             {"inputs": {"tools/config_generator.py": "0" * 64}},
         )
-        self.assertIn("configuration inputs changed", integrity.differences(baseline, changed))
+        self.assertIn(f'configuration input tools/config_generator.py: "{"0" * 64}" -> "{"1" * 64}"',
+                      integrity.differences(baseline, changed))
 
         invalid = catalog()
         invalid["configuration_inputs"] = {"../generated.py": "0" * 64}
         with self.assertRaisesRegex(integrity.IntegrityError, "unsafe path"):
             self.proposed(invalid, export())
+
+    def test_consistency_rejects_registration_and_pin_drift_without_reselection(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "contract.json"
+            matched = catalog()
+            pin = "lean/lakefile.toml"
+            matched["configuration_inputs"] = {pin: "a" * 64}
+            selected = self.proposed(matched, export())
+            integrity.apply(path, selected)
+            original = path.read_bytes()
+            self.assertTrue(integrity.consistency(matched, path, selected["digest"]).ok)
+            result = integrity.consistency(matched, path, "f" * 64)
+            self.assertFalse(result.ok)
+            self.assertTrue(any("external expected digest" in line for line in result.violations))
+
+            current_registration = dict(matched["rules"][0]["claims"][0])
+            matched["rules"][0]["claims"] = []
+            result = integrity.consistency(matched, path)
+            self.assertFalse(result.ok)
+            self.assertIn("claim removed: claim.acceptance (Zcash.Proofs.acceptance, rule.acceptance, soundness)",
+                          result.differences)
+
+            matched["rules"][0]["claims"] = [dict(current_registration, id="claim.additional"), current_registration]
+            result = integrity.consistency(matched, path)
+            self.assertFalse(result.ok)
+            self.assertIn("claim added: claim.additional (Zcash.Proofs.acceptance, rule.acceptance, soundness)",
+                          result.differences)
+
+            matched["rules"][0]["claims"] = [current_registration]
+            matched["configuration_inputs"][pin] = "b" * 64
+            result = integrity.consistency(matched, path)
+            self.assertFalse(result.ok)
+            self.assertIn(f'configuration input {pin}: "{"a" * 64}" -> "{"b" * 64}"', result.differences)
+            self.assertEqual(original, path.read_bytes())
+
+    def test_consistency_rejects_relabelled_claim_and_direction(self):
+        document = catalog()
+        environment = export(theorem_type=constant("Zcash.Spec.semanticGuard"))
+        environment["declarations"][-1]["dependencies"]["type"] = ["Zcash.Spec.semanticGuard"]
+        document["theorem_roles"] = [{
+            "operation": "operation.coinbase", "claim": "claim.acceptance",
+            "role": "source_to_executable", "direction": "reverse",
+            "source_predicates": ["Zcash.Spec.semanticGuard"], "executable_predicates": [],
+        }]
+        selected = self.proposed(document, environment)
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "contract.json"
+            integrity.apply(path, selected)
+            document["theorem_roles"][0].update(role="executable_to_source", direction="forward")
+            document["rules"][0]["claims"][0].update(declaration="Zcash.Proofs.other", scope="unrestricted")
+            result = integrity.consistency(document, path)
+            self.assertFalse(result.ok)
+            self.assertIn('claim claim.acceptance: catalog declaration: "Zcash.Proofs.acceptance" -> "Zcash.Proofs.other"',
+                          result.differences)
+            self.assertIn('claim claim.acceptance: catalog scope: "configured" -> "unrestricted"', result.differences)
+            self.assertTrue(any(line.startswith("theorem role operation.coinbase / claim.acceptance:")
+                                and '"direction":"reverse"' in line and '"direction":"forward"' in line
+                                for line in result.differences))
+
+    def test_consistency_rejects_selected_registration_without_elaborated_row(self):
+        document = catalog()
+        selected = self.proposed(document, export())
+        # Leave the selected catalog registration and claim binding intact, but
+        # produce an internally hashed selection with no elaborated claim.
+        selected["claims"].clear()
+        selected["digest"] = integrity.digest({key: value for key, value in selected.items() if key != "digest"})
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "contract.json"
+            integrity.apply(path, selected)
+            result = integrity.consistency(document, path)
+            self.assertFalse(result.ok)
+            self.assertIn("selected registration has no elaborated claim: claim.acceptance (Zcash.Proofs.acceptance)",
+                          result.violations)
 
 
 if __name__ == "__main__":

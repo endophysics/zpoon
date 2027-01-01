@@ -217,8 +217,13 @@ root = "Tests.SaplingBoundary"
 name = "sapling_setup_admission"
 root = "Tests.SaplingSetupCertificate"
 
+# Normal Lean build, without the Linux foreign primitive replacements.
+[[lean_exe]]
+name = "sprout_setup_reference"
+root = "Zcash.Pools.Sprout.Circuit.HistoricalSetupReference"
+
 # Build only through tools/sapling-setup/build-sprout-certificate: this opt-in
-# target has native primitive contracts and is not linked into other targets.
+# target has foreign primitive contracts and is not linked into other targets.
 [[lean_exe]]
 name = "sprout_setup_certificate"
 root = "Zcash.Pools.Sprout.Circuit.HistoricalSetupMain"

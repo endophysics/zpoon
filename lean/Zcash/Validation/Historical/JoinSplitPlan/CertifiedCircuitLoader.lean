@@ -1,11 +1,13 @@
 module
 
 public import Zcash.Validation.Historical.JoinSplitPlan.SelectedCircuit
+public import Zcash.Pools.SetupInputFiles
 
 @[expose] public section
 
 namespace Zcash.Validation.Historical.JoinSplitPlan.CertifiedCircuit
 
+open Zcash.Pools (SetupInputFiles)
 open Zcash.Pools.Sprout.Circuit
 open Zcash.Pools.Sapling.Circuit.BellmanSetupPairing (Evaluator)
 
@@ -34,10 +36,16 @@ theorem ofFileCertificate_preserves {files : HistoricalSetup.FileCertificate} {c
 /-- Check the pinned files and recognize their circuit once, offline. File IO
 exceptions are separate from negative verdicts. A successful result can be
 reused in installed-proof and inventory reasoning without opening any files
-again. The evaluator is subject to the setup checker's exact pairing contract. -/
+again. A foreign evaluator must implement the exact pairing contract at runtime;
+the evaluator's Lean equation alone gives no such guarantee about compiled code. -/
 @[no_expose] def load (matrix params radix radixOne : System.FilePath) (eval : Evaluator := .lean) :
     IO (Except LoadError CertifiedCircuit) := do
   let files ← HistoricalSetup.certifyFiles matrix params radix radixOne eval
   return (files.mapError .setup).bind ofFileCertificate
+
+/-- Load the exact four file roles using Lean pairing. The caller needs no
+evaluator and this API does not import an accelerated executable or its output. -/
+@[no_expose] def loadReference (files : SetupInputFiles) : IO (Except LoadError CertifiedCircuit) :=
+  load files.matrix files.parameters files.phase1Radix files.phase1RadixOne .lean
 
 end Zcash.Validation.Historical.JoinSplitPlan.CertifiedCircuit

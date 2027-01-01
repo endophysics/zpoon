@@ -109,23 +109,10 @@ def _certificate_claims(rules: list[dict], certificates: dict) -> dict:
     # A declaration lock alone must not grant a claim permission to depend
     # on native evaluation. Select both the claim and its exact endpoint.
     bridges = {
-        "claim:orchard:poseidon-compatible": "Zcash.Pools.Orchard.Statement.Ironwood.poseidonCompatible",
-        "claim:orchard:concrete-nullifier-action": "Zcash.Pools.Orchard.Statement.Ironwood.concreteNullifier",
         "claim:orchard:accepted-concrete-nullifier": "Zcash.Validation.Historical.Ironwood.FormalUse.poseidonAlternatives",
         "claim:orchard:installed-concrete-nullifier": "Zcash.Chain.Historical.Lifecycle.composePoseidon",
-        "claim:action-local:installed-proof": "Zcash.Validation.Historical.Ironwood.historicalLocalIronwood_source",
-        "claim:action-local:historical-full-io": "Zcash.Runtime.Historical.RedJubjub.historicalLocalAuthorization_installed",
-        "claim:action-local:retained-full-io": "Zcash.Chain.Historical.Selection.publishLocalAuthorizationM",
-        "claim:action-local:full-authorization": "Zcash.Chain.Historical.Branch.validateWithLocalAuthorizationM_completed",
-        "claim:orchard:selected-check": "Zcash.Primitives.Ironwood.Selected.check_iff",
-        "claim:orchard:selected-proof-span": "Zcash.Primitives.Ironwood.Selected.Accepted.originalSpan",
-        "claim:orchard:selected-sdk-padding": "Zcash.Primitives.Ironwood.Selected.check_sdk_iff",
         "claim:historical-inventory:publication": "Zcash.Chain.Historical.Monetary.publishFullLocalState_of_authorizer",
-        "claim:action-local:actor-installed": "Zcash.Runtime.Historical.RedJubjub.historicalLocalIronwood_published",
-        # The native replay can retain a locally authorized incumbent prefix.
-        "claim:accounting:published-native": "Zcash.Chain.Historical.Monetary.publishNative",
         "claim:accounting:published-local": "Zcash.Chain.Historical.Monetary.publishFullLocal",
-        "claim:action-local:actor-retry": "Zcash.Runtime.Historical.RedJubjub.historicalLocalIronwood_retry",
     }
     return {claim["id"]: certificates[claim["declaration"]]
             for rule in rules for claim in rule["claims"]
@@ -184,24 +171,43 @@ def current_model(plain: dict, *, closure=None, closure_checkpoint: bool = False
     return model, changed.export
 
 
-def contract_model(plain: dict, modules: list[str], applications: list[str], vendor: dict, lean: dict) -> dict:
-    """Bind the same endpoint inventory for complete and changed-closure exports."""
+def _contract_policy_inputs(plain: dict, vendor: dict, lean: dict) -> dict:
+    """The source pins and trust policy shared by static and elaborated comparisons."""
     from ironwood.audit import public_checks
     endpoints = public_checks(ROOT / "lean")
     bindings = dict(plain.get("configuration_inputs", {}))
     bindings.update({"lean/vendor/" + name: sha for name, sha in vendor.items()})
-    for path in ("lean/lakefile.toml", "lean/lake-manifest.json", "lean/lean-toolchain",
+    for path in ("toolchains.lock.toml", "lean/lakefile.toml", "lean/lake-manifest.json", "lean/lean-toolchain",
                  "lean/Zcash/Meta/IronwoodAudit.lean", "tools/ironwood/audit.py", "tools/ironwood/check.py",
                  "tools/ironwood/prepare.py", "tools/ironwood/clients/LocalWorker.lean", VENDOR_LOCK.as_posix(),
                  IRONWOOD_AXIOMS.as_posix(), *(f"tools/ironwood/locks/{name}.json" for name in endpoints)):
         bindings[path] = identity(ROOT / path)["sha256"]
     certificate_axioms = offline_config.strict_json((ROOT / IRONWOOD_AXIOMS).read_text(encoding="utf-8"), IRONWOOD_AXIOMS)
     return {**plain, "configuration_inputs": bindings,
-            "import_policy": integrity.selected_import_policy(modules, applications),
             "allowed_axioms": {"global": lean["checking"]["permitted_axioms"],
                                "claims": _certificate_claims(plain["rules"], certificate_axioms)},
             "ironwood_certificate_axioms": certificate_axioms,
             "runtime_partial_loops": lean["checking"]["runtime_partial_loops"]}
+
+
+def contract_model(plain: dict, modules: list[str], applications: list[str], vendor: dict, lean: dict) -> dict:
+    """Bind the same endpoint inventory for complete and changed-closure exports."""
+    return {**_contract_policy_inputs(plain, vendor, lean),
+            "import_policy": integrity.selected_import_policy(modules, applications)}
+
+
+def select_contract(current: dict, exported: dict, candidate: dict) -> str:
+    """Explicitly select the reviewed candidate and check the written selection with the same live export."""
+    violations = candidate["integrity"]["violations"]
+    if violations:
+        raise ValueError("candidate violates integrity:\n- " + "\n- ".join(violations))
+    integrity.apply(CONTRACT, candidate)
+    result = integrity.check(ROOT, current, exported, CONTRACT, candidate["digest"])
+    if not result.ok:
+        raise ValueError("selected integrity contract failed:\n- "
+                         + "\n- ".join(result.differences + result.violations))
+    print("selected integrity contract checked against the live export", result.selected_digest)
+    return result.selected_digest
 
 
 def check_rust_layers(root: Path) -> None:
@@ -331,17 +337,64 @@ def _discrepancy_line(entry: dict) -> str:
     return f"- {label}: {entry['rationale']}{disposition}"
 
 
-def render_docs(model: dict, report: Path | None) -> str:
+def _coverage_observations(model: dict, report: Path, contract: str) -> tuple[dict, list[dict]]:
     statuses = {}
-    if report is not None:
-        rows = offline_config.strict_json(report.read_bytes(), report)["observations"]
-        for row in rows:
-            if row.get("scenario") in statuses:
-                raise ValueError("duplicate execution profile in observations")
-            statuses[row["scenario"]] = row
-        version = toolchain_identities(native=True)
-        source = source_closure(ROOT)
-        digest = integrity.read_contract(CONTRACT)["digest"]
+    for row in offline_config.strict_json(report.read_bytes(), report)["observations"]:
+        if row["scenario"] in statuses:
+            raise ValueError("duplicate execution profile in observations")
+        statuses[row["scenario"]] = row
+    version = toolchain_identities(native=True)
+    source = source_closure(ROOT)
+
+    def verify(row: dict) -> str:
+        if (row.get("contractSha256"), row.get("sourceSha256"), row.get("toolchains")) != (contract, source, version):
+            return "stale"
+        if row["status"] in {"blocked", "failed"}:
+            return row["status"]
+        return "fresh" if fresh_pass(row, contract=contract, source=source, toolchains=version) else "stale"
+
+    freshness = {key: verify(row) for key, row in statuses.items()}
+    observations = {}
+    for scenario in model["scenarios"]:
+        selector = scenario.get("selector") or scenario.get("gate")
+        row = statuses.get(selector)
+        workload = "bounded-control" if scenario.get("gate") else "bounded-verification"
+        if row is None or row.get("workload") != workload:
+            continue
+        status = freshness[selector]
+        counts = row.get("scenarios", {}).get(scenario["id"], {}) if status == "fresh" else {}
+        if status == "fresh" and not all(type(counts.get(name)) is int and counts[name] > 0
+                                         for name in scenario["required_families"]):
+            status = "incomplete"
+        observations[scenario["id"]] = {
+            "status": status, "counts": counts, "selector": selector, "workload": workload,
+            "binding": {key: row.get(key) for key in
+                        ("sourceSha256", "contractSha256", "toolchains", "inputs", "executables", "command", "receipt")},
+            "route": "not-established-by-profile",
+        }
+    replays = [row for key, row in statuses.items()
+               if row.get("workload") == "historical-replay" and freshness[key] == "fresh"]
+    return observations, replays
+
+
+def _coverage_delivery() -> list[dict]:
+    path = ROOT / "maintenance/applicability.json"
+    delivery = offline_config.strict_json(path.read_bytes(), path)
+    origin_status = {
+        "original fresh execution": "retained-original",
+        "fresh execution of current changed code": "retained-original",
+        "reconsumed original evidence": "retained-reconsumed",
+        "reuse with checked unchanged dependencies": "retained-reused",
+        "unavailable/blocked": "blocked",
+    }
+    return [{**row, "freshness": origin_status[row["origin"]],
+             "source": "maintenance/applicability.json#gates"}
+            for row in delivery["gates"] if row["track"] in {"main", "historical", "both"}]
+
+
+def render_docs(model: dict, report: Path | None) -> str:
+    observations, replay = ({}, []) if report is None else _coverage_observations(
+        model, report, integrity.read_contract(CONTRACT)["digest"])
     lines = ["# Current consensus coverage", "", "Generated by `python3 tools/zpoon.py docs`. This is a requirements view, not a deployment guarantee.",
              "", f"Source containers and indexed locations: **{len(model['sources'])}** "
              f"(not a completeness denominator). Authored rules: **{len(model['rules'])}**. "
@@ -355,16 +408,11 @@ def render_docs(model: dict, report: Path | None) -> str:
               "", "| Scenario | Execution profile or gate | Observation |", "|---|---|---|"]
     for case in sorted(model["scenarios"], key=lambda row: row["id"]):
         profile = case.get("selector") or case.get("gate")
-        observed = statuses.get(profile)
+        observed = observations.get(case["id"])
         result = "not observed here" if profile else "unselected — " + case["mode"]
-        workload = "bounded-control" if case.get("gate") else "bounded-verification"
-        if observed is not None and observed.get("workload") == workload:
-            if not fresh_pass(observed, contract=digest, source=source, toolchains=version):
-                result = observed["status"] if observed["status"] != "passed" else "stale"
-            else:
-                counts = observed.get("scenarios", {}).get(case["id"], {})
-                if all(type(counts.get(name)) is int and counts[name] > 0 for name in case["required_families"]):
-                    result = "; ".join(f"{name}: {counts[name]}" for name in case["required_families"])
+        if observed is not None:
+            result = (observed["status"] if observed["status"] != "fresh" else
+                      "fresh: " + "; ".join(f"{name}: {observed['counts'][name]}" for name in case["required_families"]))
         lines.append(f"| `{case['id']}` | {profile or 'not selected'} | {result} |")
     for case in model["scenarios"]:
         provenance = case.get("provenance_cases")
@@ -379,8 +427,6 @@ def render_docs(model: dict, report: Path | None) -> str:
                             if use["target"] == "transparent" else "Sapling binding")
                 lines.append(f"| `{use['id']}` | `{provenance['histories'][name]['profile']}` | "
                              f"{use['height']} | {use['ordinal']} | {use['format'].upper()} {selector} |")
-    replay = [row for row in statuses.values() if row.get("workload") == "historical-replay" and
-              fresh_pass(row, contract=digest, source=source, toolchains=version)]
     if replay:
         lines += ["", "## Observed historical replays", "",
                   "| Profile | Accepted through, inclusive | Endpoint hash |", "|---|---:|---|"]
@@ -446,8 +492,9 @@ def main() -> int:
     config.add_argument("action", choices=("generate", "check"))
     config.add_argument("--refresh-upgrades", action="store_true", help="regenerate the identity projection using Lean")
     contract = sub.add_parser("contract", help="inspect or explicitly replace the selected integrity contract")
-    contract.add_argument("action", choices=("diff", "update", "ironwood-axioms"))
-    contract.add_argument("--apply", action="store_true")
+    contract.add_argument("action", choices=("consistency", "diff", "update", "ironwood-axioms"),
+                          help="consistency checks registrations and source pins only, without invoking Lake")
+    contract.add_argument("--apply", action="store_true", help="explicitly replace, then check against the same live export")
     contract.add_argument("--closure-output", type=Path, help="record a fresh selected changed-closure manifest")
     contract.add_argument("--closure-base", type=Path, help="compact independently selected closure.json")
     contract.add_argument("--closure-base-sha256", help="expected immutable closure manifest SHA-256")
@@ -459,13 +506,17 @@ def main() -> int:
     docs = sub.add_parser("docs", help="generate or check the requirements coverage view")
     docs.add_argument("--check", action="store_true")
     docs.add_argument("--observations", type=Path, help="render a named runtime result to stdout, without changing documentation")
-    query = sub.add_parser("query", help="view requirements by owner, upgrade, source, provision, impact, or missing coverage")
-    for field in ("domain", "upgrade", "source", "obligation", "affected"):
+    query = sub.add_parser("query", help="view requirements by owner, upgrade, source, provision, operation, impact, or missing coverage")
+    for field in ("domain", "upgrade", "source", "obligation", "operation", "affected"):
         query.add_argument("--" + field)
     query.add_argument("--missing", action="store_true")
+    query.add_argument("--route", help="select one registered assurance route")
+    query.add_argument("--observations", type=Path, help="optionally verify a named scenario observation report")
     query_output = query.add_mutually_exclusive_group()
     query_output.add_argument("--graph", action="store_true")
     query_output.add_argument("--semantics", action="store_true", help="show scoped semantic definitions, refinements, evidence, and gaps")
+    query_output.add_argument("--report", choices=("routes", "directions", "availability", "adoption",
+                                                  "exclusions", "evidence", "gaps"))
     verify = sub.add_parser("verify", help="check the contract and run selected actual bounded native/oracle work")
     verify.add_argument("--suite", required=True, choices=("bounded", "integration"))
     verify.add_argument("--profile")
@@ -557,17 +608,30 @@ def main() -> int:
         config_inputs = offline_config.check(ROOT)
         model = {**catalog.load(ROOT), "configuration_inputs": config_inputs}
         if args.command == "query":
-            result = catalog.graph(model) if args.graph else catalog.view(model, domain=args.domain, upgrade=args.upgrade,
-                                                                         source=args.source, obligation=args.obligation,
-                                                                         affected=args.affected, missing=args.missing)
-            if args.semantics:
-                selected = integrity.read_contract(CONTRACT) if CONTRACT.is_file() else None
+            if args.graph and (args.route or args.observations):
+                parser.error("--route and --observations cannot be used with --graph")
+            if args.observations and not (args.semantics or args.report == "evidence"):
+                parser.error("--observations requires --semantics or --report evidence")
+            result = catalog.graph(model) if args.graph else catalog.view(
+                model, domain=args.domain, upgrade=args.upgrade, source=args.source, obligation=args.obligation,
+                operation=args.operation, affected=args.affected, missing=args.missing)
+            if args.semantics or args.route or args.report:
+                need_contract = args.semantics or args.report in {"directions", "gaps"} or args.observations is not None
+                selected = integrity.read_contract(CONTRACT) if need_contract and CONTRACT.is_file() else None
                 digest = selected["digest"] if selected is not None else None
-                if args.expected_contract_digest not in (None, digest):
+                if need_contract and args.expected_contract_digest not in (None, digest):
                     raise ValueError("selected contract disagrees with the independent expected digest")
+                if args.observations and digest is None:
+                    raise ValueError("an observation needs a selected contract")
                 claims = {row["id"]: row for row in selected["claims"]} if selected is not None else None
-                result = semantic_inventory.view(model, result, selected_claims=claims)
-                result["selected_contract_sha256"] = digest
+                observations = _coverage_observations(model, args.observations, digest)[0] if args.observations else None
+                result = semantic_inventory.view(model, result, selected_claims=claims, route=args.route,
+                                                 observations=observations)
+                if args.report:
+                    result = {"report": args.report, "data": semantic_inventory.report(
+                        result, args.report, delivery=_coverage_delivery() if args.report == "evidence" else ())}
+                if need_contract:
+                    result["selected_contract_sha256"] = digest
             print(json.dumps(result, indent=2, sort_keys=True))
             return 0
         if args.command == "docs":
@@ -585,10 +649,19 @@ def main() -> int:
                 parser.error("contract replacement requires exactly `contract update --apply`")
             closure_options = (args.closure_output, args.closure_base, args.closure_base_sha256, args.closure_checkpoint,
                                args.closure_target, args.closure_retain_artifacts, args.closure_logs)
-            if args.action == "ironwood-axioms":
+            if args.action in ("consistency", "ironwood-axioms"):
                 if any(closure_options) or args.export_sha256:
-                    parser.error("closure options require `contract diff` or `contract update`")
-                print(json.dumps(ironwood_axiom_candidate(), indent=2, sort_keys=True))
+                    parser.error("export/closure options require `contract diff` or `contract update`")
+                if args.action == "ironwood-axioms":
+                    print(json.dumps(ironwood_axiom_candidate(), indent=2, sort_keys=True))
+                    return 0
+                lean = tomllib.loads((ROOT / "toolchains.lock.toml").read_text())["lean"]
+                current = _contract_policy_inputs(model, locked_vendor_files(ROOT, required=True), lean)
+                result = integrity.consistency(current, CONTRACT, args.expected_contract_digest)
+                if not result.ok:
+                    raise ValueError("selected contract registration/pin drift:\n- "
+                                     + "\n- ".join(result.differences + result.violations))
+                print("selected contract registrations and source pins match (no elaborated audit)", result.selected_digest)
                 return 0
             if bool(args.closure_base) != bool(args.closure_base_sha256) or (
                     not args.closure_output and any(closure_options[1:])):
@@ -624,11 +697,10 @@ def main() -> int:
                     raise ValueError("selected contract missing; cannot check the independent expectation")
                 print("No current contract selected")
             print("proposed", candidate["digest"])
-            violations = candidate["integrity"]["violations"]
-            if violations:
-                raise ValueError("candidate violates integrity:\n- " + "\n- ".join(violations))
             if args.apply:
-                integrity.apply(CONTRACT, candidate)
+                select_contract(current, exported, candidate)
+            elif violations := candidate["integrity"]["violations"]:
+                raise ValueError("candidate violates integrity:\n- " + "\n- ".join(violations))
             return 0
         if args.command == "check":
             pure_check(model, args.expected_contract_digest, sha_output=args.sha_output, witness_output=args.witness_output)

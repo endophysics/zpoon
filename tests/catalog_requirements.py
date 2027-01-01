@@ -27,7 +27,8 @@ class CatalogRequirements(unittest.TestCase):
                      "upgrade-identities.json", "vendor-zebra.json"):
             shutil.copy2(ROOT / "requirements" / name, root / "requirements" / name)
         os.symlink(ROOT / "requirements/current-contract.json", root / "requirements/current-contract.json")
-        for name in ("atlas", "vendor", "profiles", "decisions", "crates", "fixtures", "tests", "lean", "tools"):
+        os.symlink(ROOT / "Cargo.lock", root / "Cargo.lock")
+        for name in ("atlas", "vendor", "profiles", "decisions", "crates", "fixtures", "tests", "lean", "tools", "examples"):
             os.symlink(ROOT / name, root / name, target_is_directory=True)
         return directory, root
 
@@ -50,6 +51,19 @@ class CatalogRequirements(unittest.TestCase):
 
     def test_backlog_cannot_precede_a_prerequisite(self) -> None:
         self.mutated_model_rejects(lambda model: model["semantics_backlog"].reverse(), "out-of-order depends_on")
+
+    def test_dedicated_routes_cannot_smuggle_an_external_consensus_job(self) -> None:
+        def add_verdict(model):
+            use = next(row for row in model["route_scope"]["uses"] if row["route"] == "local")
+            use["external_jobs"] = ["job:phgr"]
+
+        self.mutated_model_rejects(add_verdict, "route use local cannot consume a per-input external verdict")
+
+        def broaden_hybrid(model):
+            use = next(row for row in model["route_scope"]["uses"] if row["route"] == "hybrid")
+            use["external_jobs"].append("job:sapling")
+
+        self.mutated_model_rejects(broaden_hybrid, "route use hybrid can consume only original PHGR jobs")
 
     def test_primitive_job_cannot_disappear_from_its_routes(self) -> None:
         directory, root = self.temporary_root()

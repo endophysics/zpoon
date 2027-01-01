@@ -1,4 +1,4 @@
-import Zcash.Validator.Historical.Outcomes
+import Zcash.Validator.Historical.Canonical
 
 namespace Downstream.HistoricalValidator
 
@@ -93,8 +93,8 @@ private def firstOriginal (cfg : Config) (genesis : ByteArray) (input : Input) :
 work is covered separately at the parent where it occurs. -/
 theorem firstOriginal_complete {memory : Memory} {sdk} {cfg : Config} {genesis} {input : Input} {child s}
     (genesisSource : Opening sdk cfg.profile genesis) (execution : cfg.execution = .local sdk)
-    (keys : Parameters) (refs : StartHost) (physical : refs.live 9 s)
-    (allocation : ∀ p root t, BranchProbe.RawLocalOpening.Opened refs keys sdk cfg.profile genesis p root t →
+    (refs : StartHost) (physical : refs.live 9 s)
+    (allocation : ∀ p root t, BranchProbe.RawLocalOpening.Opened refs BranchProbe.RawLocalOpening.canonicalKeys sdk cfg.profile genesis p root t →
       memory.available t)
     (source : ∀ root, LocalHeader.GenesisSource cfg.profile genesis root → Valid sdk root input child)
     (clock : input.receivedAt < 2 ^ 64)
@@ -105,7 +105,7 @@ theorem firstOriginal_complete {memory : Memory} {sdk} {cfg : Config} {genesis} 
       out = .ok (h,r) ∧ LocalHeader.GenesisSource cfg.profile genesis root ∧
       r.state = child ∧ r.source = some input ∧ LiveAt memory sdk root h j t) := by
   unfold firstOriginal
-  apply (openGenesis_complete genesisSource execution keys refs physical allocation).bind
+  apply (openGenesis_canonical genesisSource execution refs physical allocation).bind
   rintro _ u ⟨h,i,root,rfl,_,_,_,opened,_,represented,fresh,_,live⟩
   obtain ⟨wire,cleanup,spool⟩ := services h i root u live
   have edge := source root opened
@@ -378,5 +378,49 @@ theorem submitted_original_iff {memory sdk root h i s x path child}
     Valid sdk path.state x.source child ↔
       ∃ (r : Retained) (t : World), validate h x 1 s = .ok (.ok r) t ∧ r.state = child :=
   (validate_iff_source live received domain validSupply invalidSupply finish).1 child
+
+/-- Transfer to a new owner, try a pre-transfer ticket, then read the live
+observation even after that expected refusal. No private projection. -/
+def transferThenObserve (h : Handle) (ticket : Ticket) :
+    IO (Except Error (Handle × Except Error Publication × Except Error Observation)) := do
+  match ← checkpoint h with
+  | .error e => return .error e
+  | .ok cut =>
+    match ← openCut cut with
+    | .error e => return .error e
+    | .ok fresh =>
+      let answer ← install fresh ticket
+      let visible ← observe fresh
+      return .ok (fresh,answer,visible)
+
+/-- The witness is for the actual public bind program. No caller hypothesis
+that a later operation will succeed, or that a stale ticket fails. -/
+theorem transferThenObserve_checked {memory sdk root h i s} (live : LiveAt memory sdk root h i s)
+    (ticket : Ticket) :
+    At (transferThenObserve h ticket) s (fun a t => ∃ final,
+      (∃ fresh j, a = .ok (fresh,.error .stale,.ok i.observation) ∧
+        final = Session.Owner.live root fresh j ∧ j.book = i.book ∧ j.rank = i.rank) ∧
+      Session.Owns memory sdk final t ∧
+      Session.Trace memory sdk (.live root h i) s (transferThenObserve h ticket) a final t) := by
+  refine Session.Ready.run (owner := .live root h i) ?_ live
+  unfold transferThenObserve
+  refine .step .checkpoint_complete ?_
+  rintro _ _ _ _ ⟨cut,j,rfl,book,rank,_,rfl,_,observation,_⟩ checked
+  have retired := CutAt.noTicket checked
+  refine .step .openCut_complete ?_
+  rintro _ _ _ _ ⟨fresh,rfl,rfl,_,_⟩ _
+  refine .step (.install_stale_without_nomination retired ticket none) ?_
+  rintro _ _ _ _ ⟨rfl,rfl⟩ _
+  refine .step .observe_complete ?_
+  rintro _ _ _ _ ⟨rfl,rfl⟩ _
+  exact .done ⟨fresh,j,by rw [observation],rfl,book,rank⟩
+
+/-- An independent observation of a committed return determines the
+selected occurrence order without a successful worker or host hypothesis. -/
+theorem replayOfCommit {memory sdk root h i s t ticket winner result}
+    (live : LiveAt memory sdk root h i s) (chosen : NominatedAt h i ticket winner)
+    (ran : install h ticket none s = .ok (.ok result) t) (commit : result.committed = true) :
+    CommittedReplayAt i winner result :=
+  install_committed_replay live chosen ran commit
 
 end Downstream.HistoricalValidator

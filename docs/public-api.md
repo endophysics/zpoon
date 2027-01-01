@@ -130,8 +130,14 @@ payload for the exact rule and original occurrence, not diagnostic text.
 | Checked, not installed | Retain the checked contender. Only a selected publication can replace the incumbent. |
 | `committed` and delivery | `notRequested`, `complete` and `incomplete` describe output separately. Observe the installed result before taking further action. |
 
-For local operation, `Proofs.openGenesis_complete`
-produces a live handle from the original genesis, deployment and key facts.
+For local operation, `Proofs.openGenesis_complete` accepts an explicit key
+source. Import `Zcash.Validator.Historical.Canonical` to use
+`openGenesis_canonical` or `Session.Supply.openGenesis_canonical` instead.
+The embedded Spend, Output and Sprout Groth16 encodings, point checks and
+role arities, plus Sprout PHGR coordinates and SHA-256, are proved once.
+`Zcash.Runtime.Historical.CanonicalKeys` also exports `RawLocalOpening.startLocal_canonical`
+and `LocalHistory.from_genesis_canonical` under `BranchProbe`. These are
+representation results, not security assumptions about a setup ceremony.
 `retained_complete` and `receive_complete` derive the checked parent and
 submission facts. `validate_complete` gives the actual public `validate`
 return and the still-installed incumbent. `validate_phgr` covers an original
@@ -139,7 +145,23 @@ nonempty JoinSplit. `nominate_complete` and `install_complete` give the
 winner and fresh publication at the continuing handle. The checked cut can
 be transferred with `checkpoint_complete` and `openCut_complete`.
 
-Import `Zcash.Validator.Historical.Outcomes` for the two-sided contract.
+For the actual returned value, import `Zcash.Validator.Historical.Correspondence`.
+`validate_success_sound` binds the returned rank, retained parent, bytes,
+receipt time and state to an allowed successor. `validate_correspondence`
+relates a particular observed result to that successor under the reached
+service and source-read assumptions. Readback still requires applicable
+parent frontiers, history compatibility, and the original JoinSplit and
+authorization obligations. It does not derive arbitrary external proof truth.
+
+`Zcash.Validator.Historical.DecisionDomain` gives a different equivalence:
+`validate_rejected_iff_no_allowed` covers supported preparation failures
+and the final sigops gate, with an independent continuation satisfying the
+other rules. The clock, deployment, preparation frame, checker and storage
+services matter. This is not a classification of every later invalid proof.
+See [HistoricalCorrespondence](../examples/downstream/HistoricalCorrespondence.lean)
+and [HistoricalRejection](../examples/downstream/HistoricalRejection.lean).
+
+Import `Zcash.Validator.Historical.Outcomes` for the broader case-based contract.
 `Proofs.validate_iff_source` relates each returned child or `rejected` cause
 to the same original submission on `SourceJudgment`: either a valid source
 or an independently reached negative site after its successful prefix.
@@ -178,6 +200,35 @@ an incomplete delivery.
 These results require sufficient work capacity, storage and reached memory,
 lock and spool operations. Output delivery is separate. See
 [covered historical validation](historical-validation.md#covered-historical-validation).
+
+`Zcash.Validator.Historical.Session` composes finite sequential public IO
+programs. Use `Session.Ready.step` with a supplied command case, then use its
+returned value, postcondition and `Owns` certificate in the continuation.
+`Ready.run` constructs a trace; `Ready.readback` identifies an independently
+observed return. [HistoricalValidator](../examples/downstream/HistoricalValidator.lean)
+transfers a handle, tries the old ticket and observes the still-installed
+state. See [command effects](historical-validation.md#typed-local-command-effects).
+
+`Zcash.Validator.Historical.MonetaryPublication` provides
+`install_monetary_observe` and `install_spool_denied_monetary_observe`.
+The former uses the exact winning replay and the following observation;
+`MonetaryInstalledAt.continueLocal_sameAssignments` keeps the openings when
+the caller proceeds. `conservation` is relative to the supplied cut;
+`absoluteBound` additionally requires nonnegative initial backing. The
+[monetary consumer](../examples/downstream/MonetaryPublication.lean) keeps
+that premise even when subsequent validation succeeds.
+
+The [represented Action producer](../examples/downstream/ActionProducer.lean)
+relates its ordered statement, proof bytes and parsed output to the same
+local proof site. At a returned active job, `producerAlternativesAt` keeps
+the classified failure branch. `producerExtractAt` requires all five
+pointwise exclusions. This is neither verification of an external prover
+nor a probability bound. [ActiveSproutMonetary](../examples/downstream/ActiveSproutMonetary.lean)
+uses the designated replay assignments for circuit and ledger reasoning.
+The four Pasta generator witnesses now use kernel reduction. The Action
+key proof checks structural fields and the first full-domain basis generator
+in the kernel; `Zcash.Snark.Keygen.certificate` still uses native evaluation
+for nine basis generators, 29 fixed and 15 permutation commitments.
 
 ## Route assurance
 

@@ -1,0 +1,809 @@
+import Zcash.Validator.Historical.Reception
+import Zcash.Validator.Historical.DecisionLoss
+import Zcash.Validator.Historical.AttemptStorage
+import Zcash.Validator.Historical.DecisionDomain
+
+namespace Zcash.Validator.Historical.Proofs.Session
+
+open Zcash.Chain.Historical Zcash.Chain.Historical.Branch
+open Zcash.Runtime Zcash.Runtime.Historical Zcash.Runtime.Historical.BranchProbe
+open Zcash.Validation.Historical
+open WorkerReplay WorkerPublication WorkerAttempt WorkerDocument WorkerAuthorization
+open Zcash.Runtime.Report Zcash.Primitives
+
+/-- Ghost resource threaded through one sequential public session. No
+constructor exports a cell, writes a book or manufactures a checked cut. -/
+inductive Owner where
+  | start
+  | live (root : State) (h : Handle) (i : Index)
+  | cut (root : State) (cut : CheckedCut) (i : Index)
+  | closed (h : Handle)
+  | disposed (cut : CheckedCut)
+
+def Owns (memory : Memory) (sdk : Deployment) : Owner → World → Prop
+  | .start, _ => True
+  | .live root h i, s => LiveAt memory sdk root h i s
+  | .cut root cut i, s => CutAt memory sdk root cut i s
+  | .closed h, s => HandleSpent memory h s
+  | .disposed cut, s => CutSpent memory cut s
+
+local macro "historical%" n:ident : term =>
+  return Lean.mkIdent ((Lean.Name.num `_private.Zcash.Validator.Historical 0) ++
+    `Zcash.Validator.Historical ++ n.getId.eraseMacroScopes)
+local notation "handleCell" => (historical% Handle.cell)
+
+/-- The two physical refusal rows reached by a zero-budget check, not a
+hypothesis that the validator detects the quota condition. -/
+def ZeroStorage (memory : Memory) (h : Handle) (i : Index) (x : Submission) (path : Path) : Prop :=
+  ∀ s spool failed context t, memory.held (handleCell h).mutex s →
+    Started s i.provider i.invocation [i.generation,i.revision] (checkWith x 0) spool failed context t →
+    RefusalRows i x path .attemptBudget context spool failed t
+
+abbrev Effect (α : Type) := Except Error α → Owner → World → Prop
+
+/-- The selected command and its independent footprint. Only public
+operations can occur here. Entries require source/capability evidence and
+reached services, not an equation for the requested IO action. -/
+inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
+    Owner → {α : Type} → IO (Except Error α) → Effect α → Prop where
+  | openGenesis_complete {cfg raw}
+      (source : Opening sdk cfg.profile raw)
+      (execution : cfg.execution = .local sdk)
+      (keys : Parameters)
+      (refs : StartHost)
+      (physical : refs.live 9 s)
+      (allocation : ∀ p root t, RawLocalOpening.Opened refs keys sdk cfg.profile raw p root t → memory.available t) :
+      Supply memory sdk s .start (openGenesis cfg raw)
+        (fun out next _ => ∃ h i root,
+          out = .ok h ∧ i.state = root ∧ i.rank = 0 ∧ i.generation = 0 ∧
+          LocalHeader.GenesisSource cfg.profile raw root ∧ GenesisDerived cfg.profile root ∧
+          Selection.findTip i.book 0 = some ⟨0,⟨root,[]⟩⟩ ∧
+          (∀ input, i.fresh 0 input) ∧ i.sink = cfg.sink ∧
+          next = .live root h i)
+  | observe_complete {root h i} :
+      Supply memory sdk s (.live root h i) (observe h)
+        (fun out next _ => out = .ok i.observation ∧ next = .live root h i)
+  | current_complete {root h i} :
+      Supply memory sdk s (.live root h i) (current h)
+        (fun out next _ => ∃ value,
+          out = .ok value ∧ CurrentAt h i value ∧ next = .live root h i)
+  | retained_complete {root h i rank path}
+      (represented : Selection.findTip i.book rank = some ⟨rank,path⟩) :
+      Supply memory sdk s (.live root h i) (retained h rank)
+        (fun out next _ => ∃ value,
+          out = .ok value ∧ value.rank = rank ∧ RetainedAt h i value path ∧ next = .live root h i)
+  | retained_absent {root h i rank}
+      (absent : Selection.findTip i.book rank = none) :
+      Supply memory sdk s (.live root h i) (retained h rank)
+        (fun out next _ => out = .error (.selection .unknownParent) ∧ next = .live root h i)
+  | receive_framed {root h i parent path input}
+      (parentAt : RetainedAt h i parent path)
+      (framed : Framed input)
+      (clock : input.receivedAt < 2 ^ 64)
+      (fresh : i.fresh parent.rank input)
+      (storage : DecisionStorage memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)
+        (receiveDecision i parent.rank input))
+      (finalize : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+      Supply memory sdk s (.live root h i) (receive h parent input)
+        (fun out next _ => ∃ submitted j,
+          out = .ok submitted ∧ submitted.source = input ∧ submitted.parent = parent.rank ∧ j.state = i.state ∧
+          next = .live root h j ∧
+          ReceivedAt h j submitted path ∧
+          j.provider = i.provider ∧
+          j.book.tips = i.book.tips ∧
+          j.book.current = i.book.current)
+  | receive_spool_denied {root h i parent path input}
+      (parentAt : RetainedAt h i parent path)
+      (framed : Framed input)
+      (clock : input.receivedAt < 2 ^ 64)
+      (fresh : i.fresh parent.rank input)
+      (host : DecisionDenial memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)
+        (receiveDecision i parent.rank input))
+      (finalize : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+      Supply memory sdk s (.live root h i) (receive h parent input)
+        (fun out next _ => ∃ j,
+          next = .live root h j ∧ out = .error (.operational .spool "mandatory spool") ∧
+          DecisionWithheldAt i j (.receive ⟨parent.rank,input⟩ wireRefusal) ∧ j.nomination = i.nomination)
+  | receive_again {root h i parent path input original rank}
+      (parentAt : RetainedAt h i parent path)
+      (framed : Framed input)
+      (attempt : Selection.AttemptFor ⟨parent.rank,original⟩ input)
+      (seen : Selection.first i.book ⟨parent.rank,input⟩ = some rank)
+      (registered : i.book.notices.lookup rank = some ⟨parent.rank,original⟩)
+      (pending : Selection.findTip i.book rank = none)
+      (position : rank ≤ i.book.notices.length)
+      (flag : FlagRead memory h i (.receive ⟨parent.rank,input⟩ wireRefusal))
+      (finalize : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+      Supply memory sdk s (.live root h i) (receive h parent input)
+        (fun out next _ => ∃ submitted j,
+          out = .ok submitted ∧ submitted.source = input ∧ submitted.parent = parent.rank ∧ submitted.rank = rank ∧
+          j.book = i.book ∧
+          next = .live root h j ∧
+          ReceivedAt h j submitted path ∧
+          j.provider = i.provider ∧
+          ∃ delivery, ReportedAt i j (.receive ⟨parent.rank,input⟩ wireRefusal) false 0 delivery)
+  | receive_existing {root h i parent path status rank cause input}
+      (retained : RetainedAt h i parent path)
+      (size : input.raw.size ≤ Zcash.Types.maxBlockBytes)
+      (clock : input.receivedAt < 2 ^ 64)
+      (existing : ExistingReceipt i parent input status rank cause)
+      (flag : FlagRead memory h i (.receive ⟨parent.rank,input⟩ wireRefusal))
+      (finish : Finalize memory h i (.receive ⟨parent.rank,input⟩ wireRefusal)) :
+      Supply memory sdk s (.live root h i) (receive h parent input)
+        (fun out next _ => ∃ j,
+          next = .live root h j ∧ ReportOnly i j (.receive ⟨parent.rank,input⟩ wireRefusal) ∧ ExistingResponse h j parent input status rank cause out)
+  | receive_foreign {root h i parent}
+      (foreign : ForeignRetained memory h parent)
+      (input : Input) :
+      Supply memory sdk s (.live root h i) (receive h parent input)
+        (fun out next _ => out = .error .stale ∧ next = .live root h i)
+  | receive_clock_refused {root h i parent path input}
+      (parentAt : RetainedAt h i parent path)
+      (size : input.raw.size ≤ Zcash.Types.maxBlockBytes)
+      (unrepresentable : 2^64 ≤ input.receivedAt) :
+      Supply memory sdk s (.live root h i) (receive h parent input)
+        (fun out next _ => out = .error (.malformed .caller "receipt time") ∧ next = .live root h i)
+  | receive_oversize {root h i parent path input}
+      (retained : RetainedAt h i parent path)
+      (large : Zcash.Types.maxBlockBytes < input.raw.size) :
+      Supply memory sdk s (.live root h i) (receive h parent input)
+        (fun out next _ => out = .error (.malformed .caller "block bytes") ∧ next = .live root h i)
+  | residual_local {root h i}
+      (x : Submission) :
+      Supply memory sdk s (.live root h i) (residual h x)
+        (fun out next _ => ResidualAt h i x out ∧ next = .live root h i)
+  | validateHybrid_nonempty {root h i x receipts}
+      (nonempty : receipts ≠ [])
+      (budget : Nat) :
+      Supply memory sdk s (.live root h i) (validateHybrid h x receipts budget)
+        (fun out next _ =>
+          ((SubmissionFresh h i x → out = .error (.unsupported .mode "external receipts")) ∧
+            (¬ SubmissionFresh h i x → out = .error .stale)) ∧
+          next = .live root h i)
+  | validate_complete {root h i x path child}
+      (received : ReceivedAt h i x path)
+      (source : Valid sdk path.state x.source child)
+      (host : CheckHost memory sdk h i x path child source)
+      (finalize : Finalize memory h i (checkCommand x)) :
+      Supply memory sdk s (.live root h i) (validate h x)
+        (fun out next t => ∃ retained j,
+          out = .ok retained ∧
+          next = .live root h j ∧
+          ValidatedAt memory sdk root h i j x path child retained t)
+  | validate_no_allowed {root h i x path era commitments}
+      (received : ReceivedAt h i x path)
+      (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
+      (tail : LocalSource.SigopsDecisionSupply sdk i.provider path.state x.source)
+      (host : DecisionRefusalHost memory h i x path)
+      (finalize : Finalize memory h i (checkCommand x))
+      (no : ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) :
+      Supply memory sdk s (.live root h i) (validate h x)
+        (fun out next _ => ∃ j f,
+          out = .error (.rejected f) ∧ DecisionRejection path.state x.source commitments f ∧
+          next = .live root h j ∧
+          RefusedAt i j x 1 f)
+  | validate_spool_denied {root h i x path child stage}
+      (received : ReceivedAt h i x path)
+      (source : Valid sdk path.state x.source child)
+      (host : CheckDeniedHost memory sdk h i x path child source stage)
+      (finalize : Finalize memory h i (checkCommand x)) :
+      Supply memory sdk s (.live root h i) (validate h x)
+        (fun out next _ => ∃ j,
+          out = .error (.operational .spool "mandatory spool") ∧
+          next = .live root h j ∧ CheckWithheldAt i j x stage)
+  | validate_invalid_spool_denied {root h i x path f stage}
+      (received : ReceivedAt h i x path)
+      (source : BranchProbe.LocalSource.Invalid sdk i.provider path.state x.source f)
+      (host : ∀ s spool failed ctx t, memory.held (handleCell h).mutex s →
+        Started s i.provider i.invocation [i.generation,i.revision] (checkCommand x) spool failed ctx t →
+        (∃ job, BranchProbe.LocalSource.IssueAt i.provider job t) ∧
+        ∀ u, attemptWith i.provider (i.generation + 1) (configured i.provider false false)
+          (parentController i path) (BranchProbe.LocalSource.candidate x.source) t = .ok (.error f) u →
+          CheckDeniedRows stage i x path (.error f) ctx spool failed u)
+      (finalize : Finalize memory h i (checkCommand x)) :
+      Supply memory sdk s (.live root h i) (validate h x)
+        (fun out next _ => ∃ j,
+          out = .error (.operational .spool "mandatory spool") ∧
+          next = .live root h j ∧ CheckWithheldAt i j x stage)
+  | validate_refused_source {root h i x path f}
+      (received : ReceivedAt h i x path)
+      (source : RefusedSource sdk i.provider path.state x.source f)
+      (host : RefusedSource.Support memory h i x path sdk f)
+      (finalize : Finalize memory h i (checkCommand x)) :
+      Supply memory sdk s (.live root h i) (validate h x)
+        (fun out next _ => ∃ j,
+          out = .error (.rejected f) ∧ next = .live root h j ∧
+          RefusedAt i j x 1 f)
+  | validate_reached_header {root h i x path f}
+      (received : ReceivedAt h i x path)
+      (source : ReachedHeader sdk path.state x.source f)
+      (host : RefusalHost memory h i x path f)
+      (finalize : Finalize memory h i (checkCommand x)) :
+      Supply memory sdk s (.live root h i) (validate h x)
+        (fun out next _ => ∃ j,
+          out = .error (checkError 1 f) ∧ next = .live root h j ∧
+          RefusedAt i j x 1 f)
+  | validate_joinsplit_proof {root h i x path scope}
+      (received : ReceivedAt h i x path)
+      (selected : BranchProbe.LocalSource.StartupSelection sdk i.provider)
+      (reached : BranchProbe.LocalSource.AuthorizationPrefix sdk path.state x.source scope)
+      (action : LocalOriginalGates.ActionSource scope)
+      (state : (LocalOriginalRows.selectedPlan i.provider scope).InputSource)
+      (source : LocalOriginalFailuresJoinSplit.ProofFailure selected.phgr selected.groth16 scope
+        (JoinSplitSignatures.wireJobs i.provider.joinSplitSignatures
+          (externalJobs i.provider.state (i.provider.receiptMode.jobs scope))))
+      (host : JoinSplitRejectionHost memory h i x path)
+      (finalize : Finalize memory h i (checkCommand x)) :
+      Supply memory sdk s (.live root h i) (validate h x)
+        (fun out next _ => ∃ j call detail,
+          out = .error (.rejected (.finish (.joinSplitInputs detail))) ∧
+          LocalOriginalFailuresJoinSplit.ReachedProof selected.phgr selected.groth16 scope
+            (JoinSplitSignatures.wireJobs i.provider.joinSplitSignatures
+              (externalJobs i.provider.state (i.provider.receiptMode.jobs scope))) call ∧
+          LocalOriginalFailuresJoinSplit.ProofCause call detail ∧
+          next = .live root h j ∧
+          RefusedAt i j x 1 (.finish (.joinSplitInputs detail)))
+  | validate_joinsplit_signature {root h i x path scope proof call}
+      (received : ReceivedAt h i x path)
+      (reached : BranchProbe.LocalSource.AuthorizationPrefix sdk path.state x.source scope)
+      (action : LocalOriginalGates.ActionSource scope)
+      (state : (LocalOriginalRows.selectedPlan i.provider scope).InputSource)
+      (proofs : JoinSplitPlan.ProofRoute.Source scope
+        (JoinSplitSignatures.wireJobs i.provider.joinSplitSignatures
+          (externalJobs i.provider.state (i.provider.receiptMode.jobs scope))) i.provider.proofRoute [] proof)
+      (source : LocalOriginalFailuresJoinSplit.SignatureFailure sdk scope
+        (externalJobs i.provider.state (i.provider.receiptMode.jobs scope)) proof call)
+      (host : RefusalHost memory h i x path (joinSplitSignatureCause sdk scope call))
+      (finalize : Finalize memory h i (checkCommand x)) :
+      Supply memory sdk s (.live root h i) (validate h x)
+        (fun out next _ => ∃ j,
+          out = .error (.rejected (joinSplitSignatureCause sdk scope call)) ∧
+          next = .live root h j ∧
+          RefusedAt i j x 1 (joinSplitSignatureCause sdk scope call))
+  | validate_zero_budget {root h i x path}
+      (received : ReceivedAt h i x path)
+      (storage : ZeroStorage memory h i x path)
+      (finalize : Finalize memory h i (checkWith x 0)) :
+      Supply memory sdk s (.live root h i) (validate h x 0)
+        (fun out next _ => ∃ j,
+          out = .error (.quota ⟨.attemptBudget,some 1,some 0,some 0⟩) ∧
+          next = .live root h j ∧
+          RefusedAt i j x 0 .attemptBudget)
+  | validate_stale {root h i x}
+      (stale : ¬ SubmissionFresh h i x)
+      (budget : Nat) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => out = .error .stale ∧ next = .live root h i)
+  | validate_duplicate {root h i x tip}
+      (issued : SubmissionFresh h i x)
+      (present : Selection.findTip i.book x.rank = some tip)
+      (budget : Nat)
+      (flag : FlagRead memory h i (checkWith x budget))
+      (finish : Finalize memory h i (checkWith x budget)) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => ∃ j,
+          next = .live root h j ∧ ReportOnly i j (checkWith x budget) ∧ out = .error (.selection .duplicate))
+  | nominate_complete {root h i}
+      (policy : SelectionReady i)
+      (storage : DecisionStorage memory h i .plan (nominationDecision i))
+      (finalize : Finalize memory h i .plan) :
+      Supply memory sdk s (.live root h i) (nominate h)
+        (fun out next _ => ∃ ticket j winner,
+          out = .ok ticket ∧
+          j.book = i.book ∧
+          next = .live root h j ∧ NominatedAt h j ticket winner ∧
+          Selection.Greatest i.book.tips i.book.limits i.book.current.active winner)
+  | nominate_refused {root h i status}
+      (policy : Selection.plan i.book = .error status)
+      (storage : DecisionStorage memory h i .plan (nominationDecision i))
+      (finalize : Finalize memory h i .plan) :
+      Supply memory sdk s (.live root h i) (nominate h)
+        (fun out next _ => ∃ j,
+          out = .error (refusal status) ∧
+          next = .live root h j ∧
+          j.book = i.book ∧ j.run.saved = none ∧
+          ∃ delivery, ReportedAt i j .plan false 0 delivery)
+  | nominate_spool_denied {root h i}
+      (host : DecisionDenial memory h i .plan (nominationDecision i))
+      (finalize : Finalize memory h i .plan) :
+      Supply memory sdk s (.live root h i) (nominate h)
+        (fun out next _ => ∃ j,
+          next = .live root h j ∧ out = .error (.operational .spool "mandatory spool") ∧
+          DecisionWithheldAt i j .plan ∧ j.nomination = i.invocation)
+  | install_complete {root h i ticket winner}
+      (nomination : NominatedAt h i ticket winner)
+      (host : ∀ registry : Registry sdk root i,
+          PublishHost memory sdk root h i winner registry nomination.chosen)
+      (finalize : Finalize memory h i (publicationCommand i winner)) :
+      Supply memory sdk s (.live root h i) (install h ticket)
+        (fun out next _ => ∃ result j,
+          out = .ok result ∧
+          next = .live root h j ∧ InstalledAt i j winner result ∧
+          j.book.tips = i.book.tips ∧
+          j.book.notices = i.book.notices)
+  | install_spool_denied {root h i ticket winner}
+      (nomination : NominatedAt h i ticket winner)
+      (host : ∀ registry : Registry sdk root i,
+          PublishDeniedHost memory sdk root h i winner registry nomination.chosen)
+      (finalize : Finalize memory h i (publicationCommand i winner)) :
+      Supply memory sdk s (.live root h i) (install h ticket)
+        (fun out next _ => ∃ result j,
+          out = .ok result ∧ next = .live root h j ∧ WithheldAt i j winner result)
+  | install_interrupted {root h i ticket winner stop}
+      (nomination : NominatedAt h i ticket winner)
+      (short : stop.ordinal < (Selection.replacement i.book winner).length)
+      (host : ∀ registry : Registry sdk root i,
+          InterruptedHost memory sdk root h i winner stop registry nomination.chosen)
+      (finalize : Finalize memory h i (interruptionCommand i winner stop)) :
+      Supply memory sdk s (.live root h i) (install h ticket stop.budget)
+        (fun out next _ => ∃ result j,
+          out = .ok result ∧ next = .live root h j ∧ InterruptedAt i j winner stop result)
+  | install_stale_without_nomination {root h i}
+      (empty : i.run.saved = none)
+      (ticket : Ticket)
+      (budget : Option Nat) :
+      Supply memory sdk s (.live root h i) (install h ticket budget)
+        (fun out next _ => out = .error .stale ∧ next = .live root h i)
+  | install_stale_coordinates {root h i j ticket winner}
+      (nomination : NominatedAt h i ticket winner)
+      (stale : i.generation ≠ j.generation ∨ i.revision ≠ j.revision ∨ i.nomination ≠ j.nomination)
+      (budget : Option Nat) :
+      Supply memory sdk s (.live root h j) (install h ticket budget)
+        (fun out next _ => out = .error .stale ∧ next = .live root h j)
+  | install_foreign {root h old i j ticket winner}
+      (different : SeparateOwners h old)
+      (prior : NominatedAt old i ticket winner)
+      (budget : Option Nat) :
+      Supply memory sdk s (.live root h j) (install h ticket budget)
+        (fun out next _ => out = .error .stale ∧ next = .live root h j)
+  | rewind_complete {root h i target path}
+      (targetAt : RetainedAt h i target path)
+      (ready : RewindReady sdk root i target.rank path)
+      (host : DecisionStorage memory h i (.rewind target.rank) (rewindDecision i target.rank ready.base))
+      (finalize : Finalize memory h i (.rewind target.rank)) :
+      Supply memory sdk s (.live root h i) (rewind h target)
+        (fun out next _ => ∃ j result,
+          next = .live root h j ∧ out = .ok result ∧ RewoundAt sdk root i j target path result)
+  | rewind_refused {root h i target path status}
+      (targetAt : RetainedAt h i target path)
+      (denial : RewindDenial i.book target.rank path status)
+      (flag : FlagRead memory h i (.rewind target.rank))
+      (finalize : Finalize memory h i (.rewind target.rank)) :
+      Supply memory sdk s (.live root h i) (rewind h target)
+        (fun out next _ => ∃ result j,
+          out = .ok result ∧
+          next = .live root h j ∧ j.run = i.run ∧
+          j.rank = i.rank ∧ result.committed = false ∧ result.refusal = some (refusal status) ∧ result.progress = 0 ∧
+          result.installed = j.observation ∧
+          ReportedAt i j (.rewind target.rank) false 0 result.delivery)
+  | rewind_spool_denied {root h i target path}
+      (targetAt : RetainedAt h i target path)
+      (ready : RewindReady sdk root i target.rank path)
+      (host : DecisionDenial memory h i (.rewind target.rank) (rewindDecision i target.rank ready.base))
+      (finalize : Finalize memory h i (.rewind target.rank)) :
+      Supply memory sdk s (.live root h i) (rewind h target)
+        (fun out next _ => ∃ j result,
+          next = .live root h j ∧ out = .ok result ∧
+          DecisionWithheldAt i j (.rewind target.rank) ∧ result.committed = false ∧ result.refusal = some (.operational .spool "mandatory spool") ∧ result.progress = 0 ∧
+          result.installed = j.observation ∧
+          ReportedAt i j (.rewind target.rank) false 0 result.delivery)
+  | rewind_foreign {root h i target}
+      (foreign : ForeignRetained memory h target) :
+      Supply memory sdk s (.live root h i) (rewind h target)
+        (fun out next _ => out = .error .stale ∧ next = .live root h i)
+  | configure_complete {root h i limits}
+      (host : DecisionStorage memory h i (.configure limits) (configureDecision i limits))
+      (finalize : Finalize memory h i (.configure limits)) :
+      Supply memory sdk s (.live root h i) (configure h limits)
+        (fun out next _ => ∃ j,
+          next = .live root h j ∧ out = .ok () ∧ ConfiguredAt i j limits)
+  | configure_spool_denied {root h i limits}
+      (host : DecisionDenial memory h i (.configure limits) (configureDecision i limits))
+      (finalize : Finalize memory h i (.configure limits)) :
+      Supply memory sdk s (.live root h i) (configure h limits)
+        (fun out next _ => ∃ j,
+          next = .live root h j ∧ out = .error (.operational .spool "mandatory spool") ∧
+          DecisionWithheldAt i j (.configure limits))
+  | checkpoint_complete {root h i} :
+      Supply memory sdk s (.live root h i) (checkpoint h)
+        (fun out next t => ∃ cut j,
+          out = .ok cut ∧
+          j.book = i.book ∧
+          j.rank = i.rank ∧
+          j.provider = i.provider ∧
+          next = .cut root cut j ∧ HandleSpent memory h t ∧ j.observation = i.observation ∧
+          j.sink = i.sink)
+  | openCut_complete {root cut i} :
+      Supply memory sdk s (.cut root cut i) (openCut cut)
+        (fun out next t => ∃ h,
+          out = .ok h ∧
+          next = .live root h i ∧ CutSpent memory cut t ∧ ∀ old, ReopenKeySupply memory cut old → SeparateOwners h old)
+  | close_live {root h i}
+      (host : HandleCloseHost memory h i s) :
+      Supply memory sdk s (.live root h i) (close h)
+        (fun out next _ => ∃ result,
+          ClosedWith result out ∧ next = .closed h)
+  | close_cut {root cut i}
+      (host : CutCloseHost memory cut i s) :
+      Supply memory sdk s (.cut root cut i) (CheckedCut.close cut)
+        (fun out next _ => ∃ result,
+          ClosedWith result out ∧ next = .disposed cut)
+  | observe_spent {h}
+      (release : HandleRelease memory h s) :
+      Supply memory sdk s (.closed h) (observe h)
+        (fun out next _ => out = .error .closed ∧ next = .closed h)
+  | current_spent {h}
+      (release : HandleRelease memory h s) :
+      Supply memory sdk s (.closed h) (current h)
+        (fun out next _ => out = .error .closed ∧ next = .closed h)
+  | retained_spent {h}
+      (release : HandleRelease memory h s)
+      (rank : Nat) :
+      Supply memory sdk s (.closed h) (retained h rank)
+        (fun out next _ => out = .error .closed ∧ next = .closed h)
+  | receive_spent {h}
+      (release : HandleRelease memory h s)
+      (parent : Retained)
+      (input : Input) :
+      Supply memory sdk s (.closed h) (receive h parent input)
+        (fun out next _ => out = .error .closed ∧ next = .closed h)
+  | residual_spent {h}
+      (release : HandleRelease memory h s)
+      (x : Submission) :
+      Supply memory sdk s (.closed h) (residual h x)
+        (fun out next _ => out = .error .closed ∧ next = .closed h)
+  | validate_spent {h}
+      (release : HandleRelease memory h s)
+      (x : Submission)
+      (budget : Nat) :
+      Supply memory sdk s (.closed h) (validate h x budget)
+        (fun out next _ => out = .error .closed ∧ next = .closed h)
+  | validateHybrid_spent {h}
+      (release : HandleRelease memory h s)
+      (x : Submission)
+      (receipts : List Zcash.Primitives.Historical.Receipt)
+      (budget : Nat) :
+      Supply memory sdk s (.closed h) (validateHybrid h x receipts budget)
+        (fun out next _ => out = .error .closed ∧ next = .closed h)
+  | nominate_spent {h}
+      (release : HandleRelease memory h s) :
+      Supply memory sdk s (.closed h) (nominate h)
+        (fun out next _ => out = .error .closed ∧ next = .closed h)
+  | install_spent {h}
+      (release : HandleRelease memory h s)
+      (ticket : Ticket)
+      (budget : Option Nat) :
+      Supply memory sdk s (.closed h) (install h ticket budget)
+        (fun out next _ => out = .error .closed ∧ next = .closed h)
+  | rewind_spent {h}
+      (release : HandleRelease memory h s)
+      (target : Retained) :
+      Supply memory sdk s (.closed h) (rewind h target)
+        (fun out next _ => out = .error .closed ∧ next = .closed h)
+  | configure_spent {h}
+      (release : HandleRelease memory h s)
+      (limits : Limits) :
+      Supply memory sdk s (.closed h) (configure h limits)
+        (fun out next _ => out = .error .closed ∧ next = .closed h)
+  | checkpoint_spent {h}
+      (release : HandleRelease memory h s) :
+      Supply memory sdk s (.closed h) (checkpoint h)
+        (fun out next _ => out = .error .closed ∧ next = .closed h)
+  | close_spent {h}
+      (release : HandleRelease memory h s) :
+      Supply memory sdk s (.closed h) (close h)
+        (fun out next _ => out = .ok () ∧ next = .closed h)
+  | openCut_spent_at {cut}
+      (release : CutRelease memory cut s) :
+      Supply memory sdk s (.disposed cut) (openCut cut)
+        (fun out next _ => out = .error .closed ∧ next = .disposed cut)
+  | close_cut_spent {cut}
+      (release : CutRelease memory cut s) :
+      Supply memory sdk s (.disposed cut) (CheckedCut.close cut)
+        (fun out next _ => out = .ok () ∧ next = .disposed cut)
+
+/-- Adequacy is a theorem for every case, never a premise to a command. -/
+theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {effect}
+    (supply : Supply memory sdk s owner command effect) (owned : Owns memory sdk owner s) :
+    At command s (fun out t => ∃ next, effect out next t ∧ Owns memory sdk next t) := by
+  cases supply with
+  | @openGenesis_complete cfg raw source execution keys refs physical allocation =>
+    refine (Proofs.openGenesis_complete source execution keys refs physical allocation).weaken ?_
+    rintro _ _ ⟨h,i,root,p0,p1,p2,p3,p4,p5,p6,p7,p8,cert⟩
+    exact ⟨.live root h i,⟨h,i,root,p0,p1,p2,p3,p4,p5,p6,p7,p8,rfl⟩,cert⟩
+  | @observe_complete root h i =>
+    refine (Proofs.observe_complete owned).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.live root h i,⟨p0,rfl⟩,cert⟩
+  | @current_complete root h i =>
+    refine (Proofs.current_complete owned).weaken ?_
+    rintro _ _ ⟨value,p0,p1,cert⟩
+    exact ⟨.live root h i,⟨value,p0,p1,rfl⟩,cert⟩
+  | @retained_complete root h i rank path represented =>
+    refine (Proofs.retained_complete owned represented).weaken ?_
+    rintro _ _ ⟨value,p0,p1,p2,cert⟩
+    exact ⟨.live root h i,⟨value,p0,p1,p2,rfl⟩,cert⟩
+  | @retained_absent root h i rank absent =>
+    refine (Proofs.retained_absent owned absent).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.live root h i,⟨p0,rfl⟩,cert⟩
+  | @receive_framed root h i parent path input parentAt framed clock fresh storage finalize =>
+    refine (Proofs.receive_framed owned parentAt framed clock fresh storage finalize).weaken ?_
+    rintro _ _ ⟨submitted,j,p0,p1,p2,p3,cert,p5,p6,p7,p8⟩
+    exact ⟨.live root h j,⟨submitted,j,p0,p1,p2,p3,rfl,p5,p6,p7,p8⟩,cert⟩
+  | @receive_spool_denied root h i parent path input parentAt framed clock fresh host finalize =>
+    refine (Proofs.receive_spool_denied owned parentAt framed clock fresh host finalize).weaken ?_
+    rintro _ _ ⟨j,cert,p1,p2,p3⟩
+    exact ⟨.live root h j,⟨j,rfl,p1,p2,p3⟩,cert⟩
+  | @receive_again root h i parent path input original rank parentAt framed attempt seen registered pending position flag finalize =>
+    refine (Proofs.receive_again owned parentAt framed attempt seen registered pending position flag finalize).weaken ?_
+    rintro _ _ ⟨submitted,j,p0,p1,p2,p3,p4,cert,p6,p7,p8⟩
+    exact ⟨.live root h j,⟨submitted,j,p0,p1,p2,p3,p4,rfl,p6,p7,p8⟩,cert⟩
+  | @receive_existing root h i parent path status rank cause input retained size clock existing flag finish =>
+    refine (Proofs.receive_existing owned retained size clock existing flag finish).weaken ?_
+    rintro _ _ ⟨j,cert,p1,p2⟩
+    exact ⟨.live root h j,⟨j,rfl,p1,p2⟩,cert⟩
+  | @receive_foreign root h i parent foreign input =>
+    refine (Proofs.receive_foreign owned foreign input).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.live root h i,⟨p0,rfl⟩,cert⟩
+  | @receive_clock_refused root h i parent path input parentAt size unrepresentable =>
+    refine (Proofs.receive_clock_refused owned parentAt size unrepresentable).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.live root h i,⟨p0,rfl⟩,cert⟩
+  | @receive_oversize root h i parent path input retained large =>
+    refine (Proofs.receive_oversize owned retained large).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.live root h i,⟨p0,rfl⟩,cert⟩
+  | @residual_local root h i x =>
+    refine (Proofs.residual_local owned x).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.live root h i,⟨p0,rfl⟩,cert⟩
+  | @validateHybrid_nonempty root h i x receipts nonempty budget =>
+    refine (Proofs.validateHybrid_nonempty owned nonempty budget).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.live root h i,⟨p0,rfl⟩,cert⟩
+  | @validate_complete root h i x path child received source host finalize =>
+    refine (Proofs.validate_complete owned received source host finalize).weaken ?_
+    rintro _ _ ⟨retained,j,p0,validated⟩
+    have cert := validated
+    obtain ⟨_,_,_,_,_,_,_,cert,_⟩ := cert
+    exact ⟨.live root h j,⟨retained,j,p0,rfl,validated⟩,cert⟩
+  | @validate_no_allowed root h i x path era commitments received domain tail host finalize no =>
+    refine (Proofs.validate_no_allowed owned received domain tail host finalize no).weaken ?_
+    rintro _ _ ⟨j,f,p0,p1,cert,p3⟩
+    exact ⟨.live root h j,⟨j,f,p0,p1,rfl,p3⟩,cert⟩
+  | @validate_spool_denied root h i x path child stage received source host finalize =>
+    refine (Proofs.validate_spool_denied owned received source host finalize).weaken ?_
+    rintro _ _ ⟨j,p0,cert,p2⟩
+    exact ⟨.live root h j,⟨j,p0,rfl,p2⟩,cert⟩
+  | @validate_invalid_spool_denied root h i x path f stage received source host finalize =>
+    refine (Proofs.validate_invalid_spool_denied owned received source host finalize).weaken ?_
+    rintro _ _ ⟨j,p0,cert,p2⟩
+    exact ⟨.live root h j,⟨j,p0,rfl,p2⟩,cert⟩
+  | @validate_refused_source root h i x path f received source host finalize =>
+    refine (Proofs.validate_refused_source owned received source host finalize).weaken ?_
+    rintro _ _ ⟨j,p0,cert,p2⟩
+    exact ⟨.live root h j,⟨j,p0,rfl,p2⟩,cert⟩
+  | @validate_reached_header root h i x path f received source host finalize =>
+    refine (Proofs.validate_reached_header owned received source host finalize).weaken ?_
+    rintro _ _ ⟨j,p0,cert,p2⟩
+    exact ⟨.live root h j,⟨j,p0,rfl,p2⟩,cert⟩
+  | @validate_joinsplit_proof root h i x path scope received selected reached action state source host finalize =>
+    refine (Proofs.validate_joinsplit_proof owned received selected reached action state source host finalize).weaken ?_
+    rintro _ _ ⟨j,call,detail,p0,p1,p2,cert,p4⟩
+    exact ⟨.live root h j,⟨j,call,detail,p0,p1,p2,rfl,p4⟩,cert⟩
+  | @validate_joinsplit_signature root h i x path scope proof call received reached action state proofs source host finalize =>
+    refine (Proofs.validate_joinsplit_signature owned received reached action state proofs source host finalize).weaken ?_
+    rintro _ _ ⟨j,p0,cert,p2⟩
+    exact ⟨.live root h j,⟨j,p0,rfl,p2⟩,cert⟩
+  | @validate_zero_budget root h i x path received storage finalize =>
+    refine (Proofs.validate_zero_budget owned received storage finalize).weaken ?_
+    rintro _ _ ⟨j,p0,cert,p2⟩
+    exact ⟨.live root h j,⟨j,p0,rfl,p2⟩,cert⟩
+  | @validate_stale root h i x stale budget =>
+    refine (Proofs.validate_stale owned stale budget).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.live root h i,⟨p0,rfl⟩,cert⟩
+  | @validate_duplicate root h i x tip issued present budget flag finish =>
+    refine (Proofs.validate_duplicate owned issued present budget flag finish).weaken ?_
+    rintro _ _ ⟨j,cert,p1,p2⟩
+    exact ⟨.live root h j,⟨j,rfl,p1,p2⟩,cert⟩
+  | @nominate_complete root h i policy storage finalize =>
+    refine (Proofs.nominate_complete owned policy storage finalize).weaken ?_
+    rintro _ _ ⟨ticket,j,winner,p0,p1,cert,p3,p4⟩
+    exact ⟨.live root h j,⟨ticket,j,winner,p0,p1,rfl,p3,p4⟩,cert⟩
+  | @nominate_refused root h i status policy storage finalize =>
+    refine (Proofs.nominate_refused owned policy storage finalize).weaken ?_
+    rintro _ _ ⟨j,p0,cert,p2,p3,p4⟩
+    exact ⟨.live root h j,⟨j,p0,rfl,p2,p3,p4⟩,cert⟩
+  | @nominate_spool_denied root h i host finalize =>
+    refine (Proofs.nominate_spool_denied owned host finalize).weaken ?_
+    rintro _ _ ⟨j,cert,p1,p2,p3⟩
+    exact ⟨.live root h j,⟨j,rfl,p1,p2,p3⟩,cert⟩
+  | @install_complete root h i ticket winner nomination host finalize =>
+    refine (Proofs.install_complete owned nomination (host (LiveAt.registry owned)) finalize).weaken ?_
+    rintro _ _ ⟨result,j,p0,cert,p2,p3,p4⟩
+    exact ⟨.live root h j,⟨result,j,p0,rfl,p2,p3,p4⟩,cert⟩
+  | @install_spool_denied root h i ticket winner nomination host finalize =>
+    refine (Proofs.install_spool_denied owned nomination (host (LiveAt.registry owned)) finalize).weaken ?_
+    rintro _ _ ⟨result,j,p0,cert,p2⟩
+    exact ⟨.live root h j,⟨result,j,p0,rfl,p2⟩,cert⟩
+  | @install_interrupted root h i ticket winner stop nomination short host finalize =>
+    refine (Proofs.install_interrupted owned nomination short (host (LiveAt.registry owned)) finalize).weaken ?_
+    rintro _ _ ⟨result,j,p0,cert,p2⟩
+    exact ⟨.live root h j,⟨result,j,p0,rfl,p2⟩,cert⟩
+  | @install_stale_without_nomination root h i empty ticket budget =>
+    refine (Proofs.install_stale_without_nomination owned empty ticket budget).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.live root h i,⟨p0,rfl⟩,cert⟩
+  | @install_stale_coordinates root h i j ticket winner nomination stale budget =>
+    refine (Proofs.install_stale_coordinates owned nomination stale budget).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.live root h j,⟨p0,rfl⟩,cert⟩
+  | @install_foreign root h old i j ticket winner different prior budget =>
+    refine (Proofs.install_foreign owned different prior budget).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.live root h j,⟨p0,rfl⟩,cert⟩
+  | @rewind_complete root h i target path targetAt ready host finalize =>
+    refine (Proofs.rewind_complete owned targetAt ready host finalize).weaken ?_
+    rintro _ _ ⟨j,result,cert,p1,p2⟩
+    exact ⟨.live root h j,⟨j,result,rfl,p1,p2⟩,cert⟩
+  | @rewind_refused root h i target path status targetAt denial flag finalize =>
+    refine (Proofs.rewind_refused owned targetAt denial flag finalize).weaken ?_
+    rintro _ _ ⟨result,j,p0,cert,p2,p3,p4,p5,p6,p7,p8⟩
+    exact ⟨.live root h j,⟨result,j,p0,rfl,p2,p3,p4,p5,p6,p7,p8⟩,cert⟩
+  | @rewind_spool_denied root h i target path targetAt ready host finalize =>
+    refine (Proofs.rewind_spool_denied owned targetAt ready host finalize).weaken ?_
+    rintro _ _ ⟨j,result,cert,p1,p2,p3,p4,p5,p6,p7⟩
+    exact ⟨.live root h j,⟨j,result,rfl,p1,p2,p3,p4,p5,p6,p7⟩,cert⟩
+  | @rewind_foreign root h i target foreign =>
+    refine (Proofs.rewind_foreign owned foreign).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.live root h i,⟨p0,rfl⟩,cert⟩
+  | @configure_complete root h i limits host finalize =>
+    refine (Proofs.configure_complete owned host finalize).weaken ?_
+    rintro _ _ ⟨j,cert,p1,p2⟩
+    exact ⟨.live root h j,⟨j,rfl,p1,p2⟩,cert⟩
+  | @configure_spool_denied root h i limits host finalize =>
+    refine (Proofs.configure_spool_denied owned host finalize).weaken ?_
+    rintro _ _ ⟨j,cert,p1,p2⟩
+    exact ⟨.live root h j,⟨j,rfl,p1,p2⟩,cert⟩
+  | @checkpoint_complete root h i =>
+    refine (Proofs.checkpoint_complete owned).weaken ?_
+    rintro _ _ ⟨cut,j,p0,p1,p2,p3,cert,p5,p6,p7⟩
+    exact ⟨.cut root cut j,⟨cut,j,p0,p1,p2,p3,rfl,p5,p6,p7⟩,cert⟩
+  | @openCut_complete root cut i =>
+    refine (Proofs.openCut_complete owned).weaken ?_
+    rintro _ _ ⟨h,p0,cert,p2,p3⟩
+    exact ⟨.live root h i,⟨h,p0,rfl,p2,p3⟩,cert⟩
+  | @close_live root h i host =>
+    refine (Proofs.close_live owned host).weaken ?_
+    rintro _ _ ⟨result,p0,cert⟩
+    exact ⟨.closed h,⟨result,p0,rfl⟩,cert⟩
+  | @close_cut root cut i host =>
+    refine (Proofs.close_cut owned host).weaken ?_
+    rintro _ _ ⟨result,p0,cert⟩
+    exact ⟨.disposed cut,⟨result,p0,rfl⟩,cert⟩
+  | @observe_spent h release =>
+    refine (Proofs.observe_spent owned release).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.closed h,⟨p0,rfl⟩,cert⟩
+  | @current_spent h release =>
+    refine (Proofs.current_spent owned release).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.closed h,⟨p0,rfl⟩,cert⟩
+  | @retained_spent h release rank =>
+    refine (Proofs.retained_spent owned release rank).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.closed h,⟨p0,rfl⟩,cert⟩
+  | @receive_spent h release parent input =>
+    refine (Proofs.receive_spent owned release parent input).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.closed h,⟨p0,rfl⟩,cert⟩
+  | @residual_spent h release x =>
+    refine (Proofs.residual_spent owned release x).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.closed h,⟨p0,rfl⟩,cert⟩
+  | @validate_spent h release x budget =>
+    refine (Proofs.validate_spent owned release x budget).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.closed h,⟨p0,rfl⟩,cert⟩
+  | @validateHybrid_spent h release x receipts budget =>
+    refine (Proofs.validateHybrid_spent owned release x receipts budget).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.closed h,⟨p0,rfl⟩,cert⟩
+  | @nominate_spent h release =>
+    refine (Proofs.nominate_spent owned release).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.closed h,⟨p0,rfl⟩,cert⟩
+  | @install_spent h release ticket budget =>
+    refine (Proofs.install_spent owned release ticket budget).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.closed h,⟨p0,rfl⟩,cert⟩
+  | @rewind_spent h release target =>
+    refine (Proofs.rewind_spent owned release target).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.closed h,⟨p0,rfl⟩,cert⟩
+  | @configure_spent h release limits =>
+    refine (Proofs.configure_spent owned release limits).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.closed h,⟨p0,rfl⟩,cert⟩
+  | @checkpoint_spent h release =>
+    refine (Proofs.checkpoint_spent owned release).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.closed h,⟨p0,rfl⟩,cert⟩
+  | @close_spent h release =>
+    refine (Proofs.close_spent owned release).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.closed h,⟨p0,rfl⟩,cert⟩
+  | @openCut_spent_at cut release =>
+    refine (Proofs.openCut_spent_at owned release).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.disposed cut,⟨p0,rfl⟩,cert⟩
+  | @close_cut_spent cut release =>
+    refine (Proofs.close_cut_spent owned release).weaken ?_
+    rintro _ _ ⟨p0,cert⟩
+    exact ⟨.disposed cut,⟨p0,rfl⟩,cert⟩
+
+/-- Finitely many binds. The continuation may branch on the *actual* returned value,
+including a refusal or a noncommitting publication. Only services on reached
+states are required. No hypothesis about the outcome of the next command. -/
+inductive Ready (memory : Memory) (sdk : Deployment) {β : Type}
+    (post : β → Owner → World → Prop) : Owner → World → IO β → Prop where
+  | done {owner s a} (finish : post a owner s) : Ready memory sdk post owner s (pure a)
+  | step {owner s α} {command : IO (Except Error α)} {effect : Effect α} {k : Except Error α → IO β}
+      (supply : Supply memory sdk s owner command effect)
+      (suffix : ∀ out next t, command s = .ok out t → effect out next t → Owns memory sdk next t →
+        Ready memory sdk post next t (k out)) :
+      Ready memory sdk post owner s (command >>= k)
+
+/-- Every link records the public action's actual IO equation, its independent
+footprint, and the ownership certificate used to justify the next link.
+The returned value, installed state and delivery report are never rerun. -/
+inductive Trace (memory : Memory) (sdk : Deployment) {β : Type} :
+    Owner → World → IO β → β → Owner → World → Prop where
+  | done {owner s a} (owned : Owns memory sdk owner s) :
+      Trace memory sdk owner s (pure a) a owner s
+  | step {owner s α} {command : IO (Except Error α)} {effect : Effect α} {k : Except Error α → IO β}
+      {out next t a final u} (owned : Owns memory sdk owner s)
+      (supply : Supply memory sdk s owner command effect)
+      (ran : command s = .ok out t) (result : effect out next t)
+      (tail : Trace memory sdk next t (k out) a final u) :
+      Trace memory sdk owner s (command >>= k) a final u
+
+theorem Ready.run {memory sdk owner s β} {program : IO β} {post}
+    (ready : Ready memory sdk post owner s program) (owned : Owns memory sdk owner s) :
+    At program s (fun a t => ∃ final,
+      post a final t ∧ Owns memory sdk final t ∧ Trace memory sdk owner s program a final t) := by
+  induction ready with
+  | done finish => exact At.pure ⟨_,finish,owned,.done owned⟩
+  | step supply _ ih =>
+    obtain ⟨out,t,ran,next,result,after⟩ := supply.run owned
+    apply bind_at ran
+    refine (ih out next t ran result after after).weaken ?_
+    rintro a u ⟨final,accepted,cert,tail⟩
+    exact ⟨final,accepted,cert,.step owned supply ran result tail⟩
+
+/-- Read back an independently observed evaluation, not an existentially
+chosen successful return. A session may end on either side of `Except`. -/
+theorem Ready.readback {memory sdk owner s β} {program : IO β} {post a t}
+    (ready : Ready memory sdk post owner s program) (owned : Owns memory sdk owner s)
+    (observed : program s = .ok a t) :
+    ∃ final, post a final t ∧ Owns memory sdk final t ∧ Trace memory sdk owner s program a final t := by
+  obtain ⟨_,_,ran,result⟩ := ready.run owned
+  rw [observed] at ran
+  cases ran
+  exact result
+
+theorem Trace.execution {memory sdk owner s β} {program : IO β} {a final t}
+    (trace : Trace memory sdk owner s program a final t) :
+    Owns memory sdk owner s ∧ program s = .ok a t ∧ Owns memory sdk final t := by
+  induction trace with
+  | done owned => exact ⟨owned,rfl,owned⟩
+  | step owned _ ran _ _ ih =>
+    refine ⟨owned,?_,ih.2.2⟩
+    simp only [bindIO,EST.bind,ran]
+    exact ih.2.1
+
+end Zcash.Validator.Historical.Proofs.Session

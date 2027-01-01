@@ -1,6 +1,128 @@
 {
   "schema_version": 1,
   "historical_primitives": "requirements/historical-primitives.json",
+  "route_scope": {
+    "milestone": "A fully covered historical local validator means configured V1–V6 history through NU7: exact original-byte and prepared-parent binding, two-sided outcomes for the selected rules with operational stops distinguished from invalidity, adoption by the public handle or worker, and preservation and composition for the actual returned state across finite commands and retained replay. The declared proof, compiled runtime, host, setup and security boundaries still apply. This is not a claim about all document provisions, public ancestry, or complete private-state monetary security.",
+    "routes": [
+      {
+        "id": "local",
+        "entrypoints": [
+          {"path": "lean/Zcash/Validator/Historical.lean", "anchor": "def openGenesis"},
+          {"path": "lean/Zcash/Validator/Historical.lean", "anchor": "def validate ("},
+          {"path": "lean/Zcash/Runtime/Historical/LocalStartup.lean", "anchor": "def startLocal"},
+          {"path": "lean/Zcash/Runtime/Historical/RedJubjub/Cli.lean", "anchor": "LocalSignatures.selectedPlan startup"}
+        ],
+        "adoption": "Dedicated ExecutionConfig.local; Historical.openGenesis/validate/install, historical_branch_probe and redjubjub_history --local-validator. Retained work rechecks original candidates before publication.",
+        "applicability": "Configured historical V1–V6 through NU7, with the selected profile, original genesis or independently checked cut, and explicit JoinSplit signature deployment. Reached SHA/BLAKE, header, Script and sigops, commitments, trees, eligible recovery, and Sprout/Sapling/Action authorization are local. Legacy signature authority ends before Canopy; modern is not inferred from a transaction version.",
+        "host": "Compiled Lean and selected executable substitutions, allocated references and lock, receipt clock, admitted size/work resources and ordered spool/sink delivery are separate from mathematical authorization. A reported delivery failure after publication does not undo the install.",
+        "ffi": []
+      },
+      {
+        "id": "hybrid",
+        "entrypoints": [
+          {"path": "lean/Zcash/Validator/Historical.lean", "anchor": "def validateHybrid"},
+          {"path": "lean/Zcash/Runtime/Historical/ExecutionConfig.lean", "anchor": "| .hybrid _ => AuthorizationMode.covered"},
+          {"path": "lean/Zcash/Runtime/Historical/RedJubjub/Cli.lean", "anchor": "--hybrid-validator retains only original PHGR receipt slots"}
+        ],
+        "adoption": "Dedicated ExecutionConfig.hybrid; Historical.validateHybrid, historical_branch_probe and redjubjub_history --hybrid-validator.",
+        "applicability": "Same selected historical range and signature authority as local. On original PHGR JoinSplit occurrences emit exactly the kind-3 slots in plan order; no external job when this proof family is absent.",
+        "host": "Same admitted compiled/host/resource and delivery conditions as local, plus truthful and obtainable PHGR replies bound to original occurrences where present.",
+        "ffi": []
+      },
+      {
+        "id": "positional",
+        "entrypoints": [
+          {"path": "lean/Zcash/Runtime/Historical/RedJubjub/Cli.lean", "anchor": "LocalSignatures.selectCoveredHistory rest else LocalSignatures.selectHistory rest"},
+          {"path": "crates/validation-runner/src/historical_replay.rs", "anchor": "fn prepare_execute_with_projection"}
+        ],
+        "adoption": "Historical replay/default mixed worker and the older positional selector syntax. Individual local switches replace only their selected jobs.",
+        "applicability": "Use the exact older invocation and providers in the historical primitive inventory. Older positional --local-validator is not the dedicated no-receipt entrypoint; it retains PHGR and normally JoinSplit signature replies, but hashes locally.",
+        "host": "Selected native services, build/projection truth and response association remain where consumed; success-only statements do not prove availability or invalidity on failure.",
+        "ffi": []
+      },
+      {
+        "id": "comparison",
+        "entrypoints": [
+          {"path": "lean/Zcash/Runtime/Historical/RedJubjub/Cli.lean", "anchor": "some (authorizeGroth16 (← selectedKeys))"},
+          {"path": "lean/Zcash/Runtime/Historical/RedJubjub/Cli.lean", "anchor": "--compare-ironwood: require native combined"},
+          {"path": "lean/Zcash/Runtime/Historical/RedJubjub/Cli.lean", "anchor": "--compare-sprout-phgr requires both results"},
+          {"path": "lean/Zcash/Runtime/Historical/JoinSplitSignatures.lean", "anchor": "--compare-joinsplit-signature"}
+        ],
+        "adoption": "Opt-in comparison on the original chosen sites; e.g. --local-groth16, --compare-ironwood, --compare-sprout-phgr and --compare-joinsplit-signature.",
+        "applicability": "Each option compares only its selected primitive and supported revision. A separate local failure cannot be overridden by favorable reference results; unavailable reference or disagreement is not a consensus verdict.",
+        "host": "Availability, association and agreement are required by the comparison itself; no comparison establishes a provider truth law or general availability.",
+        "ffi": []
+      },
+      {
+        "id": "offline-setup",
+        "entrypoints": [
+          {"path": "lean/Zcash/Pools/Sprout/Circuit/HistoricalSetupMain.lean", "anchor": "@[extern \"zpoon_sprout_setup_pair_eq\"]"},
+          {"path": "lean/Zcash/Pools/Sprout/Circuit/HistoricalSetupOffline.lean", "anchor": "def runAccelerated"}
+        ],
+        "adoption": "Opt-in sprout_setup_certificate executable built by tools/sapling-setup/build-sprout-certificate; not linked into ordinary validation targets.",
+        "applicability": "Exact recognized original Sprout Groth16 parameters, circuit matrix and phase-one inputs; only offline setup association, not local transaction authorization.",
+        "host": "Original file identities, compiled evaluator/ABI and platform execution are separate from the kernel-checked certificate relation. No ceremony honesty, erasure or extraction follows.",
+        "ffi": ["zpoon_sprout_setup_pair_eq: projective pairing equality; definitional Lean fallback is not the native implementation.", "zpoon_sprout_setup_abi_controls: compiled ABI smoke checks only.", "Linux linker wraps field Fp mulWords/addWords/subWords (including boxed add/sub), G1/G2 subgroup tests, Groth16 KeyWire G1/G2 encoding, Sha256.Fips.Fast.sha256 and Blake2b512.unpersonalized."]
+      },
+      {
+        "id": "offline-sapling-setup",
+        "entrypoints": [
+          {"path": "examples/public/SaplingSetupCertificateAccelerated.lean", "anchor": "runAccelerated"}
+        ],
+        "adoption": "Opt-in sapling_setup_certificate_accelerated compiled setup checker only; not a historical transaction worker.",
+        "applicability": "Selected Sapling Spend or Output artifacts and original setup inputs.",
+        "host": "File identities, ABI and compiled run remain operating assumptions; the emitted observation is not a Lean proof artifact or trusted key replacement.",
+        "ffi": ["zpoon_setup_pair_eq → zpoon_setup_pair_eq_bytes: packed-XYZ pairing equality, not the kernel definition or transaction authorization."]
+      },
+      {
+        "id": "offline-reference",
+        "entrypoints": [
+          {"path": "lean/Zcash/Pools/Sprout/Circuit/HistoricalSetupOffline.lean", "anchor": "def runReference"},
+          {"path": "examples/public/SaplingSetupCertificateClient.lean", "anchor": "runReference"}
+        ],
+        "adoption": "The standalone sprout_setup_reference and sapling_setup_certificate_client run the Lean reference evaluators.",
+        "applicability": "Exact original setup inputs for the selected Sprout Groth16 or Sapling Spend/Output artifact.",
+        "host": "Compiled execution remains an observation, even without additional offline FFI. Kernel-checked association and setup/extraction security are separate.",
+        "ffi": []
+      }
+    ],
+    "uses": [
+      {"route": "local", "operations": ["operation:validation:historical-configured-local-attempt", "operation:validation:historical-typed-session", "operation:validation:historical-raw-genesis-and-prefix", "operation:validation:historical-worker-checked-prefix", "operation:validation:historical-worker-retained-replay"], "external_jobs": [], "formal_link": "operation", "scope": "Dedicated local original-byte acquisition, validation and retained checking. Enforce each declaration's exact source, command and returned-state scope."},
+      {"route": "hybrid", "operations": ["operation:validation:historical-configured-local-attempt", "operation:validation:historical-typed-session", "operation:validation:historical-raw-genesis-and-prefix", "operation:validation:historical-worker-checked-prefix", "operation:validation:historical-worker-retained-replay"], "external_jobs": ["job:phgr"], "formal_link": "not-registered", "scope": "Same submitted-block stages; only ordered original PHGR jobs remain external. Dedicated local whole-route theorems do not transfer to hybrid."},
+      {"route": "positional", "operations": ["operation:validation:historical-raw-step", "operation:validation:historical-ancestry"], "external_jobs": ["job:header", "job:scripts", "job:joinsplit-signature", "job:phgr", "job:sprout-append", "job:sprout-groth16", "job:sapling", "job:sapling-append", "job:sprout-anchor-trace", "job:history-append", "job:coinbase-recovery", "job:orchard-verify", "job:orchard-append", "job:history-auth-commitment", "job:orchard-coinbase-recovery", "job:ironwood-verify", "job:ironwood-append", "job:ironwood-coinbase-recovery"], "formal_link": "operation", "scope": "Default interpreted historical pipeline; jobs are reached only for applicable sites and selected options. Registered composition here is scoped soundness, not universal reference projection or completeness."},
+      {"route": "local", "operations": ["operation:validation:sprout-original-calls", "operation:validation:sprout-local-installation", "operation:validation:sprout-local-retained", "operation:primitives:phgr-final-reduction"], "external_jobs": [], "formal_link": "component-only", "scope": "The original prepared JoinSplit sites select local PHGR, Groth16 and the configured local signature implementation. Pairing reduction and installed-use proofs are not witness extraction."},
+      {"route": "hybrid", "operations": ["operation:validation:sprout-original-calls", "operation:validation:sprout-local-installation", "operation:validation:sprout-local-retained"], "external_jobs": ["job:phgr"], "formal_link": "component-only", "scope": "PHGR proof version only (kind 3); V4 Groth16 and JoinSplit signatures still run locally. Local PHGR equation results do not certify a hybrid response."},
+      {"route": "positional", "operations": ["operation:validation:sprout-original-calls", "operation:validation:sprout-local-installation", "operation:validation:sprout-local-retained"], "external_jobs": ["job:phgr", "job:joinsplit-signature", "job:sprout-groth16"], "formal_link": "component-only", "scope": "Native defaults; older positional --local-validator keeps PHGR and normally keeps signature slots. Other flags can replace only the individually selected slots."},
+      {"route": "comparison", "operations": ["operation:validation:sprout-original-calls", "operation:validation:sprout-local-installation", "operation:validation:sprout-local-retained"], "external_jobs": ["job:phgr", "job:joinsplit-signature", "job:sprout-groth16"], "formal_link": "component-only", "scope": "The selected --compare-sprout-phgr, --compare-sprout-groth16 or --compare-joinsplit-signature consumes both answers for its original sites; these are distinct options, not three mandatory comparison steps."},
+      {"route": "local", "operations": ["operation:validation:sapling-local-completion", "operation:validation:sapling-local-v4-use", "operation:validation:sapling-local-modern-use", "operation:validation:sapling-local-retained"], "external_jobs": [], "formal_link": "component-only", "scope": "Original V4–V6 Sapling proof and signature verification, using the embedded verification-key selection and source-site inputs."},
+      {"route": "hybrid", "operations": ["operation:validation:sapling-local-completion", "operation:validation:sapling-local-v4-use", "operation:validation:sapling-local-modern-use", "operation:validation:sapling-local-retained"], "external_jobs": [], "formal_link": "component-only", "scope": "Same local Sapling implementation as dedicated local; PHGR receipts belong to a different operation."},
+      {"route": "positional", "operations": ["operation:validation:sapling-local-completion", "operation:validation:sapling-local-v4-use", "operation:validation:sapling-local-modern-use", "operation:validation:sapling-local-retained"], "external_jobs": ["job:sapling"], "formal_link": "component-only", "scope": "Native Sapling by default. Select --local-sapling to replace the combined receipt, not to certify the native default."},
+      {"route": "comparison", "operations": ["operation:validation:sapling-local-completion", "operation:validation:sapling-local-v4-use", "operation:validation:sapling-local-modern-use", "operation:validation:sapling-local-retained"], "external_jobs": ["job:sapling"], "formal_link": "component-only", "scope": "--local-groth16 is local proof/signature verification plus a native combined receipt. --local-redjubjub adds only the covered local signature comparison."},
+      {"route": "local", "operations": ["operation:validation:action-local-acceptance", "operation:validation:action-local-receipts", "operation:orchard:revision-selected-verifier", "operation:validation:local-state-installation", "operation:transparent:script-local-execution", "operation:transparent:sigops-consumer", "operation:orchard:local-coinbase-recovery", "operation:sapling:local-coinbase-recovery", "operation:ironwood:local-coinbase-recovery", "operation:commitments:mixed-block-staged", "operation:accounting:historical-inventory-publication"], "external_jobs": [], "formal_link": "component-only", "scope": "Applicable local producers run on the original occurrences, not externally supplied verdicts. Verification is separate from circuit/key certification, extraction, binding, authenticated starting inventory and seed backing."},
+      {"route": "hybrid", "operations": ["operation:validation:action-local-acceptance", "operation:validation:action-local-receipts", "operation:orchard:revision-selected-verifier", "operation:validation:local-state-installation", "operation:transparent:script-local-execution", "operation:transparent:sigops-consumer", "operation:orchard:local-coinbase-recovery", "operation:sapling:local-coinbase-recovery", "operation:ironwood:local-coinbase-recovery", "operation:commitments:mixed-block-staged"], "external_jobs": [], "formal_link": "component-only", "scope": "Same local component checks; no PHGR receipt at these sites."},
+      {"route": "positional", "operations": ["operation:validation:action-local-acceptance", "operation:validation:action-local-receipts", "operation:orchard:revision-selected-verifier"], "external_jobs": ["job:orchard-verify", "job:ironwood-verify", "job:orchard-signatures", "job:ironwood-signatures"], "formal_link": "component-only", "scope": "Default combined verification; proof-only option leaves signature-only jobs on covered revisions. Complete --local-action-authorization instead removes those jobs."},
+      {"route": "comparison", "operations": ["operation:validation:action-local-acceptance", "operation:validation:action-local-receipts", "operation:orchard:revision-selected-verifier"], "external_jobs": ["job:orchard-verify", "job:ironwood-verify"], "formal_link": "component-only", "scope": "--compare-ironwood verifies local covered post-NU6.3 proofs as well as native combined Action authorization; not a comparison of all original Orchard proof revisions."},
+      {"route": "positional", "operations": ["operation:transparent:script-local-execution", "operation:transparent:sigops-consumer"], "external_jobs": ["job:scripts"], "formal_link": "component-only", "scope": "Default native authorization; the separate Script hash and ECDSA switches own only their respective reached primitives."},
+      {"route": "positional", "operations": ["operation:validation:local-state-installation"], "external_jobs": ["job:sprout-append", "job:sapling-append", "job:sprout-anchor-trace", "job:history-append", "job:orchard-append", "job:ironwood-append"], "formal_link": "component-only", "scope": "Default append/anchor jobs, unless replaced by --local-state-trees or separately selected covered producers."},
+      {"route": "positional", "operations": ["operation:orchard:local-coinbase-recovery"], "external_jobs": ["job:orchard-coinbase-recovery"], "formal_link": "component-only", "scope": "Original eligible V5 Orchard coinbase recovery through NU6.2 if not locally selected."},
+      {"route": "positional", "operations": ["operation:sapling:local-coinbase-recovery"], "external_jobs": ["job:coinbase-recovery"], "formal_link": "component-only", "scope": "Original eligible Sapling coinbase sites if not locally selected."},
+      {"route": "positional", "operations": ["operation:ironwood:local-coinbase-recovery"], "external_jobs": ["job:ironwood-coinbase-recovery"], "formal_link": "component-only", "scope": "Original eligible NU6.3/NU7 Ironwood coinbase sites if not locally selected."},
+      {"route": "offline-setup", "operations": ["operation:sprout:offline-groth16-setup"], "external_jobs": [], "formal_link": "component-only", "scope": "Pairing and wrapped operations accelerate offline association only. The mathematical certificate theorem does not prove execution of the selected substitutions."},
+      {"route": "offline-sapling-setup", "operations": ["operation:sapling:historical-setup"], "external_jobs": [], "formal_link": "component-only", "scope": "The packed-XYZ pairing accelerator replaces an offline evaluator operation, not a Sapling per-transaction verdict and not the kernel's evaluator."},
+      {"route": "offline-reference", "operations": ["operation:sprout:offline-groth16-setup", "operation:sapling:historical-setup"], "external_jobs": [], "formal_link": "operation", "scope": "The reference checker uses the selected Lean evaluator, without additional offline FFI; exact compiled/file execution is not inferred from that definitional equation."}
+    ],
+    "obligation_reasons": {
+      "obligation:zip212:sender-rseed-derivation": "wallet-construction",
+      "obligation:zip212:recipient-plaintext-grace-window": "wallet-scanning",
+      "obligation:zip216:wallet-key-import-canonicality": "wallet-key-import",
+      "obligation:zip216:public-retroactive-applicability": "public-history-evidence",
+      "obligation:nu6:inherited-chain-value-pool-and-zip256-boundary": "consensus-rule",
+      "obligation:zip201:peer-management-excluded": "networking",
+      "obligation:nu61:governance-provisions-excluded": "governance",
+      "obligation:nu63:wallet-guidance-and-fee-policy-excluded": "wallet-and-relay",
+      "obligation:nu7:peer-and-nondeployed-boundary": "networking-and-undeployed"
+    }
+  },
   "semantics_backlog": [
     {"id": "original-bytes", "depends_on": [], "rules": ["rule:encoding:canonical-bytes", "rule:encoding:scalar-wire", "rule:transaction:historical-version-format", "rule:transaction:legacy-v1-wire", "rule:validation:legacy-v1-original-fields", "rule:transaction:structure", "rule:inherited:canonical-encodings", "rule:encoding:shared-wire-words", "rule:sprout:bctv14-wire", "rule:transaction:effective-v2-wire", "rule:validation:legacy-original-fields", "rule:transaction:lossless-envelope", "rule:transaction:overwinter-v3-wire", "rule:transaction:supported-wire", "rule:validation:supported-original-fields", "rule:transaction:sapling-v4-wire", "rule:sapling:v5-wire", "rule:orchard:v5-wire", "rule:transaction:v5-zip225-wire", "rule:validation:v5-original-fields", "rule:transaction:v6-zip229-wire", "rule:validation:v6-original-fields", "rule:commitments:mixed-block-commitments"], "gap": "Partial: lossless envelopes and exact bodies through V6 feed the independently computed whole-block records. General native parser fidelity and accepted ancestry remain separate."},
     {"id": "original-v2-to-v6-bodies", "depends_on": ["original-bytes"], "rules": ["rule:transaction:structure", "rule:transaction:historical-version-format", "rule:sprout:bctv14-wire", "rule:sprout:bctv14-prefix-shape", "rule:sprout:public-value-adapter", "rule:transaction:effective-v2-wire", "rule:validation:legacy-original-fields", "rule:transaction:lossless-envelope", "rule:transaction:overwinter-v3-wire", "rule:validation:supported-original-fields", "rule:sprout:groth16-wire", "rule:sapling:spend-v4-wire", "rule:sapling:output-v4-wire", "rule:transaction:sapling-v4-wire", "rule:sapling:v5-wire", "rule:orchard:v5-wire", "rule:transaction:v5-zip225-wire", "rule:transaction:v5-zip244-digests", "rule:transaction:v6-zip229-wire", "rule:transaction:nu63-v6-digest-boundary"], "gap": "Selected exact V1–V6 bodies retain original source fields. V6 reconstructs its canonical bytes and computes all three transaction digest roles. Signatures and proof validity do not follow from these constructions."},
@@ -13,12 +135,46 @@
     {"id": "seed-issuance-and-branches", "depends_on": ["transition-composition"], "rules": ["rule:accounting:nu7-reserve-conservation", "rule:accounting:nu7-seed-storage-interpretation", "rule:accounting:seed-backing", "rule:header:compact-work", "rule:validation:retained-branch", "rule:validation:historical-work-selection"], "gap": "Partial: retained checked histories use source-derived exact work and first-observed leaf order to select within the explicitly represented eligible set; checked publication preserves complete state and provenance under its stated premises. Seed backing is an independent observer. No network-wide discovery, liveness, public ancestry or checkpoint authentication, unconditional public seed budget, authorization truth, global monetary cap, durable storage, crash recovery or pruning performance claim."}
   ],
   "theorem_roles": [
+    {"operation":"operation:validation:historical-raw-genesis-and-prefix","claim":"claim:historical-worker:canonical-startup","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.RawLocalOpening.Source"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.startLocal"],"assures":["constructive-realization"]},
+    {"operation":"operation:validation:historical-raw-genesis-and-prefix","claim":"claim:historical-worker:canonical-prefix","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.RawLocalOpening.Source","Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.startLocal","Zcash.Chain.Historical.Branch.switchM"],"assures":["constructive-realization","session-composition"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:canonical-opening","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.Opening"],"executable_predicates":["Zcash.Validator.Historical.openGenesis"],"assures":["constructive-realization"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:success-readback","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validator.Historical.Proofs.ReceivedAt","Zcash.Validator.Historical.Proofs.RetainedSuccessor"],"executable_predicates":["Zcash.Validator.Historical.validate"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:correspondence","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validator.Historical.Proofs.ReceivedAt","Zcash.Validator.Historical.Proofs.ValidationSuccess"],"executable_predicates":["Zcash.Validator.Historical.validate"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:correspondence","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.ReceivedAt","Zcash.Validator.Historical.Proofs.ValidationSuccess"],"executable_predicates":["Zcash.Validator.Historical.validate"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:semantic-rejection","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validator.Historical.Proofs.ReceivedAt","Zcash.Runtime.Historical.BranchProbe.LocalSource.LocalDecisionDomain","Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed"],"executable_predicates":["Zcash.Validator.Historical.validate"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:semantic-rejection","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.ReceivedAt","Zcash.Runtime.Historical.BranchProbe.LocalSource.LocalDecisionDomain","Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed"],"executable_predicates":["Zcash.Validator.Historical.validate"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:rejection-footprint","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validator.Historical.Proofs.ReceivedAt","Zcash.Validator.Historical.Proofs.DecisionRejection","Zcash.Validator.Historical.Proofs.RefusedAt"],"executable_predicates":["Zcash.Validator.Historical.validate"],"assures":["state-preservation"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:receive-loss","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.RetainedAt","Zcash.Validator.Historical.Proofs.DecisionWithheldAt"],"executable_predicates":["Zcash.Validator.Historical.receive"],"assures":["state-preservation"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:check-loss","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.ReceivedAt","Zcash.Validator.Historical.Proofs.CheckWithheldAt"],"executable_predicates":["Zcash.Validator.Historical.validate"],"assures":["state-preservation"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:nomination-loss","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.DecisionWithheldAt"],"executable_predicates":["Zcash.Validator.Historical.nominate"],"assures":["state-preservation"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:configure","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.ConfiguredAt"],"executable_predicates":["Zcash.Validator.Historical.configure"],"assures":["state-preservation"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:rewind","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.RewoundAt"],"executable_predicates":["Zcash.Validator.Historical.rewind"],"assures":["state-preservation"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:cut-transfer","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.CutAt"],"executable_predicates":["Zcash.Validator.Historical.openCut","Zcash.Validator.Historical.validate","Zcash.Validator.Historical.install"],"assures":["state-preservation"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:local-residual","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.ResidualAt"],"executable_predicates":["Zcash.Validator.Historical.residual"],"assures":["state-preservation"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:external-refused","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.SubmissionFresh"],"executable_predicates":["Zcash.Validator.Historical.validateHybrid"],"assures":["state-preservation"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:dispose","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.ClosedWith"],"executable_predicates":["Zcash.Validator.Historical.close"],"assures":["state-preservation"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:commit-readback","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validator.Historical.Proofs.NominatedAt","Zcash.Validator.Historical.Proofs.CommittedReplayAt"],"executable_predicates":["Zcash.Validator.Historical.install"],"assures":["state-preservation"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:installed-index","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validator.Historical.Proofs.NominatedAt","Zcash.Validator.Historical.Proofs.InstalledAt"],"executable_predicates":["Zcash.Validator.Historical.install"],"assures":["state-preservation"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:finite-session","role":"representation_property","direction":"none","source_predicates":["Zcash.Validator.Historical.Proofs.Session.Ready","Zcash.Validator.Historical.Proofs.Session.Trace"],"executable_predicates":[],"assures":["state-preservation","session-composition"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:session-readback","role":"representation_property","direction":"none","source_predicates":["Zcash.Validator.Historical.Proofs.Session.Ready","Zcash.Validator.Historical.Proofs.Session.Trace"],"executable_predicates":[],"assures":["state-preservation","session-composition"]},
+    {"operation":"operation:validation:action-local-acceptance","claim":"claim:action-local:produced-match","role":"representation_property","direction":"none","source_predicates":["Zcash.Primitives.Ironwood.Deployment.Producer.Emits","Zcash.Primitives.Ironwood.Deployment.Matches"],"executable_predicates":[],"assures":["constructive-realization"]},
+    {"operation":"operation:validation:action-local-acceptance","claim":"claim:action-local:producer-alternatives","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.Ironwood.Finished.Source","Zcash.Validation.Historical.Ironwood.Finished.Source.ProducerSite"],"executable_predicates":[]},
+    {"operation":"operation:validation:action-local-acceptance","claim":"claim:action-local:producer-witness","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.Ironwood.Finished.Source","Zcash.Validation.Historical.Ironwood.Finished.Source.ProducerSite"],"executable_predicates":[]},
+    {"operation":"operation:accounting:mixed-pool-history","claim":"claim:accounting:return-family","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.Monetary.FullLocalReplay.extractionChoice"],"executable_predicates":[],"assures":["state-preservation"]},
+    {"operation":"operation:accounting:mixed-pool-history","claim":"claim:accounting:sprout-from-return","role":"source_property","direction":"none","source_predicates":["Zcash.Chain.Historical.Monetary.Published","Zcash.Chain.Historical.Monetary.ReturnedSproutReplay"],"executable_predicates":[],"assures":["state-preservation"]},
+    {"operation":"operation:accounting:historical-inventory-publication","claim":"claim:historical-inventory:typed-observation","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.MonetaryHistory","Zcash.Validator.Historical.Proofs.MonetaryInstalledAt"],"executable_predicates":["Zcash.Validator.Historical.install","Zcash.Validator.Historical.observe"],"assures":["state-preservation","session-composition"]},
+    {"operation":"operation:accounting:historical-inventory-publication","claim":"claim:historical-inventory:typed-loss","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.MonetaryHistory","Zcash.Validator.Historical.Proofs.WithheldAt"],"executable_predicates":["Zcash.Validator.Historical.install","Zcash.Validator.Historical.observe"],"assures":["state-preservation","session-composition"]},
+    {"operation":"operation:accounting:historical-inventory-publication","claim":"claim:historical-inventory:typed-balance","role":"source_property","direction":"none","source_predicates":["Zcash.Validator.Historical.Proofs.MonetaryInstalledAt"],"executable_predicates":[]},
+    {"operation":"operation:accounting:historical-inventory-publication","claim":"claim:historical-inventory:typed-bound","role":"source_property","direction":"none","source_predicates":["Zcash.Validator.Historical.Proofs.MonetaryInstalledAt"],"executable_predicates":[]},
+    {"operation":"operation:accounting:historical-inventory-publication","claim":"claim:historical-inventory:typed-continuation","role":"source_property","direction":"none","source_predicates":["Zcash.Validator.Historical.Proofs.MonetaryInstalledAt"],"executable_predicates":[],"assures":["state-preservation","session-composition"]},
+    {"operation":"operation:sprout:offline-groth16-setup","claim":"claim:sprout-setup:certificate-sound","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Pools.Sprout.Circuit.HistoricalSetup.PublicCertificate","Zcash.Pools.Sprout.Circuit.HistoricalSetup.Algebraic"],"executable_predicates":["Zcash.Pools.Sprout.Circuit.HistoricalSetup.certify"]},
+    {"operation":"operation:sprout:offline-groth16-setup","claim":"claim:sprout-setup:loader-preserves","role":"representation_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Validation.Historical.JoinSplitPlan.CertifiedCircuit.ofFileCertificate"]},
     {"operation":"operation:primitives:phgr-final-reduction","claim":"claim:phgr-refinement:final-power","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Primitives.PHGR.Fq12.pow"],"executable_predicates":["Zcash.Primitives.PHGR.Fq12.finalPower"]},
     {"operation":"operation:primitives:phgr-final-reduction","claim":"claim:phgr-refinement:pairing-product","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Primitives.PHGR.pairingProductReference"],"executable_predicates":["Zcash.Primitives.PHGR.pairingProductCheck"]},
     {"operation":"operation:primitives:phgr-final-reduction","claim":"claim:phgr-refinement:proof-verdict","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Primitives.PHGR.checkProofReference"],"executable_predicates":["Zcash.Primitives.PHGR.checkProof"]},
-    {"operation":"operation:validation:historical-configured-local-attempt","claim":"claim:historical-worker:one-original-attempt","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.attemptWith"]},
-    {"operation":"operation:validation:historical-worker-checked-prefix","claim":"claim:historical-worker:original-checked-prefix","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed","Zcash.Runtime.Historical.BranchProbe.WorkerReplay.Itinerary"],"executable_predicates":["Zcash.Chain.Historical.Branch.switchM"]},
-    {"operation":"operation:validation:historical-worker-retained-replay","claim":"claim:historical-worker:original-retained","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed","Zcash.Runtime.Historical.BranchProbe.LocalHistory.RetainedSource"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.WorkerPublication.chooseRetained"]},
+    {"operation":"operation:validation:historical-configured-local-attempt","claim":"claim:historical-worker:one-original-attempt","role":"source_to_executable","direction":"converse","assures":["constructive-realization"],"source_predicates":["Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.attemptWith"]},
+    {"operation":"operation:validation:historical-worker-checked-prefix","claim":"claim:historical-worker:original-checked-prefix","role":"source_to_executable","direction":"converse","assures":["session-composition"],"source_predicates":["Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed","Zcash.Runtime.Historical.BranchProbe.WorkerReplay.Itinerary"],"executable_predicates":["Zcash.Chain.Historical.Branch.switchM"]},
+    {"operation":"operation:validation:historical-worker-retained-replay","claim":"claim:historical-worker:original-retained","role":"source_to_executable","direction":"converse","assures":["constructive-realization","session-composition"],"source_predicates":["Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed","Zcash.Runtime.Historical.BranchProbe.LocalHistory.RetainedSource"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.WorkerPublication.chooseRetained"]},
     {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:reject-original","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.LiveAt","Zcash.Validator.Historical.Proofs.ReceivedAt","Zcash.Runtime.Historical.BranchProbe.LocalSource.Invalid"],"executable_predicates":["Zcash.Validator.Historical.validate"]},
     {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:two-sided","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.LiveAt","Zcash.Validator.Historical.Proofs.ReceivedAt","Zcash.Validator.Historical.Proofs.SourceJudgment"],"executable_predicates":["Zcash.Validator.Historical.validate"]},
     {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:spool-denied","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.LiveAt","Zcash.Validator.Historical.Proofs.NominatedAt"],"executable_predicates":["Zcash.Validator.Historical.install"]},
@@ -45,7 +201,7 @@
     {"operation":"operation:validation:historical-worker-checked-prefix","claim":"claim:historical-worker:checked-prefix","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.WorkerReplay.Itinerary","Zcash.Runtime.Historical.BranchProbe.WorkerReplay.CheckedDelivery"],"executable_predicates":["Zcash.Chain.Historical.Branch.switchM"]},
     {"operation":"operation:validation:historical-worker-checked-prefix","claim":"claim:historical-worker:staged-prefix","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.WorkerReplay.Itinerary","Zcash.Runtime.Historical.BranchProbe.WorkerAttempt.LocalSource","Zcash.Runtime.Historical.BranchProbe.WorkerAttempt.LocalServices"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.WorkerStage.commitStaged"]},
     {"operation":"operation:validation:historical-worker-retained-replay","claim":"claim:historical-worker:checked-retained","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.LocalHistory.SourceSpine","Zcash.Runtime.Historical.BranchProbe.WorkerReplay.CheckedDelivery"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.WorkerPublication.chooseRetained"]},
-    {"operation":"operation:validation:historical-worker-retained-replay","claim":"claim:historical-worker:retained-refused","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.WorkerPublication.chooseRetained"]},
+    {"operation":"operation:validation:historical-worker-retained-replay","claim":"claim:historical-worker:retained-refused","role":"executable_property","direction":"none","assures":["state-preservation"],"source_predicates":[],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.WorkerPublication.chooseRetained"]},
     {"operation":"operation:validation:local-state-installation","claim":"claim:local-state:selected-sequential","role":"representation_property","direction":"none","source_predicates":["Zcash.Chain.Historical.Branch.LocalStateObserved"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.attemptWith"]},
     {"operation":"operation:validation:local-state-installation","claim":"claim:local-state:selected-retained","role":"representation_property","direction":"none","source_predicates":["Zcash.Chain.Historical.Branch.LocalStateObserved"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.chooseRetained"]},
     {"operation":"operation:validation:local-state-installation","claim":"claim:local-state:legacy-check-after-weave","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.LocalState.Materialized"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.withPedersenChecks","Zcash.Validation.Historical.RecoveryKeys.check"]},
@@ -1689,8 +1845,28 @@
         {"id":"claim:historical-typed:two-sided","declaration":"Zcash.Validator.Historical.Proofs.validate_iff_source","kind":"completeness","subject":"Pointwise local acceptance and rule rejection at the same returned handle call","scope":"The supported positive-or-reached-negative source judgment, at a live submission with service for both cases. Not an exhaustive classification of arbitrary inputs or unavailable IO."},
         {"id":"claim:historical-typed:spool-denied","declaration":"Zcash.Validator.Historical.Proofs.install_spool_denied","kind":"completeness","subject":"A mandatory decision-spool refusal withholds installation","scope":"A current nominated winner under the stated denial and release behavior; this is not failure of postcommit output delivery."},
         {"id":"claim:historical-typed:complete-outcomes","declaration":"Zcash.Validator.Historical.Proofs.validate_public_outcomes","kind":"completeness","subject":"A supported submitted source returns the matching checked child or an applicable rejection with the live owner","scope":"The classified original source cases and the reached ordered JoinSplit proof case. Requires the actual submitted path and reached host services. No conclusion that acceptance of a contender is publication."},
+        {"id":"claim:historical-typed:canonical-opening","declaration":"Zcash.Validator.Historical.Proofs.openGenesis_canonical","kind":"completeness","subject":"Typed genesis without a caller key certificate","scope":"Local SDK selection, original genesis meaning and primitive reference allocation. Embedded encodings, subgroup checks, arities and PHGR hash are proved; setup security and actual host operation are not."},
+        {"id":"claim:historical-typed:success-readback","declaration":"Zcash.Validator.Historical.Proofs.validate_success_sound","kind":"soundness","subject":"An actual retained result identifies this parent, occurrence and source successor","scope":"Live local submission with the source-read compatibility conditions and reached finalization services. No prior positive judgment or check capacity hypothesis."},
+        {"id":"claim:historical-typed:correspondence","declaration":"Zcash.Validator.Historical.Proofs.validate_correspondence","kind":"equivalence","subject":"The actual retained result corresponds to a given allowed successor exactly","scope":"Independent execution equation, source-read assumptions, a live received occurrence and adequate reached services for valid transitions. No claim of total IO."},
+        {"id":"claim:historical-typed:semantic-rejection","declaration":"Zcash.Validator.Historical.Proofs.validate_rejected_iff_no_allowed","kind":"equivalence","subject":"Actual semantic rejection exactly when no allowed child exists on the decision domain","scope":"Supported preparation domain with an independent continuation through the sigops check, plus storage and execution services. Not exhaustive of other post-preparation defects or resource denials."},
+        {"id":"claim:historical-typed:rejection-footprint","declaration":"Zcash.Validator.Historical.Proofs.validate_rejected_source","kind":"soundness","subject":"Recover the reached preparation or sigops cause and retained book","scope":"Same preparation and sigops decision domain, exact invocation and storage conditions. Counters and refusal diagnostics may advance."},
+        {"id":"claim:historical-typed:receive-loss","declaration":"Zcash.Validator.Historical.Proofs.receive_spool_denied","kind":"completeness","subject":"A failed mandatory receipt decision cannot register the new notice","scope":"Fresh framed input on a retained parent. Decision denial retires the generation and clears the saved ticket."},
+        {"id":"claim:historical-typed:check-loss","declaration":"Zcash.Validator.Historical.Proofs.validate_spool_denied","kind":"completeness","subject":"Neither attempt nor decision spool denial installs or retains a valid candidate","scope":"The worker reaches a valid result, then mandatory storage fails. The former parent remains usable; a fresh token is needed."},
+        {"id":"claim:historical-typed:nomination-loss","declaration":"Zcash.Validator.Historical.Proofs.nominate_spool_denied","kind":"completeness","subject":"A lost nomination decision cannot authorize publication","scope":"Mandatory decision denial is distinct from policy refusal. The prior candidate book survives but the saved ticket is cleared."},
+        {"id":"claim:historical-typed:configure","declaration":"Zcash.Validator.Historical.Proofs.configure_complete","kind":"completeness","subject":"Configure the live selection limits","scope":"Adequate reached decision storage and finalization; the new revision retires previous coordinates."},
+        {"id":"claim:historical-typed:rewind","declaration":"Zcash.Validator.Historical.Proofs.rewind_complete","kind":"completeness","subject":"Return the retained ancestor and exact commitment indicator","scope":"Permitted ancestor with reached services. Same-height rewind is noncommitting but retires the generation."},
+        {"id":"claim:historical-typed:cut-transfer","declaration":"Zcash.Validator.Historical.Proofs.openCut_retires_capabilities","kind":"completeness","subject":"Reopen a consumed cut with a fresh owner and no saved ticket","scope":"A fresh allocation separates owners for old submissions. All tickets fail before any new election."},
+        {"id":"claim:historical-typed:local-residual","declaration":"Zcash.Validator.Historical.Proofs.residual_local","kind":"completeness","subject":"Local residual is empty for a ready submission and stale otherwise","scope":"Live local handle; this is not coverage of hybrid receipt construction."},
+        {"id":"claim:historical-typed:external-refused","declaration":"Zcash.Validator.Historical.Proofs.validateHybrid_nonempty","kind":"completeness","subject":"External receipts are not accepted on the local deployment","scope":"Nonempty receipt vector on a live local handle. Stale coordinates and unsupported mode are distinct."},
+        {"id":"claim:historical-typed:dispose","declaration":"Zcash.Validator.Historical.Proofs.close_live","kind":"completeness","subject":"Disposal retires the handle even if a reached cleanup fails","scope":"Reached primitive disposal and mutex services; no process-death or durability claim."},
+        {"id":"claim:historical-typed:commit-readback","declaration":"Zcash.Validator.Historical.Proofs.install_committed_replay","kind":"soundness","subject":"A committed public result replays the nominated greatest eligible suffix","scope":"The actual installation returned committed=true for this nomination. A handled noncommit, missing services or valid nonwinning candidate does not imply publication."},
+        {"id":"claim:historical-typed:installed-index","declaration":"Zcash.Validator.Historical.Proofs.install_returned_at","kind":"soundness","subject":"Bind the public result to the installed live handle and retained registry","scope":"Exact nomination, reached replay/storage/finalization services, and independently observed return. Delivery need not complete."},
+        {"id":"claim:historical-typed:finite-session","declaration":"Zcash.Validator.Historical.Proofs.Session.Ready.run","kind":"property","subject":"Compose arbitrary finite sequential public binds from the reached ownership certificate","scope":"Only the closed supplied source, deployment, capability, policy and execution cases. Continuations may depend on the actual prior refusal or result. No concurrency, crash safety or total classification of unaffordable host actions.","properties":["ownership-preservation","session-composition"]},
+        {"id":"claim:historical-typed:session-readback","declaration":"Zcash.Validator.Historical.Proofs.Session.Ready.readback","kind":"property","subject":"Read back the observed finite run and all its intermediate ownership transitions","scope":"Actual IO equality and readiness for supported cases. A returned publication need not have committed.","properties":["observed-return","session-composition"]},
         {"id":"claim:historical-typed:validate-complete","declaration":"Zcash.Validator.Historical.Proofs.validate_complete","kind":"completeness","subject":"Original source validity constructs the retained contender, not a publication","scope":"The public receive step derives the handle-bound original occurrence at its checked parent. With local source validity, the live index, reached memory service, work budget and mandatory spool capacity, validate returns the checked child and original evidence without changing the installed chain."},
         {"id":"claim:historical-typed:install-complete","declaration":"Zcash.Validator.Historical.Proofs.install_complete","kind":"completeness","subject":"The live nomination publishes the source-derived winner through the handle","scope":"For a live session and its nominated winner, source-indexed validation and replay capacity, causal lock, reference and spool operations yield the actual install return, installed state and continuing session. This theorem uses the no-sink local mode."},
+        {"id":"claim:historical-worker:canonical-startup","declaration":"Zcash.Runtime.Historical.BranchProbe.RawLocalOpening.startLocal_canonical","kind":"completeness","subject":"Local checker opens the certified embedded keys","scope":"Local SDK selection, original genesis meaning and primitive reference allocation. Embedded encodings, subgroup checks, arities and PHGR hash are proved; setup security and actual host operation are not."},
+        {"id":"claim:historical-worker:canonical-prefix","declaration":"Zcash.Runtime.Historical.BranchProbe.LocalHistory.from_genesis_canonical","kind":"completeness","subject":"Run original local successors from genesis without a key witness","scope":"Full scheduled local deployment on a source-valid prefix with reference services, identifier space, replay capacity and spool funding. Not a hybrid theorem."},
         {"id":"claim:historical-worker:raw-startup","declaration":"Zcash.Runtime.Historical.BranchProbe.RawLocalOpening.startLocal_complete","kind":"completeness","subject":"Independent original genesis reaches actual local startup","scope":"Original profile-bound genesis, exact initial caches and compatible scheduled SDK, immutable selected key representation, and nine causal fresh reference allocations; opens the real in-process worker on generation zero."},
         {"id":"claim:historical-worker:from-genesis","declaration":"Zcash.Runtime.Historical.BranchProbe.LocalHistory.from_genesis","kind":"completeness","subject":"Original genesis and arbitrary supported finite source itinerary reach installed worker state","scope":"Uses the same actual raw startup world and verified original itinerary, with capacity derived on the returned cut. Returns invariant and genesis-derived history, original order and source work on the installed path."},
         {"id":"claim:historical-worker:sequential-from-genesis","declaration":"Zcash.Runtime.Historical.RedJubjub.historicalCoveredLocal_from_genesis","kind":"completeness","subject":"Selected staged sequential route installs the finite original source prefix","scope":"Causal local sequential host, authenticated keys, original raw genesis, identifier room and receipt chronology. The same opened state feeds the covered local sequential prefix, with one finished installation per original input; this is not retained election or external sink delivery."},
@@ -1789,6 +1965,8 @@
         "Zcash.Validation.Historical.JoinSplitPlan.checkM"
       ],
       "claims": [
+        {"id":"claim:sprout-setup:certificate-sound","declaration":"Zcash.Pools.Sprout.Circuit.HistoricalSetup.certify_sound","kind":"soundness","subject":"Successful Sprout setup certification records the public and algebraic association","scope":"Exact selected verifier key, original raw parameters and validated artifact, for the definitional checker and its typed evaluator. No compiled FFI correctness, successful file read, ceremony secrecy or knowledge guarantee."},
+        {"id":"claim:sprout-setup:loader-preserves","declaration":"Zcash.Validation.Historical.JoinSplitPlan.CertifiedCircuit.ofFileCertificate_preserves","kind":"projection-fidelity","subject":"Recognition preserves the entire exact input file certificate","scope":"For successful recognition of the supplied file certificate only; no native execution or external file authenticity statement."},
         {"id":"claim:phgr-refinement:final-power","declaration":"Zcash.Primitives.PHGR.Fq12.finalPower_eq","kind":"soundness","subject":"Target-field final power equals the reference exponentiation","scope":"All represented target-field elements, including zero; equal mathematical output under identical fixed field and exponent."},
         {"id":"claim:phgr-refinement:pairing-product","declaration":"Zcash.Primitives.PHGR.pairingProductCheck_eq_reference","kind":"soundness","subject":"The actual signed product check equals its reference","scope":"Exactly the same ordered pair list and identity test; both functions use the same Miller calls."},
         {"id":"claim:phgr-refinement:proof-verdict","declaration":"Zcash.Primitives.PHGR.checkProof_eq_reference","kind":"soundness","subject":"Complete selected proof checking preserves the reference outcome","scope":"The same key, original proof bytes and public inputs yield the same success or exact refusal. This establishes only compatibility of the deterministic verifier."},
@@ -5046,8 +5224,15 @@
         {"id":"claim:accounting:secure-cut","declaration":"Zcash.Chain.Historical.Monetary.History.secureCut","kind":"soundness","subject":"Branch-local unconsumed asset value plus skipped outputs and permitted loss equals initial assets plus scheduled issuance and stored seed credit.","scope":"NU6.3 without JoinSplits or NU7. The unopened Sprout reservoir is frozen. Requires an accepted cut, certified initial notes, and source-matched openings and consumption, not issuance honesty before the cut."},
         {"id":"claim:accounting:relative-noninflation","declaration":"Zcash.Chain.Historical.Monetary.History.noAdditionalInflation","kind":"soundness","subject":"The tip is bounded by the initial asset bound plus scheduled issuance and seed credit.","scope":"Cut-relative only. No seed funding, ancestry or absolute genesis guarantee is inferred."},
         {"id":"claim:accounting:published-native","declaration":"Zcash.Chain.Historical.Monetary.publishNative","kind":"soundness","subject":"Native publication replaces only the selected branch inventory.","scope":"An actual greatest-work publication with provider meanings, initial openings, original witness correspondence and a rewind inside the secure interval."},
+        {"id":"claim:accounting:return-family","declaration":"Zcash.Chain.Historical.Monetary.FullLocalReplay.extractionChoice_agrees","kind":"property","subject":"Reuse one coherent opening choice on the replayed occurrence","scope":"Same returned edge and selected replay scope. Equal public bytes at another ordinal do not identify a witness.","properties":["same-occurrence","same-assignment"]},
+        {"id":"claim:accounting:sprout-from-return","declaration":"Zcash.Chain.Historical.Monetary.Published.openedFromReturns","kind":"property","subject":"Use the same returned Sprout assignment in the circuit and ledger histories","scope":"Exact published cut, enrolled predecessor inventory and per-occurrence security for the designated returned replay; no retrospective claim about historical backing.","properties":["indexed-occurrence","shared-opening"]},
         {"id":"claim:accounting:published-local","declaration":"Zcash.Chain.Historical.Monetary.publishFullLocal","kind":"soundness","subject":"Publication with local Sapling and complete local Actions accounts for the actually installed replacement.","scope":"The same certified cut, witness and security requirements, consuming the fresh local evidence rather than a native Action verdict."},
         {"id":"claim:historical-inventory:conservation","declaration":"Zcash.Chain.Historical.Monetary.History.conservation","kind":"property","properties":["actual-asset-conservation"],"subject":"The chronological history conserves actual assets relative to its certified opening inventory.","scope":"Counts actual coins, opened Sapling and Action notes, the frozen unopened Sprout reservoir, deferred funds and the reserve; skipped outputs, claim loss, scheduled issuance and seed credit are distinct."},
+        {"id":"claim:historical-inventory:typed-observation","declaration":"Zcash.Validator.Historical.Proofs.install_monetary_observe","kind":"completeness","subject":"Monetary history at the actual typed publication and following observation","scope":"Actual local election and replay services, retained history, eligible floor and conditional setup, extraction and authorization assumptions at the selected sites. Incomplete delivery does not undo installation."},
+        {"id":"claim:historical-inventory:typed-loss","declaration":"Zcash.Validator.Historical.Proofs.install_spool_denied_monetary_observe","kind":"completeness","subject":"Late mandatory storage failure preserves the previous inventories","scope":"Reached decision denial and subsequent observation. The attempted suffix cannot advance the accepted opening history."},
+        {"id":"claim:historical-inventory:typed-balance","declaration":"Zcash.Validator.Historical.Proofs.MonetaryInstalledAt.conservation","kind":"property","subject":"Opened assets of the exact installed state obey the issuance equation","scope":"Conditional on the returned monetary history, deployment security and cut; no inferred initial backing.","properties":["relative-conservation"]},
+        {"id":"claim:historical-inventory:typed-bound","declaration":"Zcash.Validator.Historical.Proofs.MonetaryInstalledAt.absoluteBound","kind":"property","subject":"Absolute bound for reported installed assets","scope":"Requires a nonnegative opened-ledger deficit at the same certified cut. A later valid suffix cannot supply that premise.","properties":["conditional-issuance-bound"]},
+        {"id":"claim:historical-inventory:typed-continuation","declaration":"Zcash.Validator.Historical.Proofs.MonetaryInstalledAt.continueLocal_sameAssignments","kind":"property","subject":"Continuing the live handle preserves the returned opening assignments","scope":"Same selected lineage and provider after installation. No new reconstruction from equal state values.","properties":["retained-assignments"]},
         {"id":"claim:historical-inventory:publication","declaration":"Zcash.Chain.Historical.Monetary.publishFullLocalState_of_authorizer","kind":"soundness","subject":"The selected replacement retains actual-asset evidence from the same locally authorized and locally computed state edges.","scope":"NU6.3 without JoinSplits or the admitted NU7 freeze, fixed cut and selected openings, actual state authorizer and explicit cryptographic and exchange premises. The state authorizer may include the post-state recovery decorator. Does not extend knowledge or issuance claims backward across the cut."},
         {"id":"claim:accounting:pool-history-cut","declaration":"Zcash.Validation.Historical.UtxoProvenance.MixedExecutionHistory.poolHistory","kind":"soundness","subject":"The same mixed execution history supplies checked MMR semantics, a certified UTXO parent, and the monetary recurrence","scope":"Same recorded raw occurrences and installed leaf roots; counts stored seed credit and actual nonnegative underclaims without proving seed coverage or public ancestry."}
       ],
@@ -5159,6 +5344,9 @@
         {"id":"claim:action-local:collector-original","declaration":"Zcash.Validation.Historical.RedPallas.configured_checkedAt","kind":"soundness","subject":"The checked row at an original Action occurrence uses the input derived from its prepared plan.","scope":"Requires the scheduled occurrence, collector success and a successful local item check. Aggregate and residual rows have distinct attachment requirements."},
         {"id":"claim:action-local:reply-io","declaration":"Zcash.Runtime.Historical.BranchProbe.attemptWithLocalIronwood_completed","kind":"soundness","subject":"The local or comparison worker returns the original completion and both selected inventories.","scope":"Exact accepted IO attempt, primitive and resource laws. The native meaning conclusion requires authenticated, successfully shaped replies of this returned edge, not every candidate."},
         {"id":"claim:action-local:retained-rollback","declaration":"Zcash.Runtime.Historical.BranchProbe.publishRetained_refused","kind":"soundness","subject":"A refused work publication preserves the installed incumbent and retained tips.","scope":"Actual replay callback; only generated standalone JoinSplit signature rows are removed before fresh reauthorization. No liveness guarantee."},
+        {"id":"claim:action-local:produced-match","declaration":"Zcash.Primitives.Ironwood.Deployment.Producer.Emits.toMatches","kind":"property","subject":"A represented producer output determines the selected verifier family","scope":"Exact pinned digest, public statement order, producer trace and emitted proof bytes. No external prover, hardware or probability claim.","properties":["exact-proof-bytes","ordered-statements"]},
+        {"id":"claim:action-local:producer-alternatives","declaration":"Zcash.Validation.Historical.Ironwood.Finished.Source.producerAlternativesAt","kind":"property","subject":"Witnesses or a classified failure at the returned active site","scope":"Local finisher source, actual job ordinal, active deployment, represented producer and compatible primitives. Failure is retained; not unconditional knowledge.","properties":["conditional-extraction","classified-failure"]},
+        {"id":"claim:action-local:producer-witness","declaration":"Zcash.Validation.Historical.Ironwood.Finished.Source.producerExtractAt","kind":"property","subject":"Witnesses at the returned active authorization site","scope":"Local finisher source, actual job ordinal, active deployment, represented producer and compatible primitives. Requires all five event exclusions at that same site.","properties":["conditional-extraction","indexed-occurrence"]},
         {"id":"claim:action-local:actor-installed","declaration":"Zcash.Runtime.Historical.RedJubjub.historicalLocalIronwood_published","kind":"soundness","subject":"The historical actor installs the staged result after its local proof checks and pure replay agree.","scope":"The exact prepared input and parent invariant identify the original covered Action sites. Local-only or comparison mode, ordinary proof rules and the Vesta order certificate. No external receipt truth is inferred."},
         {"id":"claim:action-local:actor-retry","declaration":"Zcash.Runtime.Historical.RedJubjub.historicalLocalIronwood_retry","kind":"soundness","subject":"Following a refusal the historical actor retries from the retained installed parent and publishes the successful original proof inventory.","scope":"Two sequential IO returns. Preparation and the parent invariant are required only for the successful retry; no liveness or inference of native meaning."},
         {"id":"claim:action-local:actor-comparison","declaration":"Zcash.Runtime.Historical.RedJubjub.CheckedFinish.comparisonReceipt","kind":"soundness","subject":"Historical comparison requires the matching combined Action receipt at the checked site.","scope":"The successful comparison inventory and exact ordered schedule; receipt shape and site association are not an authentication assumption."},
@@ -7833,6 +8021,23 @@
   ],
   "operations": [
     {
+      "id": "operation:sprout:offline-groth16-setup",
+      "rule": "rule:sprout:concrete-tree-construction",
+      "subject": "Offline setup association of the embedded Sprout Groth16 key and original enabled circuit",
+      "revision": "Sprout-Groth16-offline-setup",
+      "upgrades": ["Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
+      "transaction_formats": [],
+      "definition_scope": "Offline association of the exact selected key, original parameter bytes, validated matrix and public ceremony replay. The recognized circuit preserves the same certificate. This is not a transaction admission rule.",
+      "definition": {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Circuit.HistoricalSetup.PublicCertificate"},
+      "executors": [
+        {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Circuit.HistoricalSetup.certify"},
+        {"kind": "lean", "declaration": "Zcash.Validation.Historical.JoinSplitPlan.CertifiedCircuit.ofFileCertificate"}
+      ],
+      "claims": ["claim:sprout-setup:certificate-sound", "claim:sprout-setup:loader-preserves"],
+      "support": "partial",
+      "unknown_gaps": ["Compiled FFI pairing/ABI and exact file input identities remain offline trust boundaries. No ceremony honesty, erasure, extraction, or native implementation refinement is proved by this operation."]
+    },
+    {
       "id": "operation:primitives:phgr-final-reduction",
       "rule": "rule:sprout:concrete-tree-construction",
       "subject": "Selected historical PHGR verifier final reduction and verdict preservation",
@@ -7904,7 +8109,7 @@
         6
       ],
       "definition_scope": "Open the actual raw genesis and derive the successful original-byte finite append and sequential routes. Keep installed state, scope, occurrence order and returned authorization observations at the same indices.",
-      "application_conditions": "RawLocalOpening, LocalHistoryGenesis and the sequential RedJubjub.LocalCompleteness modules. The selected pinned keys, compatible historical SDK/era, causal references, supported original candidates, identifier space and appropriate spool/host capacity remain explicit.",
+      "application_conditions": "CanonicalKeys discharges the embedded Groth16 encodings, point checks, role arities and PHGR coordinates and digest once. Generic theorems retain a key argument. Original genesis, SDK/era, service laws, supported candidates, identifiers and spool capacity remain explicit.",
       "definition": {
         "kind": "lean",
         "declaration": "Zcash.Runtime.Historical.BranchProbe.RawLocalOpening.Source"
@@ -7926,7 +8131,9 @@
       "claims": [
         "claim:historical-worker:raw-startup",
         "claim:historical-worker:from-genesis",
-        "claim:historical-worker:sequential-from-genesis"
+        "claim:historical-worker:sequential-from-genesis",
+        "claim:historical-worker:canonical-startup",
+        "claim:historical-worker:canonical-prefix"
       ],
       "support": "partial",
       "unknown_gaps": [
@@ -8010,7 +8217,7 @@
         6
       ],
       "definition_scope": "Open raw genesis or a consumed checked cut, check original bytes and receipt time at the retained parent, then select and publish through the actual worker. Checking is not publication; observation distinguishes committed state and output-delivery status.",
-      "application_conditions": "Import Zcash.Validator.Historical for operations, or Zcash.Validator.Historical.Outcomes for the two-sided local, reached JoinSplit proof and delivery contracts. Local validation needs no receipt vector. Hybrid mode attaches only reached PHGR receipts. A retained check is not a committed publication. Operational and delivery failures are not protocol rejections.",
+      "application_conditions": "Import Zcash.Validator.Historical for execution. Correspondence reads back a received local submission; DecisionDomain gives rejection equivalence for preparation and a sigops suffix with non-count obligations. Session supplies source or failure cases, primitive services and capacity at reached states. Canonical specializes opening to the embedded keys. Hybrid PHGR receipts are not local evidence.",
       "definition": {
         "kind": "lean",
         "declaration": "Zcash.Validator.Historical.Handle"
@@ -8063,13 +8270,52 @@
         {
           "kind": "lean",
           "declaration": "Zcash.Validator.Historical.retained"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validator.Historical.current"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validator.Historical.residual"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validator.Historical.configure"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validator.Historical.CheckedCut.close"
         }
       ],
-      "claims": ["claim:historical-typed:validate-complete","claim:historical-typed:install-complete","claim:historical-typed:reject-original","claim:historical-typed:two-sided","claim:historical-typed:spool-denied","claim:historical-typed:complete-outcomes"],
+      "claims": [
+        "claim:historical-typed:validate-complete",
+        "claim:historical-typed:install-complete",
+        "claim:historical-typed:reject-original",
+        "claim:historical-typed:two-sided",
+        "claim:historical-typed:spool-denied",
+        "claim:historical-typed:complete-outcomes",
+        "claim:historical-typed:canonical-opening",
+        "claim:historical-typed:success-readback",
+        "claim:historical-typed:correspondence",
+        "claim:historical-typed:semantic-rejection",
+        "claim:historical-typed:rejection-footprint",
+        "claim:historical-typed:receive-loss",
+        "claim:historical-typed:check-loss",
+        "claim:historical-typed:nomination-loss",
+        "claim:historical-typed:configure",
+        "claim:historical-typed:rewind",
+        "claim:historical-typed:cut-transfer",
+        "claim:historical-typed:local-residual",
+        "claim:historical-typed:external-refused",
+        "claim:historical-typed:dispose",
+        "claim:historical-typed:commit-readback",
+        "claim:historical-typed:installed-index",
+        "claim:historical-typed:finite-session",
+        "claim:historical-typed:session-readback"
+      ],
       "support": "partial",
-      "unknown_gaps": [
-        "Source judgments require the selected deployment, keys, retained parent, clock, and reached reference, lock and spool behavior. They do not decide every malformed, unsupported or multi-defect input. Sink completions and failures are separate returned behaviors, not termination, durability or public-chain authentication."
-      ]
+      "unknown_gaps": ["Readback still needs frontier and history compatibility, and original authorization and JoinSplit premises. Rejection equivalence does not cover every later defect. Unsupported multi-defect inputs, unavailable physical services, concurrent access, termination, durability and public-chain authentication remain outside the finite-session guarantee."]
     },
     {
       "id": "operation:validation:historical-worker-checked-prefix",
@@ -8372,11 +8618,32 @@
       "id":"operation:accounting:historical-inventory-publication","rule":"rule:accounting:historical-cross-pool-composition",
       "subject":"Secure-cut actual-asset conservation on a locally checked replacement","revision":"historical-secure-monetary-cut","upgrades":["NU6.3","NU7"],
       "definition_scope":"Relative conservation, preserving inherited discrepancies and the selected opening family through rewind and fresh publication.",
-      "application_conditions":"Exact selected worker return; certified secure cut, opening and exchange assumptions; no unconditional seed funding or ancestry claim.",
+      "application_conditions":"Local install and observe on the same nominated replay and opening history. Conditional on security at the actual sites, setup associations, retained cut and host services. The absolute bound additionally needs initial backing.",
       "definition":{"kind":"lean","declaration":"Zcash.Chain.Historical.PoolLedger.SourceMixedPoolComposition","meaning":"abstract-contract"},
-      "executors":[{"kind":"lean","declaration":"Zcash.Runtime.Historical.BranchProbe.publishRetained"}],
-      "claims":["claim:historical-inventory:conservation","claim:historical-inventory:publication"],"support":"partial",
-      "unknown_gaps":["The validator does not reveal note openings. Earlier insecure issuance and active-Sprout accounting are outside this result."]
+      "executors":[
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Runtime.Historical.BranchProbe.publishRetained"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validator.Historical.install"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validator.Historical.observe"
+        }
+      ],
+      "claims":[
+        "claim:historical-inventory:conservation",
+        "claim:historical-inventory:publication",
+        "claim:historical-inventory:typed-observation",
+        "claim:historical-inventory:typed-loss",
+        "claim:historical-inventory:typed-balance",
+        "claim:historical-inventory:typed-bound",
+        "claim:historical-inventory:typed-continuation"
+      ],"support":"partial",
+      "unknown_gaps":["A late mandatory spool refusal preserves the old assignment; optional delivery failure does not roll back a commit. No runtime disclosure of openings, unconditional knowledge, historical backing or setup-ceremony guarantee."]
     },
     {"id":"operation:sapling:witness-construction-spend","rule":"rule:sapling:statement-inputs","subject":"Construct a satisfying Spend assignment from semantic inputs","revision":"sapling-witness-construction","upgrades":["Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],"definition_scope":"For every witness in the represented Spend domain, including all 32 chosen Merkle representatives and the zero-value root waiver, construction on a checked system returns an assignment with the exact primary vector, original witness and satisfaction of every row.","application_conditions":"Exact construction gate on the validated selected artifact. The semantic domain does not contain satisfying advice, an SDK capture or a catalogue membership premise.","definition":{"kind":"lean","declaration":"Zcash.Pools.Sapling.Statement.SpendRelation","meaning":"concrete"},"executors":[{"kind":"lean","declaration":"Zcash.Pools.Sapling.Circuit.WitnessConstruction.spend"},{"kind":"lean","declaration":"Zcash.Pools.Sapling.Circuit.WitnessConstruction.check"}],"claims":["claim:sapling-witness:spend-complete"],"support":"partial","unknown_gaps":["Does not establish setup honesty, knowledge extraction, or resource sufficiency for running the constructor."]},
     {"id":"operation:sapling:witness-construction-output","rule":"rule:sapling:statement-inputs","subject":"Construct a satisfying Output assignment from semantic inputs","revision":"sapling-witness-construction","upgrades":["Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],"definition_scope":"For every witness in the represented Output domain, including the full 256-bit recipient and zero ephemeral secret, construction on a checked system returns an assignment with the exact primary vector, original witness and satisfaction of every row.","application_conditions":"Exact construction gate on the validated selected artifact. The semantic domain does not contain satisfying advice, an SDK capture or a catalogue membership premise.","definition":{"kind":"lean","declaration":"Zcash.Pools.Sapling.Statement.OutputRelation","meaning":"concrete"},"executors":[{"kind":"lean","declaration":"Zcash.Pools.Sapling.Circuit.WitnessConstruction.output"},{"kind":"lean","declaration":"Zcash.Pools.Sapling.Circuit.WitnessConstruction.check"}],"claims":["claim:sapling-witness:output-complete"],"support":"partial","unknown_gaps":["Does not establish setup honesty, knowledge extraction, or resource sufficiency for running the constructor."]},
@@ -9035,7 +9302,7 @@
       "upgrades": ["NU5", "NU6", "NU6.1", "NU6.2", "NU6.3", "NU7"],
       "transaction_formats": [5, 6],
       "definition_scope": "Full-local authorization checks the original aggregate proof, every SpendAuth and the derived Binding key. Admitted earlier Orchard uses the containing era's original or fixed revision; modern Orchard and Ironwood remain distinct occurrences. Proof-only and comparison remain post-NU6.3.",
-      "application_conditions": "Exact source preparation, actual primitive exchanges, external meanings for the remaining jobs only and a certified parent or retained cut. The deployment is selected by era and pool.",
+      "application_conditions": "Exact preparation, primitive exchanges and a certified parent or retained cut. A represented producer must emit these bytes at this ordered statement. A concrete witness additionally requires compatibility and the named pointwise failure exclusions. No external prover is verified.",
       "definition": {"kind":"lean","declaration":"Zcash.Validation.Historical.ActionAuthorization.SourcePlan"},
       "executors": [
         {"kind":"lean","declaration":"Zcash.Validation.Historical.Ironwood.finishLocalProofsM"},
@@ -9049,7 +9316,30 @@
         {"kind":"lean","declaration":"Zcash.Runtime.Historical.BranchProbe.publishRetained"},
         {"kind":"lean","declaration":"Zcash.Runtime.Historical.RedJubjub.historicalStep"}
       ],
-      "claims": ["claim:action-local:full-authorization","claim:action-local:full-publication","claim:action-local:installed-proof","claim:action-local:retained-proof","claim:action-local:joint-io","claim:action-local:retained-io","claim:action-local:io-continuation","claim:action-local:joint-site","claim:action-local:joint-balance","claim:action-local:collector-rows","claim:action-local:collector-original","claim:action-local:reply-io","claim:action-local:retained-rollback","claim:action-local:actor-installed","claim:action-local:actor-retry","claim:action-local:actor-comparison","claim:action-local:actor-completion","claim:action-local:historical-full-io","claim:action-local:retained-full-io"],
+      "claims": [
+        "claim:action-local:full-authorization",
+        "claim:action-local:full-publication",
+        "claim:action-local:installed-proof",
+        "claim:action-local:retained-proof",
+        "claim:action-local:joint-io",
+        "claim:action-local:retained-io",
+        "claim:action-local:io-continuation",
+        "claim:action-local:joint-site",
+        "claim:action-local:joint-balance",
+        "claim:action-local:collector-rows",
+        "claim:action-local:collector-original",
+        "claim:action-local:reply-io",
+        "claim:action-local:retained-rollback",
+        "claim:action-local:actor-installed",
+        "claim:action-local:actor-retry",
+        "claim:action-local:actor-comparison",
+        "claim:action-local:actor-completion",
+        "claim:action-local:historical-full-io",
+        "claim:action-local:retained-full-io",
+        "claim:action-local:produced-match",
+        "claim:action-local:producer-alternatives",
+        "claim:action-local:producer-witness"
+      ],
       "support": "partial",
       "unknown_gaps": ["No runtime private witness, extraction, proof of native equivalence, security bound, public ancestry, or V7 adoption."]
     },
@@ -12831,7 +13121,19 @@
       "application_conditions":"Existing accepted parent, exact source framing, and truthful staged primitive exchange within the existing resource limits. The monetary history starts at configured genesis; checked source observations distinguish logical from stored reserve at its seed and same-parent retry from an explicit reset. The secure-interval theorem starts at an explicit cut, preserves inherited discrepancies, and requires opened notes, nullifier and binding laws and a frozen Sprout interval. NU6.3 blocks with JoinSplits are outside that theorem; NU7 source admission implies the freeze.",
       "definition":{"kind":"lean","declaration":"Zcash.Chain.Historical.PoolLedger.SourceMixedPoolComposition"},
       "executors":[{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.validateExact"},{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.prepareExactM"},{"kind":"lean","declaration":"Zcash.Validation.Historical.MixedBlockValidation.finishM"},{"kind":"lean","declaration":"Zcash.Runtime.Historical.BranchProbe.publishRetained"}],
-      "claims":["claim:accounting:raw-pool-composition","claim:accounting:staged-pool-composition","claim:accounting:original-pool-occurrence","claim:accounting:pool-history-cut","claim:accounting:transparent-coins","claim:accounting:secure-cut","claim:accounting:relative-noninflation","claim:accounting:published-native","claim:accounting:published-local"],
+      "claims":[
+        "claim:accounting:raw-pool-composition",
+        "claim:accounting:staged-pool-composition",
+        "claim:accounting:original-pool-occurrence",
+        "claim:accounting:pool-history-cut",
+        "claim:accounting:transparent-coins",
+        "claim:accounting:secure-cut",
+        "claim:accounting:relative-noninflation",
+        "claim:accounting:published-native",
+        "claim:accounting:published-local",
+        "claim:accounting:return-family",
+        "claim:accounting:sprout-from-return"
+      ],
       "support":"partial",
       "provisions":[{"obligation":"obligation:accounting:five-pool-ordinary-conservation","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14201-14219"},{"obligation":"obligation:commitments:zip244-combined-header","locator":"atlas/source/zcash-zips-source/zips/zip-0244.rst:771-800"},{"obligation":"obligation:nu7:nsm-seed-reissuance-and-ledger","locator":"atlas/source/zcash-zips-source/zips/zip-0237.md:229-285"}],
       "unknown_gaps":["No public ancestry, seed-to-underclaim justification, hidden note validity, or native primitive verification is inferred from successful configured execution."]

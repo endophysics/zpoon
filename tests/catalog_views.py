@@ -420,6 +420,76 @@ class CatalogViews(unittest.TestCase):
         else:
             self.assertIn(funding_id, local_section)
 
+    def test_original_sprout_sites_have_route_specific_boundaries(self) -> None:
+        operation = "operation:validation:sprout-original-calls"
+        selected = catalog.view(self.catalog, operation=operation)
+        for route, expected in {
+            "local": set(),
+            "hybrid": {"job:phgr"},
+            "comparison": {"job:phgr", "job:sprout-groth16", "job:joinsplit-signature"},
+        }.items():
+            with self.subTest(route=route):
+                inventory = catalog.semantic_inventory.view(self.catalog, selected, route=route)
+                report = catalog.semantic_inventory.report(inventory, "availability")
+                self.assertEqual(set(report), {operation})
+                boundary = report[operation][route]
+                self.assertEqual({job["id"] for job in boundary["external_per_input_jobs"]}, expected)
+                self.assertEqual(boundary["offline_ffi"], [])
+                self.assertEqual(boundary["observation"]["status"], "not-executed-here")
+        self.assertIn("disagreement is not a consensus verdict", catalog.semantic_inventory.report(
+            catalog.semantic_inventory.view(self.catalog, selected, route="comparison"),
+            "adoption")[operation]["comparison"]["adoption"]["applicability"])
+        graph = catalog.graph(self.catalog)
+        self.assertEqual(
+            {edge["route"] for edge in graph["edges"] if edge["kind"] == "route_external_job"
+             and edge["source"] == operation and edge["target"] == "job:phgr"},
+            {"route:hybrid", "route:positional", "route:comparison"},
+        )
+
+    def test_offline_ffi_does_not_create_per_transaction_verdict_or_proof(self) -> None:
+        operation = "operation:sprout:offline-groth16-setup"
+        inventory = catalog.semantic_inventory.view(self.catalog, catalog.view(self.catalog, operation=operation))
+        report = catalog.semantic_inventory.report(inventory, "availability")[operation]
+        self.assertFalse(report["offline-setup"]["external_per_input_jobs"])
+        self.assertTrue(any("pair_eq" in name for name in report["offline-setup"]["offline_ffi"]))
+        self.assertFalse(report["offline-reference"]["offline_ffi"])
+        self.assertNotIn("local", report)
+
+    def test_explicit_equivalence_is_scoped_and_hybrid_has_no_local_handle_theorem(self) -> None:
+        helper_id = "operation:validation:historical-raw-step"
+        handle_id = "operation:validation:historical-typed-session"
+        for operation, route in ((helper_id, "positional"), (handle_id, "hybrid")):
+            inventory = catalog.semantic_inventory.view(self.catalog, catalog.view(self.catalog, operation=operation),
+                                                        route=route)
+            reported = catalog.semantic_inventory.report(inventory, "directions")[operation]
+            if route == "positional":
+                self.assertTrue(reported["soundness"]["claims"])
+                self.assertFalse(reported["equivalence"])
+            else:
+                self.assertEqual(reported["formal_link"], "not-registered")
+                self.assertNotIn("equivalence", reported)
+        codec_id = "operation:transaction:legacy-v1-body"
+        inventory = catalog.semantic_inventory.view(self.catalog, catalog.view(self.catalog, operation=codec_id))
+        claims = catalog.semantic_inventory.report(inventory, "directions")[codec_id]["equivalence"]
+        exact, = [claim for claim in claims if claim["declaration"] == "Zcash.Transaction.V1.decodeExact_view_iff"]
+        self.assertEqual(exact["forward"]["direction"], "forward")
+        self.assertEqual(exact["converse"]["direction"], "converse")
+        self.assertEqual(exact["forward"]["operation"], codec_id)
+
+    def test_exclusion_and_retained_evidence_are_not_current_admission(self) -> None:
+        inventory = catalog.semantic_inventory.view(self.catalog, catalog.view(self.catalog))
+        exclusions = catalog.semantic_inventory.report(inventory, "exclusions")
+        wallet, = [row for row in exclusions["obligations"]
+                   if row["id"] == "obligation:zip216:wallet-key-import-canonicality"]
+        self.assertEqual(wallet["scope_reason"], "wallet-key-import")
+        self.assertEqual(wallet["support"], "excluded")
+        self.assertFalse(wallet["operations"])
+        self.assertTrue(any(row["kind"].startswith("protocol_") for row in exclusions["source_review_open"]))
+        report = catalog.semantic_inventory.report(inventory, "evidence", delivery=zpoon._coverage_delivery())
+        retained = {row["freshness"] for row in report["retained_delivery_metadata"]}
+        self.assertTrue({"retained-original", "retained-reconsumed", "retained-reused", "blocked"} <= retained)
+        self.assertNotIn("fresh", retained)
+
     def test_rendered_views_do_not_invent_observation_status(self) -> None:
         rendered = catalog.rendered_views(self.catalog)
         self.assertIn("header", rendered["domain_index"])

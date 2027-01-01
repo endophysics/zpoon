@@ -1,4 +1,4 @@
-import Zcash.Runtime.Historical.MonetaryPublication
+import Zcash.Validator.Historical.MonetaryPublication
 
 namespace Downstream.MonetaryPublication
 
@@ -196,5 +196,110 @@ theorem native_selected
       withinCut ran success extract selection security
   exact ⟨prior, fresh, live, path, fun block mem => (opens block mem).authorizedAt,
     path.history, path.history.noAdditionalInflation cut.openings.valid (Int.le_refl _)⟩
+
+section TypedFacade
+
+open Zcash.Validator.Historical Zcash.Validator.Historical.Proofs
+open Zcash.Runtime.Historical.BranchProbe.WorkerReplay
+open Zcash.Validation.Historical (sourceBlockSubsidy)
+
+/-- Start from the actual typed handle and nomination. The observation
+uses the same selected inventories and shows the conditional absolute
+bound on exactly the returned state, with no report-completion premise. -/
+theorem installed_and_observed_bound {memory sdk root h i s ticket winner boundary native circuit}
+    (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
+    (host : PublishHost memory sdk root h i winner current.registry nomination.chosen)
+    (finish : Finalize memory h i (publicationCommand i winner))
+    (previous : MonetaryHistory boundary i.provider.script native circuit i.book.current.active)
+    (floor : boundary.base.records.length ≤ i.book.limits.retainedFrom)
+    (security : MonetarySupply sdk previous winner)
+    (backed : 0 ≤ openedLedgerDeficit boundary.base.state boundary.initial boundary.initialSprout) :
+    At (do
+      let publication ← install h ticket
+      let observed ← observe h
+      pure (publication, observed)) s (fun out t => ∃ result j chosen next,
+      out = (.ok result, .ok result.installed) ∧ LiveAt memory sdk root h j t ∧
+      MonetaryInstalledAt (j := j) (chosen := chosen) (result := result) security next ∧
+      (result.delivery = .incomplete → result.installed.incomplete = result.installed.last) ∧
+      openedAssetValue result.installed.state next.live next.liveSprout +
+        skippedValue next.edges + permittedLoss next.edges =
+        openedAssetValue boundary.base.state boundary.initial boundary.initialSprout +
+          scheduledIssuance boundary.base.state result.installed.state + seedCredit boundary.base.state result.installed.state ∧
+      openedAssetValue result.installed.state next.live next.liveSprout ≤
+        scheduledTotal (sourceBlockSubsidy boundary.base.state.profile.consensus) result.installed.state.height +
+          storedNsmSeedCredit boundary.base.state.profile.consensus result.installed.state.height) := by
+  refine (install_monetary_observe current nomination host finish previous floor security).weaken ?_
+  rintro _ _ ⟨result, j, chosen, next, out, live, monetary⟩
+  exact ⟨result, j, chosen, next, out, live, monetary, monetary.incomplete_observed, monetary.conservation,
+    monetary.absoluteBound backed⟩
+
+/-- A late storage refusal retains the actual old holdings and *both*
+opening families. This does not assume the failing candidate had no
+private effects or that optional delivery succeeded. -/
+theorem late_refusal_and_observe {memory sdk root h i s ticket winner boundary native circuit}
+    (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
+    (host : PublishDeniedHost memory sdk root h i winner current.registry nomination.chosen)
+    (finish : Finalize memory h i (publicationCommand i winner))
+    (previous : MonetaryHistory boundary i.provider.script native circuit i.book.current.active) :
+    At (do
+      let publication ← install h ticket
+      let observed ← observe h
+      pure (publication, observed)) s (fun out t => ∃ result j,
+      out = (.ok result, .ok result.installed) ∧ LiveAt memory sdk root h j t ∧
+      ∃ withheld : WithheldAt i j winner result,
+      let unchanged := withheld.retained.monetary previous
+      result.committed = false ∧ result.installed.state = i.state ∧
+      unchanged.source.trace = previous.source.trace ∧
+      HEq unchanged.sproutContext.assignments previous.sproutContext.assignments) := by
+  refine (install_spool_denied_monetary_observe current nomination host finish previous).weaken ?_
+  rintro _ _ ⟨result, j, out, live, withheld, state, _, _, _, trace, assignments⟩
+  exact ⟨result, j, out, live, withheld, withheld.committed, state, trace, assignments⟩
+
+/-- The selected common branch preserves both assignment families. A
+post-rewind ordinal is read from the fresh suffix, not from an old sibling
+with the same block or proof bytes. -/
+theorem kept_prefix_and_fresh_sites {sdk : Deployment} {i j : Index} {boundary native circuit winner}
+    {chosen : Selection.Result} {result : Publication}
+    {previous : MonetaryHistory boundary i.provider.script native circuit i.book.current.active}
+    {security : MonetarySupply sdk previous winner}
+    {next : MonetaryHistory boundary i.provider.script native circuit chosen.book.current.active}
+    (money : MonetaryInstalledAt (j := j) (result := result) security next) :
+    ∃ (common : Path) (prior removed fresh : List Edge),
+      ∃ replay : SproutReplayCut i.book (Selection.ticket i.book winner) chosen common removed fresh,
+      next.source.trace.take prior.length = previous.source.trace.take prior.length ∧
+      KeepsSproutAssignments previous.sproutContext next.sproutContext replay.old replay.new ∧
+      ∀ (k : Nat) (edge : Edge), common.records.reverse.length ≤ k →
+        chosen.book.current.active.records.reverse[k]? = some edge →
+        fresh[k - common.records.reverse.length]? = some edge ∧
+        ReplayScope i.book (Selection.ticket i.book winner) chosen edge := by
+  obtain ⟨_, common, prior, removed, fresh, replay, _, _, _, _, _, trace, _, _, keeps, _⟩ := money.lineage
+  exact ⟨common, prior, removed, fresh, replay, trace, keeps, fun _ _ => replay.freshAt⟩
+
+/-- A local Action opening cannot be moved to another transaction. Matching
+bytes, public rows and balances would not establish the ordinal equality. -/
+example {keys e p pool other plan ws} {out : Finished LocalDecision.check}
+    {security : FullLocalOpeningSecurity keys p e}
+    {source : Zcash.Validation.Historical.ActionAuthorization.Occurrence}
+    (otherOrdinal : source.job.txIndex ≠ other) : ¬ JointActionSite out e p security pool other source plan ws :=
+  JointActionSite.wrongOwner (.inr otherOrdinal)
+
+/-- Contrast with the backed corollary: without public slack or skipped
+outputs sufficient to absorb an inherited excess, later conservation
+preserves the excess rather than proving the absolute bound. -/
+theorem inherited_excess_not_erased {boundary script native circuit tip}
+    (history : MonetaryHistory boundary script native circuit tip)
+    (excess : scheduledTotal (sourceBlockSubsidy boundary.base.state.profile.consensus) boundary.base.state.height +
+      storedNsmSeedCredit boundary.base.state.profile.consensus boundary.base.state.height -
+      (trackedLedgerValue boundary.base.state + boundary.base.state.nsmValueBalance) + skippedValue history.edges <
+      -(openedLedgerDeficit boundary.base.state boundary.initial boundary.initialSprout)) :
+    scheduledTotal (sourceBlockSubsidy boundary.base.state.profile.consensus) tip.state.height +
+      storedNsmSeedCredit boundary.base.state.profile.consensus tip.state.height < history.assets := by
+  have accounting := history.conservation
+  rw [history.loss_zero, Int.add_zero] at accounting
+  unfold scheduledIssuance seedCredit at accounting
+  unfold openedLedgerDeficit at excess
+  omega
+
+end TypedFacade
 
 end Downstream.MonetaryPublication

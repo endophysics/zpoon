@@ -492,8 +492,11 @@ def semantics(row, target, client, fixtures, console):
                     check=execution(linked['check'], 'localAccept', 600))
     if target == 'nu8_local_sapling_client':
         return execution(linked, 'NU8 local Sapling consumer OK', 30)
-    require(target == CERTIFICATE and row['certificate_evaluator'] == 'native-pairing-substitution',
-            'wrong certificate evaluator')
+    # This reader consumes the pinned historical reports, not a current
+    # executable or its new typed run record. Never accept the old success
+    # string without the original explicit foreign-evaluator label and link.
+    require(target == CERTIFICATE and row.get('certificate_evaluator') == 'native-pairing-substitution',
+            'wrong archived certificate evaluator')
     inputs = row['certificate_inputs']
     require(type(inputs) is dict and inputs.keys() == fixtures.keys(), 'different certificate input roster')
     require(all(recorded_identity(inputs[name], client / name) == expected for name, expected in fixtures.items()),
@@ -741,7 +744,11 @@ def check(root, packet, source):
                   artifactScope='resolver edge ownership and observed artifact identities; loading not replayed',
                   manifestScope='selected package graph and reconstructed config; generated manifest bytes not retained')
     if cert_inputs:
-        result['certificate'] = dict(evaluator='native-pairing-substitution', inputs=cert_inputs,
-                                     nativeSources=native_source, scope='linked checked association using native pairing; '
-                                     'not a pure Lean execution or a ceremony-honesty claim')
+        result['certificate'] = dict(
+            evaluator='native-pairing-substitution', mode='ffi-accelerated',
+            evidence='archived-compiled-execution-observation',
+            ffi_contracts=['sapling-packed-pairing-equals-lean'],
+            inputs=cert_inputs, nativeSources=native_source,
+            scope='original separately pinned runs; not a current rerun, Lean-reference execution, '
+                  'kernel-checked certificate, or ceremony-honesty claim')
     return result

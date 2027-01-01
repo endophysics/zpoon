@@ -627,6 +627,30 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
             public_consumer.run_consumer(targets=(target,), sapling_cert_files=files, sapling_cert_timeout=0)
         self.assertNotIn(target, public_consumer._select_targets((), git_url=None, ironwood_job=None))
 
+    def test_setup_observation_rejects_wrong_mode_contract_or_phase1_input(self):
+        files = ("output.r1cs", "sapling-output.params", "phase1radix2m13", "phase1radix2m1")
+        identities = {name: {"path": name, "sha256": f"{i:064x}"} for i, name in enumerate(files)}
+        ffi = {"mode": "ffi-accelerated", "evidence": "compiled-execution-observation",
+               "ffi_contracts": ["sapling-packed-pairing-equals-lean"]}
+        reference = ffi | {"mode": "lean-reference", "ffi_contracts": []}
+        receipt = {"schema": "zpoon-offline-setup-observation-v1", "check": "selected-association",
+                   "role": "output", "outcome": "passed",
+                   "inputs": {"matrix": identities[files[0]], "parameters": identities[files[1]],
+                              "phase1_radix": identities[files[2]] | {"exponent": 13},
+                              "phase1_radix_one": identities[files[3]] | {"exponent": 1}}}
+        check = public_consumer._check_sapling_setup_output
+        for boundary in (ffi, reference):
+            check(json.dumps(receipt | boundary), "output", files, identities, boundary)
+        with self.assertRaisesRegex(ValueError, "disagrees with mode"):
+            check(json.dumps(receipt | ffi), "output", files, identities, reference)
+        with self.assertRaisesRegex(ValueError, "disagrees with mode"):
+            check(json.dumps(receipt | ffi | {"ffi_contracts": []}), "output", files, identities, ffi)
+        with self.assertRaises(ValueError):
+            check("certified role=output", "output", files, identities, ffi)
+        bad = receipt["inputs"] | {"phase1_radix_one": identities[files[2]] | {"exponent": 1}}
+        with self.assertRaisesRegex(ValueError, "disagrees with mode"):
+            check(json.dumps(receipt | ffi | {"inputs": bad}), "output", files, identities, ffi)
+
     def test_accelerated_certificate_requires_explicit_native_link_artifacts(self):
         files = tuple(self.consumer / name for name in public_consumer._CERTIFICATE_FILES)
         for file in files:

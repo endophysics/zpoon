@@ -25,7 +25,6 @@ PRIMITIVE = 'Zcash.Primitives.Ironwood'
 SELECTED = PRIMITIVE + '.Selected'
 EARLIER = PRIMITIVE + '.Deployment.Earlier'
 HISTORICAL = 'Zcash.Validation.Historical.Ironwood'
-STATEMENT = 'Zcash.Pools.Orchard.Statement.Ironwood'
 REPLAY = HISTORICAL + '.Replay'
 LOCAL = HISTORICAL + '.Local'
 MODERN = 'Zcash.Experimental.NU8.Authorization.Shielded.Ironwood'
@@ -46,11 +45,8 @@ CHECKER = Path('.lake/build/bin/ironwood_compare')
 LOG_PREFIX = 'IRONWOOD-AUDIT '
 ORDINARY = frozenset({'propext', 'Classical.choice', 'Quot.sound'})
 NATIVE_MARKER = '._native.native_decide.'
-PALLAS = 'CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt'
-VESTA = 'CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt'
 KEY = 'Zcash.Snark.Keygen.certificate'
-NATIVE_OWNERS = {PALLAS: 'CompElliptic.Curves.PastaOrder', VESTA: 'CompElliptic.Curves.PastaOrder',
-                 KEY: 'Ironwood.Snark.Keygen.Certificate',
+NATIVE_OWNERS = {KEY: 'Ironwood.Snark.Keygen.Certificate',
                  **dict.fromkeys(('Recorded.executed', 'Recorded.separated'), 'tools.ironwood.clients.Recorded'),
                  **dict.fromkeys(
                      ('Zcash.Snark.Fixture.' + name for name in
@@ -67,38 +63,19 @@ def _names(prefix, suffixes):
 # declarations. Generated auxiliaries are validated by Lean's owner/range
 # checks; exact auxiliary identities are then frozen in the reviewed lock.
 _NATIVE_SETS = [
-    ({VESTA}, ['transcriptReadback', *(_names(PRIMITIVE, 'Input.check_iff Input.Accepted.canonical')),
-        *(_names(HISTORICAL, 'SelectedUse.check_iff SelectedUse.fromReplay formalOfMixedStep publish_sound')),
-        *(_names(REPLAY, 'runInput_sound run_sound runInput_iff runInput_iff_local')),
-        LOCAL + '.check_iff',
-        *_names(SELECTED, 'check_iff check_sdk_iff Accepted.originalSpan'),
-        *_names(LOCAL_DECISION, 'check_iff check_invalid_iff check_unsupported_iff check_postNu63_iff'),
-        *_names(HISTORICAL + '.LocalAuthorization.Site',
-                'supported formal formalPostNu63 logicalArity localVerification'),
-        *_names(HISTORICAL + '.Finished.Source', 'authorizedActions selectedAuthorizationAt'),
-        *_names(BRANCH, 'validateWithLocalAuthorizationM_completed Suffix.fullActions'),
-        *(_names(MODERN, 'AcceptedUse.check_iff FormalUse.consumed')),
-        'Zcash.Snark.deployedAcceptsRawBytes_canonical']),
-    ({PALLAS}, [*(_names(STATEMENT, 'action inventory poseidonCompatible concreteNullifier')),
-        *(_names('Zcash.Circuits.Action', 'ActionSpec actionCircuit_spec_iff'))]),
-    ({PALLAS, VESTA}, [*_names(CHAIN + '.LocalOpened', 'actionAt lifecycle lifecycleBalance originOrFailure'),
-        *_names('Zcash.Snark.ComputedAdaptiveActionStatementFSFamily',
-                'accepts_of_acceptsBytes adaptiveStatementKnowledgeExtractor_isSome_of_no_events '
-                'adaptiveStatementKnowledgeExtractor adaptiveStatementKnowledgeFailureEvent_subset '
-                'adaptiveStatementKnowledgeOutcomeV adaptiveStatementKnowledgeOutcome')]),
-    ({PALLAS, VESTA, KEY}, [*_names(CHAIN, 'contribution localAlternatives openLocalBundle openFinishedBundle'),
+    ({KEY}, [*_names(CHAIN, 'contribution localAlternatives openLocalBundle openFinishedBundle'),
         NU8_ENTRY + '.consume', MODERN + '.FormalUse.extraction',
         *(_names(HISTORICAL, 'FormalUse.alternatives FormalUse.installed FormalUse.poseidonAlternatives')),
         'Zcash.Chain.Historical.Lifecycle.composePoseidon',
         *(_names(PRIMITIVE + '.Deployment', 'columns key commit Matches.bytes Matches.accepts '
                  'Matches.alternatives Matches.extract')),
         *(_names('Zcash.Snark.Keygen', 'commitLagrange_eq_commitInstance vk_eq_toVerifierKey'))]),
-    ({PALLAS, VESTA, KEY, *(_names('Zcash.Snark.Fixture', 'vk_chunk_width_le vk_gates_degree_le '
+    ({KEY, *(_names('Zcash.Snark.Fixture', 'vk_chunk_width_le vk_gates_degree_le '
         'vk_lookup_input_degree_le vk_lookup_table_degree_le'))},
         ['Zcash.Snark.Capstone.orchard_action_adaptiveStatement_knowledge_error_bound']),
     ({'Recorded.executed'}, ['Recorded.executed']),
     ({'Recorded.separated'}, ['Recorded.separated']),
-    ({'Recorded.executed', VESTA}, _names('Recorded', 'consumed deployed strengthen')),
+    ({'Recorded.executed'}, _names('Recorded', 'consumed deployed strengthen')),
 ]
 NATIVE = {endpoint: allowed for allowed, endpoints in _NATIVE_SETS for endpoint in endpoints}
 LOCAL_THEOREM_OWNERS = {

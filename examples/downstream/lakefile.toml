@@ -160,3 +160,19 @@ name = "SproutLifecycle"
 
 [[lean_lib]]
 name = "SproutInterstitial"
+
+[[lean_lib]]
+name = "HistoricalValidator"
+allowNonModules = true
+
+[[lean_lib]]
+name = "HistoricalRejection"
+allowNonModules = true
+
+[[lean_lib]]
+name = "HistoricalCorrespondence"
+allowNonModules = true
+
+[[lean_lib]]
+name = "ActionProducer"
+allowNonModules = true
