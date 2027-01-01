@@ -64,22 +64,49 @@ class BranchControls(unittest.TestCase):
         other = trace([*chain[:h], good])
         def frame(name, n, b):
             failed = b == bad
-            job = dict(kind=1, txIndex=2, height=h, blockHash=b.block_hash, rawSha256=b.raw_sha256,
+            height = n if name.startswith('original-') else h
+            job = dict(kind=1, txIndex=2, height=height, blockHash=b.block_hash, rawSha256=b.raw_sha256,
                        parentHash=b.parent_hash, profileSha256=PROFILE['profileSha256'])
             receipt = dict(job=job, ok=not failed, code='script' if failed else 'ok')
             return dict(request=source_request(name, n, b.raw), receivedAt=7, finalize=dict(receipts=[receipt]))
         frames = [frame(f'original-{n}', n, b) for n,b in enumerate(chain[1:], 1)]
         fork = [frame('sibling-invalid', h, bad), frame('sibling-valid', h+1, good)]
+        commands = deepcopy(branch.commands('fast', frames, fork))
         def row(n, b, observed, head, refused=False):
             occurrence = dict(issued=head, receivedAt=7, sourceHex=b.raw.hex()) if observed and head else None
-            return dict(status='refused' if refused else ('ok' if n else 'initialized'), generation=n,
-                        head=head, tip=b.block_hash, height=min(n,h), progress=int(n > 0 and not refused),
-                        code='finish' if refused else 'ok', pending=None, captured=None, jobs=None, issued=[],
-                        state=observed, occurrence=occurrence)
+            selected = dict(invocation=n, generation=n, height=min(n,h), tip=b.block_hash, head=head)
+            progress = int(n > 0 and not refused)
+            status = 'refused' if refused else ('ok' if n else 'initialized')
+            code = 'finish' if refused else 'ok'
+            attempts = []
+            if n:
+                command = commands[n-1]
+                attempted, = command['blocks']
+                receipts = attempted['finalize']['receipts']
+                job = receipts[0]['job']
+                identity = dict(invocation=n, owner=[n-1], operation=command['op'])
+                mode = dict(hash='native', script='native', action='native', localSapling=False,
+                            localSprout=False, joinSplitSignatures=None)
+                normalized = [dict(r, scriptExecution=dict(job=r['job'], version=1, branch=0, inputs=[]))
+                              for r in receipts]
+                attempts = [dict(**identity, kind='attempt', mode=mode, generation=n-1, height=min(n,h),
+                                 parent=job['parentHash'], profile=PROFILE['profileId'],
+                                 profileSha256=PROFILE['profileSha256'], receivedAt=7,
+                                 sourceHex=attempted['request']['sourceHex'], supplied=receipts,
+                                 status='refused' if refused else 'checked', reason=code,
+                                 localAuthorization=None if refused else dict(sapling=None, action=None),
+                                 normalized=None if refused else normalized),
+                            dict(**identity, kind='decision', status=status, progress=progress, committed=bool(progress),
+                                 reason=code, selected=selected, pending=None, captured=None)]
+            return dict(status=status, generation=n, head=head, tip=b.block_hash, height=min(n,h),
+                        progress=progress, code=code, pending=None, captured=None, jobs=None, issued=[],
+                        state=observed, occurrence=occurrence, stage=None, attempts=attempts,
+                        diagnostics=dict(retained=len(attempts), dropped=0,
+                                         retainedBytes=len(attempts), spoolBytes=len(attempts)),
+                        publication=selected if progress else None)
         rows = [row(i, b, state(original,i) if i in (0,h-1,h) else None, i or None) for i,b in enumerate(chain)]
         rows += [row(h+1, good, state(other,h), h+1), row(h+2, good, state(other,h), h+1, True),
                  row(h+3, chain[-1], state(original,h), h+3)]
-        commands = deepcopy(branch.commands('fast', frames, fork))
         def verify(requests, replies):
             branch.check(requests, replies, 'fast', frames, original, PROFILE, 7, fork, other)
         verify(commands, rows)
@@ -88,6 +115,20 @@ class BranchControls(unittest.TestCase):
                          'wrong-original-prefix-tip', 'restored-height-wrong', 'restored-state-null',
                          'restored-pending-set', 'wrong-source', 'same-count-wrong-value', 'wrong-undo',
                          'failed-switch-accounting', 'restored-frontier'} <= refused.keys())
+        failure = rows[-2]
+        changed = deepcopy(failure)
+        changed['attempts'].pop(0)
+        changed['diagnostics'].update(retained=1, retainedBytes=1, spoolBytes=1)
+        with self.subTest(case='missing-refused-attempt'), self.assertRaisesRegex(ValueError, r'\.diagnostics\.retained'):
+            verify(commands, branch.RowOverlay(rows, -2, changed))
+        changed = deepcopy(failure)
+        changed['attempts'][0]['sourceHex'] = fork[1]['request']['sourceHex']
+        with self.subTest(case='refusal-borrows-incumbent-source'), self.assertRaisesRegex(ValueError, r'\.sourceHex'):
+            verify(commands, branch.RowOverlay(rows, -2, changed))
+        changed = deepcopy(rows[1])
+        changed['publication']['head'] = 0
+        with self.subTest(case='foreign-publication-head'), self.assertRaisesRegex(ValueError, r'\.publication\.head'):
+            verify(commands, branch.RowOverlay(rows, 1, changed))
         rows[-1]['state']['maps']['prefix'][0][0] = 1
         with self.assertRaisesRegex(ValueError, 'duplicate key'):
             verify(commands, rows)

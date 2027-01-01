@@ -52,7 +52,7 @@ def _retained(rows, frames, negative, positive, profile):
     parent = branch.forward(rows[:h], originals, negative, profile, {h-1})[h-1]
     for generation, code in ((h, 'finish'), (h+1, 'script')):
         refused = branch.observation(rows[generation], negative, h-1, profile, generation, h-1,
-                                     originals[-1], refusal=code)
+                                     originals[-1], refusal=code, attempted=frames[generation-1]['blocks'][0])
         equal(refused, parent, 'retained failure changed parent')
     healthy = branch.observation(rows[-1], positive, h, profile, h+2, h+2, frames[-1]['blocks'][0])
     return parent, healthy

@@ -4,9 +4,9 @@ from branch_sessions import RowOverlay
 from concrete_blake_sessions import _snapshot_components
 from cross_pool_mixed_evidence import _snapshot
 from historical_capture import require
-from report_transport import canonical_sha, fixture_copy
+from report_transport import array, canonical_sha, fixture_copy
 from historical_difficulty_vectors import decode_compact
-from historical_v5_bytes import _strict_equal as equal
+from historical_v5_bytes import _strict_equal as equal, _strict_projection
 from script_sigops_route import source_request
 from script_vm_native import BRANCHES
 from utxo_provenance_reference import read_original
@@ -106,17 +106,96 @@ def commands(name, frames, siblings=()):
     return plan
 
 
-def observation(row, trace, height, profile, generation, head, frame, *, observe=True, refusal=None, detached=False):
+def _attempt(report, frame, trace, height, profile, identity, refusal, label):
+    status, reason = ('refused', refusal) if refusal else ('checked', 'ok')
+    label += '.attempts[0]'
+    receipts = frame['finalize']['receipts']
+    require(isinstance(report, dict), label + ': expected a checked or refused attempt')
+    mode = dict(hash='native', script='native', action='native', localSapling=False,
+                localSprout=False, joinSplitSignatures=None)
+    remainder = _strict_projection(report, dict(**identity, kind='attempt', status=status, reason=reason,
+        mode=mode, generation=identity['owner'][0], height=height, parent=trace.blocks[height-1].block_hash,
+        profile=profile['profileId'], profileSha256=profile['profileSha256'], receivedAt=frame['receivedAt'],
+        sourceHex=frame['request']['sourceHex'],
+        localAuthorization=None if refusal else dict(sapling=None, action=None)), label)
+    require(remainder.keys() == {'supplied', 'normalized'}, label + ': wrong attempt fields')
+    supplied, normalized = remainder['supplied'], remainder['normalized']
+    require(array(supplied) and len(supplied) == len(receipts), label + ': wrong supplied receipt count')
+    if refusal:
+        equal(normalized, None, label + '.normalized')
+        checked = ()
+    else:
+        require(array(normalized) and len(normalized) == len(receipts), label + ': wrong normalized receipt count')
+        checked = iter(normalized)
+    for index, (wire, actual) in enumerate(zip(receipts, supplied, strict=True)):
+        # These native-only annotations are checked on decode but are not
+        # fields of a Receipt. Empty optional recovery arrays are omitted.
+        omitted = wire.keys() & {'actionAuthorization', 'saplingFailure'}
+        omitted.update(k for k in ('saplingRecovery', 'ironwoodRecovery') if k in wire and not wire[k])
+        receipt = {k: v for k, v in wire.items() if k not in omitted} if omitted else wire
+        equal(actual, receipt, f'{label}.supplied[{index}]')
+        if refusal:
+            continue
+        actual = next(checked)
+        path = f'{label}.normalized[{index}]'
+        if receipt['job']['kind'] == 1:
+            require(isinstance(actual, dict), path + ': expected a normalized receipt')
+            script = actual.get('scriptExecution')
+            require(isinstance(script, dict) and script.keys() == {'job', 'version', 'branch', 'inputs'}
+                    and array(script['inputs']), path + ': missing Script execution')
+            equal(script['job'], receipt['job'], path + '.scriptExecution.job')
+            actual = {k: v for k, v in actual.items() if k != 'scriptExecution'}
+        equal(actual, receipt, path)
+
+
+def _envelope(row, expected, trace, profile, operation, attempted, refusal, label):
+    # These schedules make one request per retired generation, including
+    # one decided rewind; genesis has no request and never publishes.
+    generation, height = expected['generation'], expected['height']
+    selected = dict(invocation=generation, generation=generation, height=height,
+                    tip=expected['tip'], head=expected['head'])
+    committed = bool(generation and not refusal)
+    diagnostic = row.get('diagnostics')
+    count = int(attempted is not None) + int(bool(generation))
+    require(isinstance(diagnostic, dict) and diagnostic.keys() == {
+        'retained', 'dropped', 'retainedBytes', 'spoolBytes'}, label + ': wrong diagnostics fields')
+    size = diagnostic['spoolBytes']
+    require(type(size) is int and (size > 0 if count else size == 0), label + ': wrong attempt spool size')
+    projected = _strict_projection(row, dict(stage=None, publication=selected if committed else None,
+        diagnostics=dict(retained=count, dropped=0, retainedBytes=size, spoolBytes=size)), label)
+    attempts = projected.pop('attempts', None)
+    require(array(attempts) and len(attempts) == count, label + ': wrong attempt evidence count')
+    if generation:
+        identity = dict(invocation=generation, owner=[generation-1], operation=operation)
+        entries = iter(attempts)
+        if attempted is not None:
+            # A refused advance enters a child of the incumbent. A refused
+            # one-block switch enters a sibling of the incumbent.
+            attempt_height = height + int(bool(refusal) and operation == 'advance')
+            _attempt(next(entries), attempted, trace, attempt_height, profile, identity, refusal, label)
+        equal(next(entries), dict(**identity, kind='decision', status=expected['status'],
+             progress=expected['progress'], committed=committed, reason=expected['code'], selected=selected,
+             pending=None, captured=None), label + '.decision')
+    return projected
+
+
+def observation(row, trace, height, profile, generation, head, frame, *, observe=True, refusal=None,
+                operation='advance', attempted=None):
     label = f'branch generation {generation}'
-    state = row['state']
     occurrence = None
     if observe and head is not None:
         occurrence = dict(issued=head, sourceHex=frame['request']['sourceHex'], receivedAt=frame['receivedAt'])
     expected = dict(status='refused' if refusal else ('initialized' if generation == 0 else 'ok'),
                     code=refusal or 'ok', generation=generation, height=height,
-                    tip=trace.blocks[height].block_hash, progress=int(bool(generation) and not refusal and not detached),
+                    tip=trace.blocks[height].block_hash,
+                    progress=int(bool(generation) and not refusal and operation != 'detach'),
                     head=head, pending=None, jobs=None, captured=None, issued=[], occurrence=occurrence)
-    equal({k: v for k, v in row.items() if k != 'state'}, expected, label)
+    if attempted is None and operation != 'detach':
+        attempted = frame
+    projected = _envelope(row, expected, trace, profile, operation, attempted, refusal, label)
+    require('state' in projected, label + ': missing state field')
+    state = projected.pop('state')
+    equal(projected, expected, label)
     if observe:
         return snapshot(state, trace, height, profile, label, actor=True)
     equal(state, None, label + '.unexpected state')
@@ -160,13 +239,15 @@ def check(requests, rows, name, frames, trace, profile, received, siblings=(), a
         job = bad['finalize']['receipts'][-1]['job']
         equal([job['kind'], job['txIndex']], [1, 2], 'native failure occurrence')
         equal(good['request']['sourceHex'], alternative.blocks[h].raw.hex(), 'alternate block')
-        installed = observation(rows[h+1], alternative, h, profile, h+1, h+1, good)
-        refused = observation(rows[h+2], alternative, h, profile, h+2, h+1, good, refusal='finish')
+        installed = observation(rows[h+1], alternative, h, profile, h+1, h+1, good, operation='switch')
+        refused = observation(rows[h+2], alternative, h, profile, h+2, h+1, good,
+                              operation='switch', refusal='finish', attempted=bad)
         equal(refused, installed, 'failed switch changed installed state')
     else:
-        detached = observation(rows[h+1], trace, h-1, profile, h+1, h-1, frames[h-2], detached=True)
+        detached = observation(rows[h+1], trace, h-1, profile, h+1, h-1, frames[h-2], operation='detach')
         equal(detached, baseline[h-1], 'detach changed parent')
-    restored = observation(rows[-1], trace, h, profile, len(plan), len(plan), frames[h-1])
+    restored = observation(rows[-1], trace, h, profile, len(plan), len(plan), frames[h-1],
+                           operation=plan[-1]['op'])
     equal(restored, baseline[h], 'original boundary not restored')
 
 

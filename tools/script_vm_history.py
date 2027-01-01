@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 
+from branch_sessions import BranchRows
 from historical_capture import records, require
 from historical_native_mutation import _provider_argv
 from historical_v5_bytes import _strict_equal
@@ -135,16 +136,20 @@ class Replay(Exchanges):
         require(Path(self.resolve(str(path))).read_bytes() == data, name + ': changed input')
         return path
 
-    def probe(self, label, command, frames, inputs):
+    def probe(self, label, command, frames, inputs, *, historical=False):
         saved = next(p for p in self.saved['probes'] if p['label'] == label)
         _strict_equal(saved['command'], command, label + ' launch')
-        require(saved['exitCode'] == 0, label + ' failed')
+        require(type(saved['exitCode']) is int and saved['exitCode'] == 0, label + ' failed')
         for item, path in zip(saved['inputs'], inputs, strict=True):
             require(item['path'] == str(path), label + ' input path')
             _get(item, self.resolve)
-        require(_get(saved['stdin'], self.resolve).read_bytes() == b''.join(map(wire, frames)), label + ' input')
+        with _get(saved['stdin'], self.resolve).open('rb') as requests:
+            for frame in frames:
+                require(requests.readline() == wire(frame), label + ' input')
+            require(not requests.read(1), label + ': surplus commands')
         _get(saved['stderr'], self.resolve)
-        rows = records(_get(saved['stdout'], self.resolve).read_bytes())
+        stdout = _get(saved['stdout'], self.resolve)
+        rows = BranchRows(stdout, frames, status=saved['exitCode']) if historical else records(stdout.read_bytes())
         self.probes.append(saved)
         return rows
 
