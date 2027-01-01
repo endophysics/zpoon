@@ -37,7 +37,7 @@ theorem Managed.afterRegister (h : Managed p root s) (n : Notice) :
 
 theorem Managed.afterReceive (h : Managed p root s) {n : Notice} {s' : Book} {rank : Nat}
     (result : receive s n = .ok (s', rank)) : Managed p root s' := by
-  unfold receive at result
+  unfold receive receiveWith at result
   simp only [bind, Except.bind, pure, Except.pure] at result
   split at result
   · contradiction

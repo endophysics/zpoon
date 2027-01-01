@@ -398,7 +398,7 @@ The latest undelivered outcome is retained independently of subsequent reports. 
 private def seriesFields (rows : List (String × Json)) : List (String × Report.Series) :=
   rows.map fun (name, row) => (name, Report.Series.json row)
 
-private def modeSeries (p : Providers) : Report.Series :=
+public def modeSeries (p : Providers) : Report.Series :=
   Report.Series.object (seriesFields (p.configurationFields ++ stateFields p.state ++
     JoinSplitProofs.fields p.sproutGroth16.mode ++ JoinSplitProofs.phgrFields p.sproutPhgr.mode) ++ [
     ("hash", Report.Series.value (if p.localHash then "local" else "native")),

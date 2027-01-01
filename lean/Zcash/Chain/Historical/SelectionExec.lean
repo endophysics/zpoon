@@ -49,11 +49,18 @@ def register (s : Book) (n : Notice) : Book × Nat :=
     let rank := s.notices.length + 1
     ({ s with revision := s.revision + 1, notices := (rank,n) :: s.notices }, rank)
 
-def receive (s : Book) (n : Notice) : Except Status (Book × Nat) := do
+/-- The parent test precedes decoding. Callers may expose a more specific
+wire refusal without inspecting the bytes a second time. -/
+def receiveWith (badWire : Zcash.Block.Supported.Error → Status) (s : Book) (n : Notice) :
+    Except Status (Book × Nat) := do
   if n.parent > s.notices.length then throw .unknownParent
   let raw := n.source.raw
-  let .ok _ := Zcash.Block.Supported.decodeExact ⟨raw, 0, raw.size⟩ | throw .unsupported
-  return register s n
+  match Zcash.Block.Supported.decodeExact ⟨raw, 0, raw.size⟩ with
+  | .ok _ => return register s n
+  | .error reason => throw (badWire reason)
+
+def receive (s : Book) (n : Notice) : Except Status (Book × Nat) :=
+  receiveWith (fun _ => .unsupported) s n
 
 /-- An unavailable provider, missing evidence or a transport failure cannot
 justify consensus rejection. Only definite validator refusals are so labelled. -/

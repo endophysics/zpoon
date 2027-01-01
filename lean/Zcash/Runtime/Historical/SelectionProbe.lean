@@ -120,6 +120,60 @@ def publishAllowance (book : Book) (key : Ticket) (budget : Option Nat) : Nat :=
   | some n => n
   | none => ((findTip book key.rank).map (fun tip => tip.path.records.length - key.ancestor)).getD 0
 
+/-- The CLI and the library submit the same operations. A typed input can
+retain a malformed-framing distinction that the original CLI coalesces
+with unavailable transaction formats. -/
+inductive Command where
+  | configure (limits : Limits)
+  | receive (notice : Notice) (badWire : Zcash.Block.Supported.Error → Status)
+  | rewind (rank : Nat)
+  | plan
+  | check (rank : Nat) (block : Branch.Candidate) (budget : Option Nat)
+  | publish (key : Ticket) (budget : Option Nat)
+
+def Command.name : Command → String
+  | .configure _ => "workPolicy"
+  | .receive .. => "workReceive"
+  | .rewind _ => "workRewind"
+  | .plan => "workPlan"
+  | .check .. => "workCheck"
+  | .publish .. => "workPublish"
+
+def perform (checker : Nat → Branch.Checker IO) (publish : Nat → Book → Ticket → IO Result)
+    (run : Session) (command : Command) : IO Transition := do
+  let s := run.book
+  let keep := fun book => some {run with book}
+  let refuse := fun st => Transition.mk (some run) st none 0 false none
+  match command with
+  | .configure limits => return ⟨keep (configure s limits), .checked, none, 0, false, none⟩
+  | .receive notice badWire =>
+    match receiveWith badWire s notice with
+    | .error reason => return refuse reason
+    | .ok (next, rank) =>
+      let status := if s.revision == next.revision then Status.duplicate else .pending
+      return ⟨keep next, status, some rank, 0, false, none⟩
+  | .rewind rank =>
+    match rewindKnown s rank with
+    | .error reason => return refuse reason
+    | .ok next =>
+      return ⟨keep next, .checked, some rank, 0,
+        next.current.active.state.height < s.current.active.state.height, none⟩
+  | .plan =>
+    match plan s with
+    | .error reason => return ⟨some ⟨s, none⟩, reason, none, 0, false, none⟩
+    | .ok key => return ⟨some ⟨s, some key⟩, .checked, some key.rank, 0, false, none⟩
+  | .check rank block budget =>
+    let (next, status) ← completeM (checker (s.current.generation + checkAllowance budget)) s rank block
+    if status == .stale then return refuse .stale
+    -- Only a real failed check contributes a new failure, not a duplicate.
+    let failure := if next.revision != s.revision && status != .checked then
+        next.refusals.head?.map Prod.snd else none
+    return ⟨keep next, status, some rank, 0, false, failure⟩
+  | .publish key budget =>
+    let result ← publish (s.current.generation + publishAllowance s key budget) s key
+    return ⟨some ⟨result.book, none⟩, result.status, some key.rank, result.progress,
+      result.status == .published, none⟩
+
 /-- The stateful actor retains its own ticket. The transport cannot post a
 path, a score, an ancestor index or a generation for the captured evidence.
 The outer generation/revision compare is separate from pending ticket checks. -/
@@ -143,12 +197,12 @@ def operate (decode : Json → Except String Branch.Candidate) (checker : Nat �
       return refuse .wrongContext
     let .ok limits := (j.getObjVal? "policy").bind policy | return malformed
     return ⟨some ⟨start c limits, none⟩, .checked, some 0, 0, false, none⟩
-  let keep := fun book => some { run with book }
+  let submit := perform checker publish run
   if op == "workAnnounce" && obj.size == 5 && (j.getObjValAs? Nat "advertised").isOk then
     return refuse .announced
   if op == "workPolicy" && obj.size == 5 then
     let .ok limits := (j.getObjVal? "policy").bind policy | return malformed
-    return ⟨keep (configure s limits), .checked, none, 0, false, none⟩
+    return ← submit (.configure limits)
   if op == "workReceive" && obj.size == 7 then
     let .ok parent := j.getObjValAs? Nat "parent" | return malformed
     let .ok source := j.getObjVal? "sourceHex" | return malformed
@@ -156,41 +210,23 @@ def operate (decode : Json → Except String Branch.Candidate) (checker : Nat �
     let .ok time := j.getObjValAs? Nat "receivedAt" | return malformed
     unless encoded.utf8ByteSize ≤ 2 * 2100000 && time < 2^64 do return malformed
     let .ok raw := LegacyIdentity.decodeHex source | return malformed
-    match receive s ⟨parent, ⟨raw, time⟩⟩ with
-    | .error reason => return refuse reason
-    | .ok (next, rank) =>
-      let status := if s.revision == next.revision then Status.duplicate else .pending
-      return ⟨keep next, status, some rank, 0, false, none⟩
+    return ← submit (.receive ⟨parent, ⟨raw, time⟩⟩ (fun _ => .unsupported))
   if op == "workRewind" && obj.size == 5 then
     let .ok rank := j.getObjValAs? Nat "rank" | return malformed
-    match rewindKnown s rank with
-    | .error reason => return refuse reason
-    | .ok next =>
-      return ⟨keep next, .checked, some rank, 0,
-        next.current.active.state.height < s.current.active.state.height, none⟩
+    return ← submit (.rewind rank)
   if op == "workPlan" && obj.size == 4 then
-    match plan s with
-    | .error reason => return ⟨some ⟨s, none⟩, reason, none, 0, false, none⟩
-    | .ok key => return ⟨some ⟨s, some key⟩, .checked, some key.rank, 0, false, none⟩
+    return ← submit (.plan)
   let budget := (j.getObjValAs? Nat "budget").toOption
   let extra := if budget.isSome then 1 else 0
   if op == "workCheck" && obj.size == 6 + extra then
     let .ok rank := j.getObjValAs? Nat "rank" | return malformed
     let .ok block := (j.getObjVal? "block").bind decode | return malformed
-    let (next, status) ← completeM (checker (c.generation + checkAllowance budget)) s rank block
-    if status == .stale then return refuse .stale
-    -- Only a real failed check contributes a new failure; never report
-    -- an earlier refusal on a duplicate, a preflight error or a success.
-    let failure := if next.revision != s.revision && status != .checked then
-        next.refusals.head?.map Prod.snd else none
-    return ⟨keep next, status, some rank, 0, false, failure⟩
+    return ← submit (.check rank block budget)
   if op == "workPublish" && obj.size == 5 + extra then
     let some key := run.saved | return refuse .stale
     unless (j.getObjValAs? (List Nat) "owner").toOption == some [key.generation, key.revision] do
       return refuse .stale
-    let result ← publish (c.generation + publishAllowance s key budget) s key
-    return ⟨some ⟨result.book, none⟩, result.status, some key.rank, result.progress,
-      result.status == .published, none⟩
+    return ← submit (.publish key budget)
   return malformed
 
 end Zcash.Runtime.Historical.SelectionProbe

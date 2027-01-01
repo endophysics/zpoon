@@ -479,7 +479,7 @@ theorem operate_publish {run frame key budget decode checker publish}
   obtain ⟨fields,object,count⟩ := command.shape
   have allowance := command.allowance
   simp only [Except.toOption] at allowance
-  simp [SelectionProbe.operate, publishTransition, command.saved, command.operation, command.generation,
+  simp [SelectionProbe.operate, SelectionProbe.perform, publishTransition, command.saved, command.operation, command.generation,
     command.revision, command.observation, allowance, command.owner, object, count, Except.toOption]
 
 /-- Projection from the actual sealed command, through its parser arm, to
