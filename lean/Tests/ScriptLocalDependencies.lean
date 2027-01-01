@@ -2488,7 +2488,9 @@ import all Zcash.Primitives.Sha512.Internal.Exec
 import all Zcash.Primitives.Sinsemilla.Concrete
 import all Zcash.Primitives.Sinsemilla.Kernel
 import all Zcash.Runtime.Historical.AuthorizationMode
+import all Zcash.Runtime.Historical.BranchAttemptReport
 import all Zcash.Runtime.Historical.BranchDiagnostics
+import all Zcash.Runtime.Historical.BranchReport
 import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.CompactJson
 import all Zcash.Runtime.Historical.Frames
@@ -2515,6 +2517,8 @@ import all Zcash.Runtime.Historical.ScriptProbe
 import all Zcash.Runtime.Historical.ScriptTrace
 import all Zcash.Runtime.Historical.StateOperations
 import all Zcash.Runtime.LegacyIdentity.Sha256
+import all Zcash.Runtime.Report
+import all Zcash.Runtime.ReportProducer
 import all Zcash.Runtime.SignatureDigest.Blake2b
 import all Zcash.Transaction.EffectiveV2.LayoutProofs
 import all Zcash.Validation.Historical.ActionAuthorizationExec

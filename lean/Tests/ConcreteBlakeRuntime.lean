@@ -2513,6 +2513,8 @@ import all Zcash.Runtime.Historical.ScriptProbe
 import all Zcash.Runtime.Historical.ScriptTrace
 import all Zcash.Runtime.Historical.StateOperations
 import all Zcash.Runtime.LegacyIdentity.Sha256
+import all Zcash.Runtime.Report
+import all Zcash.Runtime.ReportProducer
 import all Zcash.Runtime.SignatureDigest.Blake2b
 import all Zcash.Transaction.AuthorizationCommitment.V5.Exec
 import all Zcash.Transaction.AuthorizationCommitment.V5.Spec
@@ -2660,6 +2662,7 @@ import all Zcash.Validation.Historical.NoteTreeStaged
 import all Zcash.Validation.Historical.NoteTreeStagedSpec
 import all Zcash.Validation.Historical.NoteTreeValidation
 import all Zcash.Validation.Historical.NoteTreeValidationSpec
+import all Zcash.Validation.Historical.Proofs
 import all Zcash.Validation.Historical.SaplingAuthorizationExec
 import all Zcash.Validation.Historical.SaplingAuthorizationSpec
 import all Zcash.Validation.Historical.SaplingPlanSpec
