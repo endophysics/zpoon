@@ -14,13 +14,11 @@ open Zcash.Primitives.Historical (Receipt)
 standalone JoinSplit proof/signature rows before the fresh authorizer recomputes them.
 Work checks still pass external receipts through unmodified. -/
 def replayReceipts (p : Providers) (receipts : List Receipt) : List Receipt :=
-  let proofs := if p.sproutGroth16.mode = .standalone then
-      receipts.filter (fun row => p.sproutGroth16.mode.external row.job)
-    else receipts
+  let residual := if p.state.enabled then receipts.filter (fun row => p.state.external row.job.kind) else receipts
   let signed := match p.joinSplitSignatures with
-    | some mode => JoinSplitSignatures.replayReceipts mode proofs
-    | none => proofs
-  if p.state.enabled then signed.filter (fun row => p.state.external row.job.kind) else signed
+    | some mode => JoinSplitSignatures.replayReceipts mode residual
+    | none => residual
+  p.proofRoute.wireReceipts signed
 
 def replayBackend (p : Providers) (realize : Backend Transport → Backend Transport)
     (backend : Backend Transport) : Backend Transport :=

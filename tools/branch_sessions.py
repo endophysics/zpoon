@@ -34,15 +34,15 @@ def local_validator_init(initialize):
             ('schemaVersion', 'command', 'profileId', 'profileSha256', 'consensus', 'zebraCompatible')}
 
 
-def local_validator_candidate(candidate, *, standalone_signatures=False):
+def local_validator_candidate(candidate, *, standalone_signatures=False, standalone_phgr=False):
     """Project an original candidate, retaining only the ordered native residual.
 
     This is for fresh submissions. A retained replay passes its installed
     inventory to the actor, which drops all locally owned rows internally.
     """
     finalize = candidate['finalize']
-    residual = (3,) if standalone_signatures else (2, 3)
-    rows = [r for r in finalize['receipts'] if r['job']['kind'] in residual]
+    residual = (() if standalone_signatures else (2,)) + (() if standalone_phgr else (3,))
+    rows = [r for r in finalize['receipts'] if r['job']['kind'] in residual] if residual else []
     return candidate | {'finalize': finalize | {'receipts': rows}}
 
 

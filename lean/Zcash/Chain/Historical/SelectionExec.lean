@@ -58,12 +58,13 @@ def receive (s : Book) (n : Notice) : Except Status (Book × Nat) := do
 /-- An unavailable provider, missing evidence or a transport failure cannot
 justify consensus rejection. Only definite validator refusals are so labelled. -/
 def classify : Failure → Status
-  | .prepare (.prepare (.unsupported _)) | .prepare (.policy _) => .unsupported
+  | .prepare (.prepare (.unsupported _)) | .prepare (.policy _) | .signatureDeployment => .unsupported
   | .prepare (.prepare .localFuture) => .timeDeferred
   | .prepare (.prepare (.rejected _ .parent)) => .unknownParent
   | .prepare (.prepare (.rejected _ .receipt)) => .blocked
   | .prepare (.prepare (.rejected ..)) | .prepare .transactionRoot | .prepare .headerCommitment
   | .finish (.joinSplitInputs (.localGroth16Invalid ..))
+  | .finish (.joinSplitInputs (.localPhgrInvalid ..))
   | .finish (.scriptExecution (.script ..)) => .rejected
   | .localAction (.invalid _) | .localAction (.invalidSignature ..) => .rejected
   | .localAction (.unsupported _) => .unsupported

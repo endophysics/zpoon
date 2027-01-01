@@ -5,6 +5,7 @@ import all Zcash.Runtime.Historical.Protocol
 import Zcash.Runtime.Historical.Ironwood
 import Zcash.Runtime.LegacyIdentity.Sha256
 import Zcash.Validation.Historical.Ironwood.LocalFinish
+public import Zcash.Validation.Historical.SaplingGroth16.Route
 import all Zcash.Validation.Historical.RedJubjub.Route
 
 open Lean Zcash.Primitives.Historical Zcash.Runtime.Historical
@@ -168,7 +169,7 @@ private def useLocal (check : Zcash.Primitives.Ironwood.Input → Ironwood.Local
     (Ironwood.finishLocalProofs check mode keys hash sinsemilla pedersen scope receipts sprout).mapError
       fun _ => "local authorization finisher refused"
 
-private def selectedKeys : IO SaplingGroth16.Keys := do
+public def selectedKeys : IO SaplingGroth16.Keys := do
   let load := fun kind => IO.ofExcept ((Zcash.Primitives.Groth16.selectedKey kind).mapError fun e =>
     s!"selected Sapling {role kind} verifying key: {reprStr e}")
   pure ⟨← load .spend, ← load .output⟩

@@ -2,7 +2,7 @@ module
 
 public import Zcash.Runtime.Historical.WorkerPublication
 public import Zcash.Runtime.Historical.WorkerStage
-import Zcash.Runtime.Historical.BranchState
+public import Zcash.Runtime.Historical.LocalStartup
 import Zcash.Runtime.Historical.BranchDiagnostics
 public import Zcash.Runtime.Historical.AuthorizationMode
 public import Zcash.Validation.Historical.LocalHeader
@@ -43,8 +43,8 @@ private structure Capture where
 
 /-- Bounded instrumentation of the actual checker. At the final call it
 persists a genuine preflight, then runs the full check with the supplied
-receipts, an exhausted budget, or an unavailable SHA executable. No success
-can be supplied or synthesized by the capture hook. -/
+receipts, an exhausted budget, or a failing SHA exchange. The explicit test
+fault never changes the selected native/local backend on the live path. -/
 private def recording (p : Providers) (capture : IO.Ref Capture) (last : Nat) (kind : String)
     (realize : Backend Transport → Backend Transport) :
     Checker IO := fun work x => do
@@ -54,8 +54,10 @@ private def recording (p : Providers) (capture : IO.Ref Capture) (last : Nat) (k
   | .error e => return .error e
   | .ok plan =>
     capture.modify fun log => { log with plan := some plan }
-    let provider := if kind == "provider" then {p with sha := p.sha ++ "/unavailable"}
-      else if kind == "wrong-result" then {p with scriptChallenge := some kind} else p
+    let provider := if kind == "wrong-result" then {p with scriptChallenge := some kind} else p
+    let realize := if kind == "provider" then fun backend =>
+      {realize backend with sha := fun _ => throw Failure.provider}
+      else realize
     return ← attemptWith provider (if kind == "resource" then last else last + 1) realize work x
 
 private def pendingSeries (p : Providers) (saved : Pending) : List (String × Report.Series) :=
@@ -95,6 +97,8 @@ private def observation (p : Providers) (snapshot : State → IO Document) (resu
     | none => []
     | some mode =>
       let detail := match result.failure with
+        | some .signatureDeployment =>
+          [("kind", .str "capability"), ("detail", .str ExecutionConfig.Error.signatureEra.message)]
         | some (.finish (.joinSplitInputs (.localSignatureDisagreement tx adapter input))) =>
           [("kind", toJson "provider"), ("ordinal", toJson tx),
             ("detail", JoinSplitSignatures.signatureDetail tx adapter input)]
@@ -107,13 +111,22 @@ private def observation (p : Providers) (snapshot : State → IO Document) (resu
         else c.active.records.head?.toList.map (fun edge =>
           ("joinSplitSignatures", signatureObservations mode edge.result))
   let sproutProofFields := JoinSplitProofs.fields p.sproutGroth16.mode ++
+    JoinSplitProofs.phgrFields p.sproutPhgr.mode ++
     match result.failure with
     | some (.finish (.joinSplitInputs (.localGroth16Invalid tx js reason))) =>
       [("kind", toJson "complete"), ("detail", Json.mkObj
         [("txIndex", toJson tx), ("joinSplitIndex", toJson js), ("checkError", toJson reason)])]
-    | some (.finish (.joinSplitInputs (.localGroth16Disagreement tx js))) =>
+    | some (.finish (.joinSplitInputs (.localGroth16Disagreement tx js)))
+    | some (.finish (.joinSplitInputs (.localPhgrDisagreement tx js))) =>
       [("kind", toJson "provider"), ("detail", Json.mkObj [("txIndex", toJson tx), ("joinSplitIndex", toJson js)])]
+    | some (.finish (.joinSplitInputs (.localPhgrInvalid tx js reason))) =>
+      [("kind", toJson "complete"), ("detail", Json.mkObj
+        [("txIndex", toJson tx), ("joinSplitIndex", toJson js), ("checkError", toJson reason)])]
     | _ => []
+  let phgrObservations := if p.sproutPhgr.mode != .native && result.failure.isNone && result.progress != 0 then
+    c.active.records.head?.toList.map fun edge =>
+      ("sproutPhgrProofs", (AuthorizationReport.sproutProofs .phgr edge.result.receipts).document)
+    else []
   let saplingFields := if p.localSapling.isSome then ("saplingProofMode", toJson "local-sapling") ::
     (match result.failure with
      | some (.localSapling job error) => [("detail", localSaplingDetail job error)]
@@ -132,8 +145,8 @@ private def observation (p : Providers) (snapshot : State → IO Document) (resu
     | _ => []
   -- Several mode diagnostics have a `detail`; keep the last selected detail,
   -- just as the old object insertion did.
-  return uniqueFields (fields (stateFields p.state) ++ signatureFields ++
-    fields (sproutProofFields ++ saplingFields) ++ actionFields ++ fields recoveryFields) ++ [
+  return uniqueFields (fields (p.configurationFields ++ stateFields p.state) ++ signatureFields ++
+    fields (sproutProofFields ++ saplingFields) ++ phgrObservations ++ actionFields ++ fields recoveryFields) ++ [
     ("status", value status), ("generation", value c.generation), ("height", value s.height),
     ("tip", hash s.tip), ("progress", value result.progress), ("head", value (c.active.records.head?.map Edge.issued)),
     ("code", value (if spoolFailed then "report" else (result.failure.map code).getD "ok")), ("state", state),
@@ -226,6 +239,11 @@ private def auditFields (c : Controller) (k : Nat) (r : Seed.Report) : List (Str
     ("logicalBound", value r.logicalBound),
     ("entries", array (fun emit => Report.chronological c.active.records (emit ∘ auditEntry)))]
 
+private def readRawGenesis (path : System.FilePath) : IO ByteArray := do
+  let raw ← IO.FS.withFile path .read (fun file => file.read 2100001)
+  if raw.size > 2100000 then throw (IO.userError "resource: equihash-genesis-size")
+  return raw
+
 private def genesis (line : String) (original : Option System.FilePath) (localHeader : Bool) : IO State := do
   match original with
   | none =>
@@ -236,8 +254,7 @@ private def genesis (line : String) (original : Option System.FilePath) (localHe
       throw (IO.userError "genesis refused")
     return initial
   | some path =>
-    let raw ← IO.FS.withFile path .read (fun file => file.read 2100001)
-    if raw.size > 2100000 then throw (IO.userError "resource: equihash-genesis-size")
+    let raw ← readRawGenesis path
     if localHeader then
       let profile ← match Protocol.decodeProfileLine line with
         | .ok row => pure row
@@ -382,7 +399,8 @@ private def seriesFields (rows : List (String × Json)) : List (String × Report
   rows.map fun (name, row) => (name, Report.Series.json row)
 
 private def modeSeries (p : Providers) : Report.Series :=
-  Report.Series.object (seriesFields (stateFields p.state ++ JoinSplitProofs.fields p.sproutGroth16.mode) ++ [
+  Report.Series.object (seriesFields (p.configurationFields ++ stateFields p.state ++
+    JoinSplitProofs.fields p.sproutGroth16.mode ++ JoinSplitProofs.phgrFields p.sproutPhgr.mode) ++ [
     ("hash", Report.Series.value (if p.localHash then "local" else "native")),
     ("script", Report.Series.value p.script.name), ("action", Report.Series.value p.actionMode.name),
     ("localSapling", Report.Series.value p.localSapling.isSome), ("localSprout", Report.Series.value p.localSprout),
@@ -575,22 +593,9 @@ private def runCommand (svc : Service) (ref : IO.Ref Actor) (invocation width : 
     present svc.sink ref updated (outcome status result.progress committed) width attempts diagnostics
       (do return (← observation p svc.snapshot result full pending stage status (!saved) log) ++ (← observeFailure))
 
-private def serve (p : Providers) (path : System.FilePath) (original : Option System.FilePath)
-    (extend : Backend Transport → Backend Transport)
-    (checkProfile : Option (Zcash.Network.Historical.Profile → Bool))
-    (afterState : MixedBlockValidation.ReceiptMode → Backend Transport → Backend Transport)
-    (frameBytes : Nat) : IO Unit := do
-  let line ← IO.FS.readFile path
-  let initial ← genesis line original p.state.verdicts
-  if p.localSprout && !ConcreteSprout.checkProfile initial.profile then
-    throw (IO.userError "initialize: sprout-empty-tree")
-  if checkProfile.any (fun check => !check initial.profile) ||
-      (p.state.trees && !ConcretePedersen.checkProfile initial.profile) then
-    throw (IO.userError "initialize: sapling-empty-tree")
-  let extended := if original.isSome && !p.state.verdicts then withEquihash ∘ extend else extend
-  let realize := afterState p.receiptMode ∘ withState p.state p.receiptMode ∘ extended
-  let consensus ← IO.ofExcept ((Json.parse line).bind (·.getObjVal? "consensus"))
-  let c : Controller := ⟨⟨initial, []⟩, 0⟩
+private def serveInitialized (p : Providers) (c : Controller) (consensus : Json)
+    (realize : Backend Transport → Backend Transport) (frameBytes : Nat) : IO Unit := do
+  let initial := c.active.state
   let actor : Actor := {controller := c}
   let ref ← IO.mkRef actor
   let out ← IO.getStdout
@@ -608,6 +613,37 @@ private def serve (p : Providers) (path : System.FilePath) (original : Option Sy
     | .oversize bytes => runCommand svc ref invocation bytes (.error .resource)
     invocation := invocation + 1
 
+private def serve (p : Providers) (path : System.FilePath) (original : Option System.FilePath)
+    (extend : Backend Transport → Backend Transport)
+    (checkProfile : Option (Zcash.Network.Historical.Profile → Bool))
+    (afterState : MixedBlockValidation.ReceiptMode → Backend Transport → Backend Transport)
+    (frameBytes : Nat) : IO Unit := do
+  let line ← IO.FS.readFile path
+  let initial ← genesis line original p.state.verdicts
+  if p.localSprout && !ConcreteSprout.checkProfile initial.profile then
+    throw (IO.userError "initialize: sprout-empty-tree")
+  if checkProfile.any (fun check => !check initial.profile) ||
+      (p.state.trees && !ConcretePedersen.checkProfile initial.profile) then
+    throw (IO.userError "initialize: sapling-empty-tree")
+  let extended := if original.isSome && !p.state.verdicts then withEquihash ∘ extend else extend
+  let realize := afterState p.receiptMode ∘ withSelectedState p ∘ extended
+  let consensus ← IO.ofExcept ((Json.parse line).bind (·.getObjVal? "consensus"))
+  serveInitialized p ⟨⟨initial, []⟩, 0⟩ consensus realize frameBytes
+
+private def runSelected
+    (check : Zcash.Primitives.Ironwood.Input → Zcash.Validation.Historical.Ironwood.LocalAuthorization.Verdict)
+    (startup : ExecutionConfig.Startup) (frameBytes : Nat) : IO Unit := do
+  let line ← IO.FS.readFile startup.profile
+  let profile ← match Protocol.decodeProfileLine line with
+    | .ok profile => pure profile
+    | .error (.malformed message) => throw (IO.userError message)
+  let consensus ← IO.ofExcept ((Json.parse line).bind (·.getObjVal? "consensus"))
+  let raw ← readRawGenesis startup.raw
+  let (p, initial) ← match ← startLocal check startup.config profile raw with
+    | .error error => throw (IO.userError error.message)
+    | .ok started => pure started
+  serveInitialized p initial consensus (withSelectedState p) frameBytes
+
 /-- A physical payload quota, excluding LF. Zero is not a default selector;
 omit the option for the shared default. The other route flags keep their
 existing relative order. -/
@@ -624,7 +660,8 @@ standalone signature deployment may refine its residual schedule. -/
 public def route (mode : String) (options : List String) :
     Option (AuthorizationMode × Option JoinSplitPlan.LocalSignatureMode × Option System.FilePath) := do
   guard (mode == "local" || mode == "native")
-  let (proofFlags, extra) := options.partition JoinSplitPlan.Groth16Mode.isFlag
+  let (proofFlags, extra) := options.partition fun flag =>
+    JoinSplitPlan.Groth16Mode.isFlag flag || JoinSplitPlan.PhgrMode.isFlag flag
   let (extra, signatures) ← JoinSplitSignatures.options extra
   match extra with
   | ["--local-validator", path] =>
@@ -639,24 +676,24 @@ public def route (mode : String) (options : List String) :
     | ["--local-equihash", path] => return (auth, signatures, some (.mk path))
     | _ => failure
 
-public def runWith (check : Zcash.Primitives.Ironwood.Input →
+private def runLegacy (check : Zcash.Primitives.Ironwood.Input →
       Zcash.Validation.Historical.Ironwood.LocalAuthorization.Verdict)
     (extend : MixedBlockValidation.ReceiptMode → Backend Transport → Backend Transport)
-    (checkProfile : Option (Zcash.Network.Historical.Profile → Bool)) (args : List String)
-    (profile : ScriptLocal.Profile := {}) (localSprout : Bool := false)
-    (afterState : MixedBlockValidation.ReceiptMode → Backend Transport → Backend Transport := fun _ => id) :
+    (checkProfile : Option (Zcash.Network.Historical.Profile → Bool)) (args : List String) (frameBytes : Nat)
+    (profile : ScriptLocal.Profile) (localSprout : Bool)
+    (afterState : MixedBlockValidation.ReceiptMode → Backend Transport → Backend Transport) :
     IO UInt32 := do
-  let .ok (frameBytes, args) := inputFrameOptions args | return 2
   let sha :: blake :: native :: init :: mode :: extra := args | return 2
   let some (auth, joinSplitSignatures, original) := route mode extra | return 2
   if auth.state.verdicts && (checkProfile.isSome || localSprout || profile.enabled) then return 2
   let profile := if auth.state.verdicts then ScriptLocal.combined else profile
   let keys ← if auth.sapling == .fullLocal then some <$> RedJubjub.selectedKeys else pure none
   let sproutGroth16 ← JoinSplitProofs.initializeRoute auth.sproutGroth16
+  let sproutPhgr ← JoinSplitProofs.initializePhgrRoute auth.sproutPhgr
   let p : Providers := ⟨sha, blake, ← History.Backend.create blake, ← NoteTree.Backend.create native,
     ← NoteTree.Backend.createSapling native, mode == "local", ← IO.mkRef 0, profile, none, auth.state,
     localSprout || auth.state.trees,
-    joinSplitSignatures, keys, auth.action, check, sproutGroth16⟩
+    joinSplitSignatures, keys, auth.action, check, sproutGroth16, sproutPhgr, none⟩
   try
     serve p init original (extend p.receiptMode) checkProfile afterState frameBytes
     return 0
@@ -665,8 +702,27 @@ public def runWith (check : Zcash.Primitives.Ironwood.Input →
     p.sapling.stop
     p.history.stop
 
+public def runWith (check : Zcash.Primitives.Ironwood.Input →
+      Zcash.Validation.Historical.Ironwood.LocalAuthorization.Verdict)
+    (extend : MixedBlockValidation.ReceiptMode → Backend Transport → Backend Transport)
+    (checkProfile : Option (Zcash.Network.Historical.Profile → Bool)) (args : List String)
+    (profile : ScriptLocal.Profile := {}) (localSprout : Bool := false)
+    (afterState : MixedBlockValidation.ReceiptMode → Backend Transport → Backend Transport := fun _ => id) :
+    IO UInt32 := do
+  let .ok (frameBytes, args) := inputFrameOptions args | return 2
+  runLegacy check extend checkProfile args frameBytes profile localSprout afterState
+
 public def run (check : Zcash.Primitives.Ironwood.Input →
-    Zcash.Validation.Historical.Ironwood.LocalAuthorization.Verdict) (args : List String) : IO UInt32 :=
-  runWith check (fun _ => id) none args
+    Zcash.Validation.Historical.Ironwood.LocalAuthorization.Verdict) (args : List String) : IO UInt32 := do
+  let .ok (frameBytes, args) := inputFrameOptions args | return 2
+  if args.head?.any ExecutionConfig.isFlag then
+    match ExecutionConfig.parse args with
+    | .error error =>
+      IO.eprintln ("configuration: " ++ error.message)
+      return 2
+    | .ok startup =>
+      runSelected check startup frameBytes
+      return 0
+  else runLegacy check (fun _ => id) none args frameBytes {} false (fun _ => id)
 
 end Zcash.Runtime.Historical.BranchProbe

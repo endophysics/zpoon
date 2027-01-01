@@ -8,7 +8,8 @@ def main (args : List String) : IO UInt32 := do
   let .ok (frameBytes, positional) := inputFrameOptions args | return 2
   let sha :: blake :: native :: init :: mode :: options := positional | return 2
   let proofFlag := fun s => s == "--local-sapling" || Ironwood.ProofMode.isFlag s ||
-    JoinSplitPlan.Groth16Mode.isFlag s || Zcash.Runtime.Historical.AuthorizationMode.stateFlag s
+    JoinSplitPlan.Groth16Mode.isFlag s || JoinSplitPlan.PhgrMode.isFlag s ||
+      Zcash.Runtime.Historical.AuthorizationMode.stateFlag s
   let (flags, tail) := options.span fun s =>
     proofFlag s || ScriptLocal.isFlag s || ["--local-recovery-keys", "--local-recovery", "--local-sprout"].contains s
   unless flags.eraseDups.length == flags.length && !tail.any proofFlag do return 2

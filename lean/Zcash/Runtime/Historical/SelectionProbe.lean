@@ -43,8 +43,11 @@ private def failureDetail (e : Branch.Failure) : Document :=
     | .prepare (.prepare (.rejected _ .parent)) => ("prepare", "parent")
     | .prepare (.prepare (.unsupported .nu8)) => ("capability", "nu8")
     | .prepare _ => ("prepare", "validation")
+    | .signatureDeployment => ("capability", "joinsplit-signature")
     | .finish (.joinSplitInputs (.localGroth16Invalid ..)) => ("finish", "sprout-groth16")
     | .finish (.joinSplitInputs (.localGroth16Disagreement ..)) => ("provider", "sprout-groth16-disagreement")
+    | .finish (.joinSplitInputs (.localPhgrInvalid ..)) => ("finish", "sprout-phgr")
+    | .finish (.joinSplitInputs (.localPhgrDisagreement ..)) => ("provider", "sprout-phgr-disagreement")
     | .finish (.completion .receipt) => ("finish", "receipt")
     | .finish _ => ("finish", "validation")
     | .nativeActionSignature _ => ("finish", "validation")
@@ -65,6 +68,10 @@ private def failureDetail (e : Branch.Failure) : Document :=
     | .finish (.joinSplitInputs (.localGroth16Invalid tx js reason)) =>
       [("detail", object [("txIndex", value tx), ("joinSplitIndex", value js), ("checkError", value reason)])]
     | .finish (.joinSplitInputs (.localGroth16Disagreement tx js)) =>
+      [("detail", object [("txIndex", value tx), ("joinSplitIndex", value js)])]
+    | .finish (.joinSplitInputs (.localPhgrInvalid tx js reason)) =>
+      [("detail", object [("txIndex", value tx), ("joinSplitIndex", value js), ("checkError", value reason)])]
+    | .finish (.joinSplitInputs (.localPhgrDisagreement tx js)) =>
       [("detail", object [("txIndex", value tx), ("joinSplitIndex", value js)])]
     | .localRecovery stop => ("ordinal", value (BranchDiagnostics.recoveryOrdinal stop)) ::
         (BranchDiagnostics.recoveryFields stop).map (fun (name, field) => (name, json field))

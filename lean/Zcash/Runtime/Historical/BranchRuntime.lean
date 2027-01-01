@@ -11,6 +11,8 @@ public import Zcash.Runtime.Historical.ScriptTrace
 public import Zcash.Runtime.Historical.SaplingTree
 public import Zcash.Runtime.Historical.Ironwood
 public import Zcash.Runtime.Historical.BranchAttemptReport
+public import Zcash.Runtime.Historical.HashBackend
+public import Zcash.Runtime.Historical.ExecutionConfig
 import Zcash.Runtime.Historical.BranchDiagnostics
 public import Zcash.Validation.Historical.LocalStateMode
 import all Zcash.Runtime.Historical.RedJubjub.Gate
@@ -38,6 +40,8 @@ public structure Providers where
   actionMode : Zcash.Validation.Historical.Ironwood.ProofMode
   checkAction : Zcash.Primitives.Ironwood.Input → Zcash.Validation.Historical.Ironwood.LocalAuthorization.Verdict
   sproutGroth16 : JoinSplitPlan.Groth16Route := .native
+  sproutPhgr : JoinSplitPlan.PhgrRoute := .native
+  config : Option ExecutionConfig := none
 
 public def Providers.receiptMode (p : Providers) : MixedBlockValidation.ReceiptMode :=
   p.actionMode.receiptMode p.localSapling.isSome
@@ -47,10 +51,22 @@ The full internal schedule remains with the pending owner for the scope check. -
 public def externalJobs (state : LocalState.Mode) (jobs : List Job) : List Job :=
   if state.enabled then jobs.filter (fun j => state.external j.kind) else jobs
 
+public def Providers.proofRoute (p : Providers) : JoinSplitPlan.ProofRoute :=
+  ⟨p.sproutGroth16, p.sproutPhgr⟩
+
 /-- The same residual projection is used for plans, resume coverage and
 finished reports. All three independent owners preserve slot ordering. -/
 public def Providers.wireJobs (p : Providers) (jobs : List Job) : List Job :=
-  p.sproutGroth16.mode.wireJobs (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state jobs))
+  p.proofRoute.wireJobs (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state jobs))
+
+public def Providers.checkEra (p : Providers) (scope : MixedBlockValidation.Prepared) : Except Failure Unit := do
+  if p.config.any (fun config => !config.supportsEra scope.prepared.era) then throw .signatureDeployment
+
+public def Providers.configurationFields (p : Providers) : List (String × Json) :=
+  let hash := if p.localHash then "local" else "native"
+  [("shaMode", .str hash), ("blakeMode", .str hash)] ++
+    p.config.toList.flatMap (fun config =>
+      [("executionProfile", .str config.name), ("joinSplitSignatureDeployment", .str config.deploymentName)])
 
 public def stateFields (state : LocalState.Mode) : List (String × Json) :=
   (if state.trees then [("treeOperations", .str "local")] else []) ++
@@ -177,19 +193,25 @@ public theorem blakeExchange_concrete {p : Providers} {trace requests}
     (blakeExchange p trace requests).run = pure (.ok (ConcreteBlake.exchange requests)) := by
   simp [blakeExchange, mode]
 
+public def shaExchange (p : Providers) (trace : IO.Ref (List Json))
+    (requests : List Sha256.Batch.Request) : Transport (List Sha256.Batch.Reply) :=
+  HashBackend.shaExchange
+    (fun | .transportLimit => .resource | _ => .provider)
+    (if p.localHash then .local else .native) p.sha trace requests
+
+public theorem shaExchange_concrete {p : Providers} {trace requests}
+    (mode : p.localHash = true) :
+    (shaExchange p trace requests).run = pure (.ok (Sha256.Batch.localExchange requests)) := by
+  simp [shaExchange, mode]
+
 private def backendCore (p : Providers) : IO (Backend Transport) := do
   let job ← p.sequence.modifyGet fun n => (n + 1, n + 1)
   let trace ← IO.mkRef []
-  let sha := fun requests => ExceptT.mk do
-    match ← (LegacyIdentity.exchange p.sha trace requests).run with
-    | .error .transportLimit => return .error Failure.resource
-    | .error _ => return .error .provider
-    | .ok replies => return .ok replies
   let blake := blakeExchange p trace
   let authorize := fun scope receipts => do
     let issued ← authorizeCore p job blake scope receipts
     pure issued.val
-  return ⟨sha, blake, authorize, job⟩
+  return ⟨shaExchange p trace, blake, authorize, job⟩
 
 /-- Leave an exact terminal prefix available to the ordinary finisher and
 its failure diagnostics. No downstream authorizer or observer may turn
@@ -200,13 +222,13 @@ public def sealSproutProofSchedule (rows : List Receipt) (calls : Exchanges Tran
       | .error e => calls.inspect (.error e)
       | .ok _ => throw Failure.provider }
 
-/-- Normalize the proof slots before signatures and Script enrichment. No
-Groth16 source is reconstructed by those downstream owners. -/
+/-- Normalize the shared Sprout proof schedule before signatures and Script
+enrichment. No proof input is reconstructed by those downstream owners. -/
 public def withSproutGroth16 (p : Providers) (base : Backend Transport) : Backend Transport :=
-  if p.sproutGroth16.mode = .native then base else
+  if !p.proofRoute.enabled then base else
   { base with authorize := fun scope supplied => do
       let jobs := JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state (p.receiptMode.jobs scope))
-      let rows ← ExceptT.mk (pure ((p.sproutGroth16.normalize scope jobs supplied).mapError
+      let rows ← ExceptT.mk (pure ((p.proofRoute.normalize scope jobs supplied).mapError
         (Failure.finish ∘ MixedBlockValidation.Error.joinSplitInputs)))
       let calls ← base.authorize scope rows
       pure (sealSproutProofSchedule rows calls) }
@@ -224,7 +246,9 @@ public def selectedChecker (p : Providers) (active : Backend Transport) : Checke
 
 public def reportAttempt (p : Providers) (c : Controller) {input : Candidate}
     (accepted : Checked c input) : IO Unit :=
-  traceAttempt p.actionMode p.sproutGroth16.mode p.joinSplitSignatures (stateFields p.state) p.wireJobs c accepted
+  traceAttempt p.actionMode p.sproutGroth16.mode p.joinSplitSignatures
+    ((if p.localHash then p.configurationFields else []) ++ stateFields p.state)
+    p.wireJobs c accepted p.sproutPhgr.mode
 
 /-- Apply an opt-in checked exchange realization without replacing the live
 provider, authorizer, job allocation or historical issuance path. -/
@@ -314,6 +338,7 @@ public def observe (initial : State) (consensus : Json) (s : State) : IO Json :=
 public def code : Failure → String
   | .stale => "stale" | .record => "record" | .unavailable => "unavailable"
   | .provider => "provider" | .resource => "resource"
+  | .signatureDeployment => "joinsplit-signature-unsupported"
   | .prepare (.prepare (.unsupported .nu8)) => "capability"
   | .prepare (.prepare .localFuture) => "local-future"
   | .prepare (.prepare (.rejected _ .headerTime)) => "header-time"
@@ -336,6 +361,8 @@ public def code : Failure → String
   | .finish (.joinSplitInputs (.localSignatureInvalid ..)) => "joinsplit-signature"
   | .finish (.joinSplitInputs (.localGroth16Invalid ..)) => "sprout-groth16"
   | .finish (.joinSplitInputs (.localGroth16Disagreement ..)) => "sprout-groth16-disagreement"
+  | .finish (.joinSplitInputs (.localPhgrInvalid ..)) => "sprout-phgr"
+  | .finish (.joinSplitInputs (.localPhgrDisagreement ..)) => "sprout-phgr-disagreement"
   | .finish (.joinSplitInputs _) => "joinsplit-inputs"
   | .finish (.ironwoodRecovery _) => "ironwood-recovery-provider"
   | .finish (.noteTreeTransport _) | .finish (.saplingTreeTransport _) | .finish (.historyTransport _) => "provider"
@@ -364,7 +391,9 @@ public def prepare (p : Providers) (c : Controller) (source : Input) : IO (Excep
     | .error e => return .error e
     | .ok (.error e) => return .error (.prepare e)
     | .ok (.ok scope) =>
-      return pendingWithLocalActions p.checkAction p.actionMode p.localSapling.isSome c source scope
+      return do
+        p.checkEra scope
+        pendingWithLocalActions p.checkAction p.actionMode p.localSapling.isSome c source scope
   catch _ => return .error .provider
 
 end Zcash.Runtime.Historical.BranchProbe

@@ -59,4 +59,13 @@ def withState (mode : LocalState.Mode) (authorization : MixedBlockValidation.Rec
         (Failure.finish ∘ LocalState.Error.validation)))
       return stateExchanges mode calls packet.receipts }
 
+/-- The startup selection is checked against every newly prepared era before
+the selected state and proof producers consume the original occurrences. -/
+def withSelectedState (p : Providers) (base : Backend Transport) : Backend Transport :=
+  let state := withState p.state p.receiptMode base
+  if p.config.isNone then state else
+  { state with authorize := fun scope rows => do
+      ExceptT.mk (pure (p.checkEra scope))
+      state.authorize scope rows }
+
 end Zcash.Runtime.Historical.BranchProbe

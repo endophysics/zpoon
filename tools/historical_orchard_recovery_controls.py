@@ -11,6 +11,7 @@ import argparse
 from hashlib import blake2b, sha256
 from itertools import islice
 import json
+import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -286,8 +287,13 @@ def exercise(archive, evidence, command=None, *, timeout=None):
             native = one(receipts(frame), 11, site['txIndex'])['actionAuthorization']
             same(native['revision'], 'insecurePreNu62', f'H{height}: archived native Action proof revision')
 
-    with HistoricalTranscript(evidence, command, timeout=timeout).open() as actor:
+    with HistoricalTranscript(evidence, command, timeout=timeout, env=dict(os.environ, PATH='')).open() as actor:
         start = actor.ask()
+        selected = start.get('executionProfile') == 'local'
+        require(selected or command is None, 'expected a provider-free retained validator')
+
+        def fresh(frame):
+            return local_validator_candidate(frame, standalone_signatures=selected, standalone_phgr=selected)
         parent = init['consensus']['genesis']['blockHash']
         same([start['status'], start['height'], start['tip']], ['initialized', 0, parent], 'local genesis')
         generation = 0
@@ -313,14 +319,15 @@ def exercise(archive, evidence, command=None, *, timeout=None):
 
         signature_heights = []
         for height, frame in enumerate(islice(frames, ACTIVATION - 1), 1):
-            wire = local_validator_candidate(frame)
+            wire = fresh(frame)
             header = one(receipts(frame), 0)['job']
             same(header['parentHash'], parent, f'H{height}: original prefix linkage')
             if height == 1:
                 reject_prefix(wire | {'receivedAt': 0}, height, 'local-future')
-            if receipts(wire):
-                signature, = receipts(wire)
-                same(signature['job']['kind'], 2, f'H{height}: only JoinSplit signature is residual')
+            signatures = [r for r in receipts(frame) if r['job']['kind'] == 2]
+            same(receipts(wire), [] if selected else signatures, f'H{height}: fresh residual schedule')
+            if signatures:
+                signature, = signatures
                 signature_heights.append(height)
                 if height == 4:
                     foreign = signature | {'job': signature['job'] | {'rawSha256': '00' * 32}}
@@ -331,7 +338,11 @@ def exercise(archive, evidence, command=None, *, timeout=None):
             same([reply.body[k] for k in ('status', 'height', 'tip', 'generation')],
                  ['ok', height, parent, generation], f'H{height}: local prefix')
             require(reply.commitment, f'H{height}: prefix not committed')
-        same(signature_heights, [4, 101, 106], 'exact prefix schedule of residual signatures')
+            if selected and signatures:
+                attempt, = checked_attempts(reply.body)
+                computed = [r['sproutSignature'] for r in attempt['normalized'] if r['job']['kind'] == 2]
+                same(computed, [signature['sproutSignature']], f'H{height}: original local signature call')
+        same(signature_heights, [4, 101, 106], 'exact prefix schedule of signatures')
         revision, height, tip = 0, ACTIVATION - 1, parent
 
         def ask(op, status, *, commit=False, expected_tip=None, expected_height=None, step=(0, 0), **extra):
@@ -352,7 +363,7 @@ def exercise(archive, evidence, command=None, *, timeout=None):
         root_rank, cut_tip = opened['rank'], tip
         rank, parent_state = root_rank, opened['state']
         for h, frame in enumerate(frames, ACTIVATION):
-            wire = local_validator_candidate(frame)
+            wire = fresh(frame)
             require(not receipts(wire), f'H{h}: target unexpectedly has residual receipts')
             noticed = ask('workReceive', 'pending', step=(0, 1), parent=rank, receivedAt=frame['receivedAt'],
                           sourceHex=frame['request']['sourceHex'])
@@ -464,11 +475,9 @@ def staged_inputs(init, work):
     return configuration, genesis
 
 
-def run(archive, work, evidence, actor_path, sha, timeout):
+def run(archive, work, evidence, actor_path, timeout):
     configuration, genesis = staged_inputs(load_init(archive), work)
-    # A regular file cannot also contain provider binaries.
-    command = [actor_path, sha, configuration / 'no-blake', configuration / 'no-native', configuration, 'local',
-               '--local-validator', genesis]
+    command = [actor_path, '--local-validator', genesis, configuration, '--signature-deployment', 'modern']
     # Keep the original file and both claimed digests. Only the deployed
     # rawHex changes, so header checks alone cannot reject this pair.
     with TemporaryDirectory() as directory:
@@ -485,19 +494,26 @@ def run(archive, work, evidence, actor_path, sha, timeout):
     return exercise(archive, evidence, command, timeout=timeout)
 
 
-def checked_history(archive, work, evidence, actor_path, sha, timeout, *, residual=False):
+def checked_history(archive, work, evidence, actor_path, timeout, *, residual=False):
     init = load_init(archive)
     configuration, genesis = staged_inputs(init, work)
-    command = [actor_path, sha, configuration / 'no-blake', '--local-validator', genesis, configuration,
-               '--note-tree', configuration / 'no-native']
-    if not residual:
-        command.extend(['--local-joinsplit-signature', 'modern'])
+    if residual:
+        # The positional control explicitly retains the signature verifier.
+        command = [actor_path, configuration / 'no-sha', configuration / 'no-blake', '--local-validator',
+                   genesis, configuration, '--note-tree', configuration / 'no-native']
+    else:
+        command = [actor_path, '--local-validator', genesis, configuration, '--signature-deployment', 'modern']
     last = 4 if residual else LAST
 
     def ownership(reply):
         same([reply[k] for k in ('verdicts', 'orchardRecovery')], ['local', 'local'], 'checked-history ownership')
 
-    with Wire(evidence, list(map(str, command)), timeout=timeout).open() as channel:
+        if not residual:
+            same([reply[k] for k in ('executionProfile', 'shaMode', 'blakeMode', 'sproutPhgrMode',
+                                     'joinSplitSignatureMode', 'joinSplitSignatureDeployment')],
+                 ['local'] * 5 + ['modern'], 'immutable local history profile')
+
+    with Wire(evidence, list(map(str, command)), timeout=timeout, env=dict(os.environ, PATH='')).open() as channel:
         start = channel.ask()
         ownership(start)
         identity = ('height', 'tip', 'profileSha256')
@@ -519,7 +535,7 @@ def checked_history(archive, work, evidence, actor_path, sha, timeout, *, residu
             return reply
 
         for height, frame in enumerate(originals(archive, last), 1):
-            wire = local_validator_candidate(frame, standalone_signatures=not residual)
+            wire = local_validator_candidate(frame, standalone_signatures=not residual, standalone_phgr=not residual)
             residual_jobs = [r['job'] for r in receipts(wire)]
             header = one(receipts(frame), 0)['job']
             same(header['parentHash'], installed['tip'], f'H{height}: checked original linkage')
@@ -612,7 +628,6 @@ def main():
     for cmd in (actor, checked, residual):
         cmd.add_argument('evidence', type=Path, help='new transcript directory')
         cmd.add_argument('--actor', type=Path, required=True)
-        cmd.add_argument('--sha', type=Path, required=True)
         cmd.add_argument('--timeout', type=int, default=180)
     readback.add_argument('evidence', type=Path, help='completed transcript directory')
     args = cli.parse_args()
@@ -622,7 +637,7 @@ def main():
         result = exercise(args.archive.resolve(), args.evidence.resolve())
     else:
         inputs = (args.archive.resolve(), args.work.resolve(), args.evidence.resolve(),
-                  args.actor.resolve(), args.sha.resolve(), args.timeout)
+                  args.actor.resolve(), args.timeout)
         if args.operation == 'run':
             result = run(*inputs)
         else:

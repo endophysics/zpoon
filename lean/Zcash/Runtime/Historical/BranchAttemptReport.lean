@@ -35,15 +35,20 @@ trace sink into a negative authorization or disturb the native sessions. -/
 public def traceAttempt (mode : Zcash.Validation.Historical.Ironwood.ProofMode)
     (sprout : JoinSplitPlan.Groth16Mode) (signatureMode : Option JoinSplitPlan.LocalSignatureMode)
     (state : List (String × Json)) (wire : List Job → List Job) (c : Controller) {input : Candidate}
-    (accepted : Checked c input) : IO Unit := do
+    (accepted : Checked c input) (phgr : JoinSplitPlan.PhgrMode := .native) : IO Unit := do
   let saplingFields : List (String × Document) := accepted.localAuthorization.toList.flatMap fun inventory =>
     [("saplingProofMode", value "local-sapling"), ("localSapling", (saplingSites inventory).document)]
   let actionFields : List (String × Document) := match accepted.localAction with
     | none => []
     | some ⟨_, inventory⟩ => [("ironwoodProofMode", value mode.name),
         ("localAction", (Series.arrayList inventory.val (actionSite mode)).document)]
-  let sproutFields : List (String × Document) := if sprout == .native then [] else
-    [("sproutGroth16Mode", value sprout.name), ("sproutGroth16Proofs", (sproutProofs accepted.result.receipts).document)]
+  let sproutFields : List (String × Document) :=
+    (if sprout == .native then [] else
+      [("sproutGroth16Mode", value sprout.name),
+        ("sproutGroth16Proofs", (sproutProofs .sproutGroth16 accepted.result.receipts).document)]) ++
+    (if phgr == .native then [] else
+      [("sproutPhgrMode", value (JoinSplitPlan.PhgrMode.name phgr)),
+        ("sproutPhgrProofs", (sproutProofs .phgr accepted.result.receipts).document)])
   let signatures := match signatureMode with
     | none => []
     | some mode => [("joinSplitSignatureMode", value (JoinSplitSignatures.name mode)),

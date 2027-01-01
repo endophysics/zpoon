@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from branch_sessions import BranchRows, legacy_fixture_rows
 from historical_reports import CaptureFailure, HistoricalReader, PROTOCOL, ReportDeliveryFailure, checked_attempts
 from historical_stream_controls import staged_switch
+from joinsplit_reference import transaction
 from report_transport import FRAME_BYTES, IncompleteReport, SpoolArray, WorkerExit
 
 
@@ -104,7 +105,7 @@ def physical(invocation, owner, *, operation=None, generation=None, committed=Fa
     return frames
 
 
-def local_startup(*, modern=False, ironwood=False, activations=None, digest='22' * 32, signatures=None):
+def local_startup(*, modern=False, ironwood=False, activations=None, digest='22' * 32, signatures=None, **selectors):
     if activations is None:
         start = 1 if modern else None
         activations = dict(overwinter=start, sapling=start, blossom=start, heartwood=start, canopy=start,
@@ -112,7 +113,7 @@ def local_startup(*, modern=False, ironwood=False, activations=None, digest='22'
 
     def configure(body):
         profile = dict(profileSha256=digest, consensus=dict(activations=activations))
-        body.update(verdicts='local', state=dict(profile=profile), joinSplitSignatureMode=signatures)
+        body.update(verdicts='local', state=dict(profile=profile), joinSplitSignatureMode=signatures, **selectors)
 
     return physical(0, [0], alter_body=configure)
 
@@ -549,6 +550,44 @@ class HistoricalReports(unittest.TestCase):
             path.write_bytes(b''.join(local_startup(signatures='local') + frames))
             attempt, = checked_attempts(BranchRows(path, [request])[1])
             self.assertEqual([r['job']['kind'] for r in attempt['supplied']], [3])
+
+    def test_selected_phgr_original_occurrence_and_immutable_owner(self):
+        selectors = dict(executionProfile='local', shaMode='local', blakeMode='local', sproutGroth16Mode='local',
+                         sproutPhgrMode='local', joinSplitSignatureDeployment='modern')
+
+        def prepare(row):
+            row['mode'].update(joinSplitSignatures='local', **selectors)
+            signature, proof = legacy_attempt(row)
+            calls = transaction(bytes.fromhex(row['sourceHex'])[152:], 2, 0, 'pre-canopy')
+            signature.update(proofs=0, sproutSignature=calls['signature'])
+            proof.update(proofs=1, sproutProof=calls['statements'][0]['observation'])
+            return [] if selectors['executionProfile'] == 'local' else [proof]
+
+        for replay in (False, True):
+            with self.subTest(replay=replay):
+                reply = covered_reply(local_reader(signatures='local', **selectors), prepare, replay)
+                attempt, = checked_attempts(reply.body)
+                self.assertEqual(len(attempt['supplied']), len(attempt['normalized']) if replay else 0)
+        for alter in (
+                lambda row, _: row['mode'].update(joinSplitSignatureDeployment='legacy'),
+                lambda row, _: row['mode'].update(shaMode='native'),
+                lambda row, _: row['mode'].pop('sproutPhgrMode'),
+                lambda row, _: row['normalized'][4]['sproutProof'].update(hSig='ff' * 32),
+                lambda row, _: row['normalized'][3]['sproutSignature'].update(branchId=7),
+                lambda row, _: row['normalized'][4].update(proofs=0),
+                lambda row, _: row['normalized'][0].update(sproutProof=row['normalized'][4]['sproutProof'])):
+            with self.assertRaises(IncompleteReport):
+                covered_reply(local_reader(signatures='local', **selectors), prepare, False, alter)
+        with self.assertRaises(IncompleteReport):
+            covered_reply(local_reader(signatures='local', **selectors),
+                          lambda row: prepare(row) + [row['normalized'][4]], False)
+        selectors.update(executionProfile='hybrid')
+        del selectors['sproutPhgrMode']
+        reply = covered_reply(local_reader(signatures='local', **selectors), prepare, False)
+        attempt, = checked_attempts(reply.body)
+        self.assertEqual([r['job']['kind'] for r in attempt['supplied']], [3])
+        with self.assertRaises(IncompleteReport):
+            covered_reply(local_reader(signatures='local', **selectors), lambda row: prepare(row)[:0], False)
 
     def test_orchard_coinbase_requires_the_entire_authenticated_inventory(self):
         def prepare(row):

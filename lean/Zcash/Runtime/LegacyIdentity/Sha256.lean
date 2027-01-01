@@ -87,7 +87,7 @@ def batchJson (requests : List Request) : Json := toJson (requests.map requestJs
 /-- The compact SHA batch schema has an array, flat objects, and scalar fields. -/
 def encodeBatch (request : Json) : String := Historical.CompactJson.core 3 request
 
-/-- Preserve the byte limit even when the selected transport is in-process. -/
+/-- Bound the physical native request before launching the batch process. -/
 def envelope (requests : List Request) : Transport (Json × String) := do
   let request := batchJson requests
   let encoded := encodeBatch request

@@ -87,7 +87,8 @@ def main():
     if args.local_validator is not None:
         if args.switch is None or args.mode != 'local':
             cli.error('--local-validator needs --mode local and a one-block --switch')
-        command.extend(['--local-validator', args.local_validator.resolve()])
+        command = [binary, '--local-validator', args.local_validator.resolve(), args.initialize.resolve(),
+                   '--signature-deployment', 'modern']
     if args.frame_bytes is not None:
         command += ['--frame-bytes', str(args.frame_bytes)]
     with HistoricalTranscript(args.output, command, cwd=root / 'lean', timeout=120).open() as actor:
@@ -122,7 +123,8 @@ def main():
             switch = json.loads(args.switch.read_bytes())
             switch.update(generation=final.body['generation'], observe=False)
             if args.local_validator is not None:
-                switch['blocks'] = [local_validator_candidate(candidate) for candidate in switch['blocks']]
+                switch['blocks'] = [local_validator_candidate(candidate, standalone_signatures=True, standalone_phgr=True)
+                                    for candidate in switch['blocks']]
             final = staged_switch(actor, switch)
             require(final.commitment and final.body['stage'] is None, 'genuine staged replacement did not publish')
             if args.local_validator is not None:

@@ -3,7 +3,7 @@ from hashlib import sha256
 import re
 from typing import NamedTuple
 
-from joinsplit_reference import BRANCHES, branch_at
+from joinsplit_reference import BRANCHES, branch_at, transaction
 from mixed_block_reference import original_transactions
 from report_transport import (FRAME_BYTES, READ_BYTES, UNBOUND_REQUEST, IncompleteReport, ProtocolError,
                               Report, WorkerExit, array, decode_frame, identical, iter_wire, nat, read_report, require)
@@ -180,6 +180,17 @@ class _Deployment(NamedTuple):
     profile: str
     activations: dict
     signatures: str | None
+    execution: str | None
+    sdk: str | None
+
+    def check_mode(self, mode):
+        require(isinstance(mode, dict) and mode.get('executionProfile') == self.execution
+                and mode.get('joinSplitSignatureDeployment') == self.sdk
+                and mode.get('sproutPhgrMode') == ('local' if self.execution == 'local' else None),
+                'historical execution or proof owner changed')
+        if self.execution:
+            require(mode.get('shaMode') == mode.get('blakeMode') == mode.get('sproutGroth16Mode') == 'local'
+                    and mode.get('verdicts') == 'local', 'missing local historical producers')
 
     @classmethod
     def from_startup(cls, body):
@@ -194,7 +205,14 @@ class _Deployment(NamedTuple):
         heights = {k: active[k] if k in ('overwinter', 'sapling', 'blossom', 'heartwood', 'canopy', 'nu5')
                    else active.get(k) for k, _ in BRANCHES}
         require(all(h is None or nat(h) for h in heights.values()), 'invalid historical activation')
-        return cls(profile['profileSha256'], heights, signatures)
+        execution, sdk = body.get('executionProfile'), body.get('joinSplitSignatureDeployment')
+        require((execution is None and sdk is None) or
+                (execution in ('local', 'hybrid') and signatures == 'local' and sdk in ('modern', 'legacy')),
+                'incomplete historical execution profile')
+        deployment = cls(profile['profileSha256'], heights, signatures, execution, sdk)
+        deployment.check_mode(body)
+        require(sdk != 'legacy' or branch_at(heights, 0)[1] == 'pre-canopy', 'unsupported genesis signature authority')
+        return deployment
 
 
 def _check_action_site(site, index, pool, actions):
@@ -225,7 +243,8 @@ def _source_jobs(attempt, deployment):
         return start is not None and start <= attempt['height']
 
     sapling, history, orchard, ironwood = map(active, ('sapling', 'heartwood', 'nu5', 'nu6_3'))
-    branch, _ = branch_at(deployment.activations, attempt['height'])
+    branch, revision = branch_at(deployment.activations, attempt['height'])
+    require(deployment.sdk != 'legacy' or revision == 'pre-canopy', 'unsupported signature authority at checked era')
     local = attempt['localAuthorization']
     actions, proofs = iter(local['action']['sites']), iter(local['sapling'])
     has_joinsplits = False
@@ -242,9 +261,19 @@ def _source_jobs(attempt, deployment):
         yield (1, index, 0), (layout, branch, len(tx['inputs']) if index else 0)
         if tx['joinSplits']:
             has_joinsplits = True
-            yield (2, index, 0), None
-            for j in range(len(tx['joinSplits'])):
-                yield (5 if sapling else 3, index, j), None
+            require(layout == (4 if sapling else 3 if active('overwinter') else 2),
+                    'wrong JoinSplit grammar for the original era')
+            if deployment.execution:
+                start, stop = tx['joinSplitSpan']
+                calls = transaction(raw[start:stop], layout, branch, revision)
+                require(len(calls['statements']) == len(tx['joinSplits']), 'different JoinSplit inventory')
+                yield (2, index, 0), calls['signature']
+                for j, statement in enumerate(calls['statements']):
+                    yield (5 if sapling else 3, index, j), statement['observation']
+            else:
+                yield (2, index, 0), None
+                for j in range(len(tx['joinSplits'])):
+                    yield (5 if sapling else 3, index, j), None
         if tx['saplingSpends'] or tx['saplingCommitments']:
             site = next(proofs, None)
             require(site is not None and site['job']['txIndex'] == index, 'missing local Sapling occurrence')
@@ -343,7 +372,7 @@ def _check_direct_input(attempt, request, ordinal):
 
 
 _TRACE_OWNERS = {'scriptExecution': 1, 'saplingRecovery': 10, 'orchardPlaintexts': 14, 'ironwoodRecovery': 17,
-                 'blockCommitment': 13}
+                 'blockCommitment': 13, 'sproutSignature': 2}
 
 
 def _check_local_schedule(attempt, header, deployment):
@@ -355,12 +384,12 @@ def _check_local_schedule(attempt, header, deployment):
     require(all(mode.get(k) == 'local' for k in ('verdicts', 'treeOperations', 'coinbaseRecovery',
                                                   'orchardRecovery', 'sproutGroth16Mode', 'hash'))
             and mode['localSapling'] and mode.get('localSprout') is True
-            and mode['action'] == 'local-action-authorization' and mode.get('script') == 'combined'
-            and mode.get('joinSplitSignatures') == deployment.signatures, 'inconsistent local historical profile')
+            and mode['action'] == 'local-action-authorization' and mode.get('script') == 'combined',
+            'inconsistent local historical profile')
     # The publication checker enters with the installed inventory. Its replay
     # adapter removes local rows internally. Every fresh entry has wire rows only.
     replay = attempt.get('operation') == 'workPublish'
-    external = (3,) if deployment.signatures == 'local' else (2, 3)
+    external = () if deployment.execution == 'local' else (3,) if deployment.signatures == 'local' else (2, 3)
     supplied = iter(attempt['supplied'])
     expected = _source_jobs(attempt, deployment)
     for row in attempt['normalized']:
@@ -377,6 +406,7 @@ def _check_local_schedule(attempt, header, deployment):
             require(identical(next(supplied, None), row), 'missing or different historical input job')
         outputs = row.get('recoveredOutputs')
         require(all(field not in row or kind == owner for field, owner in _TRACE_OWNERS.items())
+                and ('sproutProof' not in row or kind in (3, 5))
                 and (kind in (10, 14, 17) or 'recoveredOutputs' not in row or (array(outputs) and not len(outputs))),
                 'unexpected local evidence on a different job')
         if kind == 0:
@@ -391,6 +421,10 @@ def _check_local_schedule(attempt, header, deployment):
                     and all(isinstance(item, dict) and identical(item.get('inputIndex'), i)
                             and array(item.get('events')) and array(item.get('sha256d'))
                             for i, item in enumerate(trace['inputs'])), 'missing or misbound local Script execution')
+        elif kind in (2, 3, 5) and deployment.execution:
+            field = 'sproutSignature' if kind == 2 else 'sproutProof'
+            require(identical(row.get(field), payload) and identical(row.get('proofs'), 0 if kind == 2 else 1),
+                    'missing or misbound original JoinSplit operation')
         elif kind == 13:
             require(row.get('blockCommitment') == payload, 'missing or different local block commitment')
         elif kind in (10, 14, 17):
@@ -529,6 +563,10 @@ def _check_evidence(body, outcome, request, planned, deployment, bindings):
             require(last_tip is None or (row['parent'] == last_tip and row['height'] == last_height + 1),
                     'historical attempts do not extend the same private path')
             require('localAuthorization' in row, 'missing historical local authorization')
+            if deployment is not None:
+                deployment.check_mode(row.get('mode'))
+                require(row['mode'].get('joinSplitSignatures') == deployment.signatures,
+                        'inconsistent local historical profile: signature owner changed')
             normalized = row.get('normalized')
             ordinal = checked
             source = _source_sha256(row['sourceHex']) if bindings is not None or row.get('status') == 'checked' else None
@@ -842,7 +880,7 @@ class HistoricalReader:
                     if 'revision' in body:
                         require(nat(body['revision']), 'invalid historical selection revision')
                         self.revision = body['revision']
-                if invocation == 0 and body.get('verdicts') == 'local':
+                if invocation == 0 and (body.get('verdicts') == 'local' or 'executionProfile' in body):
                     self.deployment = _Deployment.from_startup(body)
                     self.bindings = _Bindings()
                 if bindings is not None:

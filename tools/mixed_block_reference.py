@@ -629,8 +629,11 @@ def original_transactions(source: bytes):
     if not count:
         raise ReferenceError("authorization", "empty-leaves")
     for index in range(count):
+        start = at
         layout, at, dto, _, v5, v6 = _transaction(source, at, len(source))
         dto['scriptVersion'] = 2 if layout == 'effective-v2' else dto['version']
+        if dto['joinSplits']:
+            dto['joinSplitSpan'] = start, at
         modern = v5 or v6
         if index == 0 and modern is not None and modern.sapling_outputs:
             dto['saplingStart'] = _modern_outputs(source, modern).at

@@ -230,37 +230,57 @@ def JoinSplitProofAuthorizer (p : Providers) (backend : Backend Transport) : Pro
     ∀ result, Returns (e.inspect (.ok result)) () →
       p.sproutGroth16.mode ≠ .native ∧ JoinSplitPlan.Groth16Verified scope
 
+def PhgrProofAuthorizer (p : Providers) (backend : Backend Transport) : Prop :=
+  ∀ scope receipts e, Returns (backend.authorize scope receipts) e →
+    ∀ result, Returns (e.inspect (.ok result)) () →
+      p.sproutPhgr.mode ≠ .native ∧ JoinSplitPlan.PhgrVerified scope
+
 theorem withSproutGroth16_returned {p base scope supplied calls}
-    (selected : p.sproutGroth16.mode ≠ .native)
+    (selected : p.proofRoute.enabled = true)
     (ran : Returns ((withSproutGroth16 p base).authorize scope supplied) calls) :
     ∃ rows original,
-      p.sproutGroth16.normalize scope
+      p.proofRoute.normalize scope
         (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state (p.receiptMode.jobs scope)))
         supplied = .ok rows ∧ Returns (base.authorize scope rows) original ∧
       calls = sealSproutProofSchedule rows original := by
-  simp only [withSproutGroth16, selected, ↓reduceIte] at ran
+  simp only [withSproutGroth16, selected, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at ran
   obtain ⟨rows, made, issued⟩ := transport_bind ran
   obtain ⟨original, authorized, sealed⟩ := transport_bind issued
   obtain ⟨s,t,made⟩ := made
   have mapped := (EST.Out.ok.inj made).1
-  change (p.sproutGroth16.normalize scope _ supplied).mapError _ = .ok rows at mapped
+  change (p.proofRoute.normalize scope _ supplied).mapError _ = .ok rows at mapped
   refine ⟨rows, original, ?_, authorized, (pure_returns sealed).symm⟩
-  cases normalized : p.sproutGroth16.normalize scope
+  cases normalized : p.proofRoute.normalize scope
       (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state (p.receiptMode.jobs scope))) supplied with
   | error err => simp [normalized, Except.mapError] at mapped
   | ok checked => simpa [normalized, Except.mapError] using mapped
 
+private theorem withProofSchedule_inspected {p base scope receipts e result}
+    (selected : p.proofRoute.enabled = true)
+    (ran : Returns ((withSproutGroth16 p base).authorize scope receipts) e)
+    (inspected : Returns (e.inspect (.ok result)) ()) :
+    ∃ rows, p.proofRoute.normalize scope
+      (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state (p.receiptMode.jobs scope)))
+      receipts = .ok rows ∧ rows.all (·.ok) = true := by
+  obtain ⟨rows, _, checked, _, same⟩ := withSproutGroth16_returned selected ran
+  refine ⟨rows, checked, ?_⟩
+  by_cases valid : rows.all (·.ok) = true
+  · exact valid
+  · simp only [same, sealSproutProofSchedule, valid, ↓reduceIte] at inspected
+    obtain ⟨_, _, impossible⟩ := inspected
+    cases impossible
+
 theorem withSproutGroth16_authorizer {p base} (selected : p.sproutGroth16.mode ≠ .native) :
     JoinSplitProofAuthorizer p (withSproutGroth16 p base) := by
   intro scope receipts e ran result inspected
-  obtain ⟨rows, original, checked, _, same⟩ := withSproutGroth16_returned selected ran
-  have positive : rows.all (·.ok) = true := by
-    by_cases valid : rows.all (·.ok) = true
-    · exact valid
-    · simp only [same, sealSproutProofSchedule, valid, ↓reduceIte] at inspected
-      obtain ⟨_, _, impossible⟩ := inspected
-      cases impossible
-  exact ⟨selected, JoinSplitPlan.Groth16Route.normalize_verified selected checked positive⟩
+  obtain ⟨_, checked, positive⟩ := withProofSchedule_inspected (p.proofRoute.enabled_of_groth16 selected) ran inspected
+  exact ⟨selected, p.proofRoute.normalize_groth16Verified selected checked positive⟩
+
+theorem withSproutPhgr_authorizer {p base} (selected : p.sproutPhgr.mode ≠ .native) :
+    PhgrProofAuthorizer p (withSproutGroth16 p base) := by
+  intro scope receipts e ran result inspected
+  obtain ⟨_, checked, positive⟩ := withProofSchedule_inspected (p.proofRoute.enabled_of_phgr selected) ran inspected
+  exact ⟨selected, p.proofRoute.normalize_phgrVerified selected checked positive⟩
 
 theorem backend_sproutAuthorizer {p base} (selected : p.sproutGroth16.mode ≠ .native)
     (ran : Returned (backend p) base) : JoinSplitProofAuthorizer p base := by
@@ -269,6 +289,14 @@ theorem backend_sproutAuthorizer {p base} (selected : p.sproutGroth16.mode ≠ .
   obtain ⟨core,_,_,ran⟩ := returned_bind (x := backendCore p) ran
   have same : withSproutGroth16 p core = base := (EST.Out.ok.inj ran).1
   exact same ▸ withSproutGroth16_authorizer selected
+
+theorem backend_phgrAuthorizer {p base} (selected : p.sproutPhgr.mode ≠ .native)
+    (ran : Returned (backend p) base) : PhgrProofAuthorizer p base := by
+  obtain ⟨s,t,ran⟩ := ran
+  unfold backend at ran
+  obtain ⟨core,_,_,ran⟩ := returned_bind (x := backendCore p) ran
+  have same : withSproutGroth16 p core = base := (EST.Out.ok.inj ran).1
+  exact same ▸ withSproutPhgr_authorizer selected
 
 theorem withEquihash_authorize_returned {base scope rows calls}
     (ran : Returns ((withEquihash base).authorize scope rows) calls) :
@@ -334,8 +362,8 @@ theorem backend_signatureAuthorizer {p base mode}
   obtain ⟨core,u,concrete,returned⟩ := returned_bind (x := backendCore p) issued
   cases (EST.Out.ok.inj returned).1
   have owned := backendCore_signatureAuthorizer selected ⟨s,u,concrete⟩
-  by_cases proof : p.sproutGroth16.mode = .native
-  · simpa only [withSproutGroth16, proof, ↓reduceIte] using owned
+  cases proof : p.proofRoute.enabled
+  · simpa only [withSproutGroth16, proof, Bool.not_false, ↓reduceIte] using owned
   · intro scope supplied calls returned row member observation seen
     obtain ⟨rows, original, _, authorized, same⟩ := withSproutGroth16_returned proof returned
     have receipts : calls.receipts = original.receipts := by

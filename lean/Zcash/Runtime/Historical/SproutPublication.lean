@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Chain.Historical.SproutGroth16Installed
+public import Zcash.Chain.Historical.SproutPhgrInstalled
 public import Zcash.Chain.Historical.SproutLocalJoinSplit
 public import Zcash.Runtime.Historical.BranchStateIO
 public import Zcash.Runtime.Historical.JoinSplitSignatureIO
@@ -51,6 +52,51 @@ theorem worker_sproutAuthorizer {p base} (selected : p.sproutGroth16.mode ≠ .n
 theorem replayBackend_sproutAuthorizer {p realize base}
     (owned : JoinSplitProofAuthorizer p (realize base)) :
     JoinSplitProofAuthorizer p (replayBackend p realize base) := by
+  intro scope rows calls ran
+  exact owned scope (replayReceipts p rows) calls ran
+
+theorem withState_phgrAuthorizer {p state authorization base} (owned : PhgrProofAuthorizer p base) :
+    PhgrProofAuthorizer p (withState state authorization base) := by
+  intro scope rows calls ran
+  cases enabled : state.enabled with
+  | false => exact owned scope rows calls (by simpa [withState, enabled] using ran)
+  | true =>
+    obtain ⟨actual, _, _, _, authorized, _, _, sameInspect⟩ := withState_authorize_returned enabled ran
+    intro result inspected
+    exact owned scope rows actual authorized result (by simpa only [sameInspect] using inspected)
+
+theorem withPedersenChecks_phgrAuthorizer {p mode profile localSprout selection base}
+    (owned : PhgrProofAuthorizer p base) :
+    PhgrProofAuthorizer p (withPedersenChecks mode profile localSprout selection base) := by
+  intro scope rows e ran
+  obtain ⟨calls, issued, _, inspected⟩ := withPedersenChecks_authorize_returned ran
+  exact fun result success => owned scope rows calls issued result (inspected (.ok result) success)
+
+/-- The actual selected-state wrapper retains the locally checked proof,
+including its contextual signature deployment gate. -/
+theorem worker_phgrAuthorizer {p base} (selected : p.sproutPhgr.mode ≠ .native)
+    (issued : Returned (backend p) base) (equihash : Bool) :
+    PhgrProofAuthorizer p
+      (withSelectedState p (if equihash then withEquihash base else base)) := by
+  let gated := if equihash then withEquihash base else base
+  have owns : PhgrProofAuthorizer p gated := by
+    have owns := backend_phgrAuthorizer selected issued
+    cases equihash
+    · exact owns
+    · exact fun scope rows calls ran => owns scope rows calls (withEquihash_authorize_returned ran)
+  have state := withState_phgrAuthorizer (state := p.state) (authorization := p.receiptMode) owns
+  intro scope rows e ran
+  cases config : p.config.isNone with
+  | true => exact state scope rows e (by simpa only [withSelectedState, config, ↓reduceIte] using ran)
+  | false =>
+    simp only [withSelectedState, config, Bool.false_eq_true, ↓reduceIte] at ran
+    obtain ⟨passed, _, authorized⟩ := transport_bind ran
+    cases passed
+    exact state scope rows e authorized
+
+theorem replayBackend_phgrAuthorizer {p realize base}
+    (owned : PhgrProofAuthorizer p (realize base)) :
+    PhgrProofAuthorizer p (replayBackend p realize base) := by
   intro scope rows calls ran
   exact owned scope (replayReceipts p rows) calls ran
 
@@ -152,6 +198,19 @@ theorem attemptWith_groth16_installed {p providers realize limit c x} {ok : Chec
   have checked := (owns b issued scope x.receipts e authorized ok.result inspected).2
   exact ⟨bound.symm ▸ source, bound.symm ▸ checked⟩
 
+/-- The locally checked PHGR equation for the issued edge. External proof
+truth is not among the preparation/completion laws or authorizer premises. -/
+theorem attemptWith_phgr_installed {p providers realize limit c x} {ok : Checked c x}
+    (laws : StateIOExchanges p providers realize)
+    (owns : ∀ b, Returned (backend providers) b → PhgrProofAuthorizer providers (realize b))
+    (ran : Returned (attemptWith providers limit realize c x) (.ok ok)) :
+    LocalSproutPhgr p (recorded ok) := by
+  obtain ⟨b, scope, e, _, issued, authorized, source, _, _, done, inspected⟩ := attemptWith_mixed_finished laws ran
+  obtain ⟨_, _, bound, _, _, _, _, _⟩ := MixedBlockValidation.finishFor_success_steps
+    providers.receiptMode p.blake scope e.receipts ok.result done
+  have checked := (owns b issued scope x.receipts e authorized ok.result inspected).2
+  exact ⟨bound.symm ▸ source, bound.symm ▸ checked⟩
+
 theorem attemptWith_joinsplitAuthorization {p providers realize deployment limit c x} {ok : Checked c x}
     (laws : StateIOExchanges p providers realize)
     (owns : ∀ b, Returned (backend providers) b → JoinSplitSignatureAuthorizer deployment (realize b))
@@ -177,6 +236,21 @@ theorem publishRetained_groth16 {p providers realize limit book key result}
       (∀ edge ∈ fresh, LocalSproutGroth16 p edge) ∧ result.progress = (replacement book tip).length :=
   publishM_returned (fun _ _ _ done => attemptWith_groth16_installed laws
     (fun b issued => replayBackend_sproutAuthorizer (owns b issued)) done) (publishRetained_returned.mp ran) success
+
+/-- A successful replacement has fresh local PHGR equations for its actual
+chronological suffix, after replay reconstructs the residual external
+inventory. It cannot inherit a contender's former local positive. -/
+theorem publishRetained_phgr {p providers realize limit book key result}
+    (laws : StateIOExchanges p providers (replayBackend providers realize))
+    (owns : ∀ b, Returned (backend providers) b → PhgrProofAuthorizer providers (realize b))
+    (ran : Returned (publishRetained providers limit realize book key) result)
+    (success : result.status = .published) :
+    ∃ tip base fresh, nominate book = .ok tip ∧ key = ticket book tip ∧ Matches result.book.current.active tip.path ∧
+      rewind book.current.generation book.current.active (handles book tip) = .ok base ∧
+      Suffix base fresh result.book.current.active ∧ fresh.map Edge.source = (replacement book tip).map Candidate.source ∧
+      (∀ edge ∈ fresh, LocalSproutPhgr p edge) ∧ result.progress = (replacement book tip).length :=
+  publishM_returned (fun _ _ _ done => attemptWith_phgr_installed laws
+    (fun b issued => replayBackend_phgrAuthorizer (owns b issued)) done) (publishRetained_returned.mp ran) success
 
 /-- The selected local tree history and its script check also come from the
 returned suffix, including when Sapling or Action slots were local. -/

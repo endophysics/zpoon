@@ -1,7 +1,7 @@
 module
 
 import all Zcash.Runtime.Historical.MixedBlockProbe
-import Zcash.Runtime.Historical.AuthorizationMode
+import Zcash.Runtime.Historical.ExecutionConfig
 import all Zcash.Runtime.Historical.NoteTree
 import Zcash.Validation.Historical.ConcreteSinsemilla
 import all Zcash.Runtime.Historical.Pallas.Transport
@@ -20,7 +20,7 @@ private def association : Refusal := plain ("association", "redpallas-report")
 
 -- The compact Receipt deliberately does not retain SDK inputs. Decode each
 -- attachment at the same physical position, never by job lookup or count.
-private def attachments (state : LocalState.Mode) (standalone : Bool) (proofs : JoinSplitPlan.Groth16Mode)
+private def attachments (state : LocalState.Mode) (standalone : Bool) (proofs : JoinSplitPlan.ProofRoute)
     (finalize : Json)
     (receipts : List Receipt) : Except Refusal Attachments := do
   let frames ← (finalize.getObjVal? "receipts" >>= Json.getArr?).mapError fun _ => association
@@ -72,7 +72,7 @@ private def inspectReached (scope : MixedBlockValidation.Prepared) (mode : Mixed
   | .error e => ⟨[], .error e⟩
   | .ok items => ⟨items, checkItems items⟩
 
-private def authorize (state : LocalState.Mode) (standalone : Bool) (proofs : JoinSplitPlan.Groth16Mode) :
+private def authorize (state : LocalState.Mode) (standalone : Bool) (proofs : JoinSplitPlan.ProofRoute) :
     SignatureCheck := fun finalize scope mode jobs receipts =>
   match attachments state standalone proofs finalize receipts with
   | .error error => (.arr #[], .error (none, error))
@@ -133,6 +133,27 @@ private structure HistoryPlan where
   equihash : Option System.FilePath
   audit : List Nat
   inventory : Bool
+  config : Option ExecutionConfig := none
+
+private def coveredPlan (init raw : System.FilePath) (native : String)
+    (legacySignature : Option JoinSplitPlan.LocalSignatureMode) (config : Option ExecutionConfig) : HistoryPlan :=
+  {
+    authorization := (config.map (·.authorization)).getD AuthorizationMode.covered
+    profile := ScriptLocal.combined
+    comparePallas := false
+    localNotes := true
+    localSaplingTree := true
+    sprout := true
+    recovery := none
+    hashMode := "--concrete-sha-history"
+    genesis := init
+    native
+    joinSplitSignatures := (config.map (·.signatureMode)).or legacySignature
+    equihash := some raw
+    audit := []
+    inventory := false
+    config
+  }
 
 private def selectCoveredHistory (args : List String) : Option HistoryPlan := do
   let "--local-validator" :: raw :: init :: "--note-tree" :: native :: extra := args | none
@@ -140,22 +161,13 @@ private def selectCoveredHistory (args : List String) : Option HistoryPlan := do
   let (rest, signatures) ← JoinSplitSignatures.options extra
   guard rest.isEmpty
   if let some (.compare _) := signatures then none
-  return {
-    authorization := AuthorizationMode.covered
-    profile := ScriptLocal.combined
-    comparePallas := false
-    localNotes := true
-    localSaplingTree := true
-    sprout := true
-    recovery := none
-    hashMode := "--concrete-blake-history"
-    genesis := .mk init
-    native
-    joinSplitSignatures := signatures
-    equihash := some (.mk raw)
-    audit := []
-    inventory := false
-  }
+  return coveredPlan (.mk init) (.mk raw) native signatures none
+
+private def selectedPlan (startup : ExecutionConfig.Startup) : HistoryPlan :=
+  coveredPlan startup.profile startup.raw "" none (some startup.config)
+
+private def selectedGenesis (plan : HistoryPlan) : IO (Option (State × Json)) :=
+  plan.config.mapM fun config => readCheckedGenesis plan.genesis plan.equihash true (some config)
 
 private def selectHistory (args : List String) : Option HistoryPlan := do
   let (flags, rest) := args.span (·.startsWith "--")
@@ -188,14 +200,17 @@ private def selectHistory (args : List String) : Option HistoryPlan := do
   let comparePallas := pallas || (localNotes && authorization.action != .fullLocal)
   return ⟨authorization, profile, comparePallas, localNotes || trees, localSaplingTree || trees,
     flags.contains "--local-sprout" || trees,
-    recovery, hashMode, genesis, native, joinSplitSignatures, equihash, audit, inventory⟩
+    recovery, hashMode, genesis, native, joinSplitSignatures, equihash, audit, inventory, none⟩
 
 private def run (sha blake : String) (plan : HistoryPlan)
-    (redJubjub : Option SignatureCheck := none) (localAuth : Option LocalAuthorization := none) :
+    (redJubjub : Option SignatureCheck := none) (localAuth : Option LocalAuthorization := none)
+    (initialized : Option (State × Json) := none) :
     IO UInt32 := do
   let state := plan.authorization.state
   let standalone := match plan.joinSplitSignatures with | some (.standalone _) => true | _ => false
   let sproutGroth16 ← JoinSplitProofs.initializeRoute plan.authorization.sproutGroth16
+  let sproutPhgr ← JoinSplitProofs.initializePhgrRoute plan.authorization.sproutPhgr
+  let proofs : JoinSplitPlan.ProofRoute := ⟨sproutGroth16, sproutPhgr⟩
   -- The covered finisher does not hold a native provider. These legacy
   -- handles are inert and do not even receive the ignored executable paths.
   let history ← History.Backend.create (if state.verdicts then "" else blake)
@@ -203,12 +218,12 @@ private def run (sha blake : String) (plan : HistoryPlan)
     let notes ← TreeBackends.create (if state.verdicts then "" else plan.native)
     try
       serveCheckedHistory sha blake history notes plan.genesis plan.hashMode plan.audit plan.inventory
-        (if plan.comparePallas then some (authorize state standalone sproutGroth16.mode) else none)
+        (if plan.comparePallas then some (authorize state standalone proofs) else none)
         (if plan.localNotes then some {sinsemilla with localHistory := state.trees} else none)
         redJubjub plan.equihash (if plan.localSaplingTree then some pedersen else none)
         (plan.recovery.map fun selected => (selected.name, fun scope rows receiptMode => selected.recover scope rows receiptMode))
         plan.profile plan.sprout plan.joinSplitSignatures
-        (plan.authorization.sapling == .compareProofs) localAuth state sproutGroth16
+        (plan.authorization.sapling == .compareProofs) localAuth state sproutGroth16 sproutPhgr plan.config initialized
       return 0
     finally
       notes.stop
