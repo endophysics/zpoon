@@ -45,6 +45,8 @@ IRONWOOD_LEGACY = frozenset({
     'Zcash.Runtime.Historical.RedJubjub.LocalCompleteness',
     'Zcash.Runtime.Historical.RedJubjub.LocalCompletenessSequence',
     'Zcash.Runtime.Historical.WorkerExperimentalReservation',
+    'Zcash.Validator.Historical.FacadeSession',
+    'Zcash.Validator.Historical.FacadeTransport',
     'Zcash.Validator.Historical.Proofs',
     'Zcash.Primitives.Ironwood', 'Zcash.Primitives.Ironwood.Verifier',
     'Zcash.Primitives.Ironwood.Invocation', 'Zcash.Primitives.Ironwood.Wire',

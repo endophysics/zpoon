@@ -117,13 +117,18 @@ parameter setup executable is needed to elaborate the example.
    handle or an unused cut. There is no crash-recovery or network-wide choice
    guarantee.
 
-`Proofs.validate_complete` produces the successful sealed check and retained
-state from an original edge, its pending occurrence and reached operating
-conditions. `validate_phgr` additionally exhibits a nonempty selected proof
-and its historical equations. `install_complete` derives the nomination and
-fresh publication with measured spool capacity. These are execution results
-for the shared commands, not success assumptions about the mutex or output
-device. See [covered historical validation](historical-validation.md#covered-historical-validation).
+For local operation without an output sink, `Proofs.openGenesis_complete`
+produces a live handle from the original genesis, deployment and key facts.
+`retained_complete` and `receive_complete` derive the checked parent and
+submission facts. `validate_complete` gives the actual public `validate`
+return and the still-installed incumbent. `validate_phgr` covers an original
+nonempty JoinSplit. `nominate_complete` and `install_complete` give the
+winner and fresh publication at the continuing handle. The checked cut can
+be transferred with `checkpoint_complete` and `openCut_complete`.
+
+These results require sufficient work capacity, storage and reached memory,
+lock and spool operations. Output delivery is separate. See
+[covered historical validation](historical-validation.md#covered-historical-validation).
 
 ## Route assurance
 

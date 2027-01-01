@@ -562,7 +562,14 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
     roots = (proof,) if isinstance(proof, str) else proof
     legacy = _PUBLIC_LEGACY_PROOFS.get(target, LEGACY_PROOF_CLIENTS.get(target))
     if legacy == "Zcash.Validator.Historical.Proofs":
-        bridges = frozenset((legacy, "Zcash.Validator.Historical", "Zcash.Validator.Historical.Types"))
+        bridges = frozenset((
+            legacy,
+            "Zcash.Validator.Historical",
+            "Zcash.Validator.Historical.Types",
+            "Zcash.Validator.Historical.FacadeSession",
+            "Zcash.Validator.Historical.FacadeTransport",
+            "Zcash.Validator.Historical.Physical",
+        ))
     else:
         bridges = frozenset(name for name in (*roots, legacy) if name and name.startswith("Zcash.Runtime."))
     nodes = _scan(source, package, client_module=module, runtime_bridges=bridges)

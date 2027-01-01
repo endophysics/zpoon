@@ -810,12 +810,13 @@ class CatalogViews(unittest.TestCase):
         typed = operations["operation:validation:historical-typed-session"]
         proofs = {claim["declaration"]: claim["role"]
                   for claim in typed["refinement"]["converse"]["claims"]}
-        for declaration, source in (("validate_complete", "Pending"), ("install_complete", "Contest")):
+        for declaration, source, op in (("validate_complete", "ReceivedAt", "validate"),
+                                        ("install_complete", "NominatedAt", "install")):
             namespace = "Zcash.Validator.Historical.Proofs."
             proof = proofs[namespace + declaration]
             self.assertIn(namespace + source, proof["source_predicates"])
-            self.assertEqual(proof["executable_predicates"],
-                             ["Zcash.Runtime.Historical.BranchProbe.TypedSelection.runSealed"])
+            self.assertIn(namespace + "LiveAt", proof["source_predicates"])
+            self.assertEqual(proof["executable_predicates"], ["Zcash.Validator.Historical." + op])
         startup = operations["operation:validation:historical-raw-genesis-and-prefix"]
         self.assertIn("Zcash.Runtime.Historical.BranchProbe.RawLocalOpening.startLocal_complete",
                       {claim["declaration"] for claim in startup["refinement"]["converse"]["claims"]})

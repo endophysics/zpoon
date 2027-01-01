@@ -421,11 +421,17 @@ reference services. `LocalSource.Allowed` fixes the original parent, receipt
 time, bytes and semantic successor; it does not ask for returned receipts or
 an accepted checker call. It includes the source fold, applicable original
 proof/signature equations, recovery, tree and history rules.
+Sprout inputs describe frontier representation, anchor choice and ordered
+commitments; the producer derives cache reads and appends. Sapling plaintext
+and primitive relations give the recovery trace. Script spends use their
+original ordinal, format, branch and resolved coins, not a local admission bit.
 
 `RedJubjub.historicalCoveredLocal_from_genesis` and `LocalHistory.from_genesis`
 start from raw genesis. `historicalCoveredLocalPrefix_complete`, `checked_prefix`
 and `choose_retained` also work from an established cut. They require reached
 host operations, identifier room, and the applicable attempt/storage bounds.
+A prepared attempt consumes one identifier per tree before capture. The last
+legal identifier can be used once; exhaustion affects the next attempt.
 A covered edge has no external verdict jobs; the local proofs are not statements
 of prover knowledge, parameter ceremony security or private inventory extraction.
 
