@@ -18,11 +18,26 @@ structure Config where
   /-- Receives bounded stream frames under the handle lock. Do not reenter it. -/
   sink : Option (String → IO Unit) := none
 
+/-- Decode the deployment document, not a worker initialization message.
+The fingerprint covers the complete original byte sequence, including metadata. -/
+private def profileDocument (bytes : ByteArray) : Except String Zcash.Network.Historical.Profile := do
+  let some text := String.fromUTF8? bytes | throw "profile encoding"
+  let doc ← Lean.Json.parse text
+  let fields ← doc.getObj?
+  unless fields.size == 6 do throw "unexpected or missing profile field"
+  unless (← doc.getObjValAs? Nat "schemaVersion") == 2 do throw "unsupported historical profile schema"
+  let profileId ← doc.getObjValAs? String "profileId"
+  let network ← doc.getObjVal? "network"
+  let zebraCompatible ← network.getObjValAs? Bool "zebraCompatible"
+  let consensus ← Protocol.decodeConsensus (← doc.getObjVal? "consensus")
+  let _ ← (← doc.getObjVal? "parameters").getArr?
+  let _ ← (← doc.getObjVal? "sources").getArr?
+  let profileSha256 := Protocol.hexOfBytes (Zcash.Primitives.Sha256.hash bytes).val
+  return {profileId, profileSha256, consensus, zebraCompatible}
+
 def Config.ofProfile (bytes : ByteArray) (execution : Execution) : Except Error Config := do
-  let some line := String.fromUTF8? bytes | throw (.malformed "profile encoding")
-  match Protocol.decodeProfileLine line with
-  | .error (.malformed reason) => throw (.malformed reason)
-  | .ok profile => return {profile, execution}
+  let profile ← (profileDocument bytes).mapError Error.malformed
+  return {profile, execution}
 
 structure Retained where private mk ::
   private key : IO.Ref Unit
@@ -98,7 +113,7 @@ private def withLive (h : Handle)
     return result
 
 def openGenesis (cfg : Config) (raw : ByteArray) : IO (Except Error Handle) := do
-  if raw.size > Zcash.Types.maxBlockBytes then return .error (.quota "genesis bytes")
+  if raw.size > Zcash.Types.maxBlockBytes then return .error (.malformed "genesis bytes")
   match ← (BranchProbe.startLocal LocalDecision.check cfg.execution cfg.profile raw).toBaseIO with
   | .error e => return .error (.operational e.toString)
   | .ok (.error (.genesis e)) => return .error (.genesis e)
@@ -200,7 +215,7 @@ def configure (h : Handle) (limits : Limits) : IO (Except Error Unit) :=
 def receive (h : Handle) (parent : Retained) (source : Input) : IO (Except Error Submission) :=
   withLive h fun live run => do
     unless ← h.key.ptrEq parent.key do return (live, .error .stale)
-    if source.raw.size > Zcash.Types.maxBlockBytes then return (live, .error (.quota "block bytes"))
+    if source.raw.size > Zcash.Types.maxBlockBytes then return (live, .error (.malformed "block bytes"))
     if source.receivedAt ≥ 2^64 then return (live, .error (.malformed "receipt time"))
     checked live run (.receive ⟨parent.rank, source⟩ wireRefusal) fun next step => do
       match step.status with

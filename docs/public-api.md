@@ -95,7 +95,9 @@ The executable opts into the original formal verifier. No native validator or
 parameter setup executable is needed to elaborate the example.
 
 1. Select the historical profile and `.local .legacy` or `.local .modern`
-   once. `Config.ofProfile` accepts the profile document; `openGenesis` checks
+   once. `Config.ofProfile` takes the original historical v2 document and hashes its
+   exact bytes. Do not send an `initialize` command or a supplied fingerprint.
+   `openGenesis` checks
    raw genesis, the deployment and the selected parameter artifacts. Set
    `limits` explicitly: a missing anchor is not an unanchored research run.
 2. `receive h parent ⟨raw, receivedAt⟩` associates one original submission with
