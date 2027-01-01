@@ -1,16 +1,22 @@
 module
 
 public import Zcash.Validator.NU8Core
+public import Zcash.Validator.NU8.OpeningAccess
+public import Zcash.Runtime.NU8BatchOwnerProofs
+import all Zcash.Validator.NU8.OpeningAccess
+import all Zcash.Runtime.NU8BatchOwnerProofs
 public import Zcash.Runtime.NU8ServeProof
 public import Zcash.Experimental.NU8.Selection.LiveBook
 import all Zcash.Validator.NU8Core
 import all Zcash.Runtime.NU8RouteCapacity
+import all Zcash.Runtime.NU8BatchOwner
 import all Zcash.Runtime.Report
 import all Zcash.Runtime.NU8ServeProof
 import all Zcash.Experimental.NU8.Selection.Path
 import all Zcash.Experimental.NU8.Selection.Atomic
 import all Init.System.IO
 import all Init.System.ST
+import all Init.Control.StateRef
 import all Std.Sync.Mutex
 
 @[expose] public section
@@ -678,5 +684,262 @@ theorem validate_return {check} {h : Handle check} {x quota receipts s t retaine
       CheckResult check quota x receipts before after retained := by
   obtain ⟨before,after,_,_,cell,turn⟩ := withLive_return ran
   exact ⟨before,after,cell,validateTurn_return turn⟩
+
+/-- The physical entry to a typed turn. This neither calls a validator nor
+    assumes the handle's public invocation succeeds. -/
+abbrev TurnAccess (h : Handle check) (before : Live) (s t : World) : Prop :=
+  NU8.Opening.HandleRead h before s t
+
+abbrev TurnUnlock (h : Handle check) (s t : World) : Prop :=
+  NU8.Opening.HandleUnlock h s t
+
+/-- Publish to the same locked cell and release it. -/
+@[no_expose] def TurnRelease (h : Handle check) (after : Live) (s t : World) : Prop :=
+  ∃ written, (BaseIO.toEIO (h.cell.ref.set (some after)) : IO Unit) s = .ok () written ∧
+    TurnUnlock h written t
+
+@[no_expose] def SubmissionAccess (h : Handle check) (x : Submission) (s t : World) : Prop :=
+  (BaseIO.toEIO (h.key.ptrEq x.key) : IO Bool) s = .ok true t
+
+/-- The exact endpoint and attempt limit used by both public operations. -/
+def endpoint (check : NU8Acceptance.ActionCheck) (live : Live) (spool : Report.Attempts) : Endpoint :=
+  ⟨live.old,live.modern,some check,spool,none⟩
+
+private theorem finally_ok {α β} {act : IO α} {dispose : IO β}
+    {s u t : World} {value : α} {discarded : β}
+    (ran : act s = .ok value u) (cleaned : dispose u = .ok discarded t) :
+    tryFinally act dispose s = .ok value t := by
+  change EST.bind (instMonadFinallyEIO._aux_1 act (fun _ => dispose))
+    (fun pair => EST.pure pair.1) s = _
+  simp only [instMonadFinallyEIO._aux_1,EST.bind,ran,cleaned,EST.pure]
+
+/-- Successful physical completion of the already locked turn. -/
+private theorem withLive_success {h : Handle check} {before after : Live} {s a b t : World}
+    {turn : Live → IO (Live × Except Error α)} {result : α}
+    (access : TurnAccess h before s a) (ran : turn before a = .ok (after,.ok result) b)
+    (release : TurnRelease h after b t) :
+    withLive h turn s = .ok (.ok result) t := by
+  obtain ⟨locked,lock,read⟩ := (show NU8.Opening.ReadAccess h.cell (some before) s a from access).entered
+  obtain ⟨written,wrote,unlocked⟩ := release
+  unfold withLive Std.Mutex.atomically
+  refine finally_ok (bind_run lock ?_) unlocked
+  exact bind_run read (bind_run ran (bind_run wrote rfl))
+
+theorem withRecords_success {act : Report.Attempts → IO.Ref (Option Error) → IO α}
+    {spool reason s a b t out} (opened : RecordsOpened spool reason s a)
+    (ran : act spool reason a = .ok out b) (closed : discardSpool spool b = .ok () t) :
+    withRecords act s = .ok out t := by
+  obtain ⟨u,⟨file,stats,w,opened,fresh,rfl⟩,allocated⟩ := opened
+  unfold withRecords Report.withAttempts
+  exact bind_run opened (finally_ok (bind_run fresh (bind_run allocated ran)) closed)
+
+/-- The retained entry produced by the actual typed check, including the
+    original submission and authorization attachment. -/
+@[no_expose] def checkedLive (live : Live) (book : Book) : Live :=
+  {live with session.book := book}
+
+theorem checkedLive_endpoints (live : Live) (book : Book) :
+    (checkedLive live book).old = live.old ∧ (checkedLive live book).modern = live.modern ∧
+      (checkedLive live book).session.batch = live.session.batch := ⟨rfl,rfl,rfl⟩
+
+@[no_expose] def SubmissionOwner (x : Submission) (live : Live) : Prop :=
+  x.owner = owner live.session.book
+
+theorem submissionOwner_of_receive {h : Handle check} {x live}
+    (bound : NU8.Opening.SubmissionFor h live x) : SubmissionOwner x live :=
+  bound.2
+
+@[no_expose] def RetainedToken (h : Handle check) (book : Book) (tip : Tip) (r : Retained) : Prop :=
+  r = atRank h.key book tip
+
+theorem RetainedToken.indices {h : Handle check} {book tip r} (token : RetainedToken h book tip r) :
+    r.rank = tip.rank ∧ r.state = tip.path.image.phase ∧
+      r.source = tip.path.frames.head?.map (·.request.block.source) := by
+  change r = atRank h.key book tip at token
+  subst r
+  exact ⟨rfl,rfl,rfl⟩
+
+theorem RetainedToken.forReceive {h : Handle check} {live tip r}
+    (token : RetainedToken h live.session.book tip r) : NU8.Opening.RetainedFor h live tip r :=
+  token
+
+/-- Only the owner test precedes dispatch on the raw local route. -/
+theorem validate_success {h : Handle check} {live : Live} {x : Submission} {quota : Nat}
+    {spool reason s a b c d f t} {book : Book} {tip : Tip}
+    (entry : TurnAccess h live s a) (belongs : SubmissionAccess h x a b)
+    (own : SubmissionOwner x live) (opened : RecordsOpened spool reason b c)
+    (ran : completeM ((endpoint check live spool).validators (live.session.book.current.generation + quota))
+      live.session.book (owner live.session.book) ⟨x.rank,⟨x.source,[]⟩⟩ c = .ok (book,.checked) d)
+    (found : findTip book x.rank = some tip) (closed : discardSpool spool d = .ok () f)
+    (leave : TurnRelease h (checkedLive live book) f t) :
+    ∃ r, NU8Core.validate h x quota [] s = .ok (.ok r) t ∧ RetainedToken h book tip r := by
+  change x.owner = owner live.session.book at own
+  let r := atRank h.key book tip
+  have reached : withRecords (fun spool reason =>
+      checkRecorded check live quota spool reason x.owner ⟨x.rank,⟨x.source,[]⟩⟩) b =
+      .ok ((book,.checked),none) f := by
+    refine withRecords_success opened (checkRecorded_success ?_ rfl) closed
+    simpa only [own,endpoint] using ran
+  have turn : validateTurn check h.key x quota [] live a = .ok (checkedLive live book,.ok r) f := by
+    unfold validateTurn
+    refine bind_run belongs ?_
+    have gate : validationPreflight live x ⟨x.rank,⟨x.source,[]⟩⟩ = .ok () := by
+      simp only [validationPreflight,bind,Except.bind,own,↓reduceIte]
+      rfl
+    simp only [gate,↓reduceIte]
+    change EST.bind (BaseIO.toEIO (EIO.toBaseIO (withRecords fun attempts reason =>
+      checkRecorded check live quota attempts reason x.owner ⟨x.rank,⟨x.source,[]⟩⟩)))
+      (fun result => EST.pure (finishValidate h.key x live result)) b = _
+    simp only [BaseIO.toEIO,EIO.toBaseIO,EST.bind,reached,EST.pure,finishValidate,found]
+    rfl
+  exact ⟨r,withLive_success entry turn leave,rfl⟩
+
+/-- Nomination allocates only a physical nonce on the reached successful
+    pure policy decision. -/
+@[no_expose] def Nominated (live : Live) (saved : Zcash.Experimental.NU8.Selection.Ticket)
+    (ticket : NU8Core.Ticket) : Prop :=
+  live.session.saved = some saved ∧ live.nomination = some ticket.nonce ∧ saved.owner = owner live.session.book
+
+@[no_expose] def nominatedLive (live : Live) (saved : Zcash.Experimental.NU8.Selection.Ticket)
+    (nonce : IO.Ref Unit) : Live :=
+  {live with session.saved := some saved, nomination := some nonce}
+
+theorem nominatedLive_preserves (live : Live) (saved : Zcash.Experimental.NU8.Selection.Ticket)
+    (nonce : IO.Ref Unit) :
+    (nominatedLive live saved nonce).session.book = live.session.book ∧
+      (nominatedLive live saved nonce).old = live.old ∧
+      (nominatedLive live saved nonce).modern = live.modern ∧
+      (nominatedLive live saved nonce).session.batch = live.session.batch := ⟨rfl,rfl,rfl,rfl⟩
+
+theorem nominate_success {h : Handle check} {live : Live} {tip : Tip} {nonce : IO.Ref Unit} {s a b t}
+    (entry : TurnAccess h live s a)
+    (choice : Zcash.Experimental.NU8.Selection.nominate live.session.book = .ok tip)
+    (fresh : (IO.mkRef () : IO _) a = .ok nonce b)
+    (leave : TurnRelease h (nominatedLive live (ticket live.session.book tip) nonce) b t) :
+    ∃ choice, NU8Core.nominate h s = .ok (.ok choice) t ∧
+      Nominated (nominatedLive live (ticket live.session.book tip) nonce) (ticket live.session.book tip) choice ∧
+      choice.rank = tip.rank ∧ choice.required = (ticket live.session.book tip).required := by
+  have planned : plan live.session.book = .ok (ticket live.session.book tip) := by simp [plan,choice,Except.map]
+  let saved := ticket live.session.book tip
+  let choice : NU8Core.Ticket := ⟨nonce,tip.rank,saved.height,saved.required⟩
+  let turn : Live → IO (Live × Except Error NU8Core.Ticket) := fun st => do
+    match plan st.session.book with
+    | .error e => return (Live.forgetNomination st, .error (statusError e))
+    | .ok ticket =>
+      let nonce ← IO.mkRef ()
+      return ({st with session.saved := some ticket, nomination := some nonce},
+        .ok ⟨nonce,ticket.rank,ticket.height,ticket.required⟩)
+  have reached : turn live a = .ok (nominatedLive live saved nonce,.ok choice) b := by
+    unfold turn
+    simp only [planned]
+    exact bind_run fresh rfl
+  exact ⟨choice,withLive_success entry reached leave,⟨rfl,rfl,rfl⟩,rfl,rfl⟩
+
+/-- The reached nonce comparison, not an axiom about IO references. -/
+@[no_expose] def TicketAccess (choice : NU8Core.Ticket) (s t : World) : Prop :=
+  (BaseIO.toEIO (choice.nonce.ptrEq choice.nonce) : IO Bool) s = .ok true t
+
+theorem TicketAccess.ofNomination {prior : Live} {saved : Zcash.Experimental.NU8.Selection.Ticket}
+    {nonce : IO.Ref Unit} {choice : NU8Core.Ticket} {s t}
+    (chosen : Nominated (nominatedLive prior saved nonce) saved choice)
+    (same : (nonce.ptrEq nonce : IO Bool) s = .ok true t) :
+    TicketAccess choice s t := by
+  have key : nonce = choice.nonce := Option.some.inj chosen.2.1
+  cases key
+  exact same
+
+@[no_expose] def installedLive (live : Live) (book : Book) : Live :=
+  {Live.forgetNomination live with session.book := book}
+
+theorem installedLive_endpoints (live : Live) (book : Book) :
+    (installedLive live book).old = live.old ∧ (installedLive live book).modern = live.modern ∧
+      (installedLive live book).session.batch = live.session.batch := ⟨rfl,rfl,rfl⟩
+
+/-- Concrete owner observation: the only IO hypotheses are the actual
+    mutex acquisition, reference read and release, on this batch handle. -/
+@[no_expose] def AccountingRead (batch : Option NU8BatchOwner.Handle) (s t : World) (out : Accounting) : Prop :=
+  match batch with
+  | none => t = s ∧ out = ⟨.individual,0,0,0⟩
+  | some h => ∃ (a b : World) (state : NU8BatchOwner.State h.session h.cap),
+      (h.state.mutex.lock : IO Unit) s = .ok () a ∧
+      (BaseIO.toEIO h.state.ref.get : IO _) a = .ok state b ∧
+      (h.state.mutex.unlock : IO Unit) b = .ok () t ∧
+      out = ⟨authorizationOf state.mode,state.owner.issued.size,h.cap,state.owner.issued.size - state.rows.size⟩
+
+private theorem accounting_success {batch s t out} (reached : AccountingRead batch s t out) :
+    accounting batch s = .ok out t := by
+  cases batch with
+  | none => obtain ⟨rfl,rfl⟩ := reached; rfl
+  | some h =>
+    obtain ⟨a,b,state,locked,read,unlocked,rfl⟩ := reached
+    unfold accounting Std.Mutex.atomically
+    refine finally_ok (bind_run locked ?_) unlocked
+    let value (st : NU8BatchOwner.State h.session h.cap) : Accounting :=
+      ⟨authorizationOf st.mode,st.owner.issued.size,h.cap,st.owner.issued.size - st.rows.size⟩
+    change ((StateRefT'.get (m := IO) h.state.ref >>= fun st => pure (value st)) : IO _) a =
+      .ok (value state) b
+    exact bind_run (show StateRefT'.get (m := IO) h.state.ref a = .ok state b from read) rfl
+
+/-- The accounting read is a legal, non-updating turn of this very owner.
+Its linearized value is bounded by the owner states at entry and exit. -/
+theorem AccountingRead.owner {h : NU8BatchOwner.Handle} {s t out}
+    (read : AccountingRead (some h) s t out) (model : NU8BatchOwner.LockModel h) :
+    ∃ snap, (model.state s).Continues snap ∧ snap.Continues (model.state t) ∧
+      out.issued = snap.owner.issued.size ∧ out.cap = h.cap ∧
+      out.pending = snap.owner.issued.size - snap.rows.size := by
+  let value (st : NU8BatchOwner.State h.session h.cap) : Accounting :=
+    ⟨authorizationOf st.mode,st.owner.issued.size,h.cap,st.owner.issued.size - st.rows.size⟩
+  have ran : NU8BatchOwner.locked h (fun st => (value st,none)) s = .ok out t :=
+    accounting_success read
+  obtain ⟨snap,before,seen,after⟩ := model.atomic ran (fun _ => NU8BatchOwner.State.Transition.same)
+  cases seen
+  exact ⟨snap,before,after,rfl,rfl,rfl⟩
+
+theorem AccountingRead.individual {s t out} (read : AccountingRead none s t out) :
+    out.authorization = .individual ∧ out.issued = 0 ∧ out.cap = 0 ∧ out.pending = 0 := by
+  obtain ⟨_,rfl⟩ := read
+  exact ⟨rfl,rfl,rfl,rfl⟩
+
+theorem install_success {h : Handle check} {live : Live} {choice : NU8Core.Ticket}
+    {saved : Zcash.Experimental.NU8.Selection.Ticket} {spool reason s a b c d f g t budget capacity out charges}
+    (entry : TurnAccess h live s a) (nominated : Nominated live saved choice)
+    (identity : TicketAccess choice a b) (room : saved.required ≤ capacity.getD saved.required)
+    (opened : RecordsOpened spool reason b c)
+    (ran : publishM ((endpoint check live spool).validators (live.session.book.current.generation +
+      budget.getD saved.required)) live.session.book saved c = .ok out d)
+    (published : out.status = .published) (closed : discardSpool spool d = .ok () f)
+    (observed : AccountingRead live.session.batch f g charges)
+    (leave : TurnRelease h (installedLive live out.book) g t) :
+    ∃ result, NU8Core.install h choice budget capacity s = .ok (.ok result) t ∧
+      result.committed = true ∧ result.refusal = none ∧ result.progress = out.progress ∧
+      result.installed.state = out.book.current.active.image.phase ∧
+      result.installed.accounting = charges := by
+  have liveKey : live.liveTicket choice a = .ok (some saved) b := by
+    obtain ⟨savedEq,nonce,own⟩ := nominated
+    unfold Live.liveTicket
+    simp only [nonce]
+    refine bind_run identity ?_
+    simp only [savedEq,own,↓reduceIte]
+    rfl
+  have reached : withRecords (fun attempts reason =>
+      publishRecorded check live (budget.getD saved.required) attempts reason saved) b =
+      .ok (out,none) f :=
+    withRecords_success opened (publishRecorded_success ran published) closed
+  let path := out.book.current.active
+  let view : Observation := ⟨path.image.phase,(path.frames.head?.map (·.request.rank)).getD 0,
+    out.book.current.generation,charges,path.image.recent⟩
+  let result : Publication := ⟨true,none,out.progress,view,.notRequested⟩
+  have finished : finishInstall live out none f = .ok (installedLive live out.book,.ok result) g := by
+    unfold finishInstall selected snapshot
+    simp only [published,decide_true]
+    exact bind_run (bind_run (bind_run (accounting_success observed) rfl) rfl) rfl
+  have turn : installTurn check choice budget capacity live a =
+      .ok (installedLive live out.book,.ok result) g := by
+    unfold installTurn
+    refine bind_run liveKey ?_
+    simp only [Nat.not_lt.mpr room,↓reduceIte]
+    change EST.tryCatch (EST.bind _ _) _ b = _
+    simp only [EST.tryCatch,EST.bind,reached,finished]
+  exact ⟨result,withLive_success entry turn leave,rfl,rfl,rfl,rfl,rfl⟩
 
 end Zcash.Validator.NU8Worker

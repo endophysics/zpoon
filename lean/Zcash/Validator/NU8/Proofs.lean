@@ -1,5 +1,4 @@
-import Zcash.Validator.NU8
-import Zcash.Validator.NU8Worker
+import Zcash.Validator.NU8.Typed
 import Zcash.Runtime.NU8AcceptanceSessionOriginal
 import Zcash.Runtime.NU8SelectionSessionConcrete
 import Zcash.Runtime.NU8SessionMoneyAcceptanceOwner
@@ -35,11 +34,11 @@ theorem realize {p residual parent generation raw i} {profile : Selected p}
 /-- The exact observed one-edge call, including the mandatory accounting
 append. `deterministic` imposes individual or strict-audit operation. The
 batch direction consumes the owner but never assumes bad-event exclusion. -/
-theorem edge_complete {p residual parent generation raw i session live s deterministic}
+theorem edge_complete {p residual parent generation raw i session live s deterministic provisioned}
     {profile : Selected p} (source : Valid profile residual parent generation raw i)
     (effects : Effects p live)
     (work : NU8AcceptanceSession.WorkHost (concreteMeaning profile.keys residual) p
-      LocalDecision.check deterministic effects.refs parent generation raw i session s)
+      LocalDecision.check deterministic provisioned effects.refs parent generation raw i session s)
     (attempts : Report.Attempts) (execution : Option Historical.ExecutionConfig)
     (spool : ∀ row t, ObservedAt p (some LocalDecision.check) session (scope parent generation raw) s row t execution →
       live t → At (attempts.record row) t (fun accepted u => accepted = true ∧ live u))
@@ -61,5 +60,6 @@ export Zcash.Runtime.NU8Capacity.Selection (selector_worker_original_source_sess
 export NU8AcceptanceSession.RecordedSession (settledMoney)
 export Zcash.Runtime.NU8Capacity.Selection.SelectorSessionRun (individualMoney settlementFromCut)
 export Zcash.Validator.NU8Worker (validate_return install_return install_delivered)
+export Zcash.Validator.NU8.Opening (openGenesis_complete receive_complete)
 
 end Zcash.Validator.NU8.Proofs
