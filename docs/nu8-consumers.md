@@ -48,7 +48,10 @@ bound does not include local curve arithmetic.
 The [typed API](public-api.md#typed-experimental-validator) offers a separate
 source-to-execution direction. `Proofs.ofSourceRows` uses independent original
 Sapling and Action equations, including the selected message, encoding and
-proof revision. `realize` produces the selected evidence; `edge_complete`
+proof revision. For Actions, `NU8SourceAction.OriginalSource.run` derives
+the layout and adapter identity from ordered source rows and the original
+proof spans. Repeated occurrences are selected by position. `realize`
+produces the selected evidence; `edge_complete`
 produces the actual observed result. `runWorker_original_complete` and
 `selector_worker_concrete_source_session` consume the checked deployment,
 original historical prefix and finite command sources, including refusals.

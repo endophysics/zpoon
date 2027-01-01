@@ -118,6 +118,8 @@ experimental rules or the formal verifier to `import Zcash`.
   with a fresh nomination. `Publication.deliver` records output failure without
   changing the decision. `observe` reads the installed state and accounting.
 * `checkpoint` moves a live session into a single-use `openCut` capability.
+  Use `retained h rank` on the reopened handle to recover a checked ancestor
+  or a side tip. A rank alone cannot turn an unchecked notice into a tip.
   Old tickets and submissions cannot be resurrected by a rewind or by moving
   back to equal bytes. Close the handle or unused cut. This is process-local,
   not durable storage or fork choice over unseen blocks.
@@ -126,11 +128,22 @@ experimental rules or the formal verifier to `import Zcash`.
   strict audit can each cost credit. Audit of a later suffix does not certify
   earlier conditional ancestors. Separate malformed input, unsupported policy,
   quota, rejection, stale ownership and operational error from delivery status.
+  An unfunded strict group returns `.quota` before reservation. An invalid
+  historical Sapling signature or proof is a rejection, not a provider outage.
 
 The facade and stream selector use the same recorded `Selection.completeM`
 and `Selection.publishM` calls. `NU8Worker.validate_return` and `install_return`
 connect the typed decisions to those calls; `install_delivered` covers output.
-For the converse direction use [source sessions](nu8-consumers.md#one-selection-from-genesis-through-activation)
+For local original inputs, `Opening.openGenesis_complete` and
+`Opening.receive_complete` produce the live setup and receipt facts.
+`Proofs.validate_received_complete` takes these facts, the checked parent and
+an original candidate with capacity at the reached operations. It yields the
+actual `validate` result. `nominate_complete` and `install_complete` cover the
+selected replacement. `InstalledSource.receiveRetained` continues from that
+publication. `InstalledSource.debits`, `deterministicMoney` and
+`conditionalMoney` keep the same returned book and owner; the last result
+requires the lifetime bad-event exclusion, not just valid-input progress.
+See [source sessions](nu8-consumers.md#one-selection-from-genesis-through-activation)
 and [operating conditions](nu8-resources.md#capacity-on-the-streamed-workers).
 
 ## Route assurance

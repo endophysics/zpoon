@@ -620,7 +620,14 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
     module, boundary = _PUBLIC_TARGETS.get(target, (target, ()))
     legacy = _PUBLIC_LEGACY_PROOFS.get(target, LEGACY_PROOF_CLIENTS.get(target))
     if legacy == "Zcash.Validator.NU8.Proofs":
-        bridges = frozenset((legacy, "Zcash.Validator.NU8", "Zcash.Validator.NU8Core", "Zcash.Validator.NU8Worker"))
+        bridges = frozenset((
+            legacy,
+            "Zcash.Validator.NU8",
+            "Zcash.Validator.NU8Core",
+            "Zcash.Validator.NU8Worker",
+            "Zcash.Validator.NU8.Opening",
+            "Zcash.Validator.NU8.OpeningAccess",
+        ))
     elif legacy and legacy.startswith("Zcash.Runtime."):
         bridges = frozenset((legacy,))
     else:

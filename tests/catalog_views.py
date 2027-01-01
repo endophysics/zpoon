@@ -808,7 +808,15 @@ class CatalogViews(unittest.TestCase):
         view = catalog.semantic_inventory.view(self.catalog, catalog.view(self.catalog))
         operations = {row["id"]: row for row in view["operations"]}
         typed = operations["operation:validation:experimental-nu8-typed-session"]
-        self.assertFalse(typed["refinement"]["converse"]["claims"])
+        progress = {claim["declaration"]: claim["role"]
+                    for claim in typed["refinement"]["converse"]["claims"]}
+        for declaration, source, operation in (
+            ("validate_received_complete", "LocalSelectorCandidate", "validate"),
+            ("install_complete", "LocalSelectorReplacement", "install"),
+        ):
+            role = progress["Zcash.Validator.NU8.Proofs." + declaration]
+            self.assertIn("Zcash.Runtime.NU8Capacity.Selection." + source, role["source_predicates"])
+            self.assertEqual(role["executable_predicates"], ["Zcash.Validator.NU8Core." + operation])
         names = {claim["declaration"] for claim in typed["refinement"]["forward"]["claims"]}
         self.assertIn("Zcash.Validator.NU8Worker.validate_return", names)
         self.assertIn("Zcash.Validator.NU8Worker.install_return", names)
@@ -818,6 +826,8 @@ class CatalogViews(unittest.TestCase):
         self.assertEqual(edge["role"]["executable_predicates"],
                          ["Zcash.Runtime.NU8AttemptCapacity.observedWorker"])
         action = operations["operation:orchard:experimental-nu8-source-action-realization"]
+        self.assertIn("Zcash.Runtime.NU8SourceAction.OriginalSource.run",
+                      {claim["declaration"] for claim in action["refinement"]["converse"]["claims"]})
         self.assertIn("Zcash.Runtime.NU8SourceAction.trailing_proof_invalid",
                       {claim["declaration"] for claim in action["properties"]})
         phgr = operations["operation:primitives:phgr-final-reduction"]

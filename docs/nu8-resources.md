@@ -7,7 +7,10 @@ Neither changes block validity, provider deadlines, fork choice or deployment re
 ## Capacity on the streamed workers
 
 For local source completeness the schedule determines the selected work and
-record demand, including reached unsuccessful attempts. The host supplies
+record demand, including reached unsuccessful attempts. The provisioned
+vector is fixed before the reached work is priced. The selected chunks,
+mode and actual issued prefix bound the typed record and journal bytes; a
+successful wire result is not the input to that calculation. The host supplies
 capacity coverage, identifier room, actual read/write and append turns,
 reference/worker-pool service and, for batching, admitted entropy and a live
 funded owner. Supply these only at reached occurrences. Neither a ready-made
