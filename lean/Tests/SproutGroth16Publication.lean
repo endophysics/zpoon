@@ -1,5 +1,7 @@
 module
 
+import all Zcash.Runtime.Historical.BranchProbe
+import all Zcash.Runtime.Historical.JoinSplitSignatures
 import Zcash.Runtime.Historical.SproutPublication
 import Zcash.Runtime.Historical.AuthorizationMode
 
@@ -25,6 +27,12 @@ example : AuthorizationMode.retained ["--local-state-trees", "--local-sapling", 
     some ⟨.native, .fullLocal, {trees := true}, .standalone⟩ := rfl
 
 example : AuthorizationMode.select ["--local-sprout-groth16", "--compare-sprout-groth16"] = none := rfl
+
+-- The documented Pedersen CLI selects these exact owners, not the
+-- separate covered validator (which the Pedersen entrypoint rejects).
+example : route "local" ["--local-state-trees", "--local-coinbase-recovery", "--local-sapling",
+    "--local-action-authorization"] =
+    some (⟨.fullLocal, .fullLocal, { trees := true, recovery := true }, .native⟩, none, none) := rfl
 
 -- The ordinary worker exposes the decoded original interval and equation.
 example {p providers limit c x tx row} {ok : Checked c x}

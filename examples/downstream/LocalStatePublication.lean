@@ -129,7 +129,7 @@ theorem fresh_local_replay {p providers realize limit book key result}
 /-- The selected Pedersen worker publishes one fresh suffix. The exchange
 laws and return both use Pedersen outside the state materializer. -/
 theorem pedersen_joint_installation {p providers extended profile localSprout limit book key result}
-    (joint : providers.state = { trees := true, recovery := true, orchardRecovery := true, verdicts := true })
+    (joint : providers.state = { trees := true, recovery := true })
     (sprout : providers.localSprout = true)
     (laws : LocalIOExchanges p providers (replayBackend providers
       (withPedersenChecks none profile localSprout providers.receiptMode ∘
