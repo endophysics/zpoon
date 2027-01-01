@@ -2,7 +2,6 @@ module
 
 public import Zcash.Primitives.PHGR.Pairing
 public import Zcash.Primitives.PHGR.TargetField
-import Mathlib.Algebra.CharP.Algebra
 
 @[expose] public section
 
@@ -11,25 +10,6 @@ namespace Zcash.Primitives.PHGR
 open EthLib.Cryptography
 
 namespace Fq2
-
-def includeFq : Fq →+* Fq2 where
-  toFun := ofFq
-  map_zero' := rfl
-  map_one' := rfl
-  map_add' x y := by
-    apply Fp2.ext
-    · rfl
-    · change (0 : Fq) = 0 + 0
-      simp
-  map_mul' x y := by
-    change mk (x*y) 0 = mk x 0 * mk y 0
-    rw [mul_components]
-    change mk (x*y) 0 = mk (x*y - 0*0) (x*0 + 0*y)
-    simp
-
-@[simp] theorem includeFq_apply (x : Fq) : includeFq x = mk x 0 := rfl
-
-instance : CharP Fq2 q := charP_of_injective_ringHom includeFq.injective q
 
 private theorem includeFq_pow_q (x : Fq) : includeFq x ^ q = includeFq x := by
   rw [← map_pow]

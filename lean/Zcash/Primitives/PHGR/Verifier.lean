@@ -90,34 +90,50 @@ theorem ProofEquation.scalarValues {selected : SelectedKey} {inputs original}
     simp only [List.map_cons, Fr.toNat_ofNat_lt n (canonical n (by simp))]
     rw [ih (fun m mem => canonical m (List.mem_cons_of_mem _ mem))]
 
-def checkPair (pairs : List (G1 × G2)) (error : CheckError) : Except CheckError Unit :=
-  ensure (pairingProductCheck pairs = true) error
+@[inline] private def checkPairWith (test : List (G1 × G2) → Bool)
+    (pairs : List (G1 × G2)) (error : CheckError) : Except CheckError Unit :=
+  ensure (test pairs = true) error
 
-def checkEquations (key : VerifyingKey) (inputs : List Nat) (proof : Proof) : Except CheckError Unit := do
-  checkPair (commitmentAPairs key proof) .commitmentA
-  checkPair (commitmentBPairs key proof) .commitmentB
-  checkPair (commitmentCPairs key proof) .commitmentC
+@[no_expose] def checkPair := checkPairWith pairingProductCheck
+
+@[inline] private def checkEquationsWith (test : List (G1 × G2) → Bool)
+    (key : VerifyingKey) (inputs : List Nat) (proof : Proof) : Except CheckError Unit := do
+  checkPairWith test (commitmentAPairs key proof) .commitmentA
+  checkPairWith test (commitmentBPairs key proof) .commitmentB
+  checkPairWith test (commitmentCPairs key proof) .commitmentC
   let aWithInputs := proof.a.add (inputCommitment key inputs)
-  checkPair (divisibilityPairs key proof aWithInputs) .divisibility
-  checkPair (consistencyPairs key proof aWithInputs) .consistency
+  checkPairWith test (divisibilityPairs key proof aWithInputs) .divisibility
+  checkPairWith test (consistencyPairs key proof aWithInputs) .consistency
+
+@[no_expose] def checkEquations := checkEquationsWith pairingProductCheck
 
 private theorem checkEquations_iff {key inputs proof} :
     checkEquations key inputs proof = .ok () ↔ VerifierEquation key inputs proof := by
-  simp [checkEquations, VerifierEquation, checkPair, bind_unit_ok_iff, ensure_ok_iff,
-    pairingProductCheck_eq_true]
+  simp [checkEquations, checkEquationsWith, VerifierEquation, checkPairWith, bind_unit_ok_iff,
+    ensure_ok_iff, pairingProductCheck_eq_true]
+
+@[inline] private def checkProofWith (test : VerifyingKey → List Nat → Proof → Except CheckError Unit)
+    (selected : SelectedKey) (inputs : List Nat) (proof : ByteArray) : Except CheckError Unit :=
+  if inputs.length = selected.key.ic.length then
+    if inputs.all (fun n => decide (n < r)) then
+      match decodeProof proof with
+      | .error e => .error (.proof e)
+      | .ok admitted => test selected.key inputs admitted.point
+    else .error .scalar
+  else .error .arity
 
 /-- `ProofVerifier::Strict` at zcashd `0512e9eb00f97172346e0fac854625d59771e4f7`
 calls `r1cs_ppzksnark_online_verifier_strong_IC`: no missing or excess primary
 scalars, and no explicitly supplied constant. Reject unreduced integers before
 any cast. -/
-def checkProof (selected : SelectedKey) (inputs : List Nat) (proof : ByteArray) : Except CheckError Unit :=
-  if inputs.length = selected.key.ic.length then
-    if inputs.all (fun n => decide (n < r)) then
-      match decodeProof proof with
-      | .error e => .error (.proof e)
-      | .ok admitted => checkEquations selected.key inputs admitted.point
-    else .error .scalar
-  else .error .arity
+@[no_expose] def checkProof := checkProofWith checkEquations
+
+/-- Executable reference for the same wire admission and ordered checks,
+using the original binary final exponentiation. -/
+@[no_expose] def checkProofReference := checkProofWith (checkEquationsWith pairingProductReference)
+
+theorem checkProof_eq_reference : checkProof = checkProofReference :=
+  congrArg (fun test => checkProofWith (checkEquationsWith test)) pairingProductCheck_eq_reference
 
 theorem checkProof_iff {selected : SelectedKey} {inputs original} :
     checkProof selected inputs original = .ok () ↔ ProofEquation selected inputs original := by
@@ -132,9 +148,9 @@ theorem checkProof_iff {selected : SelectedKey} {inputs original} :
   by_cases arity : inputs.length = phgrArity
   · by_cases canonical : inputs.all (fun n => decide (n < r)) = true
     · cases h : decodeProof original with
-      | error error => simp [checkProof, selected.arity, arity, canonical, h]
-      | ok proof => simp [checkProof, selected.arity, arity, canonical, h, checkEquations_iff]
-    · simp [checkProof, selected.arity, arity, canonical]
-  · simp [checkProof, selected.arity, arity]
+      | error error => simp [checkProof, checkProofWith, selected.arity, arity, canonical, h]
+      | ok proof => simp [checkProof, checkProofWith, selected.arity, arity, canonical, h, checkEquations_iff]
+    · simp [checkProof, checkProofWith, selected.arity, arity, canonical]
+  · simp [checkProof, checkProofWith, selected.arity, arity]
 
 end Zcash.Primitives.PHGR
