@@ -407,12 +407,24 @@
       "properties": {
         "id": {"$ref": "#/$defs/id"},
         "owner": {"type": "string", "minLength": 1},
-        "status": {"enum": ["unresolved", "resolved"]},
+        "status": {"enum": ["unresolved", "resolved", "locally-resolved", "out-of-scope"]},
         "scope": {"type": "string", "minLength": 1},
         "source": {"type": "string", "minLength": 1},
         "issue": {"type": "string", "minLength": 1, "description": "Optional HTTP(S) URL or repository-relative file; explanatory text belongs in rationale."},
-        "rationale": {"type": "string", "minLength": 1}
-      }
+        "rationale": {"type": "string", "minLength": 1},
+        "decision": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "path"],
+          "properties": {
+            "id": {"type": "string", "minLength": 1},
+            "path": {"type": "string", "minLength": 1}
+          }
+        }
+      },
+      "if": {"properties": {"status": {"const": "locally-resolved"}}},
+      "then": {"required": ["decision"]},
+      "else": {"not": {"required": ["decision"]}}
     }
   }
 }

@@ -52,7 +52,12 @@ THEOREM_ROLE_DIRECTIONS = {
 }
 OBLIGATION_SUPPORT = {"implemented", "partial", "unknown", "excluded"}
 OPERATION_SUPPORT = {"implemented", "partial", "unknown"}
-DISCREPANCY_STATUSES = {"unresolved", "resolved"}
+DISCREPANCY_SECTIONS = {
+    "unresolved": "Open discrepancies",
+    "resolved": "Resolved discrepancies",
+    "locally-resolved": "Local authority decisions",
+    "out-of-scope": "Unselected deployment decisions",
+}
 EXECUTOR_KINDS = {"lean", "native"}
 ASSURANCE_EXPECTED_ORIGINS = {
     "reviewed_requirement", "independent_model", "fixed_vector", "actual_oracle_observation",
@@ -1099,7 +1104,27 @@ def _validate_model_links(
     }
     for discrepancy in discrepancies:
         _require(isinstance(discrepancy.get("owner"), str) and discrepancy["owner"], f"discrepancy {discrepancy.get('id')} has no owner", errors)
-        _require(discrepancy.get("status") in DISCREPANCY_STATUSES, f"discrepancy {discrepancy.get('id')} has invalid status", errors)
+        label = f"discrepancy {discrepancy.get('id')}"
+        status = discrepancy.get("status")
+        _require(isinstance(status, str) and status in DISCREPANCY_SECTIONS,
+                 f"{label} has invalid status", errors)
+        selection = discrepancy.get("decision")
+        if status == "locally-resolved":
+            if not isinstance(selection, dict) or set(selection) != {"id", "path"}:
+                errors.append(f"{label} lacks a local authority decision")
+            else:
+                path = _relative_path(root, selection["path"], f"{label} local decision", errors)
+                if path is not None:
+                    decision = _read_json(path)
+                    identifier = selection["id"]
+                    _require(isinstance(identifier, str) and identifier and isinstance(decision, dict)
+                             and decision.get("id") == identifier,
+                             f"{label} local decision identity does not match: {path.name}", errors)
+                    if isinstance(decision, dict) and isinstance(identifier, str) and not identifier.startswith("decision:"):
+                        _require(decision.get("status") == "approved_compatibility_decision",
+                                 f"{label} local decision is not an approved compatibility decision: {path.name}", errors)
+        else:
+            _require("decision" not in discrepancy, f"{label} may only bind a decision when locally resolved", errors)
         for field in ("scope", "source", "rationale"):
             _require(isinstance(discrepancy.get(field), str) and discrepancy[field], f"discrepancy {discrepancy.get('id')} lacks {field}", errors)
         if "issue" in discrepancy:
@@ -1509,7 +1534,8 @@ def graph(catalog: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
         for upgrade in _effective_upgrades(scenario["upgrades"], canonical_upgrades):
             edge(scenario["id"], upgrade_node(upgrade), "scenario_applicability")
     for discrepancy in catalog["discrepancies"]:
-        node(discrepancy["id"], "discrepancy", status=discrepancy["status"], issue=discrepancy.get("issue"))
+        node(discrepancy["id"], "discrepancy", status=discrepancy["status"],
+             issue=discrepancy.get("issue"), decision=discrepancy.get("decision"))
     for rule in catalog["rules"]:
         rule_id = rule["id"]
         node(rule_id, "rule", owner=rule["owner"], domain=rule["domain"])

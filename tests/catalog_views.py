@@ -3,7 +3,6 @@
 from __future__ import annotations
 import json
 from pathlib import Path
-import re
 import shutil
 import sys
 import tempfile
@@ -390,27 +389,36 @@ class CatalogViews(unittest.TestCase):
 
     def test_discrepancy_rendering_keeps_statuses_and_usable_references(self) -> None:
         rendered = zpoon.render_docs(self.catalog, None)
-        open_section, resolved_section = rendered.split("## Open discrepancies", 1)[1].split(
-            "## Resolved discrepancies", 1
-        )
+        def section(title):
+            return rendered.split(f"## {title}\n", 1)[1].split("\n## ", 1)[0]
+
+        open_section = section("Open discrepancies")
+        resolved_section = section("Resolved discrepancies")
+        local_section = section("Local authority decisions")
         self.assertNotIn("discrepancy:ironwood-coinbase-accounting", open_section)
         self.assertIn("discrepancy:ironwood-coinbase-accounting", resolved_section)
+        self.assertIn("https://github.com/zcash/zips/issues/1456", resolved_section)
+        self.assertIn("- `discrepancy:nu6-direct-output-multiplicity`: ZIP 207 Revision 1", resolved_section)
+        for entry in self.catalog["discrepancies"]:
+            if entry["status"] == "locally-resolved":
+                self.assertIn(entry["id"], local_section)
+                self.assertNotIn(entry["id"], open_section + resolved_section)
+                decision = ROOT / entry["decision"]["path"]
+                self.assertIn(f"[Local decision](../{entry['decision']['path']})", local_section)
+                self.assertTrue(decision.is_file())
         self.assertIn(
             "[`discrepancy:nu61-predecessor-debit-order`](https://github.com/zcash/zips/issues/1418)",
-            open_section,
+            local_section,
         )
-        targets = re.findall(r"\]\(([^)\n]+)\)", open_section + resolved_section)
-        self.assertCountEqual(targets, [
-            "../decisions/historical-short-window.json",
-            "https://github.com/zcash/zips/issues/1418",
-            "https://github.com/zcash/zips/issues/1418#issuecomment-6469247120",
-            "https://github.com/zcash/zips/issues/1456",
-        ])
-        relative, = [target for target in targets if target.startswith("../")]
-        decision = (zpoon.DOC.parent / relative).resolve()
-        self.assertEqual(decision, ROOT / "decisions/historical-short-window.json")
-        self.assertTrue(decision.is_file())
-        self.assertIn("- `discrepancy:nu6-direct-output-multiplicity`: ZIP 207 Revision 1", resolved_section)
+        self.assertIn("https://github.com/zcash/zips/issues/1418#issuecomment-6469247120", local_section)
+        self.assertIn("(../decisions/historical-short-window.json)", local_section)
+        self.assertIn("[Local decision](../decisions/historical-short-history-difficulty.json)", local_section)
+        funding_id = "discrepancy:nu8-funding-removal-selection"
+        if "## Unselected deployment decisions" in rendered:
+            self.assertIn(funding_id, section("Unselected deployment decisions"))
+            self.assertNotIn(funding_id, local_section + open_section + resolved_section)
+        else:
+            self.assertIn(funding_id, local_section)
 
     def test_rendered_views_do_not_invent_observation_status(self) -> None:
         rendered = catalog.rendered_views(self.catalog)

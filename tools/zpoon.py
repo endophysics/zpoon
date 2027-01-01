@@ -324,7 +324,11 @@ def _discrepancy_line(entry: dict) -> str:
         if not catalog.is_external_issue(target):
             target = quote(Path(os.path.relpath(ROOT / target, DOC.parent)).as_posix())
         label = f"[{label}]({target})"
-    return f"- {label}: {entry['rationale']}"
+    disposition = ""
+    if decision := entry.get("decision"):
+        target = quote(Path(os.path.relpath(ROOT / decision["path"], DOC.parent)).as_posix())
+        disposition = f" [Local decision]({target})."
+    return f"- {label}: {entry['rationale']}{disposition}"
 
 
 def render_docs(model: dict, report: Path | None) -> str:
@@ -383,22 +387,12 @@ def render_docs(model: dict, report: Path | None) -> str:
         for row in replay:
             details = row["detail"]
             lines.append(f"| {row['scenario']} | {details['lastHeight']} | `{details['lastBlockHash']}` |")
-    unresolved = sorted(
-        (issue for issue in model["discrepancies"] if issue["status"] == "unresolved"),
-        key=lambda issue: issue["id"],
-    )
-    lines += ["", "## Open discrepancies", ""]
-    if unresolved:
-        lines.extend(map(_discrepancy_line, unresolved))
-    else:
-        lines.append("- None.")
-    resolved = sorted(
-        (issue for issue in model["discrepancies"] if issue["status"] == "resolved"),
-        key=lambda issue: issue["id"],
-    )
-    if resolved:
-        lines += ["", "## Resolved discrepancies", ""]
-        lines.extend(map(_discrepancy_line, resolved))
+    for status, title in catalog.DISCREPANCY_SECTIONS.items():
+        entries = sorted((entry for entry in model["discrepancies"] if entry["status"] == status),
+                         key=lambda entry: entry["id"])
+        if entries or status == "unresolved":
+            lines += ["", f"## {title}", ""]
+            lines.extend(map(_discrepancy_line, entries) if entries else ["- None."])
     lines.extend(semantic_inventory.render(model))
     return "\n".join(lines) + "\n"
 
