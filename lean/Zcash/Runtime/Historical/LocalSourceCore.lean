@@ -31,8 +31,8 @@ structure TransitionCore (sdk : Ed25519Deployment) (parent : State) (input : Inp
     (completion : Completion) (child : State) : Prop where
   preparation : Preparation parent input scope
   era : sdk.supports scope.prepared.era = true
-  sproutSource : SproutConstruction.PlanSource scope sprout
-  writerParent : SproutWriterParent scope sprout
+  sproutFrontiers : SproutConstruction.FrontierSource scope.prepared.before.sprout
+    (SproutSource.fromOriginal scope.commitments.projection) sprout
   sproutTree : completion.sprout = sprout.current
   sproutTrace : completion.trace = sprout.trace
   sapling : WorkerCompletion.SaplingSource (treeInterpreters Sha256.hash Blake2b256.hash)
@@ -50,6 +50,16 @@ theorem TransitionCore.fold {sdk parent input scope sprout completion child}
     (core : TransitionCore sdk parent input scope sprout completion child) :
     SourcePreparedFold scope.prepared.before scope.prepared.block scope.prepared :=
   core.preparation.original.binding.1.symm ▸ core.preparation.original.binding.2.1.symm ▸ core.preparation.fold
+
+/-- The operational Sprout plan is derived, not supplied by the source. -/
+theorem TransitionCore.sproutSource {sdk parent input scope sprout completion child}
+    (core : TransitionCore sdk parent input scope sprout completion child) :
+    SproutConstruction.PlanSource scope sprout :=
+  core.sproutFrontiers.planSource core.preparation.original core.fold
+
+theorem TransitionCore.writerParent {sdk parent input scope sprout completion child}
+    (core : TransitionCore sdk parent input scope sprout completion child) : SproutWriterParent scope sprout :=
+  sproutWriterParent_of_frontiers core.sproutFrontiers
 
 /-- A historical adapter on another supported branch can realize the exact
 same trees and original scoped history without any assertion about its
