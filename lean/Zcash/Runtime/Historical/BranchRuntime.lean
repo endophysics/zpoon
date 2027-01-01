@@ -6,6 +6,11 @@ public import Zcash.Runtime.Historical.Protocol
 public import Zcash.Runtime.Historical.BranchAttemptReport
 public import Zcash.Runtime.Historical.JoinSplitSignatures
 public import Zcash.Runtime.Historical.JoinSplitProofs
+public import Zcash.Runtime.Historical.HashBackend
+public import Zcash.Runtime.Historical.ExecutionConfig
+public import Zcash.Runtime.Historical.StateOperations
+public import Zcash.Validation.Historical.ConcretePedersen
+public import Zcash.Validation.Historical.SinsemillaExchange
 public import Zcash.Runtime.Historical.History
 public import Zcash.Runtime.Historical.ScriptTrace
 public import Zcash.Runtime.Historical.SaplingTree
@@ -34,6 +39,24 @@ public structure Providers where
   joinSplitSignatures : Option JoinSplitPlan.LocalSignatureMode := none
   localSapling : Option SaplingGroth16.Keys := none
   sproutGroth16 : JoinSplitPlan.Groth16Route := .native
+  execution : Option ExecutionConfig := none
+  sproutPhgr : JoinSplitPlan.PhgrRoute := .native
+
+@[expose] public def Providers.proofs (p : Providers) : JoinSplitPlan.ProofRoute :=
+  ⟨p.sproutGroth16, p.sproutPhgr⟩
+
+/-- Fail closed if a selected owner is paired with an inconsistent set of
+acquired keys, authorizers or execution switches. The legacy diagnostics
+and challenge switches are not execution profiles. -/
+@[expose] public def Providers.readyFor (p : Providers)
+    (mode : Zcash.Validation.Historical.Ironwood.ProofMode) (config : ExecutionConfig) : Bool :=
+  p.localHash && p.localSapling.isSome && mode == config.authorization.action &&
+    p.script.hash.isSome && p.script.verify.isSome && p.scriptChallenge.isNone &&
+    p.state == config.authorization.state && p.sproutGroth16.mode == config.authorization.sproutGroth16 &&
+    p.sproutPhgr.mode == config.authorization.sproutPhgr &&
+    match p.joinSplitSignatures with
+    | some (.standalone sdk) => decide (sdk = config.deployment)
+    | _ => false
 
 /-- Both standalone and NU8 prefix/replacement workers select the historical
     Action checker before preparing the parent-specific receipt inventory. -/
@@ -102,19 +125,62 @@ public theorem blakeExchange_concrete {p : Providers} {trace requests}
     (blakeExchange p trace requests).run = pure (.ok (ConcreteBlake.exchange requests)) := by
   simp [blakeExchange, mode]
 
+@[expose] public def produceFailure : LocalState.Error → Failure
+  | .sapling job (.note index stop) => .localRecovery (.sapling job index stop)
+  | .ironwood job (.note index stop) => .localRecovery (.ironwood job index stop)
+  | .orchard job (.note index stop) => .localRecovery (.orchard job index stop)
+  | .header _ (.equihash .unsupportedProfile) => .provider
+  | .commitment _ .mismatch => .prepare .headerCommitment
+  | error => .finish error.validation
+
+@[expose] public def localPlan (p : Providers) (mode : Zcash.Validation.Historical.Ironwood.ProofMode)
+    (scope : MixedBlockValidation.Prepared) : LocalState.Plan :=
+  ⟨p.state, mode.receiptMode p.localSapling.isSome, scope⟩
+
+@[expose] public def localResidual (p : Providers) (plan : LocalState.Plan) (rows : List Receipt) :
+    Except Failure (List Receipt) := do
+  let jobs := plan.residualJobs
+  let proofs ← (p.proofs.normalize plan.scope
+    (JoinSplitSignatures.wireJobs p.joinSplitSignatures jobs) rows).mapError
+      (Failure.finish ∘ MixedBlockValidation.Error.joinSplitInputs)
+  match p.joinSplitSignatures with
+  | none => pure proofs
+  | some option => (MixedBlockValidation.localSignatureReceipts option plan.scope proofs jobs).mapError .finish
+
+/-- Produce against the newly prepared parent, then reconstruct the exact
+internal receipt order. In particular no cached normalized row on a retained
+edge authorizes the new occurrence. -/
+@[expose] public def localRows (p : Providers) (mode : Zcash.Validation.Historical.Ironwood.ProofMode)
+    (scope : MixedBlockValidation.Prepared) (rows : List Receipt) : Except Failure (List Receipt) := do
+  let some config := p.execution | throw .provider
+  unless config.supportsEra scope.prepared.era && p.readyFor mode config do throw .provider
+  let plan := localPlan p mode scope
+  let produced ← plan.produce.mapError produceFailure
+  let residual ← localResidual p plan rows
+  let packet ← (plan.materialize produced residual).mapError (Failure.finish ∘ LocalState.Error.validation)
+  return packet.receipts
+
+/-- The state producer owns the Script trace; there is no mutable native
+capture to inspect or retire. The normal finisher rechecks all receipts. -/
+@[expose] public def localExchanges (job : Nat) (rows : List Receipt) : Exchanges Transport :=
+  ⟨fun req => pure (ConcreteBlake.exchange req), fun call req => pure (ConcreteBlake.historyExchange call req),
+    fun req => pure (ConcreteSinsemilla.exchange req), fun req => pure (ConcretePedersen.exchange req),
+    job, rows, fun _ => pure ()⟩
+
+@[expose] public def localAuthorize (p : Providers) (mode : Zcash.Validation.Historical.Ironwood.ProofMode)
+    (job : Nat) (scope : MixedBlockValidation.Prepared) (rows : List Receipt) : Transport (Exchanges Transport) :=
+  ExceptT.mk (pure ((localRows p mode scope rows).map (localExchanges job)))
+
 public def backend (p : Providers)
     (mode : Zcash.Validation.Historical.Ironwood.ProofMode := .native) : IO (Backend Transport) := do
   let job ← p.sequence.modifyGet fun n => (n + 1, n + 1)
   let trace ← IO.mkRef []
-  let sha := fun requests => ExceptT.mk do
-    match ← (LegacyIdentity.exchange p.sha trace requests).run with
-    | .error .transportLimit => return .error Failure.resource
-    | .error _ => return .error .provider
-    | .ok replies => return .ok replies
+  let sha := HashBackend.shaExchange (fun | .transportLimit => Failure.resource | _ => .provider)
+    (if p.execution.isSome then .local else .native) p.sha trace
   let blake := blakeExchange p trace
   let authorize : MixedBlockValidation.Prepared → List Receipt → Transport (Exchanges Transport) := fun scope receipts => do
     let jobs := externalJobs p.state (jobs p scope mode)
-    let receipts ← ExceptT.mk (pure ((p.sproutGroth16.normalize scope
+    let receipts ← ExceptT.mk (pure ((p.proofs.normalize scope
       (JoinSplitSignatures.wireJobs p.joinSplitSignatures jobs) receipts).mapError
         (Failure.finish ∘ MixedBlockValidation.Error.joinSplitInputs)))
     let receipts ← match p.joinSplitSignatures with
@@ -153,12 +219,15 @@ public def backend (p : Providers)
     return (⟨script.exchange blake, fun call req => liftM (history rounds call req),
       fun req => liftM (p.note.exchange none req), fun req => liftM (SaplingTree.exchange p.sapling none req),
       noteJob, checked, inspect⟩ : Exchanges Transport)
-  return ⟨sha, blake, authorize, job⟩
+  return ⟨sha, blake, if p.execution.isSome then localAuthorize p mode job else authorize, job⟩
 
 private def reportLocal {c x} (p : Providers) (mode : Zcash.Validation.Historical.Ironwood.ProofMode)
     (accepted : Checked c x) : IO Unit :=
-  traceAttempt mode p.sproutGroth16.mode p.joinSplitSignatures (stateFields p.state)
-    (fun jobs => p.sproutGroth16.mode.wireJobs
+  traceAttempt mode p.sproutGroth16.mode p.sproutPhgr.mode p.joinSplitSignatures
+    (stateFields p.state ++ p.execution.toList.flatMap fun config =>
+      [("executionProfile", .str config.name), ("shaMode", .str config.hashMode.name),
+       ("blakeMode", .str config.hashMode.name), ("joinSplitSignatureDeployment", .str config.deploymentName)])
+    (fun jobs => p.proofs.wireJobs
       (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state jobs))) c accepted
 
 /-- Apply an opt-in checked exchange realization without replacing the live
@@ -280,6 +349,8 @@ public def code : Failure → String
   | .finish (.joinSplitInputs (.localSignatureInvalid ..)) => "joinsplit-signature"
   | .finish (.joinSplitInputs (.localGroth16Invalid ..)) => "sprout-groth16"
   | .finish (.joinSplitInputs (.localGroth16Disagreement ..)) => "sprout-groth16-disagreement"
+  | .finish (.joinSplitInputs (.localPhgrInvalid ..)) => "sprout-phgr"
+  | .finish (.joinSplitInputs (.localPhgrDisagreement ..)) => "sprout-phgr-disagreement"
   | .finish (.joinSplitInputs _) => "joinsplit-inputs"
   | .finish (.ironwoodRecovery _) => "ironwood-recovery-provider"
   | .finish (.noteTreeTransport _) | .finish (.saplingTreeTransport _) | .finish (.historyTransport _) => "provider"

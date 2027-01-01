@@ -22,6 +22,10 @@ def setup (legacyPath pqPath binarySha256 lockSha256 lockFile : String) (trace :
   return ⟨← ScriptBackend.Backend.create legacyPath script,
     ⟨pqPath, ⟨binarySha256, lockSha256⟩, lockFile, trace, mode⟩⟩
 
+def setupLocal : IO Backends := do
+  return ⟨← ScriptBackend.Backend.create "" ScriptLocal.combined,
+    ⟨"", ⟨"", ""⟩, "", false, ← V7PQ.fullLocalMode⟩⟩
+
 def stop (b : Backends) : IO Unit := b.legacy.stop
 
 inductive CollectFailure where

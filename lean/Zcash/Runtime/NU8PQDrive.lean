@@ -16,27 +16,9 @@ open Zcash.Experimental.NU8.Resources
 open Lean
 open Zcash.Runtime.WireV7.Transport
 
-private def hashEffect (backend : V7PQ.Backend) (id : String) (h : PQ.Header)
-    (site : PQ.VM.Site) (double : Bool) (input : ByteArray) : V7PQ.Driver ByteArray := do
-  let .ok bound := V7PQ.binding id h site | throw "association"
-  let request := Json.mkObj [("binding", bound),
-    ("operation", .str (if double then "hash256" else "sha256")), ("input", V7PQ.hex input)]
-  let .ok output := decodeHex (← V7PQ.exchange backend request "output") | throw "malformed"
-  unless output.size == 32 do throw "malformed"
-  pure output
+private abbrev hashEffect := V7PQ.hashEffect
 
-private def verifyEffect (backend : V7PQ.Backend) (id : String) (h : PQ.Header)
-    (site : PQ.VM.Site) (key signature : ByteArray) : V7PQ.Driver Bool := do
-  let .ok bound := V7PQ.binding id h site | throw "association"
-  match backend.mode with
-  | .native => do
-    let request := Json.mkObj [("binding", bound), ("operation", .str "verify"),
-      ("key", V7PQ.hex key), ("signature", V7PQ.hex signature),
-      ("message", V7PQ.hex h.input.message.val), ("context", V7PQ.hex h.ctx)]
-    let .ok accepted := (← V7PQ.exchange backend request "accepted").getBool? | throw "malformed"
-    pure accepted
-  | .localBonsai _ =>
-    pure (PQ.Bonsai.verify PQ.Bonsai.concrete key h.input.message.val h.ctx signature)
+private abbrev verifyEffect := V7PQ.verifyEffect
 
 /-- World-indexed execution graph for the recursive driver. -/
 private inductive Exec (backend : V7PQ.Backend) (id : String) (h : PQ.Header) :
@@ -76,20 +58,6 @@ private inductive Exec (backend : V7PQ.Backend) (id : String) (h : PQ.Header) :
       Exec backend id h (.verify site key sig resume) calls world result
         (.verify site key sig accepted :: events) stop
 
-private theorem driver_assoc {α β γ : Type} (x : V7PQ.Driver α)
-    (f : α → V7PQ.Driver β) (g : β → V7PQ.Driver γ) :
-    ((x >>= f) >>= g) = (x >>= fun a => f a >>= g) := by
-  funext world
-  change EST.bind (EST.bind x.run (ExceptT.bindCont f)) (ExceptT.bindCont g) world =
-    EST.bind x.run (ExceptT.bindCont (fun a => f a >>= g)) world
-  unfold EST.bind
-  cases x.run world with
-  | error => rfl
-  | ok r =>
-    cases r with
-    | error => rfl
-    | ok a => rfl
-
 private theorem hash_factor (backend : V7PQ.Backend) (id : String) (h : PQ.Header)
     (site : PQ.VM.Site) (double : Bool) (input : ByteArray)
     (resume : ByteArray → PQ.VM.Plan) (calls : Array PQ.Receipt)
@@ -101,19 +69,6 @@ private theorem hash_factor (backend : V7PQ.Backend) (id : String) (h : PQ.Heade
             (calls.push (V7PQ.receipt h (.hash site double input output))) : V7PQ.Driver _).run world := by
   rw [V7PQ.drive.eq_def]
   simp only [eq, ↓reduceIte]
-  unfold hashEffect
-  cases hb : V7PQ.binding id h site with
-  | error e => rfl
-  | ok bound =>
-    apply congrArg (fun (x : V7PQ.Driver _) => x.run world)
-    rw [driver_assoc]
-    apply bind_congr
-    intro reply
-    cases hx : decodeHex reply with
-    | error e => simp only; rfl
-    | ok output =>
-      simp only
-      split <;> rfl
 
 private theorem verify_factor (backend : V7PQ.Backend) (id : String) (h : PQ.Header)
     (site : PQ.VM.Site) (key sig : ByteArray)
@@ -126,20 +81,6 @@ private theorem verify_factor (backend : V7PQ.Backend) (id : String) (h : PQ.Hea
             (calls.push (V7PQ.receipt h (.verify site key sig accepted))) : V7PQ.Driver _).run world := by
   rw [V7PQ.drive.eq_def]
   simp only [eq, ↓reduceIte]
-  unfold verifyEffect
-  cases hb : V7PQ.binding id h site with
-  | error e => rfl
-  | ok bound =>
-    cases hm : backend.mode with
-    | localBonsai identity => rfl
-    | native =>
-      apply congrArg (fun (x : V7PQ.Driver _) => x.run world)
-      rw [driver_assoc]
-      apply bind_congr
-      intro reply
-      cases hx : reply.getBool? with
-      | error e => rfl
-      | ok accepted => rfl
 
 private theorem exec_erases {backend id h plan calls world result events stop}
     (run : Exec backend id h plan calls world result events stop) :
@@ -191,41 +132,46 @@ private theorem exec_erases {backend id h plan calls world result events stop}
 private theorem hash_width {backend id h site double input world output after}
     (effect : (hashEffect backend id h site double input).run world = .ok (.ok output) after) :
     output.size = 32 := by
-  unfold hashEffect at effect
-  cases hb : V7PQ.binding id h site with
-  | error e => simp only [hb] at effect; cases effect
-  | ok bound =>
-    simp only [hb] at effect
-    generalize hx : (V7PQ.exchange backend
-      (Json.mkObj [("binding", bound), ("operation", .str (if double then "hash256" else "sha256")),
-        ("input", V7PQ.hex input)]) "output").run world = result
-    cases result with
-    | error e w =>
-      change EST.bind _ _ _ = _ at effect
-      unfold EST.bind at effect
-      unfold ExceptT.run at hx
-      rw [hx] at effect
-      cases effect
-    | ok r w =>
-      cases r with
-      | error e =>
+  unfold hashEffect V7PQ.hashEffect at effect
+  cases localHash : backend.mode.localHash with
+  | true =>
+    simp only [localHash, ↓reduceIte] at effect
+    cases effect
+    exact (V7PQ.localDigest double input).property
+  | false =>
+    simp only [localHash, Bool.false_eq_true, ↓reduceIte] at effect
+    cases hb : V7PQ.binding id h site with
+    | error e => simp only [hb] at effect; cases effect
+    | ok bound =>
+      simp only [hb] at effect
+      generalize hx : (V7PQ.exchange backend (V7PQ.hashRequest bound double input) "output").run world = result
+      cases result with
+      | error e w =>
         change EST.bind _ _ _ = _ at effect
         unfold EST.bind at effect
         unfold ExceptT.run at hx
         rw [hx] at effect
         cases effect
-      | ok reply =>
-        change EST.bind _ _ _ = _ at effect
-        unfold EST.bind at effect
-        unfold ExceptT.run at hx
-        rw [hx] at effect
-        cases hd : decodeHex reply with
-        | error e => simp only [ExceptT.bindCont, hd] at effect; cases effect
-        | ok data =>
-          simp only [ExceptT.bindCont, hd] at effect
-          split at effect
-          · cases effect; exact (beq_iff_eq).mp ‹(_ == _) = true›
-          · cases effect
+      | ok r w =>
+        cases r with
+        | error e =>
+          change EST.bind _ _ _ = _ at effect
+          unfold EST.bind at effect
+          unfold ExceptT.run at hx
+          rw [hx] at effect
+          cases effect
+        | ok reply =>
+          change EST.bind _ _ _ = _ at effect
+          unfold EST.bind at effect
+          unfold ExceptT.run at hx
+          rw [hx] at effect
+          cases hd : decodeHex reply with
+          | error e => simp only [ExceptT.bindCont, hd] at effect; cases effect
+          | ok data =>
+            simp only [ExceptT.bindCont, hd] at effect
+            split at effect
+            · cases effect; exact (beq_iff_eq).mp ‹(_ == _) = true›
+            · cases effect
 
 private theorem exec_consumed {backend id h plan calls world result events stop}
     (run : Exec backend id h plan calls world result events stop) :

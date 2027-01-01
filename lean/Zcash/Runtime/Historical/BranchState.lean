@@ -1,23 +1,12 @@
 module
 
 public import Zcash.Runtime.Historical.BranchRuntime
-public import Zcash.Runtime.Historical.StateOperations
-public import Zcash.Validation.Historical.ConcretePedersen
-public import Zcash.Validation.Historical.SinsemillaExchange
 
 @[expose] public section
 
 namespace Zcash.Runtime.Historical.BranchProbe
 
 open Zcash.Chain.Historical.Branch Zcash.Validation.Historical
-
-def produceFailure : LocalState.Error → Failure
-  | .sapling job (.note index stop) => .localRecovery (.sapling job index stop)
-  | .ironwood job (.note index stop) => .localRecovery (.ironwood job index stop)
-  | .orchard job (.note index stop) => .localRecovery (.orchard job index stop)
-  | .header _ (.equihash .unsupportedProfile) => .provider
-  | .commitment _ .mismatch => .prepare .headerCommitment
-  | error => .finish error.validation
 
 /-- The locally produced Script traces were never captured by the residual
 authorizer. Recompute their signing batches without moving its replay cursor.

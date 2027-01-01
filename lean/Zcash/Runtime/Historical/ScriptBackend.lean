@@ -237,7 +237,8 @@ def Backend.blake (backend : Backend) (batch : List Batch.Request) : IO (List Ba
     try backend.stop catch _ => pure ()
     throw e
 
-def checkEvent (context : Json) (event : VM.Event) : Except Failure Unit := do
+/-- Validate the pending operation without imposing the transport envelope. -/
+def checkRequest (event : VM.Event) : Except Failure Unit := do
   match event with
   | .attempt _ => throw ⟨.protocol, "attempt is not a primitive request"⟩
   | .hash _ _ _ output =>
@@ -245,6 +246,9 @@ def checkEvent (context : Json) (event : VM.Event) : Except Failure Unit := do
   | .verify trial digest result =>
     if digest.size != 32 || result || trial.candidate.operand != trial.der.push trial.tag then
       throw ⟨.protocol, "invalid verify request"⟩
+
+def checkEvent (context : Json) (event : VM.Event) : Except Failure Unit := do
+  checkRequest event
   unless decide (EventFieldsFit event) do throw ⟨.resource, "Script primitive field limit"⟩
   match contextWidth context with
   | none => throw ⟨.protocol, "Script context nesting limit"⟩
@@ -295,12 +299,20 @@ def Backend.callSha (backend : Backend) (context : Json) (event : VM.Event) : IO
     try backend.stop catch _ => pure ()
     throw e
 
-/-- Check the pending frame and answer an owned request without opening
-a worker. Malformed requests retain their typed fault; neither a fault nor
-a negative verification result licenses a native fallback. -/
+private def checkOwned (backend : Backend) (profile : Zcash.Validation.Historical.ScriptLocal.Profile)
+    (context : Json) (event : VM.Event) : IO Unit :=
+  if profile.hash.isSome && profile.verify.isSome then
+    match checkRequest event with
+    | .ok () => pure ()
+    | .error e => failure backend e.kind e.detail
+  else checkLocalFrame backend context event
+
+/-- Answer an owned request without opening a worker. For a completely
+local selection the pending operation must be well formed, but neither the
+primitive nor its diagnostic context has to fit a native message. -/
 def ownedFor (backend : Backend) (profile : Zcash.Validation.Historical.ScriptLocal.Profile)
     (context : Json) (event : VM.Event) : IO VM.Event := do
-  checkLocalFrame backend context event
+  checkOwned backend profile context event
   let some reply := profile.answer event | failure backend .protocol "unowned Script request"
   return reply
 

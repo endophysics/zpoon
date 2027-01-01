@@ -64,6 +64,10 @@ public def main : IO Unit := do
       | .hash _ _ input digest => if input.isEmpty then some digest else none
       | _ => none
     require "five reached original empty-operand hashes" (verdict.isOk && outputs.toArray == expected)
+    let inProcessContext := (List.range 40).foldl (fun j _ => Json.arr #[j]) Json.null
+    let localResult ← NU8ScriptBackend.call backend inProcessContext (.verify trial raw false)
+    require "fully local Script does not inherit context nesting from the native frame"
+      (localResult == .verify trial raw false)
     let invalid := NU8ScriptBackend.call backend .null (.verify trial .empty false)
     let errored ← try invalid *> pure false catch _ => pure true
     let cause ← backend.takeFailure

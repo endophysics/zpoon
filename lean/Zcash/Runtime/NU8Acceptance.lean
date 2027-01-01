@@ -137,6 +137,148 @@ structure Providers where
   batch : Option NU8BatchOwner.Handle := none
   localSapling : Option Zcash.Validation.Historical.SaplingGroth16.Keys := none
 
+/-- Fixed operational choices and one immutable execution authority. The
+older granular modes have a separate positional layout and never inherit
+missing flags from the local profile. -/
+structure WorkerOptions where private mk ::
+  startup : Option ExecutionConfig.Startup
+  signatures : Option Zcash.Validation.Historical.JoinSplitPlan.LocalSignatureMode := none
+  script : Zcash.Validation.Historical.ScriptLocal.Profile := {}
+  workers : Option Nat := none
+  frameBytes : Nat
+  spendBatch : Option NU8BatchOwner.Options := none
+  localSinsemilla : Bool := false
+  authorization : AuthorizationOptions
+  localPedersen : Bool := false
+  header : HeaderMode := .native
+  recovery : NU8Recovery.Selection := {}
+  localBonsai : Bool := false
+  legacyH600 : Bool := false
+
+private def operationalOptions (args : List String) : Except String
+    (Option Nat × Nat × Option NU8BatchOwner.Options × List String) := do
+  let (workers,args) ← NU8ParallelPool.options args
+  let (limit,args) ← Report.frameOptions args
+  let (batch,args) ← NU8BatchOwner.options args
+  return (workers,limit,batch,args)
+
+private def legacyOption : List String → Bool × List String
+  | "--legacy-h600" :: rest => (true,rest)
+  | args => (false,args)
+
+def workerOptions (args : List String) (compare : Option LocalCheck)
+    (actionCheck : Option ActionCheck) : Except String (WorkerOptions × List String) := do
+  if let flag :: raw :: profile :: signatureFlag :: sdk :: rest := args then
+    if ExecutionConfig.isFlag flag then
+      let startup ← (ExecutionConfig.parse [flag,raw,profile,signatureFlag,sdk]).mapError (·.message)
+      let some action := actionCheck | throw "unsupported: local Action authorization unavailable"
+      let (workers,frameBytes,spendBatch,rest) ← operationalOptions rest
+      let (legacyH600,rest) := legacyOption rest
+      unless rest.all (fun arg => !arg.isEmpty && !arg.startsWith "--") do
+        throw "unexpected local worker option"
+      return ({
+        startup := some startup, script := Zcash.Validation.Historical.ScriptLocal.combined,
+        workers, frameBytes, spendBatch,
+        authorization := ⟨none,some action,startup.config.authorization.sapling,
+          startup.config.authorization.sproutGroth16⟩,
+        localSinsemilla := true, localPedersen := true, header := .lean,
+        recovery := ⟨.lean,none⟩, legacyH600 }, rest)
+  let some (args, signatures) := JoinSplitSignatures.options args
+    | throw "expected JoinSplit signature deployment: legacy or modern"
+  let (script,args) ← NU8ScriptBackend.options args
+  let (workers,frameBytes,spendBatch,args) ← operationalOptions args
+  let (localSinsemilla,args) := sinsemillaOption args
+  let (authorization,args) ← authorizationOptions args compare actionCheck
+  let (localPedersen,args) := pedersenOption args
+  let (header,args) := equihashOption args
+  let (recovery,args) := NU8Recovery.options args
+  let (localBonsai,args) := match args with | "--local-bonsai" :: rest => (true,rest) | _ => (false,args)
+  let (legacyH600,args) := legacyOption args
+  if args.any ExecutionConfig.isFlag then throw ExecutionConfig.Error.arguments.message
+  return ({
+    startup := none, signatures, script, workers, frameBytes, spendBatch, localSinsemilla,
+    authorization, localPedersen, header, recovery, localBonsai, legacyH600 }, args)
+
+structure WorkerPaths where private mk ::
+  historical : NU8Prefix.Inputs
+  pq : String := ""
+  binarySha : String := ""
+  lockSha : String := ""
+  shielded : String := ""
+
+def workerPaths (options : WorkerOptions) (args : List String) : Except String WorkerPaths := do
+  match options.startup with
+  | some startup =>
+    let [advance] := args | throw "expected advances after local worker options"
+    return ⟨⟨startup.profile,startup.raw,advance,"","",""⟩,"","","",""⟩
+  | none =>
+    let [profile,initPath,advance,sha,blake,native,pq,binarySha,lockSha,shielded] := args
+      | throw "expected profile initialize advances sha blake historical-native bonsai binary-sha lock-sha shielded-native"
+    return ⟨⟨profile,initPath,advance,sha,blake,native⟩,pq,binarySha,lockSha,shielded⟩
+
+def prepareWorkerReplay (options : WorkerOptions) (paths : WorkerPaths) (cut : Option Nat)
+    (supervision : Option NoteTree.Supervision) : IO NU8Prefix.ReplaySetup := do
+  let sprout ← JoinSplitProofs.initializeRoute options.authorization.sproutGroth16
+  let sapling ← options.authorization.saplingKeys
+  match options.startup with
+  | some startup =>
+    let some keys := sapling | throw (IO.userError "local Sapling authorization unavailable")
+    let phgr ← JoinSplitProofs.initializePhgrRoute startup.config.authorization.sproutPhgr
+    let historical := {paths.historical with profile := startup.profile}
+    NU8Prefix.prepareLocalReplay historical startup.raw options.legacyH600 cut supervision keys sprout phgr startup.config
+  | none =>
+    NU8Prefix.prepareReplay paths.historical options.legacyH600 cut supervision options.localPedersen
+      options.script sapling sprout options.signatures
+
+def replayPrepared (options : WorkerOptions) (paths : WorkerPaths) (setup : NU8Prefix.ReplaySetup) :
+    IO NU8Prefix.Replay := do
+  let file ← IO.FS.Handle.mk paths.historical.advance .read
+  let use ← if options.startup.isSome then pure id
+    else NU8Prefix.historicalUse options.localSinsemilla options.localPedersen
+  NU8Prefix.replayFile setup file use (options.authorization.action.map historicalAction)
+
+def setupProviders (options : WorkerOptions) (paths : WorkerPaths)
+    (localSapling : Option Zcash.Validation.Historical.SaplingGroth16.Keys)
+    (supervision : Option NoteTree.Supervision) (batch : Option NU8BatchOwner.Handle)
+    (headerCommand : Array String) (deadlineMs : Nat) (limits : NU8MixedShieldedWire.Limits)
+    (oldLimit : Nat) : IO Providers := do
+  let localMode := options.startup.isSome
+  let native := paths.historical.native
+  let scripts ← if localMode then NU8PolicyProviders.setupLocal else
+    NU8PolicyProviders.setup native paths.pq paths.binarySha paths.lockSha "crates/bonsai-native/Cargo.lock"
+      true options.localBonsai options.script
+  let trees := fun (b : NoteTree.Backend) => (supervision.map b.supervise).getD b.strict
+  let sapling ← if localMode then NoteTree.Backend.createLocal else trees <$> NoteTree.Backend.createSapling native
+  let action ← if localMode then NoteTree.Backend.createLocal else trees <$> NoteTree.Backend.create native
+  return {
+    scripts, sapling, action
+    shielded := if localMode then "" else paths.shielded
+    headerCommand := if localMode then #[] else headerCommand
+    headerDeadline := ← IO.mkRef deadlineMs, shieldedLimits := ← IO.mkRef limits
+    oldTranscriptLimit := ← IO.mkRef oldLimit, workers := options.workers, batch, localSapling
+    redpallas := options.authorization.redpallas, localSinsemilla := options.localSinsemilla
+    localRedJubjub := options.authorization.sapling == .compareSignatures, localPedersen := options.localPedersen
+    headerMode := options.header, recoveryMode := options.recovery }
+
+/-- Operations for which a provider can be reached by this selection.
+An empty list requires both the complete Action/Sapling strategy and the
+local realizations of the other validation operations. -/
+def externalOperations (p : Providers) (action : Option ActionCheck) : List String :=
+  (if p.headerMode != .lean then ["equihash"] else []) ++
+  (if p.scripts.legacy.script.hash.isNone then ["script-hash"] else []) ++
+  (if p.scripts.legacy.script.verify.isNone then ["script-signature"] else []) ++
+  (if !p.scripts.pq.mode.localHash then ["pq-hash"] else []) ++
+  (match p.scripts.pq.mode with | .native => ["pq-signature"] | _ => []) ++
+  (if p.localSapling.isNone then ["sapling-authorization"] else []) ++
+  (if action.isNone then ["action-authorization"] else []) ++
+  (if !p.localPedersen then ["sapling-tree"] else []) ++
+  (if !p.localSinsemilla then ["action-tree"] else []) ++
+  (if p.recoveryMode.mode != .lean then ["ironwood-recovery"] else [])
+
+def releaseOperations (p : Providers) (action : Option ActionCheck) (fields : Fields) : Fields :=
+  if p.scripts.pq.mode.localHash then ("externalOperations",toJson (externalOperations p action)) :: fields
+  else fields
+
 private def failure : Failure → String × String
   | .timeDeferred => ("timeDeferred","local-future")
   | .rejected e => ("rejected",e)
@@ -328,6 +470,7 @@ private def realization (p : Providers) : Parallel.Realization :=
   let mode : Parallel.PQRealization := match pq.mode with
     | .native => .native
     | .localBonsai identity => .localBonsai identity
+    | .local identity => .local identity
   ⟨p.scripts.legacy.path,pq.native,pq.lockFile,pq.build,mode,p.shielded,p.scripts.legacy.script.name⟩
 
 private def planLimits (p : Providers) (workers : Nat) : IO Parallel.Limits := do
@@ -615,6 +758,7 @@ private def attemptWithAction (p : Providers) (session : Nat) (traces : IO.Ref (
   let fields := if p.localPedersen then ("saplingTreeMode",.str "local-pedersen") :: fields else fields
   let script := p.scripts.legacy.script
   let fields := if script.enabled then ("scriptMode",.str script.name) :: fields else fields
+  let fields := releaseOperations p (localAction.map Prod.fst) fields
   let details ← match result with
     | .ok verified => pure [("status",.str "ok"),("charges",charges verified.charges)]
     | .error e => do
@@ -904,20 +1048,22 @@ private def replyFields (basis : String) (r : NU8Prefix.Replay) (past : Zcash.Ch
 
 private def replyDocument (basis : String) (r : NU8Prefix.Replay) (past : Zcash.Chain.Historical.Branch.Path)
     (result : Result) (batch : Option NU8BatchOwner.Handle)
-    (attempts : Option Report.Attempts) : Document := fun write => do
+    (attempts : Option Report.Attempts) (execution : Option ExecutionConfig := none) : Document := fun write => do
   let assurance ← assuranceFields batch result.outcome.published.active.records
   let (rows, diagnostics) ← match attempts with
     | none => pure (Report.emptyAttempts, Report.emptyDiagnostics)
     | some a => a.snapshot
-  object (replyFields basis r past result rows diagnostics ++ assurance) write
+  object (replyFields basis r past result rows diagnostics ++ assurance ++ NU8Prefix.executionFields r execution) write
 
 private def reply (basis : String) (r : NU8Prefix.Replay) (past : Zcash.Chain.Historical.Branch.Path)
     (result : Result) (invocation frameBytes : Nat) (batch : Option NU8BatchOwner.Handle)
-    (attempts : Option Report.Attempts := none) : IO Unit :=
-  Report.deliver (outcomeFrameData invocation result) frameBytes (replyDocument basis r past result batch attempts)
+    (attempts : Option Report.Attempts := none) (execution : Option ExecutionConfig := none) : IO Unit :=
+  Report.deliver (outcomeFrameData invocation result) frameBytes
+    (replyDocument basis r past result batch attempts execution)
 
 private def observedCheck (p : Providers) (action : Option ActionCheck) (session : Nat)
-    (exchange : ExchangeMap) (attempts : Report.Attempts) : Retained.Checker IO := fun q => do
+    (exchange : ExchangeMap) (attempts : Report.Attempts)
+    (execution : Option ExecutionConfig := none) : Retained.Checker IO := fun q => do
   let record ← IO.mkRef (none : Option Report.AttemptRecord)
   let trace ← IO.mkRef #[]
   let checked ← attemptRecordAuthorized p action session trace (record.set ∘ some) exchange q
@@ -929,14 +1075,17 @@ private def observedCheck (p : Providers) (action : Option ActionCheck) (session
       ("profile",toJson q.before.profile.profileSha256),
       ("earlySource",toJson (encodeHex (Digest.sha q.input.cursor.bytes).val)),
       ("status",toJson (match checked with | .error e => (failure e).1 | .ok _ => "ok"))],[]⟩
-  if ← attempts.record row then return checked
+  if ← attempts.record (NU8Prefix.withAttemptFields execution row) then return checked
   close p
   return .error (.operational "attempt spool")
 
-private def serve (p : Providers) (action : Option ActionCheck) (exchange : ExchangeMap)
+/-- Return the actual controller read from the installation cell at EOF. -/
+def serve (p : Providers) (action : Option ActionCheck) (exchange : ExchangeMap)
     (label : String) (replay : NU8Prefix.Replay) (past : Zcash.Chain.Historical.Branch.Path)
-    (initial : Retained.Controller) (reader : Frames.Reader) : IO Unit := do
+    (initial : Retained.Controller) (reader : Frames.Reader)
+    (execution : Option ExecutionConfig := none) : IO Retained.Controller := do
   reply label replay past {outcome := ⟨initial,none,0⟩, pending := none, status := "initialized"} 0 0 p.batch
+    (execution := execution)
   let installed ← IO.mkRef ((initial, none) : Retained.Controller × Option Retained.Pending)
   let mut invocation := 1
   let mut lookAhead : Option (Command × Nat) := none
@@ -959,11 +1108,12 @@ private def serve (p : Providers) (action : Option ActionCheck) (exchange : Exch
     lookAhead := next
     Report.withAttempts fun attempts =>
       discard <| Report.publishThenReport (do
-        let result ← operate (observedCheck p action c.session exchange attempts) c pending p.batch command
+        let result ← operate (observedCheck p action c.session exchange attempts execution) c pending p.batch command
         installed.set (result.outcome.published,result.pending)
         return result) fun result =>
           reply label replay past result invocation width p.batch (some attempts)
     invocation := invocation + 1
+  return (← installed.get).1
 
 /-- Diagnose deployment capabilities without launching providers, importing a
 parent or asking the header checker to decide if a block is invalid. -/
@@ -979,40 +1129,18 @@ private def report (path : System.FilePath) (h : Nat) : IO Unit := do
   IO.println (Json.mkObj [("status",.str status),("reason",.str reason),
     ("activation",toJson profile.consensus.activations.nu8),("stop",toJson profile.consensus.nu8Stop)]).compress
 
-/-- Test callers may supply a bounded native header provider. Production
-uses the fixed provider for native or strict comparison mode only. -/
-def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basis)
-    (headerCommand : Array String) (headerDeadlineMs : Nat)
-    (shieldedLimits : NU8MixedShieldedWire.Limits)
-    (oldTranscriptLimit : Nat := NU8OldScript.maxTranscriptBytes)
-    (localCheck : Option LocalCheck := none) (actionCheck : Option ActionCheck := none) : IO Unit := do
-  let some (args, signatures) := JoinSplitSignatures.options args
-    | throw (IO.userError "expected JoinSplit signature deployment: legacy or modern")
-  let (script,args) ← IO.ofExcept (NU8ScriptBackend.options args)
-  let (workers,args) ← IO.ofExcept (NU8ParallelPool.options args)
-  let (frameBytes,args) ← IO.ofExcept (Report.frameOptions args)
-  let (spendBatch,args) ← IO.ofExcept (NU8BatchOwner.options args)
-  let (localSinsemilla,args) := sinsemillaOption args
-  let (authorization,args) ← IO.ofExcept (authorizationOptions args localCheck actionCheck)
-  let (localPedersen,args) := pedersenOption args
-  let (headerMode,args) := equihashOption args
-  let (recoveryMode,args) := NU8Recovery.options args
-  if let ["--deployment",profile,height] := args then
-    let some h := height.toNat? | throw (IO.userError "expected candidate height")
-    return ← report profile h
-  let (localBonsai,args) := match args with
-    | "--local-bonsai" :: rest => (true,rest)
-    | _ => (false,args)
-  let (legacyH600,args) := match args with
-    | "--legacy-h600" :: rest => (true,rest)
-    | _ => (false,args)
-  let [profile,initPath,advance,sha,blake,native,pq,binarySha,lockSha,shielded] := args
-    | throw (IO.userError "expected profile initialize advances sha blake historical-native bonsai binary-sha lock-sha shielded-native")
-  let sprout ← JoinSplitProofs.initializeRoute authorization.sproutGroth16
-  let localSapling ← authorization.saplingKeys
-  let (replay,before) ← startup (← NU8Prefix.replay ⟨profile,initPath,advance,sha,blake,native⟩
-    legacyH600 localSinsemilla localPedersen script localSapling (authorization.action.map historicalAction)
-    sprout signatures) basis
+/-- Run the acceptance worker from its selected startup through the returned
+installed controller. The simulator and production command use this endpoint. -/
+def runWorker (options : WorkerOptions) (paths : WorkerPaths) (exchange : ExchangeMap)
+    (basis : Basis) (headerCommand : Array String) (headerDeadlineMs : Nat)
+    (shieldedLimits : NU8MixedShieldedWire.Limits) (oldTranscriptLimit : Nat) :
+    IO Retained.Controller := do
+  if options.startup.isSome then
+    if let .suppliedFunded := basis then
+      throw (IO.userError "local validation requires an original funded history")
+  let setup ← prepareWorkerReplay options paths none none
+  let replay ← try replayPrepared options paths setup finally NU8Prefix.stopReplay setup.providers none
+  let (replay,before) ← startup replay basis
   let co := before.profile.consensus
   let label := match basis with
     | .suppliedFunded => "supplied-funded"
@@ -1020,20 +1148,29 @@ def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basi
       if co.subsidy.fundingStreams.any (Economics.redirected co (before.height + 1))
       then "funded-history" else "historical"
   let session := (← IO.getRandomBytes 8).toUInt64LE!.toNat
-  let batch ← spendBatch.mapM (NU8BatchOwner.create session)
+  let batch ← options.spendBatch.mapM (NU8BatchOwner.create session)
   let initial := Retained.Controller.start session before
-  let limits ← IO.mkRef shieldedLimits
-  let deadline ← IO.mkRef headerDeadlineMs
-  let oldLimit ← IO.mkRef oldTranscriptLimit
-  let p : Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai script,
-    (← NoteTree.Backend.createSapling native).strict,(← NoteTree.Backend.create native).strict,shielded,
-    headerCommand,deadline,limits,oldLimit,workers,authorization.redpallas,localSinsemilla,
-    authorization.sapling == .compareSignatures,localPedersen,headerMode,recoveryMode,batch,localSapling⟩
+  let p ← setupProviders options paths setup.providers.localSapling none batch headerCommand
+    headerDeadlineMs shieldedLimits oldTranscriptLimit
   let past := { replay.controller.active with state := before }
   try
-    serve p authorization.action exchange label replay past initial
-      (← Frames.Reader.ofStream (← IO.getStdin) (frameBytes - 1))
+    serve p options.authorization.action exchange label replay past initial
+      (← Frames.Reader.ofStream (← IO.getStdin) (options.frameBytes - 1)) setup.providers.execution
   finally close p
+
+/-- Test callers may supply a bounded native header provider. Production
+uses the fixed provider for native or strict comparison mode only. -/
+def runWithProviders (args : List String) (exchange : ExchangeMap) (basis : Basis)
+    (headerCommand : Array String) (headerDeadlineMs : Nat)
+    (shieldedLimits : NU8MixedShieldedWire.Limits)
+    (oldTranscriptLimit : Nat := NU8OldScript.maxTranscriptBytes)
+    (localCheck : Option LocalCheck := none) (actionCheck : Option ActionCheck := none) : IO Unit := do
+  let (options,args) ← IO.ofExcept (workerOptions args localCheck actionCheck)
+  if let ["--deployment",profile,height] := args then
+    let some h := height.toNat? | throw (IO.userError "expected candidate height")
+    return ← report profile h
+  let paths ← IO.ofExcept (workerPaths options args)
+  discard <| runWorker options paths exchange basis headerCommand headerDeadlineMs shieldedLimits oldTranscriptLimit
 
 def runWith (args : List String) (exchange : ExchangeMap) (basis : Basis)
     (localCheck : Option LocalCheck := none) (actionCheck : Option ActionCheck := none) : IO Unit :=

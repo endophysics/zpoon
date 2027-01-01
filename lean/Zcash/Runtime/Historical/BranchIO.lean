@@ -29,6 +29,40 @@ theorem returned_bind {x : IO α} {f : α → IO β} {s b t} (ok : (x >>= f) s =
   | error => simp [EST.bind, h] at ok
   | ok a w => exact ⟨a, w, rfl, by simpa only [EST.bind, h] using ok⟩
 
+theorem backend_local_authorize {p : Providers} {mode start b allocated}
+    (selected : p.execution.isSome = true) (host : backend p mode start = .ok b allocated) :
+    b.authorize = localAuthorize p mode b.job := by
+  unfold backend at host
+  obtain ⟨_,_,_,host⟩ := returned_bind host
+  obtain ⟨_,_,_,done⟩ := returned_bind host
+  cases (EST.Out.ok.inj done).1
+  simp only [selected, ↓reduceIte]
+
+/-- Characterization at the actual selected entrypoint. In particular a
+successful empty external list is not evidence that the block had no jobs. -/
+theorem localRows_iff {p : Providers} {config mode scope rows result}
+    (selected : p.execution = some config) :
+    localRows p mode scope rows = .ok result ↔
+      config.supportsEra scope.prepared.era = true ∧ p.readyFor mode config = true ∧
+      ∃ produced residual packet,
+        (localPlan p mode scope).produce = .ok produced ∧
+        localResidual p (localPlan p mode scope) rows = .ok residual ∧
+        (localPlan p mode scope).materialize produced residual = .ok packet ∧
+        packet.receipts = result := by
+  unfold localRows
+  rw [selected]
+  cases era : config.supportsEra scope.prepared.era <;> cases ready : p.readyFor mode config <;>
+    simp [era, ready, bind, Except.bind, pure, Except.pure, throw, MonadExcept.throw]
+  cases (localPlan p mode scope).produce <;> simp [Except.mapError]
+  cases localResidual p (localPlan p mode scope) rows <;> simp
+  rename_i produced residual
+  cases (localPlan p mode scope).materialize produced residual <;> simp
+
+theorem localAuthorize_run {p mode job scope rows result}
+    (normalized : localRows p mode scope rows = .ok result) :
+    (localAuthorize p mode job scope rows).run = pure (.ok (localExchanges job result)) := by
+  simp [localAuthorize, normalized, Except.map]
+
 private theorem charge_eq (requests : List Zcash.Primitives.Blake2b256.Batch.Request) (seed : Nat) :
     requests.foldl (fun size r => size + ScriptBackend.blakeCost r) seed =
       seed + (requests.map ScriptBackend.blakeCost).sum := by

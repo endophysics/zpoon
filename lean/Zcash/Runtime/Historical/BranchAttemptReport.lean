@@ -33,7 +33,8 @@ public def localAuthorizationSeries {c : Controller} {input : Candidate}
 /-- The legacy per-attempt stderr trace is optional. Do not turn a closed
 trace sink into a negative authorization or disturb the native sessions. -/
 public def traceAttempt (mode : Zcash.Validation.Historical.Ironwood.ProofMode)
-    (sprout : JoinSplitPlan.Groth16Mode) (signatureMode : Option JoinSplitPlan.LocalSignatureMode)
+    (sprout : JoinSplitPlan.Groth16Mode) (phgr : JoinSplitPlan.PhgrMode)
+    (signatureMode : Option JoinSplitPlan.LocalSignatureMode)
     (state : List (String × Json)) (wire : List Job → List Job) (c : Controller) {input : Candidate}
     (accepted : Checked c input) : IO Unit := do
   let saplingFields : List (String × Document) := accepted.localAuthorization.toList.flatMap fun inventory =>
@@ -43,15 +44,19 @@ public def traceAttempt (mode : Zcash.Validation.Historical.Ironwood.ProofMode)
     | some ⟨_, inventory⟩ => [("ironwoodProofMode", value mode.name),
         ("localAction", (Series.arrayList inventory.val (actionSite mode)).document)]
   let sproutFields : List (String × Document) := if sprout == .native then [] else
-    [("sproutGroth16Mode", value sprout.name), ("sproutGroth16Proofs", (sproutProofs accepted.result.receipts).document)]
+    [("sproutGroth16Mode", value sprout.name),
+      ("sproutGroth16Proofs", (sproutProofs .sproutGroth16 accepted.result.receipts).document)]
+  let phgrFields : List (String × Document) := if phgr == .native then [] else
+    [("sproutPhgrMode", value (JoinSplitPlan.PhgrMode.name phgr)),
+      ("sproutPhgrProofs", (sproutProofs .phgr accepted.result.receipts).document)]
   let signatures := match signatureMode with
     | none => []
     | some mode => [("joinSplitSignatureMode", value (JoinSplitSignatures.name mode)),
         ("joinSplitSignatures", JoinSplitSignatures.observationsDocument mode accepted.result)]
   unless saplingFields.isEmpty && actionFields.isEmpty && sproutFields.isEmpty && signatures.isEmpty &&
-      state.isEmpty do
+      phgrFields.isEmpty && state.isEmpty do
     let row := object <| (state.map fun (k,v) => (k,json v)) ++
-      saplingFields ++ actionFields ++ sproutFields ++ signatures ++ [
+      saplingFields ++ actionFields ++ sproutFields ++ phgrFields ++ signatures ++ [
         ("finished", value true), ("issued", value (c.generation + 1)),
         ("height", value accepted.result.after.height),
         ("receiptJobs", Protocol.encodeJobsDocument (wire (accepted.result.receipts.map (·.job))))]

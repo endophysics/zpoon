@@ -127,9 +127,9 @@ def actionSite {check scope} (mode : ProofMode)
     | .fullLocal => ("signaturePolicy", value "local-redpallas") :: fields
     | _ => fields
 
-def sproutProofs (receipts : List Receipt) : Series :=
+def sproutProofs (kind : JobKind) (receipts : List Receipt) : Series :=
   arrayListScan receipts () fun () row =>
-    if row.job.kind != .sproutGroth16 then .skip ()
+    if row.job.kind != kind then .skip ()
     else match row.sproutProof with
       | none => .skip ()
       | some proof => .emit (object <|

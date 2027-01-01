@@ -47,6 +47,7 @@ structure Backend where private mk ::
   activeJob : IO.Ref (Option Nat)
   strictCleanup : Bool
   supervision : Option Supervision
+  private inProcess : Bool := false
 
 def Backend.supervise (backend : Backend) (s : Supervision) : Backend :=
   { backend with strictCleanup := true, supervision := some s }
@@ -57,10 +58,15 @@ def Backend.strict (backend : Backend) : Backend :=
   { backend with strictCleanup := true }
 
 def Backend.create (path : String) : IO Backend := do
-  pure ⟨path, "--note-tree-lines", ← IO.mkRef none, ← IO.mkRef 1, ← IO.mkRef none, false, none⟩
+  pure ⟨path, "--note-tree-lines", ← IO.mkRef none, ← IO.mkRef 1, ← IO.mkRef none, false, none, false⟩
 
 def Backend.createSapling (path : String) : IO Backend := do
-  pure ⟨path, "--sapling-tree-lines", ← IO.mkRef none, ← IO.mkRef 1, ← IO.mkRef none, false, none⟩
+  pure ⟨path, "--sapling-tree-lines", ← IO.mkRef none, ← IO.mkRef 1, ← IO.mkRef none, false, none, false⟩
+
+/-- An in-process caller records distinct attempt identities without the
+job-width restriction of the native tree wire. -/
+def Backend.createLocal : IO Backend := do
+  pure ⟨"", "", ← IO.mkRef none, ← IO.mkRef 1, ← IO.mkRef none, true, none, true⟩
 
 private def openSession (backend : Backend) : IO Session := do
   if let some session ← backend.session.get then return session
@@ -134,7 +140,7 @@ def Backend.retire (backend : Backend) : IO Unit := do
 /-- Every checked construction attempt gets a new identity, even after a failure. -/
 def Backend.allocateJob (backend : Backend) : IO (Except Error Nat) := do
   let job ← backend.nextJob.get
-  if job ≥ jobBound then
+  if !backend.inProcess && job ≥ jobBound then
     backend.retire
     return .error .requestLimit
   backend.nextJob.set (job + 1)

@@ -81,6 +81,53 @@ def check_acceptance_outcome(outcome, request=UNBOUND_REQUEST):
     return committed
 
 
+_STARTUP = frozenset(('executionProfile', 'joinSplitSignatureDeployment', 'shaMode', 'blakeMode',
+                      'sproutPhgrMode', 'historicalLocalWork', 'historicalLocalPhgr'))
+
+
+def _execution(body, deployment, opening):
+    """Bind every spooled attempt to the selection announced before the first command."""
+    if _STARTUP.intersection(body):
+        mode, sdk = body.get('executionProfile'), body.get('joinSplitSignatureDeployment')
+        require(opening and mode in ('local', 'hybrid') and sdk in ('modern', 'legacy')
+                and body.get('shaMode') == body.get('blakeMode') == 'local', 'NU8 startup selection')
+        if mode == 'local':
+            require(body.get('sproutPhgrMode') == 'local' and nat(body.get('historicalLocalPhgr')),
+                    'missing local PHGR authority')
+        else:
+            require('sproutPhgrMode' not in body and 'historicalLocalPhgr' not in body,
+                    'hybrid startup claimed local PHGR')
+        work = body.get('historicalLocalWork')
+        require(isinstance(work, dict) and all(type(work.get(k)) is str and len(work[k]) == 64
+                and HEX.fullmatch(work[k]) for k in ('genesisTip', 'genesisRawSha256'))
+                and all(nat(work.get(k)) for k in ('header', 'scriptInputs', 'saplingRecovered',
+                        'orchardRecovered', 'ironwoodRecovered', 'sproutGroth16')), 'NU8 startup local work')
+        deployment = mode, sdk
+    attempts = body.get('attempts', [])
+    require(array(attempts), 'NU8 attempt inventory')
+    for row in attempts:
+        require(isinstance(row, dict), 'NU8 attempt record')
+        if deployment is None:
+            require('execution' not in row and 'signatureDeployment' not in row, 'unannounced NU8 selection')
+            continue
+        require((row.get('execution'), row.get('signatureDeployment')) == deployment,
+                'changed NU8 execution selection')
+        if 'externalJobs' in row or 'receiptKinds' in row:
+            kinds, jobs = row.get('receiptKinds'), row.get('externalJobs')
+            require('externalOperations' not in row and array(kinds) and array(jobs), 'historical inventory')
+            external = iter(jobs)
+            for kind in kinds:
+                require(nat(kind) and kind <= 19, 'invalid historical job kind')
+                if deployment[0] == 'hybrid' and kind == 3:
+                    require(identical(next(external, None), kind), 'missing historical PHGR job')
+            require(next(external, UNBOUND_REQUEST) is UNBOUND_REQUEST, 'surplus historical job')
+        elif 'externalOperations' in row:
+            require(identical(row['externalOperations'], []), 'external modern operation')
+        else:
+            require(row.get('status') != 'ok', 'missing successful NU8 attempt inventory')
+    return deployment
+
+
 class ReportReader:
     def __init__(self, *, frame_bytes=FRAME_BYTES):
         require(nat(frame_bytes) and frame_bytes > 0, 'report frame resource must be positive')
@@ -88,6 +135,7 @@ class ReportReader:
         self.invocation = 0
         self.session = None
         self.streamed = None
+        self.deployment = None
 
     def take(self, first, read_frame, *, raw=None, acceptance_request=UNBOUND_REQUEST):
         row, volume = first
@@ -145,6 +193,11 @@ class ReportReader:
                 owned.close()
                 commitment = None
                 raise ProtocolError('NU8 report outcome/body mismatch')
+            try:
+                self.deployment = _execution(body, self.deployment, self.invocation == 0)
+            except ProtocolError:
+                owned.close()
+                raise
         except (OSError, ValueError, RecursionError) as exc:
             raise IncompleteReport(self.invocation, outcome, exc, commitment=commitment) from exc
         self.session = owner[0], len(owner)

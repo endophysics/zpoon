@@ -1,6 +1,7 @@
 module
 
 import all Zcash.Runtime.NU8Acceptance
+import all Zcash.Runtime.Historical.Protocol
 public import Zcash.Runtime.NU8Acceptance
 public import Zcash.Experimental.NU8.Selection.Exec
 import Zcash.Runtime.NU8ProtocolPedersen
@@ -96,16 +97,10 @@ private def policy (j : Json) : Except String Limits := do
   unless (← j.getObj?).size == 3 do throw "invalid limits"
   return ⟨anchor,← j.getObjValAs? Nat "retainedFrom",← j.getObjValAs? (Option Nat) "maxUndo"⟩
 
-private def input (j : Json) : Except String Branch.Input := do
-  unless (← j.getObj?).size == 2 do throw "invalid block fields"
-  let bytes ← LegacyIdentity.decodeHex (← j.getObjVal? "sourceHex")
-  let time ← j.getObjValAs? Nat "receivedAt"
-  unless bytes.size ≤ 2100000 && time < 2^64 do throw "source representation"
-  return ⟨bytes,time⟩
-
-private def candidate (signatures : Option Zcash.Validation.Historical.JoinSplitPlan.LocalSignatureMode)
-    (j : Json) : Except String Branch.Candidate := do
-  if (← j.getObj?).contains "request" then BranchProbe.candidateWith signatures j else return ⟨← input j,[]⟩
+private def candidate (providers : BranchProbe.Providers) (j : Json) : Except String Branch.Candidate := do
+  if let some execution := providers.execution then return ← NU8Prefix.selectedCandidate execution j
+  if (← j.getObj?).contains "request" then BranchProbe.candidateWith providers.joinSplitSignatures j
+  else return ⟨← NU8Prefix.rawInput j,[]⟩
 
 private def readOwner (j : Json) : Except String Owner := do
   let [s,g,r] ← (fromJson? j : Except String (List Nat)) | throw "expected [session,generation,revision]"
@@ -182,20 +177,33 @@ private def reportFields (r : NU8Prefix.Replay) (s : Session) (response : Respon
     response.publication.operation.toList.map fun name => ("operation",value name)
 
 private def reportDocument (r : NU8Prefix.Replay) (s : Session) (response : Response)
-    (attempts : Option Report.Attempts) : Document := fun write => do
+    (attempts : Option Report.Attempts) (execution : Option ExecutionConfig := none) : Document := fun write => do
   let assurance ← NU8Acceptance.assuranceFields s.batch s.book.current.active.image.recent
   let (rows, diagnostics) ← match attempts with
     | none => pure (Report.emptyAttempts, Report.emptyDiagnostics)
     | some a => a.snapshot
   object (reportFields r s response rows diagnostics ++ assurance ++
-    response.detailMonetary.toList.map ("detailMonetary", ·)) write
+    response.detailMonetary.toList.map ("detailMonetary", ·) ++ NU8Prefix.executionFields r execution) write
 
 private def report (r : NU8Prefix.Replay) (s : Session) (response : Response) (invocation frameBytes : Nat)
-    (attempts : Option Report.Attempts := none) : IO Unit :=
-  Report.deliver (outcomeFrameData invocation s response) frameBytes (reportDocument r s response attempts)
+    (attempts : Option Report.Attempts := none) (execution : Option ExecutionConfig := none) : IO Unit :=
+  Report.deliver (outcomeFrameData invocation s response) frameBytes (reportDocument r s response attempts execution)
 
 /-- The historical job tag is not an owner. Re-prepare and authorize from
 scratch, checking every retained observation against the new contextual jobs. -/
+private def historicalLocal (p : BranchProbe.Providers) (actions : Option BranchProbe.ActionPolicy)
+    (budget : Nat) : Branch.Checker IO :=
+  BranchProbe.attemptWith p budget id (localSprout := true) (actions := actions)
+
+def historicalResidual (p : BranchProbe.Providers) (actions : Option BranchProbe.ActionPolicy)
+    (scope : Zcash.Validation.Historical.MixedBlockValidation.Prepared) :
+    List Zcash.Primitives.Historical.Job :=
+  let mode := (actions.map BranchProbe.ActionPolicy.mode).getD .native
+  p.wireJobs ((mode.receiptMode p.localSapling.isSome).jobs scope)
+
+private def jobKinds (jobs : List Zcash.Primitives.Historical.Job) : Json :=
+  toJson (jobs.map fun j => Protocol.jobKindJson j.kind)
+
 private def validators (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
     (traces : IO.Ref (Array Json)) (exchange : NU8Acceptance.ExchangeMap) (tree : TreeControl)
     (memo : Option (IO.Ref Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla.Memo))
@@ -203,36 +211,48 @@ private def validators (old : BranchProbe.Providers) (modern : NU8Acceptance.Pro
       NU8Acceptance.ExchangeMap → Zcash.Experimental.NU8.Acceptance.Retained.Checker IO := NU8Acceptance.attempt)
     (actions : Option BranchProbe.ActionPolicy := none) :
     Validators IO :=
-  { historical := fun session c x =>
+  { historical := fun session c x => do
+      let observe (outcome : Except Branch.Failure (Branch.Checked c x)) (extra : NU8Acceptance.Fields) : IO Unit := do
+        let code := match outcome with | .ok _ => "ok" | .error e => BranchProbe.code e
+        let saplingFields := if modern.localSapling.isSome then
+          ("saplingProofMode",.str "local-sapling") :: extra else extra
+        let authorizationFields := match actions with
+          | none => saplingFields
+          | some policy => ("ironwoodProofMode",.str policy.mode.name) :: saplingFields
+        let exchange := if old.script.enabled then ("scriptMode",.str old.script.name) :: authorizationFields
+          else authorizationFields
+        traces.modify (·.push (.mkObj ([("session",toJson session),("generation",toJson c.generation),
+          ("parent",.str c.active.state.tip.displayHex),("height",toJson (c.active.state.height + 1)),
+          ("receivedAt",toJson x.source.receivedAt),("profile",.str c.active.state.profile.profileSha256),
+          ("raw",.str (LegacyIdentity.encodeHex (Zcash.Experimental.NU8.Acceptance.Digest.sha x.source.raw).val)),
+          ("status",.str code)] ++ exchange)))
+      if old.execution.isSome then
+        let outcome ← historicalLocal old actions budget c x
+        let inventory := match outcome with
+          | .ok checked =>
+            [("externalJobs",jobKinds (historicalResidual old actions checked.result.checked.scope)),
+              ("receiptKinds",jobKinds (checked.result.receipts.map (·.job)))]
+          | .error _ => []
+        observe outcome (NU8Prefix.attemptFields old.execution ++ inventory)
+        return outcome
       withTree old.sapling tree c.generation traces fun sapling => do
-      let action ← if memo.isSome then some <$> IO.mkRef #[] else pure none
-      let saplingTrace ← if modern.localPedersen then some <$> IO.mkRef #[] else pure none
-      let actionBackend := (memo.map fun ref => NU8ProtocolSinsemilla.historical ref action).getD id
-      let use := if modern.localPedersen then NU8ProtocolPedersen.historical saplingTrace ∘ actionBackend
-        else actionBackend
-      let outcome ← BranchProbe.attemptWith {old with sapling, localSapling := modern.localSapling}
-        budget use (localSprout := false) (actions := actions) c x
-      let code := match outcome with | .ok _ => "ok" | .error e => BranchProbe.code e
-      let exchange ← if let some action := action then
-        pure [("actionMode", .str "local-sinsemilla"), ("action", .arr (← action.get))] else pure []
-      let exchange ← if let some trace := saplingTrace then
-        pure ([("saplingTreeMode", .str "local-pedersen"), ("sapling", .arr (← trace.get))] ++ exchange)
-        else pure exchange
-      let saplingFields := if modern.localSapling.isSome then
-        ("saplingProofMode",.str "local-sapling") :: exchange else exchange
-      let authorizationFields := match actions with
-        | none => saplingFields
-        | some policy => ("ironwoodProofMode",.str policy.mode.name) :: saplingFields
-      let exchange := if old.script.enabled then ("scriptMode",.str old.script.name) :: authorizationFields
-        else authorizationFields
-      traces.modify (·.push (.mkObj ([("session",toJson session),("generation",toJson c.generation),
-        ("parent",.str c.active.state.tip.displayHex),("height",toJson (c.active.state.height + 1)),
-        ("receivedAt",toJson x.source.receivedAt),("profile",.str c.active.state.profile.profileSha256),
-        ("raw",.str (LegacyIdentity.encodeHex (Zcash.Experimental.NU8.Acceptance.Digest.sha x.source.raw).val)),
-        ("status",.str code)] ++ exchange)))
-      return outcome
+        let action ← if memo.isSome then some <$> IO.mkRef #[] else pure none
+        let saplingTrace ← if modern.localPedersen then some <$> IO.mkRef #[] else pure none
+        let actionBackend := (memo.map fun ref => NU8ProtocolSinsemilla.historical ref action).getD id
+        let use := if modern.localPedersen then NU8ProtocolPedersen.historical saplingTrace ∘ actionBackend
+          else actionBackend
+        let outcome ← BranchProbe.attemptWith {old with sapling, localSapling := modern.localSapling}
+          budget use (localSprout := false) (actions := actions) c x
+        let exchange ← if let some action := action then
+          pure [("actionMode", .str "local-sinsemilla"), ("action", .arr (← action.get))] else pure []
+        let exchange ← if let some trace := saplingTrace then
+          pure ([("saplingTreeMode", .str "local-pedersen"), ("sapling", .arr (← trace.get))] ++ exchange)
+          else pure exchange
+        observe outcome exchange
+        return outcome
     modern := fun session q => do
       if q.input.job ≥ budget then return .error (.operational "attempt budget")
+      if modern.scripts.pq.mode.localHash then return ← check modern session traces exchange q
       withTree modern.sapling tree q.input.job traces fun sapling =>
         check {modern with sapling} session traces exchange q }
 
@@ -273,7 +293,7 @@ def observedModernPrepare (old : BranchProbe.Providers) (modern : NU8Acceptance.
         ("receivedAt",toJson q.receivedAt),("profile",toJson q.before.profile.profileSha256),
         ("earlySource",toJson raw),
         ("status",toJson (match result with | .ok _ => "ok" | .error e => (NU8Acceptance.failure e).1))]
-  return (result,⟨row,← extra.get⟩)
+  return (result, NU8Prefix.withAttemptFields old.execution ⟨row,← extra.get⟩)
 
 /-- Historical preparation returns the exact row for this invocation. The
 separate append still decides whether the result can leave the selector. -/
@@ -352,7 +372,7 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
     return reply {session with book := configure s l} .checked none 0 .null
   if op == "receive" && obj.size == 5 then
     let .ok parent := j.getObjValAs? Nat "parent" | return refuse .blocked
-    let .ok source := j.getObjVal? "notice" >>= input | return refuse .blocked
+    let .ok source := j.getObjVal? "notice" >>= NU8Prefix.rawInput | return refuse .blocked
     match receive s ⟨parent,source⟩ with
     | .error e => return refuse e
     | .ok (next,rank) =>
@@ -382,7 +402,7 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
   let v := observedValidators old modern action attempts exchange tree memo (s.current.generation + budget)
   if op == "check" && obj.size == 6 then
     let .ok rank := j.getObjValAs? Nat "rank" | return refuse .blocked
-    let .ok x := j.getObjVal? "block" >>= candidate old.joinSplitSignatures | return refuse .blocked
+    let .ok x := j.getObjVal? "block" >>= candidate old | return refuse .blocked
     let (next,result) ← completeM v s key ⟨rank,x⟩
     return reply {session with book := next} result (some rank) 0 .null
   if op == "publish" && obj.size == 5 then
@@ -397,69 +417,88 @@ private def operate (r : NU8Prefix.Replay) (session : Session) (line : String)
     return publishResponse session saved.rank full result
   return refuse .blocked
 
-/-- Both production and the separate damaged-exchange control start with
-an actual replay, never a caller-provided inventory, score, or tip. -/
+/-- Seal and install the command result, then deliver that result's report. -/
+def serveLine (replay : NU8Prefix.Replay) (installed : IO.Ref Session) (state : Session)
+    (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
+    (action : Option NU8Acceptance.ActionCheck) (exchange : NU8Acceptance.ExchangeMap)
+    (tree : TreeControl) (memo : Option (IO.Ref Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla.Memo))
+    (invocation width : Nat) (body : String) : IO Unit :=
+  Report.withAttempts fun attempts =>
+    discard <| Report.publishThenReport (do
+      let result ← operate replay state body old modern attempts exchange tree memo action
+      installed.set result.1
+      return result) fun (next,response) =>
+        report replay next response invocation width (some attempts)
+
+def serveIteration (replay : NU8Prefix.Replay) (installed : IO.Ref Session)
+    (old : BranchProbe.Providers) (modern : NU8Acceptance.Providers)
+    (action : Option NU8Acceptance.ActionCheck) (exchange : NU8Acceptance.ExchangeMap)
+    (tree : TreeControl) (memo : Option (IO.Ref Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla.Memo))
+    (reader : Frames.Reader) (invocation : Nat) : IO (Option Nat) := do
+  let state ← installed.get
+  match ← reader.readMeasured with
+  | .eof => return none
+  | .malformed _ bytes | .oversize bytes => report replay state {status := .blocked} invocation bytes
+  | .line body bytes => serveLine replay installed state old modern action exchange tree memo invocation bytes body
+  return some (invocation + 1)
+
+/-- Return the installed book (including its live batch owner), not an
+output-only replay or a separately reconstructed snapshot. -/
+def serve (replay : NU8Prefix.Replay) (initial : Session) (old : BranchProbe.Providers)
+    (modern : NU8Acceptance.Providers) (action : Option NU8Acceptance.ActionCheck)
+    (exchange : NU8Acceptance.ExchangeMap) (tree : TreeControl)
+    (memo : Option (IO.Ref Zcash.Experimental.NU8.Acceptance.ProtocolSinsemilla.Memo))
+    (reader : Frames.Reader) : IO Session := do
+  report replay initial {status := .checked, rank := some 0, full := true} 0 0 (execution := old.execution)
+  let installed ← IO.mkRef initial
+  let mut invocation := 1
+  repeat
+    let some next ← serveIteration replay installed old modern action exchange tree memo reader invocation | break
+    invocation := next
+  return ← installed.get
+
+/-- Production and the exchange controls share both the original replay
+and the actual selector. Local replacement keeps the exact historical
+backend used at startup. Native controls keep a fresh stream lifetime. -/
+def runWorker (options : NU8Acceptance.WorkerOptions) (paths : NU8Acceptance.WorkerPaths)
+    (height : Nat) (exchange : NU8Acceptance.ExchangeMap) (tree : TreeControl := fun _ => none) :
+    IO Session := do
+  let monitor : NoteTree.Supervision := {broken := ← IO.mkRef false}
+  let setup ← NU8Acceptance.prepareWorkerReplay options paths (some height) (some monitor)
+  let replay ← try NU8Acceptance.replayPrepared options paths setup finally
+    NU8Prefix.stopReplay setup.providers (some monitor)
+  let old ← if options.startup.isSome then pure setup.providers else do
+    let native := paths.historical.native
+    let blake := paths.historical.blake
+    pure { setup.providers with
+      history := ← History.Backend.create blake
+      note := (← NoteTree.Backend.create native).supervise monitor
+      sapling := (← NoteTree.Backend.createSapling native).supervise monitor
+      sequence := ← IO.mkRef replay.controller.generation }
+  try
+    let session := (← IO.getRandomBytes 8).toUInt64LE!.toNat
+    let batch ← options.spendBatch.mapM (NU8BatchOwner.create session)
+    let initial : Session := {book := start replay.controller session ⟨.missing,0,none⟩, batch}
+    let modern ← NU8Acceptance.setupProviders options paths old.localSapling (some monitor) batch
+      #["python3","-I","-S","-B","tools/nu8_header_provider.py"] 60000
+      NU8MixedShieldedWire.productionLimits NU8OldScript.maxTranscriptBytes
+    let memo ← if options.startup.isNone && options.localSinsemilla then
+      some <$> IO.mkRef .empty else pure none
+    try
+      serve replay initial old modern options.authorization.action exchange tree memo
+        (← Frames.Reader.ofStream (← IO.getStdin) (options.frameBytes - 1))
+    finally NU8Acceptance.close modern
+  finally NU8Prefix.stopReplay old (some monitor)
+
 def runWith (args : List String) (exchange : NU8Acceptance.ExchangeMap)
     (tree : TreeControl := fun _ => none)
     (localCheck : Option NU8Acceptance.LocalCheck := none)
     (actionCheck : Option NU8Acceptance.ActionCheck := none) : IO Unit := do
-  let some (args, signatures) := JoinSplitSignatures.options args
-    | throw (IO.userError "expected JoinSplit signature deployment: legacy or modern")
-  let (script,args) ← IO.ofExcept (NU8ScriptBackend.options args)
-  let (workers,args) ← IO.ofExcept (NU8ParallelPool.options args)
-  let (limit,args) ← IO.ofExcept (Report.frameOptions args)
-  let (spendBatch,args) ← IO.ofExcept (NU8BatchOwner.options args)
-  let (localSinsemilla,args) := NU8Acceptance.sinsemillaOption args
-  let (authorization,args) ← IO.ofExcept (NU8Acceptance.authorizationOptions args localCheck actionCheck)
-  let (localPedersen,args) := NU8Acceptance.pedersenOption args
-  let (headerMode,args) := NU8Acceptance.equihashOption args
-  let (recoveryMode,args) := NU8Recovery.options args
-  let (localBonsai,args) := match args with | "--local-bonsai" :: rest => (true,rest) | _ => (false,args)
-  let (legacy,args) := match args with | "--legacy-h600" :: rest => (true,rest) | _ => (false,args)
-  let [profile,initPath,advance,sha,blake,native,pq,binarySha,lockSha,shielded,root] := args
-    | throw (IO.userError "expected profile initialize advances sha blake historical-native bonsai binary-sha lock-sha shielded-native root-height")
+  let (options,args) ← IO.ofExcept (NU8Acceptance.workerOptions args localCheck actionCheck)
+  let root :: rest := args.reverse | throw (IO.userError "expected historical observation height")
   let some height := root.toNat? | throw (IO.userError "expected historical observation height")
-  let sprout ← JoinSplitProofs.initializeRoute authorization.sproutGroth16
-  let localSapling ← authorization.saplingKeys
-  let monitor : NoteTree.Supervision := {broken := ← IO.mkRef false}
-  let replay ← NU8Prefix.replayTo ⟨profile,initPath,advance,sha,blake,native⟩
-    legacy (some height) (some monitor) localSinsemilla localPedersen script localSapling
-    (authorization.action.map NU8Acceptance.historicalAction) sprout signatures
-  let session := (← IO.getRandomBytes 8).toUInt64LE!.toNat
-  let batch ← spendBatch.mapM (NU8BatchOwner.create session)
-  let initial : Session := {book := start replay.controller session ⟨.missing,0,none⟩, batch}
-  let old : BranchProbe.Providers := ⟨sha,blake,← History.Backend.create blake,
-    (← NoteTree.Backend.create native).supervise monitor, (← NoteTree.Backend.createSapling native).supervise monitor,
-    true,← IO.mkRef replay.controller.generation,script,none,{},signatures,localSapling,sprout⟩
-  let p : NU8Acceptance.Providers := ⟨← NU8PolicyProviders.setup native pq binarySha lockSha "crates/bonsai-native/Cargo.lock" true localBonsai script,
-    (← NoteTree.Backend.createSapling native).supervise monitor, (← NoteTree.Backend.create native).supervise monitor,shielded,
-    #["python3","-I","-S","-B","tools/nu8_header_provider.py"],← IO.mkRef 60000,
-    ← IO.mkRef NU8MixedShieldedWire.productionLimits,← IO.mkRef NU8OldScript.maxTranscriptBytes,
-    workers,authorization.redpallas,localSinsemilla,authorization.sapling == .compareSignatures,
-    localPedersen,headerMode,recoveryMode,batch,localSapling⟩
-  let memo ← if localSinsemilla then some <$> IO.mkRef .empty else pure none
-  try
-    report replay initial {status := .checked, rank := some 0, full := true} 0 0
-    let reader ← Frames.Reader.ofStream (← IO.getStdin) (limit - 1)
-    let installed ← IO.mkRef initial
-    let mut invocation := 1
-    repeat
-      let state ← installed.get
-      match ← reader.readMeasured with
-      | .eof => break
-      | .malformed _ bytes | .oversize bytes => report replay state {status := .blocked} invocation bytes
-      | .line body bytes =>
-        Report.withAttempts fun attempts =>
-          discard <| Report.publishThenReport (do
-            let result ← operate replay state body old p attempts exchange tree memo authorization.action
-            installed.set result.1
-            return result) fun (next,response) =>
-              report replay next response invocation bytes (some attempts)
-      invocation := invocation + 1
-  finally
-    try NU8Acceptance.close p finally
-      try old.history.stop finally
-        try old.note.stop finally old.sapling.stop
+  let paths ← IO.ofExcept (NU8Acceptance.workerPaths options rest.reverse)
+  discard <| runWorker options paths height exchange tree
 
 def run (args : List String) (localCheck : Option NU8Acceptance.LocalCheck := none)
     (actionCheck : Option NU8Acceptance.ActionCheck := none) : IO Unit :=

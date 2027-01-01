@@ -632,6 +632,7 @@ public def runWith (check : Zcash.Primitives.Ironwood.Input →
   let some (extra, joinSplitSignatures) := JoinSplitSignatures.options extra | return 2
   let (flags, extra) := extra.partition AuthorizationMode.isFlag
   let some auth := AuthorizationMode.retained (proofFlags ++ flags) | return 2
+  if auth.sproutPhgr != .native then return 2
   let original ← match extra with
     | [] => pure none
     | ["--local-equihash", path] => pure (some (System.FilePath.mk path))
@@ -641,7 +642,7 @@ public def runWith (check : Zcash.Primitives.Ironwood.Input →
   let p : ProbeProviders := {
     toProviders := ⟨sha, blake, ← History.Backend.create blake, ← NoteTree.Backend.create native,
       ← NoteTree.Backend.createSapling native, mode == "local", ← IO.mkRef 0, profile, none, auth.state,
-      joinSplitSignatures, keys, sproutGroth16⟩
+      joinSplitSignatures, keys, sproutGroth16, none, .native⟩
     action := ⟨auth.action, check⟩
     localSprout := localSprout || auth.state.trees }
   try

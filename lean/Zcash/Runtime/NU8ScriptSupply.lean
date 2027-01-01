@@ -220,18 +220,21 @@ the PQ driver. In local Bonsai mode the verification result is pure. -/
 def PQReply (live : World → Prop) (backend : V7PQ.Backend) (id : String)
     (header : PQ.Header) : PQ.VM.Event → Prop
   | .hash site double input output =>
-    ∃ bound value, V7PQ.binding id header site = .ok bound ∧
+    if backend.mode.localHash then (V7PQ.localDigest double input).val = output
+    else ∃ bound value, V7PQ.binding id header site = .ok bound ∧
       Zcash.Runtime.WireV7.Transport.decodeHex value = .ok output ∧
       Service live (V7PQ.exchange backend (V7PQ.hashRequest bound double input) "output").run (.ok value)
   | .verify site key signature accepted =>
-    ∃ bound, V7PQ.binding id header site = .ok bound ∧
-      match backend.mode with
-      | .native =>
+    match backend.mode with
+    | .native =>
+      ∃ bound, V7PQ.binding id header site = .ok bound ∧
         Service live (V7PQ.exchange backend (V7PQ.verifyRequest bound header key signature) "accepted").run
           (.ok (.bool accepted))
-      | .localBonsai _ =>
-        PQ.Bonsai.verify PQ.Bonsai.concrete key header.input.message.val
-          header.ctx signature = accepted
+    | .localBonsai _ =>
+      ∃ bound, V7PQ.binding id header site = .ok bound ∧
+        PQ.Bonsai.verify PQ.Bonsai.concrete key header.input.message.val header.ctx signature = accepted
+    | .local _ =>
+      PQ.Bonsai.verify PQ.Bonsai.concrete key header.input.message.val header.ctx signature = accepted
 
 /-- Supply actual reached primitive replies on the source traces, before
 the selected local drivers, retention, readback and guard. -/
@@ -359,35 +362,61 @@ private theorem pq_drive {live backend id header plan events result} (path : PQ.
     exact ⟨_,s,rfl,rfl,hs⟩
   | @hash next tail result site double input output width _ ih =>
     intro s hs
-    obtain ⟨bound,value,boundAt,valueAt,available⟩ := replies _ List.mem_cons_self
-    obtain ⟨_,u,read,rfl,hu⟩ := available s hs
+    have supplied := replies _ List.mem_cons_self
+    have turn : Service live (V7PQ.hashEffect backend id header site double input).run (.ok output) := by
+      intro w hw
+      cases mode : backend.mode.localHash with
+      | false =>
+        simp only [PQReply, mode, Bool.false_eq_true, ↓reduceIte] at supplied
+        obtain ⟨bound,value,boundAt,valueAt,available⟩ := supplied
+        obtain ⟨_,u,read,rfl,hu⟩ := available w hw
+        refine ⟨_,u,?_,rfl,hu⟩
+        simp only [V7PQ.hashEffect,mode,Bool.false_eq_true,↓reduceIte,boundAt,driver_bind read,valueAt,
+          width,beq_self_eq_true]
+        rfl
+      | true =>
+        simp only [PQReply,mode,↓reduceIte] at supplied
+        refine ⟨_,w,?_,rfl,hw⟩
+        simp only [V7PQ.hashEffect,mode,↓reduceIte,supplied]
+        rfl
+    obtain ⟨_,u,read,rfl,hu⟩ := turn s hs
     obtain ⟨a,t,done,eq,ht⟩ := ih (fun event mem => replies event (List.mem_cons_of_mem _ mem))
       (prior.push (V7PQ.receipt header (.hash site double input output))) u hu
     refine ⟨a,t,?_,by simpa only [Array.toList_push,List.map_cons,List.append_assoc,List.singleton_append] using eq,ht⟩
     rw [V7PQ.drive]
-    simp only [build,boundAt,driver_bind read,valueAt,width,beq_self_eq_true,↓reduceIte]
+    simp only [build,beq_self_eq_true,↓reduceIte,driver_bind read]
     exact done
   | @verify next tail result site key signature accepted _ ih =>
     intro s hs
-    obtain ⟨bound,boundAt,available⟩ := replies _ List.mem_cons_self
+    have supplied := replies _ List.mem_cons_self
+    have turn : Service live (V7PQ.verifyEffect backend id header site key signature).run (.ok accepted) := by
+      intro w hw
+      cases mode : backend.mode with
+      | native =>
+        simp only [PQReply,mode] at supplied
+        obtain ⟨bound,boundAt,available⟩ := supplied
+        obtain ⟨_,u,read,rfl,hu⟩ := available w hw
+        refine ⟨_,u,?_,rfl,hu⟩
+        simp only [V7PQ.verifyEffect,mode,boundAt,driver_bind read]
+        rfl
+      | localBonsai identity =>
+        simp only [PQReply,mode] at supplied
+        obtain ⟨bound,boundAt,acceptedAt⟩ := supplied
+        refine ⟨_,w,?_,rfl,hw⟩
+        simp only [V7PQ.verifyEffect,mode,boundAt,acceptedAt]
+        rfl
+      | «local» identity =>
+        simp only [PQReply,mode] at supplied
+        refine ⟨_,w,?_,rfl,hw⟩
+        simp only [V7PQ.verifyEffect,mode,supplied]
+        rfl
+    obtain ⟨_,u,read,rfl,hu⟩ := turn s hs
+    obtain ⟨a,t,done,eq,ht⟩ := ih (fun event mem => replies event (List.mem_cons_of_mem _ mem))
+      (prior.push (V7PQ.receipt header (.verify site key signature accepted))) u hu
+    refine ⟨a,t,?_,by simpa only [Array.toList_push,List.map_cons,List.append_assoc,List.singleton_append] using eq,ht⟩
     rw [V7PQ.drive]
-    simp only [build,beq_self_eq_true,↓reduceIte,boundAt]
-    cases mode : backend.mode with
-    | native =>
-      have provided := available
-      simp only [mode] at provided ⊢
-      obtain ⟨_,u,read,rfl,hu⟩ := provided s hs
-      obtain ⟨a,t,done,eq,ht⟩ := ih (fun event mem => replies event (List.mem_cons_of_mem _ mem))
-        (prior.push (V7PQ.receipt header (.verify site key signature accepted))) u hu
-      refine ⟨a,t,?_,by simpa only [Array.toList_push,List.map_cons,List.append_assoc,List.singleton_append] using eq,ht⟩
-      rw [driver_bind read]
-      exact done
-    | localBonsai identity =>
-      simp only [mode] at available ⊢
-      rw [available]
-      obtain ⟨a,t,done,eq,ht⟩ := ih (fun event mem => replies event (List.mem_cons_of_mem _ mem))
-        (prior.push (V7PQ.receipt header (.verify site key signature accepted))) s hs
-      exact ⟨a,t,done,by simpa only [Array.toList_push,List.map_cons,List.append_assoc,List.singleton_append] using eq,ht⟩
+    simp only [build,beq_self_eq_true,↓reduceIte,driver_bind read]
+    exact done
 
 private theorem pq_emit (row : PQ.Record) (count : Nat) (records : Array PQ.Record)
     (diag : Array Json × Nat) (s : World) :

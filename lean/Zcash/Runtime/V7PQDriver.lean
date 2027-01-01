@@ -6,6 +6,7 @@ public import Zcash.Runtime.TypedCoinInput
 public import Zcash.Runtime.TypedCoinReport
 public import Zcash.Runtime.Historical.Frames
 public import Zcash.Runtime.NU8Framing
+import Zcash.Primitives.Sha256.Exec
 meta import Zcash.Experimental.NU8.Authorization.PQ.Coverage
 meta import Zcash.Runtime.TypedCoinInput
 meta import Zcash.Runtime.TypedCoinReport
@@ -20,6 +21,7 @@ open Zcash.Runtime.WireV7.Transport
 inductive VerifyMode where
   | native
   | localBonsai (identity : Build)
+  | local (identity : Build)
 
 structure Backend where
   native : String
@@ -28,12 +30,16 @@ structure Backend where
   trace : Bool
   mode : VerifyMode := .native
 
-/-- The selected identity covers both local verifier and native SHA when local
-verification is selected; it is never the native verifier's identity. -/
+/-- In hybrid mode the identity also binds the independent SHA provider.
+The full local mode binds only the executable running both operations. -/
 def Backend.identity (b : Backend) : Build :=
   match b.mode with
   | .native => b.build
-  | .localBonsai identity => identity
+  | .localBonsai identity | .local identity => identity
+
+def VerifyMode.localHash : VerifyMode → Bool
+  | .local _ => true
+  | _ => false
 
 /-- Bind the executable containing the local verifier and the independently
 selected native SHA provider into a composite identity. -/
@@ -47,6 +53,12 @@ def localMode (binarySha256 lockSha256 : String) : IO VerifyMode := do
   unless digest.length == 64 do throw (IO.userError "invalid local Bonsai executable identity")
   return .localBonsai ⟨"lean-bonsai-v1:" ++ digest,
     "native-sha256:" ++ binarySha256 ++ ":" ++ lockSha256⟩
+
+/-- Identify the actual worker without launching a separate SHA process. -/
+def fullLocalMode : IO VerifyMode := do
+  let bytes ← IO.FS.readBinFile (← IO.appPath)
+  let digest := encodeHex (Zcash.Primitives.Sha256.hash bytes).val
+  return .local ⟨"lean-bonsai-v1:" ++ digest, "lean-sha256:" ++ digest⟩
 
 abbrev Driver := ExceptT String IO
 
@@ -118,6 +130,32 @@ private def exchange (backend : Backend) (request : Json) (field : String) : Dri
 
 def receipt (h : Header) (e : VM.Event) : Receipt := ⟨h, e⟩
 
+def localDigest (double : Bool) (input : ByteArray) : Zcash.Primitives.Sha256.Digest :=
+  if double then Zcash.Primitives.Sha256.double input else Zcash.Primitives.Sha256.hash input
+
+def hashEffect (backend : Backend) (id : String) (h : Header)
+    (site : VM.Site) (double : Bool) (input : ByteArray) : Driver ByteArray := do
+  if backend.mode.localHash then return (localDigest double input).val
+  let .ok bound := binding id h site | throw "association"
+  let .ok output := decodeHex (← exchange backend (hashRequest bound double input) "output")
+    | throw "malformed"
+  unless output.size == 32 do throw "malformed"
+  return output
+
+def verifyEffect (backend : Backend) (id : String) (h : Header)
+    (site : VM.Site) (key signature : ByteArray) : Driver Bool := do
+  match backend.mode with
+  | .native =>
+    let .ok bound := binding id h site | throw "association"
+    let request := verifyRequest bound h key signature
+    let .ok accepted := (← exchange backend request "accepted").getBool? | throw "malformed"
+    return accepted
+  | .localBonsai _ =>
+    let .ok _ := binding id h site | throw "association"
+    return Bonsai.verify Bonsai.concrete key h.input.message.val h.ctx signature
+  | .local _ =>
+    return Bonsai.verify Bonsai.concrete key h.input.message.val h.ctx signature
+
 /-- The only recursion past a verification site is via its actual reply. In
 particular an empty signature and a budget refusal never reach `exchange`. -/
 def drive (backend : Backend) (id : String) (h : Header) (plan : VM.Plan)
@@ -126,20 +164,10 @@ def drive (backend : Backend) (id : String) (h : Header) (plan : VM.Plan)
   match plan with
   | .done result => return (calls.toList, result)
   | .hash site double input resume =>
-    let .ok bound := binding id h site | throw "association"
-    let request := hashRequest bound double input
-    let .ok output := decodeHex (← exchange backend request "output") | throw "malformed"
-    unless output.size == 32 do throw "malformed"
+    let output ← hashEffect backend id h site double input
     drive backend id h (resume output) (calls.push (receipt h (.hash site double input output)))
   | .verify site key signature resume =>
-    let .ok bound := binding id h site | throw "association"
-    let accepted ← match backend.mode with
-      | .native => do
-        let request := verifyRequest bound h key signature
-        let .ok accepted := (← exchange backend request "accepted").getBool? | throw "malformed"
-        pure accepted
-      | .localBonsai _ =>
-        pure (Bonsai.verify Bonsai.concrete key h.input.message.val h.ctx signature)
+    let accepted ← verifyEffect backend id h site key signature
     drive backend id h (resume accepted) (calls.push (receipt h (.verify site key signature accepted)))
 
 private def eventJson : VM.Event → Json

@@ -447,13 +447,15 @@ theorem checkEvent_fits {ctx : Json} {event : VM.Event} (h : EventFits ctx event
   | attempt => exact False.elim fields
   | hash site a input output =>
     have out := fields.2.2
-    simp [checkEvent, out, fields, measured, Nat.not_lt_of_ge small, pure, Except.pure]
+    simp [checkEvent, checkRequest, out, fields, measured, Nat.not_lt_of_ge small,
+      bind, Except.bind, pure, Except.pure]
   | verify trial digest result =>
     have tag := fields.2.2.1
     have width := fields.2.2.2.1
     have answer := fields.2.2.2.2
     subst result
-    simp [checkEvent, tag, width, fields, measured, Nat.not_lt_of_ge small, pure, Except.pure]
+    simp [checkEvent, checkRequest, tag, width, fields, measured, Nat.not_lt_of_ge small,
+      bind, Except.bind, pure, Except.pure]
 
 /-- Given delivery of the single associated native hash result, the runtime's
 own schema guard cannot prevent the exact decoded event from resuming. -/
@@ -488,12 +490,27 @@ theorem call_verify_complete {backend : Backend} {ctx : Json} {trial : VM.Trial}
       | _ => failure backend .protocol "verify result type"))) _ w = _
   simp [EST.tryCatch, EST.bind, EST.pure, ran]
 
+theorem ownedFor_local_complete {backend : Backend}
+    {profile : Zcash.Validation.Historical.ScriptLocal.Profile} {ctx : Json} {event reply : VM.Event}
+    (own : (profile.hash.isSome && profile.verify.isSome) = true) (shape : checkRequest event = .ok ())
+    (answer : profile.answer event = some reply) (world : ST.Internal.Void IO.RealWorld) :
+    ownedFor backend profile ctx event world = .ok reply world := by
+  simp only [ownedFor, checkOwned, own, ↓reduceIte, shape, answer]
+  rfl
+
 theorem ownedFor_complete {backend : Backend} {profile : Zcash.Validation.Historical.ScriptLocal.Profile}
     {ctx : Json} {event reply : VM.Event} (fit : EventFits ctx event)
     (answer : profile.answer event = some reply) (world : ST.Internal.Void IO.RealWorld) :
     ownedFor backend profile ctx event world = .ok reply world := by
-  unfold ownedFor checkLocalFrame
-  rw [checkEvent_fits fit, answer]
-  rfl
+  by_cases own : (profile.hash.isSome && profile.verify.isSome) = true
+  · have fits := checkEvent_fits fit
+    unfold checkEvent at fits
+    cases checked : checkRequest event with
+    | error err => simp [checked, bind, Except.bind] at fits
+    | ok u =>
+      cases u
+      exact ownedFor_local_complete own checked answer world
+  · simp only [ownedFor, checkOwned, own, ↓reduceIte, checkLocalFrame, checkEvent_fits fit, answer]
+    rfl
 
 end Zcash.Runtime.Historical.ScriptBackend

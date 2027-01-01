@@ -138,6 +138,7 @@ private def selectHistory (args : List String) : Option HistoryPlan := do
   let (flags, rest) := args.span (·.startsWith "--")
   let (auth, flags) := flags.partition AuthorizationMode.isFlag
   let authorization ← AuthorizationMode.select auth
+  guard (authorization.sproutPhgr == .native)
   let (script, flags) := flags.partition ScriptLocal.isFlag
   let profile ← ScriptLocal.select script
   guard (flags.all (fun flag => ["--redpallas-history", "--sinsemilla-history",

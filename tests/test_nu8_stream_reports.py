@@ -48,6 +48,37 @@ class Reports(unittest.TestCase):
                                   'nullifiers': [[i, i] for i in range(173)],
                                   'lockboxes': [7, 11], 'note': 'é 🐝 \\"\r\n'}}
 
+    def test_framed_execution_binds_startup_to_spooled_attempts(self):
+        work = dict(genesisTip='01' * 32, genesisRawSha256='23' * 32, header=599, scriptInputs=1,
+                    saplingRecovered=3, orchardRecovered=1, ironwoodRecovered=1, sproutGroth16=4)
+        start = dict(session=7, generation=0, status='initialized', progress=0, executionProfile='local',
+                     joinSplitSignatureDeployment='modern', shaMode='local', blakeMode='local',
+                     historicalLocalWork=work, historicalLocalPhgr=1, sproutPhgrMode='local')
+        old = dict(execution='local', signatureDeployment='modern', status='ok', externalJobs=[],
+                   receiptKinds=[1, 3, 5, 3, 14])
+        new = dict(execution='local', signatureDeployment='modern', status='ok', externalOperations=[])
+
+        def replies(opening, *rows):
+            raw = b''.join(physical(opening)) + b''.join(physical(dict(self.body, attempts=rows), invocation=1))
+            return list(captured(BytesIO(raw)))
+
+        first, second = replies(start, old, new)
+        self.assertTrue(identical(second.body['attempts'], [old, new]))
+        first.logical.close()
+        second.logical.close()
+        for changed in (dict(new, signatureDeployment='legacy'), dict(new, externalOperations=['equihash']),
+                        dict(old, externalJobs=[3]), dict(old, receiptKinds=[True])):
+            with self.assertRaises(IncompleteReport) as err:
+                replies(start, changed)
+            self.assertTrue(err.exception.committed)
+        hybrid = dict(start, executionProfile='hybrid')
+        del hybrid['sproutPhgrMode'], hybrid['historicalLocalPhgr']
+        residual = dict(old, execution='hybrid', externalJobs=[3, 3])
+        for report in replies(hybrid, residual):
+            report.logical.close()
+        for jobs in ([3], [3, 3, 3], [3, 5]):
+            with self.assertRaisesRegex(IncompleteReport, 'historical'):
+                replies(hybrid, dict(residual, externalJobs=jobs))
     def test_fragmented_utf8_and_escaping(self):
         # Single-byte payload fragments split UTF-8, escapes, keys and numbers.
         for width in (1, 67, 4096):

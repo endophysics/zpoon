@@ -11,7 +11,7 @@ def protocol : String := "nu8-report-v1"
 
 private def summaryKeys : List String := [
   "session","generation","treeJob","parent","height","receivedAt","profile","raw","earlySource","scope",
-  "status","reason","charges"]
+  "status","reason","charges","execution","signatureDeployment","externalOperations","externalJobs","receiptKinds"]
 
 private def attemptSummary (row : Json) (reason : String) : Json :=
   Json.mkObj (("diagnosticsOmitted",toJson reason) :: summaryKeys.filterMap fun name =>

@@ -1,7 +1,7 @@
 module
 
 public import Zcash.Runtime.Historical.Protocol
-public import Zcash.Validation.Historical.JoinSplitPlan.Groth16Schedule
+public import Zcash.Validation.Historical.JoinSplitPlan.ProofSchedule
 
 public section
 
@@ -17,14 +17,24 @@ def initializeRoute : Groth16Mode → IO Groth16Route
     | .error error => throw (IO.userError s!"initialize: sprout-groth16-key: {reprStr error}")
     | .ok key => pure (if mode == .standalone then .standalone key else .compare key)
 
+def initializePhgrRoute : PhgrMode → IO PhgrRoute
+  | .native => pure .native
+  | mode => match Zcash.Primitives.PHGR.selectedKey with
+    | .error error => throw (IO.userError s!"initialize: sprout-phgr-key: {reprStr error}")
+    | .ok key => pure (if mode == .standalone then .standalone key else .compare key)
+
 def fields (mode : Groth16Mode) : List (String × Json) :=
   if mode == .native then [] else [("sproutGroth16Mode", toJson mode.name)]
 
+def phgrFields (mode : PhgrMode) : List (String × Json) :=
+  if mode == .native then [] else [("sproutPhgrMode", toJson (PhgrMode.name mode))]
+
 /-- Report only finished proof operations at their original occurrence. The
 mode separately identifies whether the native result was also required. -/
-def observations (accepted : MixedBlockValidation.Accepted) : Json :=
+private def observationsFor (kind : Zcash.Primitives.Historical.JobKind)
+    (accepted : MixedBlockValidation.Accepted) : Json :=
   .arr <| (accepted.receipts.filterMap fun row => do
-    guard (row.job.kind == .sproutGroth16)
+    guard (row.job.kind == kind)
     let proof ← row.sproutProof
     pure <| Json.mkObj [("txIndex", toJson row.job.txIndex), ("joinSplitIndex", toJson row.job.joinSplitIndex),
       ("format", toJson proof.format), ("branchId", toJson proof.branchId), ("revision", toJson proof.revision),
@@ -34,5 +44,9 @@ def observations (accepted : MixedBlockValidation.Accepted) : Json :=
       ("publicBytes", toJson (Protocol.hexOfBytes proof.publicBytes)),
       ("inputs", toJson (proof.inputs.map fun n =>
         Protocol.hexOfBytes (Zcash.Encoding.Fields.appendLE (ByteArray.emptyWithCapacity 32) 32 n)))]).toArray
+
+def observations := observationsFor .sproutGroth16
+
+def phgrObservations := observationsFor .phgr
 
 end Zcash.Runtime.Historical.JoinSplitProofs

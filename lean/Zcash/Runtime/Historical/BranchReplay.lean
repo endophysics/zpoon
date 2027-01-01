@@ -12,15 +12,13 @@ open Zcash.Primitives.Historical (Receipt)
 
 public def Providers.wireJobs (p : Providers) (jobs : List Zcash.Primitives.Historical.Job) :
     List Zcash.Primitives.Historical.Job :=
-  p.sproutGroth16.mode.wireJobs (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state jobs))
+  p.proofs.wireJobs (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state jobs))
 
 /-- Replaying an installed edge drops internally produced state rows and
 standalone JoinSplit proof/signature rows before the fresh authorizer recomputes them.
 Work checks still pass external receipts through unmodified. -/
 def replayReceipts (p : Providers) (receipts : List Receipt) : List Receipt :=
-  let proofs := if p.sproutGroth16.mode = .standalone then
-      receipts.filter (fun row => p.sproutGroth16.mode.external row.job)
-    else receipts
+  let proofs := p.proofs.wireReceipts receipts
   let signed := match p.joinSplitSignatures with
     | some mode => JoinSplitSignatures.replayReceipts mode proofs
     | none => proofs

@@ -13,6 +13,7 @@ open Zcash.Pools.Transparent.Script
 inductive PQRealization where
   | native
   | localBonsai (build : PQ.Build)
+  | local (build : PQ.Build)
   deriving DecidableEq
 
 /-- The selected implementations, separately from the deployment and from worker
@@ -30,7 +31,7 @@ structure Realization where
 def Realization.build (r : Realization) : PQ.Build :=
   match r.pqMode with
   | .native => r.pqNativeBuild
-  | .localBonsai b => b
+  | .localBonsai b | .local b => b
 
 structure ShieldedLimits where
   requestBytes : Nat

@@ -394,6 +394,12 @@ private def validationFailure : MixedBlockValidation.Error → Refusal
   | .joinSplitInputs (.localSignatureInvalid tx adapter input) =>
       { attributed tx ("complete", "joinsplit-signature") with
         detail := some (JoinSplitSignatures.signatureDetail tx adapter input) }
+  | .joinSplitInputs (.localPhgrInvalid tx index reason) =>
+      { attributed tx ("complete", "sprout-phgr") with detail := some (Json.mkObj
+          [("txIndex", toJson tx), ("joinSplitIndex", toJson index), ("checkError", toJson reason)]) }
+  | .joinSplitInputs (.localPhgrDisagreement tx index) =>
+      { attributed tx ("provider", "sprout-phgr-disagreement") with detail := some (Json.mkObj
+          [("txIndex", toJson tx), ("joinSplitIndex", toJson index)]) }
   | .joinSplitInputs (.localGroth16Invalid tx index reason) =>
       { attributed tx ("complete", "sprout-groth16") with detail := some (Json.mkObj
           [("txIndex", toJson tx), ("joinSplitIndex", toJson index), ("checkError", toJson reason)]) }
@@ -1443,7 +1449,8 @@ private def HistoryWire.equihash (wire : HistoryWire) (scope : Except Refusal Mi
 private def HistoryWire.rows (wire : HistoryWire) (scope : MixedBlockValidation.Prepared)
     (jobs : List Job) (original : List Receipt) : Except Refusal (List Receipt) := do
   let proofJobs := JoinSplitSignatures.wireJobs wire.joinSplitSignatures jobs
-  let rows ← (wire.sproutGroth16.normalize scope proofJobs original).mapError
+  let route : JoinSplitPlan.ProofRoute := ⟨wire.sproutGroth16, .native⟩
+  let rows ← (route.normalize scope proofJobs original).mapError
     (validationFailure ∘ MixedBlockValidation.Error.joinSplitInputs)
   match wire.joinSplitSignatures with
   | none => .ok rows

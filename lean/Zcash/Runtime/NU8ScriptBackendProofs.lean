@@ -19,7 +19,7 @@ private theorem owned_reply {backend profile context request reply actual s t}
     actual = reply := by
   unfold ScriptBackend.ownedFor at ran
   change EST.bind _ _ _ = _ at ran
-  cases h : ScriptBackend.checkLocalFrame backend context request s with
+  cases h : ScriptBackend.checkOwned backend profile context request s with
   | error => simp [EST.bind, h] at ran
   | ok u w =>
     cases u

@@ -413,6 +413,7 @@ def realization (p : NU8Acceptance.Providers) : Parallel.Realization :=
   let mode := match pq.mode with
     | .native => Parallel.PQRealization.native
     | .localBonsai identity => .localBonsai identity
+    | .local identity => .local identity
   ⟨p.scripts.legacy.path,pq.native,pq.lockFile,pq.build,mode,p.shielded,p.scripts.legacy.script.name⟩
 
 def scheduledCall (v : NU8Acceptance.Providers) (session workers : Nat)
