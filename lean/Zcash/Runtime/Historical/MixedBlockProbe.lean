@@ -7,6 +7,7 @@ public import Zcash.Runtime.Historical.SaplingTree
 public import Zcash.Runtime.Historical.SaplingTreePureReplay
 public import Zcash.Runtime.Historical.ScriptProbe
 public import Zcash.Runtime.Historical.Protocol
+import all Zcash.Runtime.Historical.Protocol
 public import Zcash.Runtime.Historical.JoinSplitSignatures
 public import Zcash.Runtime.Historical.JoinSplitProofs
 import Zcash.Runtime.Historical.StateOperations
@@ -14,6 +15,8 @@ public import Zcash.Runtime.LegacyIdentity.Sha256
 public import Zcash.Runtime.SignatureDigest.Blake2b
 public import Zcash.Validation.Historical.ConcreteRecovery
 import Zcash.Validation.Historical.ConcreteEquihash
+import Zcash.Validation.Historical.ConcretePedersen
+import Zcash.Validation.Historical.SinsemillaExchange
 
 public section
 
@@ -1290,24 +1293,50 @@ private def equihashFailure : ConcreteEquihash.Refusal → Refusal
   | .header (.framing _) | .header (.verifier .fixedHeaderLength) => plain ("source", "equihash-framing")
   | .genesis _ => plain ("initialize", "genesis-receipt-or-profile")
 
-private def readCheckedGenesis (path : System.FilePath) (original : Option System.FilePath := none) :
+private def localHeaderFailure : LocalHeader.Error → Refusal
+  | .association => plain ("association", "local-header")
+  | .equihash e => equihashFailure e
+  | .proofOfWork => plain ("header", "proof-of-work")
+  | .merkle => plain ("prepare", "transaction-root")
+  | .mutated => plain ("header", "merkle-mutation")
+  | .projection e => projectionFailure e
+  | .genesis e => { failure := ("initialize", "local-genesis"), detail := some (.str (Protocol.rejectName e)) }
+
+private def localGenesis (profile : Zcash.Network.Historical.Profile) (raw : ByteArray) : Except Refusal State :=
+  (LocalHeader.initializeGenesis profile raw).mapError localHeaderFailure
+
+private def readGenesisRaw (path : System.FilePath) : IO ByteArray := do
+  let raw ← IO.FS.withFile path .read (fun file => file.read (maxBackingBytes + 1).toUSize)
+  if raw.size > maxBackingBytes then throw (IO.userError "resource: equihash-genesis-size")
+  return raw
+
+private def readCheckedGenesis (path : System.FilePath) (original : Option System.FilePath := none)
+    (localHeader : Bool := false) :
     IO (State × Json) :=
   IO.FS.withFile path .read fun handle => do
     let reader ← Frames.Reader.ofStream (IO.FS.Stream.ofHandle handle) Protocol.maxFrameBytes
     let some line ← ioResult (← reader.readFrame) | throw (IO.userError "missing initialization")
     let response ← match original with
-      | none => pure (Protocol.processLine .cold line)
+      | none =>
+        if localHeader then throw (IO.userError "initialize: original genesis required")
+        pure (Protocol.processLine .cold line)
       | some rawPath => do
-        let (profile, block, receipt) ← match Protocol.decodeGenesisLine line with
-          | .ok row => pure row
-          | .error (.malformed detail) => throw (IO.userError detail)
-        let raw ← IO.FS.withFile rawPath .read (fun file => file.read (maxBackingBytes + 1).toUSize)
-        if raw.size > maxBackingBytes then throw (IO.userError "resource: equihash-genesis-size")
-        let initial ← match ConcreteEquihash.initializeRaw profile raw block receipt with
+        let result ← if localHeader then do
+          let profile ← match Protocol.decodeProfileLine line with
+            | .ok row => pure row
+            | .error (.malformed detail) => throw (IO.userError detail)
+          pure (localGenesis profile (← readGenesisRaw rawPath))
+        else do
+          let (profile, block, receipt) ← match Protocol.decodeGenesisLine line with
+            | .ok row => pure row
+            | .error (.malformed detail) => throw (IO.userError detail)
+          pure ((ConcreteEquihash.initializeRaw profile (← readGenesisRaw rawPath) block receipt).mapError equihashFailure)
+        let initial ← match result with
           | .ok state => pure state
-          | .error error =>
-            let reason := (equihashFailure error).failure
-            throw (IO.userError (reason.1 ++ ": " ++ reason.2))
+          | .error reason =>
+            let (kind, code) := reason.failure
+            throw (IO.userError (kind ++ ": " ++ code ++
+              (reason.detail.map (fun detail => ": " ++ detail.compress)).getD ""))
         pure (Protocol.frameResponse (.ready initial none, .initialized initial.height initial.tip, none))
     let (.ready state none, .single reply) := response
       | throw (IO.userError "expected successful initialization")
@@ -1379,6 +1408,17 @@ private def checkSignatures (finalize : Json) (scope : MixedBlockValidation.Prep
 private abbrev Admission := (scope : MixedBlockValidation.Prepared) ×
   Option (MixedBlockValidation.SproutReady scope) × List Job × List Receipt
 
+private def jobJson (job : Job) : Json := Protocol.jobJson job
+
+private def withLocalJob (job : Job) (owner : String) (reason : Refusal) : Refusal :=
+  let fields := match reason.detail with
+    | none => []
+    | some (.obj fields) => fields.toList
+    | some detail => [("reason", detail)]
+  { reason with
+    ordinal := some job.txIndex
+    detail := some (Json.mkObj (("job", jobJson job) :: ("owner", .str owner) :: fields)) }
+
 /-- Invalid original ciphertext is a candidate failure. A source or
 interpreter contract error is not a negative cryptographic observation. -/
 private def stateFailure (error : LocalState.Error) : Refusal :=
@@ -1392,6 +1432,17 @@ private def stateFailure (error : LocalState.Error) : Refusal :=
   match error with
   | .sapling _ (.note i stop) => stopped "sapling" i stop.operation stop.calls.length
   | .ironwood _ (.note i stop) => stopped "ironwood" i stop.operation stop.calls.length
+  | .orchard job (.note i stop) =>
+    withLocalJob job "orchardRecovery" (stopped "orchard" i stop.operation stop.calls.length)
+  | .orchard job .source => withLocalJob job "orchardRecovery" (plain ("association", "local-state-source"))
+  | .header job e => withLocalJob job "header" (localHeaderFailure e)
+  | .scripts job (.script _ failure input) => withLocalJob job "scripts" {
+      failure := ("script", "evaluation"), detail := some (Json.mkObj [
+        ("input", toJson input.index), ("failure", .str (reprStr failure)),
+        ("events", .arr (input.events.toArray.map ScriptBackend.eventJson)),
+        ("signing", .arr (input.signing.toArray.map ScriptBackend.eventJson))]) }
+  | .scripts job _ => withLocalJob job "scripts" (validationFailure error.validation)
+  | .commitment job _ => withLocalJob job "commitment" (validationFailure error.validation)
   | .sapling .. | .ironwood .. | .localAssociation _ => plain ("association", "local-state-source")
   | _ => validationFailure error.validation
 
@@ -1415,6 +1466,30 @@ private structure HistoryWire where
 
 private def HistoryWire.decode (wire : HistoryWire) :=
   JoinSplitSignatures.decode wire.joinSplitSignatures wire.finalize.compress
+
+private def HistoryWire.jobs (wire : HistoryWire) (jobs : List Job) : List Job :=
+  wire.sproutGroth16.mode.wireJobs (JoinSplitSignatures.wireJobs wire.joinSplitSignatures jobs)
+
+private def residualFailure (expected received : Option Job) : Refusal :=
+  { failure := ("association", "local-state-residual"),
+    ordinal := (expected.or received).map (·.txIndex),
+    detail := some (Json.mkObj [
+      ("expectedJob", (expected.map jobJson).getD .null),
+      ("receivedJob", (received.map jobJson).getD .null)]) }
+
+-- Record the first mismatched occurrence before either standalone
+-- authorizer restores its local slots. A properly bound terminal native
+-- refusal ends the external prefix, but cannot conceal surplus rows.
+private def checkResidualJobs : List Job → List Receipt → Except Refusal Unit
+  | [], [] => .ok ()
+  | [], r :: _ => .error (residualFailure none (some r.job))
+  | j :: _, [] => .error (residualFailure (some j) none)
+  | j :: js, r :: rs =>
+    if j ≠ r.job then .error (residualFailure (some j) (some r.job))
+    else if r.ok then checkResidualJobs js rs
+    else match rs with
+      | [] => .ok ()
+      | extra :: _ => .error (residualFailure none (some extra.job))
 
 private def HistoryWire.equihash (wire : HistoryWire) (scope : Except Refusal MixedBlockValidation.Prepared)
     (decoded : Protocol.Decode (List Receipt)) :=
@@ -1473,6 +1548,44 @@ private def admitHistory {route : LocalRoute} (wire : HistoryWire) (state : Loca
   let sprout := if state.trees then packet.produced.sprout else ready
   return ⟨⟨scope, sprout, plan.jobs, packet.receipts⟩, token, some packet⟩
 
+private def admitCoveredHistory {route : LocalRoute} (wire : HistoryWire) (state : LocalState.Mode)
+    (scheduled : Except Refusal (HistorySchedule route))
+    (decoded : Protocol.Decode (List Receipt)) : Except Refusal (HistoryAdmission route state) := do
+  let entry ← scheduled
+  let rows ← decoded.mapError fun
+    | .malformed why => { failure := ("provider", "receipt-envelope"), detail := some (.str why) }
+  checkResidualJobs (wire.jobs entry.2.2) rows
+  admitHistory wire state true scheduled decoded none
+
+-- This branch has no Script capture, native tree allocation, or native
+-- history transport. The common staged interpreter checks the already
+-- normalized Script transcript and recomputes its reached signing requests
+-- with the same concrete BLAKE primitive as every other staged digest.
+private def finishCovered {route : LocalRoute} {state : LocalState.Mode}
+    (job : Nat) (entry : HistoryAdmission route state) :
+    Transport (FinishedBy (route.map Prod.fst)) := do
+  let scope := entry.admitted.1
+  let sprout := entry.admitted.2.1
+  let jobs := entry.admitted.2.2.1
+  let rows := entry.admitted.2.2.2
+  let result ← finishSelected
+    (pure ∘ ConcreteBlake.exchange)
+    (fun call req => pure (ConcreteBlake.historyExchange call req))
+    (pure ∘ ConcreteSinsemilla.exchange)
+    (pure ∘ ConcretePedersen.exchange)
+    job job scope rows sprout route entry.token
+  let failure := fun error =>
+    let reason := validationFailure error
+    match error, rows.getLast? with
+    | .completion .nativeInvalid, some row =>
+      if !row.ok && exactFailedPrefix scope.prepared jobs rows then
+        withLocalJob row.job "residual" { reason with detail := some (Json.mkObj [
+          ("nativeCode", toJson (Protocol.nativeCodeJson row.code))]) }
+      else reason
+    | .completion .amount, _ => {reason with detail := some (installedAmountWitness scope)}
+    | _, _ => reason
+  liftRefusal (result.mapError fun error => {failure error with fromCompletion := true})
+
 private structure HistoryAccess where
   redPallas : Option SignatureCheck
   redJubjub : Option SignatureCheck
@@ -1500,10 +1613,15 @@ private def localStateFields {plan : LocalState.Plan} (packet : LocalState.Mater
     | some (.sapling result) => result.rows.map fun row =>
         describe "sapling" row.index result.source.version.tag row.note.plaintext
     | some (.ironwood result) => result.rows.map fun row => describe "ironwood" row.index 3 row.note.plaintext
+    | some (.orchard result) => result.rows.map fun row =>
+        let output := row.note.project row.index
+        Json.mkObj [("pool", .str "orchard"), ("index", toJson row.index),
+          ("version", toJson output.plaintextVersion), ("plaintext", .str (Protocol.hexOfBytes row.note.plaintext)),
+          ("recipient", .str (Protocol.hexOfBytes output.recipient)), ("value", toJson output.value)]
     | _ => []
   let localJobs := packet.produced.slots.filterMap fun slot => if slot.native then none else some slot.job
   ("localStateJobs", Protocol.encodeJobs localJobs) ::
-    if plan.mode.recovery then [("localCoinbaseNotes", .arr notes.toArray)] else []
+    if plan.mode.recovery || plan.mode.orchardRecovery then [("localCoinbaseNotes", .arr notes.toArray)] else []
 
 private def compareAccepted (accepted pureAccepted : MixedBlockValidation.Accepted) : IO Json := do
   let completion := sameCompletion pureAccepted.completion accepted.completion
@@ -1589,6 +1707,16 @@ private def checkedHistoryStep (route : Option LocalAuthorization) (before : Sta
       pure (replayed, ← publish replayed, none)
   pure ⟨staged, direct, observation, installed, elapsed, total⟩
 
+private def coveredHistoryStep {route : LocalRoute} {state : LocalState.Mode}
+    (before : State) (cursor : Cursor) (received started job : Nat) (inputs : ReplayInputs)
+    (admission : Except Refusal (HistoryAdmission route state))
+    (otherReplay : Except Refusal MixedBlockValidation.Accepted → IO (Option Json)) :
+    IO (HistoryStep (route.map Prod.fst)) :=
+  checkedHistoryStep (route.map Prod.fst) before cursor received started inputs
+    (admission.map HistoryAdmission.admitted)
+    (match admission with | .error e => throw e | .ok entry => finishCovered job entry)
+    otherReplay
+
 /-- Bounded live raw history. Only genesis can enter externally; every other
 state is the publication result of this actor's raw prepare/checked finish. -/
 private def serveCheckedHistory (sha blake : String) (history : History.Backend) (notes : TreeBackends)
@@ -1603,6 +1731,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
   let localSha := mode == "--concrete-sha-history"
   let concrete := localSha || mode == "--concrete-blake-history"
   let paired := !audit.isEmpty
+  let covered := stateMode.verdicts
   let script := profile.enabled || mode == "--script-history" || (concrete && paired)
   let ironwood := mode == "--ironwood-history"
   let recoveryReplay := mode == "--sapling-recovery-history"
@@ -1616,6 +1745,8 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
   let selection := (if localEquihash.isSome then [("equihashMode", toJson "local")] else []) ++
     (if stateMode.trees then [("treeOperations", toJson "local")] else []) ++
     (if stateMode.recovery then [("coinbaseRecovery", toJson "local")] else []) ++
+    (if stateMode.orchardRecovery then [("orchardRecovery", .str "local")] else []) ++
+    (if covered then [("verdicts", .str "local")] else []) ++
     (if profile.enabled then [("scriptMode", toJson profile.name)] else []) ++
     (if localSprout then [("sproutMode", toJson "local")] else []) ++
     (joinSplitSignatures.toList.map (fun mode => ("joinSplitSignatureMode", toJson (JoinSplitSignatures.name mode)))) ++
@@ -1634,7 +1765,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     else [])
   let reader ← Frames.Reader.ofStream (← IO.getStdin) (maxLineBytes + Protocol.maxFrameBytes)
   let output ← IO.getStdout
-  let (initial, reply) ← readCheckedGenesis genesis localEquihash
+  let (initial, reply) ← readCheckedGenesis genesis localEquihash covered
   if localSprout && !ConcreteSprout.checkProfile initial.profile then
     throw (IO.userError "initialize: sprout-empty-tree")
   if localSapling.any (fun route => !route.checkProfile initial.profile) then
@@ -1653,7 +1784,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       writeSessionResponse output (← fullState state)
       continue
     job := job + 1
-    let challenge := if script then
+    let challenge := if script && !covered then
         (frame.getObjValAs? String "challenge").toOption else none
     unless object.size == (if challenge.isSome then 4 else 3) do
       throw (IO.userError "invalid raw history frame fields")
@@ -1664,17 +1795,18 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
         source.cursor.position == 0 && source.cursor.limit == source.cursor.bytes.size do
       throw (IO.userError "raw history requires an exact original block and fresh sequential job")
     let finalize ← ioResult (frame.getObjVal? "finalize")
-    let wire : HistoryWire := ⟨finalize, joinSplitSignatures, localEquihash.isSome, sproutGroth16⟩
-    let finalizeDecode := wire.decode
+    let wire : HistoryWire := ⟨finalize, joinSplitSignatures, !covered && localEquihash.isSome, sproutGroth16⟩
+    let finalizeDecode := if covered then JoinSplitSignatures.decodeJson joinSplitSignatures finalize else wire.decode
     if let .error (.malformed reason) := finalizeDecode then
-      unless wire.localEquihash do throw (IO.userError reason)
+      unless covered || wire.localEquihash do throw (IO.userError reason)
     let before := state
     let selected := audit.contains (before.height + 1)
     let started ← IO.monoNanosNow
     let trace ← IO.mkRef []
     let saplingTrace ← IO.mkRef []
     let exchange := fun (batch : List Zcash.Primitives.Blake2b256.Batch.Request) =>
-      exchangeInto blake (if (batch.head?.bind (·.signingRequest)).isSome then saplingTrace else trace) batch concrete
+      if covered then pure (ConcreteBlake.exchange batch) else
+        exchangeInto blake (if (batch.head?.bind (·.signingRequest)).isSome then saplingTrace else trace) batch concrete
     let rounds ← IO.mkRef #[]
     let noteRounds ← IO.mkRef #[]
     notes.saplingTrace.set #[]
@@ -1684,8 +1816,8 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
           source.job before source.cursor received
         liftRefusal (result.mapError validationFailure) : Transport _).run
     else (sessionPrepareWith (shaExchange sha trace) exchange before received source).run
-    let scriptReport ← if script then some <$> IO.mkRef Json.null else pure none
-    let localRecovery ← localSapling.mapM (fun route => do
+    let scriptReport ← if script && !covered then some <$> IO.mkRef Json.null else pure none
+    let localRecovery ← (if covered then none else localSapling).mapM (fun route => do
       let out ← IO.mkRef #[]
       pure (route, out))
     let keyRecovery ← localKeys.mapM (fun route => do
@@ -1704,7 +1836,8 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
     let localReadback := localAuth.bind fun route => localOutput.map (route, ·)
     let equihashCheck := wire.equihash preparation finalizeDecode
     let scheduled := scheduleHistory localReadback stateMode preparation
-    let admission := admitHistory wire stateMode localSprout scheduled finalizeDecode equihashCheck
+    let admission := if covered then admitCoveredHistory wire stateMode scheduled finalizeDecode
+      else admitHistory wire stateMode localSprout scheduled finalizeDecode equihashCheck
     let admitted := admission.map HistoryAdmission.admitted
     let access : HistoryAccess := ⟨redPallas, redJubjub, readback, jubjubReadback, localKeys.isSome⟩
     let stage : Transport (FinishedBy (localReadback.map Prod.fst)) := match admission with
@@ -1787,9 +1920,13 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
             ("kind", toJson direct.failure.1), ("code", toJson direct.failure.2)])
       | some _, _, .error _ => pure <| some (Json.mkObj [("status", toJson "staged-refused")])
       | _, _, _ => pure none
-    let step ← checkedHistoryStep (localReadback.map Prod.fst) before source.cursor received started
+    let inputs : ReplayInputs :=
       ⟨replay, localNotes.map (·.meaning), localSapling.map (·.meaning), trace, concrete, localSha, localSprout⟩
-      admitted stage replayAction
+    let step ← if covered then
+        coveredHistoryStep before source.cursor received started source.job inputs admission replayAction
+      else
+        checkedHistoryStep (localReadback.map Prod.fst) before source.cursor received started
+          inputs admitted stage replayAction
     let result := step.staged.map (FinishedBy.accepted (route := localReadback.map Prod.fst))
     let pureResult := step.pureFinish
     let elapsed := step.elapsed
@@ -1815,8 +1952,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       (admission.toOption.bind fun entry => entry.packet.map localStateFields).getD [] ++
       (if localAuth.isSome || stateMode.enabled || joinSplitSignatures.isSome || sproutGroth16.mode != .native then
         [("receiptJobs", scheduled.toOption.map (fun entry =>
-          Protocol.encodeJobs (sproutGroth16.mode.wireJobs
-            (JoinSplitSignatures.wireJobs joinSplitSignatures entry.2.2))) |>.getD .null)]
+          Protocol.encodeJobs (wire.jobs entry.2.2)) |>.getD .null)]
        else []) ++ policyFields before
     let fields ← if tree then pure (("saplingTreeTrace", .arr (← notes.saplingTrace.get)) :: fields)
       else pure fields
@@ -1852,6 +1988,7 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
       | .ok accepted => do
         pure <| [("status", toJson "ok")] ++ (← sigopFields (mode == "--sigops-history") accepted) ++
           (if script then [("scriptTrace", ScriptTrace.traceJson accepted.receipts)] else []) ++
+          (if covered then [("scriptCheck", Json.mkObj [("staged", .str "ok"), ("pure", .str "ok")])] else []) ++
           (if localSprout then [("sproutCompletion", Protocol.sproutCompletionJson accepted.completion)] else []) ++
           (joinSplitSignatures.toList.map (fun mode =>
             ("joinSplitSignatures", JoinSplitSignatures.observations mode accepted))) ++
@@ -1860,10 +1997,12 @@ private def serveCheckedHistory (sha blake : String) (history : History.Backend)
           (if recovery then [("saplingRecovered", .arr (accepted.completion.recovered.toArray.map
             Protocol.recoveredJson))] else []) ++
           (if ironwood || localKeys.isSome || stateMode.recovery then [("ironwoodRecovered", .arr (accepted.completion.ironwoodRecovered.toArray.map
+            Protocol.recoveredJson))] else []) ++
+          (if stateMode.orchardRecovery then [("orchardRecovered", .arr (accepted.completion.orchardRecovered.toArray.map
             Protocol.recoveredJson))] else []) ++ resultFields accepted.commitments accepted.checked.combined
       | .error refusal => pure <| [("status", toJson "refused"), ("kind", toJson refusal.failure.1),
           ("code", toJson refusal.failure.2), ("retained", toJson (sameStateFields before state))] ++
-          (if localSprout || joinSplitSignatures.isSome || sproutGroth16.mode != .native then
+          (if covered || localSprout || joinSplitSignatures.isSome || sproutGroth16.mode != .native then
              [("ordinal", toJson refusal.ordinal), ("detail", refusal.detail.getD .null)]
            else if ironwood || recovery || redPallas.isSome || redJubjub.isSome || localAuth.isSome then [("detail", refusal.detail.getD .null)]
            else if scriptReport.isSome then [("ordinal", toJson refusal.ordinal), ("detail", refusal.detail.getD .null)]

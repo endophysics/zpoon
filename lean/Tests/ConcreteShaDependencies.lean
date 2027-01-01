@@ -2415,6 +2415,7 @@ import all Zcash.Transaction.Identity.PreV5.Concrete
 import all Zcash.Validation.Historical.ConcreteBlakeExec
 import all Zcash.Validation.Historical.ConcreteBlakeProofs
 import all Zcash.Validation.Historical.ConcreteEquihash
+import all Zcash.Validation.Historical.ConcretePedersen
 import all Zcash.Validation.Historical.ConcreteRecovery
 import all Zcash.Validation.Historical.ConcreteShaExec
 import all Zcash.Validation.Historical.ConcreteShaProofs
@@ -2444,6 +2445,7 @@ import all Zcash.Validation.Historical.ScriptLocal
 import all Zcash.Validation.Historical.ScriptLocalExec
 import all Zcash.Validation.Historical.ScriptShaExec
 import all Zcash.Validation.Historical.ScriptShaProofs
+import all Zcash.Validation.Historical.SinsemillaExchange
 import all Zcash.Validation.Historical.SproutSourceProofs
 -- END generated private audit imports
 

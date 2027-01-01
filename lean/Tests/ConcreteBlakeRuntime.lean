@@ -2634,6 +2634,7 @@ import all Zcash.Validation.Historical.BlockProjectionSpec
 import all Zcash.Validation.Historical.CompletionSpec
 import all Zcash.Validation.Historical.ConcreteBlakeExec
 import all Zcash.Validation.Historical.ConcreteEquihash
+import all Zcash.Validation.Historical.ConcretePedersen
 import all Zcash.Validation.Historical.ConcreteRecovery
 import all Zcash.Validation.Historical.ConcreteShaExec
 import all Zcash.Validation.Historical.ConcreteSprout
@@ -2707,6 +2708,7 @@ import all Zcash.Validation.Historical.ScriptLocalExec
 import all Zcash.Validation.Historical.ScriptShaExec
 import all Zcash.Validation.Historical.SigopsExec
 import all Zcash.Validation.Historical.SigopsSpec
+import all Zcash.Validation.Historical.SinsemillaExchange
 import all Zcash.Validation.Historical.Spec
 import all Zcash.Validation.Historical.SproutConstruction
 import all Zcash.Validation.Historical.SproutSource

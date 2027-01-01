@@ -398,14 +398,16 @@ already failed cannot supply its prepared receipts to that adapter.
 
 ```sh
 historical_branch_probe SHA BLAKE NATIVE INIT local --local-validator GENESIS.raw
+redjubjub_history SHA BLAKE --local-validator GENESIS.raw INIT --note-tree NATIVE
 ```
 
 This selects one profile for genesis, validation and retained replay through
 NU7. Supply the original raw genesis file and a profile-only `INIT`: exactly
 `schemaVersion`, `command` (`initialize`), `profileId`, `profileSha256`,
 `consensus` and `zebraCompatible`. Do not send a genesis receipt or a block
-in that object. The configured genesis bytes, hash, threshold and profile
-must agree. The local header check uses the selected 200/9 or 48/5 Equihash
+in that object. The bytes decoded from `consensus.genesis.rawHex` must equal
+the separate raw file, even when both digest fields match that file. The
+configured genesis hash, threshold and profile must agree. The local header check uses the selected 200/9 or 48/5 Equihash
 parameters, the original serialized input and solution, target, Merkle root
 and mutation bit. Contextual difficulty and time checks still use the retained
 parent. Header legacy and Script P2SH counts must fit the same 20,000 limit.
@@ -423,12 +425,22 @@ or `legacy` for the deployment to remove (2) too. There is no comparison
 fallback. Native, proof-only and additional-check profiles remain distinct.
 
 Use `branch_sessions.local_validator_init` and `local_validator_candidate`
-for the profile and residual projection. The staged protocol keeps supplied
+for the profile and residual projection. The two workers have different
+session protocols. `redjubjub_history` checks one original block at a time;
+inspect `receiptJobs`, `localStateJobs`, `scriptTrace`, `orchardRecovered`
+and the complete `localCoinbaseNotes`. A rejected occurrence does not advance
+its installed parent. The existing independent flags do not select this mode.
+
+Use `historical_branch_probe` for retention, staging and fork selection.
+The staged protocol keeps supplied
 jobs separate from normalized completion rows; local rows come from the
 original prepared block, not a second caller-selected schedule. Inspect
 `verdicts`, `orchardRecovery`, the Script transcript and `orchardPlaintexts`
-on the appropriate rows. Reapplication uses fresh owners and the rewound
-parent. A preparation or mandatory-spool failure cannot install a candidate;
+on the appropriate rows. The stream reader checks their order and cardinality
+against the original transactions and the deployment retained at startup,
+including the last Script job, the selected commitment and every coinbase
+Action. It does not reverify the cryptography. Reapplication uses fresh
+owners and the rewound parent. A preparation or mandatory-spool failure cannot install a candidate;
 after publication, report delivery can fail without rollback. Consult
 `reportStatus` on the **same live worker**, not a restarted session.
 

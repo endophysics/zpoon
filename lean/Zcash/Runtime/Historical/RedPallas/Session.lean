@@ -134,6 +134,29 @@ private structure HistoryPlan where
   audit : List Nat
   inventory : Bool
 
+private def selectCoveredHistory (args : List String) : Option HistoryPlan := do
+  let "--local-validator" :: raw :: init :: "--note-tree" :: native :: extra := args | none
+  guard !([raw, init, native].any (fun arg => arg.isEmpty || arg.startsWith "--"))
+  let (rest, signatures) ← JoinSplitSignatures.options extra
+  guard rest.isEmpty
+  if let some (.compare _) := signatures then none
+  return {
+    authorization := AuthorizationMode.covered
+    profile := ScriptLocal.combined
+    comparePallas := false
+    localNotes := true
+    localSaplingTree := true
+    sprout := true
+    recovery := none
+    hashMode := "--concrete-blake-history"
+    genesis := .mk init
+    native
+    joinSplitSignatures := signatures
+    equihash := some (.mk raw)
+    audit := []
+    inventory := false
+  }
+
 private def selectHistory (args : List String) : Option HistoryPlan := do
   let (flags, rest) := args.span (·.startsWith "--")
   let (auth, flags) := flags.partition AuthorizationMode.isFlag
@@ -173,9 +196,11 @@ private def run (sha blake : String) (plan : HistoryPlan)
   let state := plan.authorization.state
   let standalone := match plan.joinSplitSignatures with | some (.standalone _) => true | _ => false
   let sproutGroth16 ← JoinSplitProofs.initializeRoute plan.authorization.sproutGroth16
-  let history ← History.Backend.create blake
+  -- The covered finisher does not hold a native provider. These legacy
+  -- handles are inert and do not even receive the ignored executable paths.
+  let history ← History.Backend.create (if state.verdicts then "" else blake)
   try
-    let notes ← TreeBackends.create plan.native
+    let notes ← TreeBackends.create (if state.verdicts then "" else plan.native)
     try
       serveCheckedHistory sha blake history notes plan.genesis plan.hashMode plan.audit plan.inventory
         (if plan.comparePallas then some (authorize state standalone sproutGroth16.mode) else none)

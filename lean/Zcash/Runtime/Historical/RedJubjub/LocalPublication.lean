@@ -1,5 +1,5 @@
 -- Legacy header: the concrete main executable imports the upstream Ironwood port.
-import Zcash.Runtime.Historical.RedJubjub.StagedPublication
+import Zcash.Runtime.Historical.RedJubjub.CoveredPublication
 import Zcash.Validation.Historical.Ironwood.LocalDecision
 
 namespace Zcash.Runtime.Historical.RedJubjub
@@ -59,5 +59,9 @@ theorem historicalLocalIronwood_retry {mode keys before frame retry stopped next
   obtain ⟨installed,_,_,proofs⟩ := historicalLocalIronwood_published second success selected original
     (fun scope admitted => same.symm ▸ prepare scope admitted) (same.symm ▸ parent)
   exact ⟨same,installed,proofs⟩
+
+/-- The composed checked-history specialization of the verifier used by the
+concrete `redjubjub_history` executable. -/
+noncomputable abbrev historicalLocalValidatorStep := historicalCoveredStep LocalDecision.check
 
 end Zcash.Runtime.Historical.RedJubjub

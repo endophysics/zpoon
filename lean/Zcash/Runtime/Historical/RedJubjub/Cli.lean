@@ -14,6 +14,7 @@ public def run (check : Zcash.Primitives.Ironwood.Input → Ironwood.LocalAuthor
     (args : List String) : IO UInt32 := do
   let usage := do
     IO.eprintln "usage: redjubjub_history SHA_BATCH BLAKE_BATCH [--local-sapling|--local-redjubjub|--local-groth16] [--local-ironwood|--local-action-authorization|--compare-ironwood] [--local-state-trees] [--local-coinbase-recovery] [--local-pedersen] [--local-sprout] [--local-recovery-keys|--local-recovery] [--redpallas-history|--sinsemilla-history] [--concrete-sha-history|--concrete-blake-history] [--local-script-hashes|--local-ecdsa|--local-script] INITIALIZE --note-tree NATIVE [--local-equihash GENESIS_RAW] [--blake-audit HEIGHTS [--sapling-inventory]]"
+    IO.eprintln "       redjubjub_history SHA_BATCH BLAKE_BATCH --local-validator GENESIS.raw INITIALIZE --note-tree NATIVE [--local-joinsplit-signature modern|legacy]"
     IO.eprintln "  --local-state-trees and --local-coinbase-recovery remove the selected native jobs; --local-recovery compares supplied replies"
     IO.eprintln "  --local-sprout-groth16 removes native V4 Sprout proof jobs; --compare-sprout-groth16 requires both results"
     IO.eprintln "  --local-sapling: verify original V4/V5/V6 Sapling proofs and signatures locally; only residual native receipts are accepted"
@@ -23,7 +24,9 @@ public def run (check : Zcash.Primitives.Ironwood.Input → Ironwood.LocalAuthor
     IO.eprintln "  --compare-ironwood: require native combined Action verification and the local post-NU6.3 proof check"
     pure (2 : UInt32)
   let sha :: blake :: rest := args | return ← usage
-  let some plan := LocalSignatures.selectHistory rest | return ← usage
+  let selected := if rest.head? == some "--local-validator" then
+    LocalSignatures.selectCoveredHistory rest else LocalSignatures.selectHistory rest
+  let some plan := selected | return ← usage
   let auth := plan.authorization
   unless auth.action != .native || auth.sapling != .native || auth.sproutGroth16 != .native ||
       plan.localSaplingTree || plan.sprout ||

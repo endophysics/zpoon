@@ -4,7 +4,7 @@
 The component cases are not a new block corpus. The altered candidates only
 exercise preparation/recovery: Orchard ciphertext is signed, so neither
 changing it nor transplanting an Action preserves block authorization.
-The real actor run stops at H110 and uses the unaltered H108–110 originals.
+Both real worker runs stop at H110 and use the unaltered H108–110 originals.
 """
 
 import argparse
@@ -12,10 +12,13 @@ from hashlib import blake2b, sha256
 from itertools import islice
 import json
 from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
 
 from branch_sessions import HistoricalTranscript, encode, local_validator_candidate, local_validator_init
 from historical_nu6_evidence import claim_value, ordinary_fees
 from historical_reports import checked_attempts
+from ironwood_comparison_controls import Wire
 from ironwood_recovery_reference import Q, R, _decrypt, _encode, _mul, _point
 from mixed_block_context import _rooted_component, _transparent_end
 from mixed_block_reference import evaluate
@@ -46,6 +49,10 @@ def one(rows, kind, tx=0):
 
 def raw(frame):
     return bytes.fromhex(frame['request']['sourceHex'])
+
+
+def with_receipts(frame, rows):
+    return frame | {'finalize': frame['finalize'] | {'receipts': rows}}
 
 
 def load_init(archive):
@@ -243,11 +250,11 @@ def exercise(archive, evidence, command=None, *, timeout=None):
     frames = iter(originals(archive, LAST))
     results = []
 
-    def compare(report, frame, height, *, replay=False):
-        attempt, = checked_attempts(report)
-        _, source = original(frame, height, init)
-        same([attempt[k] for k in ('sourceHex', 'height', 'parent')],
-             [frame['request']['sourceHex'], height, source.parent_hash], f'H{height}: checked source occurrence')
+    def compare(attempt, frame, height, *, replay=False):
+        data, source = original(frame, height, init)
+        same([attempt[k] for k in ('sourceHex', 'height', 'parent', 'profileSha256', 'receivedAt')],
+             [frame['request']['sourceHex'], height, source.parent_hash, init['profileSha256'], frame['receivedAt']],
+             f'H{height}: checked source occurrence')
         mode = attempt['mode']
         require(all(mode[k] == 'local' for k in ('verdicts', 'orchardRecovery', 'treeOperations', 'coinbaseRecovery')),
                 f'H{height}: incomplete local ownership')
@@ -260,7 +267,7 @@ def exercise(archive, evidence, command=None, *, timeout=None):
             native = one(receipts(frame), RECOVERY)
             local = one(normalized, RECOVERY)
             same(list(local['recoveredOutputs']), native['recoveredOutputs'], 'H108: native/local Orchard payout')
-            original_notes = source_notes(raw(frame), coinbase(raw(frame), source)['orchard']['actions'])
+            original_notes = source_notes(data, coinbase(data, source)['orchard']['actions'])
             same(list(local['orchardPlaintexts']), [r['plaintext'] for r in original_notes],
                  'H108: published full authenticated plaintext including memo')
             tree = one(receipts(frame), 12)
@@ -283,17 +290,49 @@ def exercise(archive, evidence, command=None, *, timeout=None):
         start = actor.ask()
         parent = init['consensus']['genesis']['blockHash']
         same([start['status'], start['height'], start['tip']], ['initialized', 0, parent], 'local genesis')
+        generation = 0
+
+        def reject_prefix(frame, height, code):
+            nonlocal generation
+            before = actor.ask(dict(op='snapshot', observe=True))
+            refused = actor.report(dict(op='advance', generation=generation, observe=True, blocks=[frame]))
+            generation += 1
+            row = refused.body
+            same([row[k] for k in ('status', 'code', 'generation', 'progress')] + [refused.commitment],
+                 ['refused', code, generation, 0, False], f'H{height}: exact prefix refusal')
+            retained = ('height', 'tip', 'head', 'state')
+            same([row[k] for k in retained], [before[k] for k in retained], f'H{height}: incumbent changed on refusal')
+            attempt, = (item for item in row['attempts'] if item['kind'] == 'attempt')
+            same([attempt[k] for k in ('status', 'reason', 'height', 'parent', 'sourceHex', 'receivedAt')],
+                 ['refused', code, height, parent, frame['request']['sourceHex'], frame['receivedAt']],
+                 f'H{height}: refusal at the original attempted occurrence')
+            def inventory(rows):
+                return [(r['job'], r['ok'], r['code']) for r in rows]
+
+            same(inventory(attempt['supplied']), inventory(receipts(frame)), f'H{height}: exact refused wire inventory')
+
+        signature_heights = []
         for height, frame in enumerate(islice(frames, ACTIVATION - 1), 1):
-            wire = local_validator_candidate(frame, standalone_signatures=True)
-            require(not receipts(wire), f'H{height}: pre-NU5 prefix unexpectedly needs an external receipt')
+            wire = local_validator_candidate(frame)
             header = one(receipts(frame), 0)['job']
             same(header['parentHash'], parent, f'H{height}: original prefix linkage')
+            if height == 1:
+                reject_prefix(wire | {'receivedAt': 0}, height, 'local-future')
+            if receipts(wire):
+                signature, = receipts(wire)
+                same(signature['job']['kind'], 2, f'H{height}: only JoinSplit signature is residual')
+                signature_heights.append(height)
+                if height == 4:
+                    foreign = signature | {'job': signature['job'] | {'rawSha256': '00' * 32}}
+                    reject_prefix(with_receipts(wire, [foreign]), height, 'joinsplit-inputs')
             parent = header['blockHash']
-            reply = actor.report(dict(op='advance', generation=height - 1, observe=False, blocks=[wire]))
+            reply = actor.report(dict(op='advance', generation=generation, observe=False, blocks=[wire]))
+            generation += 1
             same([reply.body[k] for k in ('status', 'height', 'tip', 'generation')],
-                 ['ok', height, parent, height], f'H{height}: local prefix')
+                 ['ok', height, parent, generation], f'H{height}: local prefix')
             require(reply.commitment, f'H{height}: prefix not committed')
-        generation, revision, height, tip = ACTIVATION - 1, 0, ACTIVATION - 1, parent
+        same(signature_heights, [4, 101, 106], 'exact prefix schedule of residual signatures')
+        revision, height, tip = 0, ACTIVATION - 1, parent
 
         def ask(op, status, *, commit=False, expected_tip=None, expected_height=None, step=(0, 0), **extra):
             nonlocal generation, revision, tip, height
@@ -310,10 +349,10 @@ def exercise(archive, evidence, command=None, *, timeout=None):
 
         opened = ask('workOpen', 'checked', profile=init['profileId'], digest=init['profileSha256'],
                      genesis=init['block']['hash'], policy=dict(anchor='research', retainedFrom=0, maxUndo=None))
-        rank = opened['rank']
-        parent_state = opened['state']
+        root_rank, cut_tip = opened['rank'], tip
+        rank, parent_state = root_rank, opened['state']
         for h, frame in enumerate(frames, ACTIVATION):
-            wire = local_validator_candidate(frame, standalone_signatures=True)
+            wire = local_validator_candidate(frame)
             require(not receipts(wire), f'H{h}: target unexpectedly has residual receipts')
             noticed = ask('workReceive', 'pending', step=(0, 1), parent=rank, receivedAt=frame['receivedAt'],
                           sourceHex=frame['request']['sourceHex'])
@@ -323,7 +362,8 @@ def exercise(archive, evidence, command=None, *, timeout=None):
                 same(blocked['failure'], dict(stage='operational', reason='resource'), 'budget refusal disposition')
                 same(blocked['state'], parent_state, 'failed private H108 check changed active parent')
             checked = ask('workCheck', 'checked', step=(1, 1), budget=1, rank=rank, block=wire)
-            compare(checked, frame, h)
+            attempt, = checked_attempts(checked)
+            compare(attempt, frame, h)
             same(checked['state'], parent_state, 'private check published an immature branch')
             planned = ask('workPlan', 'checked')
             same(planned['rank'], rank, 'selected contender rank')
@@ -338,7 +378,8 @@ def exercise(archive, evidence, command=None, *, timeout=None):
                 same(stale['state'], parent_state, 'stale owner published a private H108 branch')
             published = ask('workPublish', 'published', commit=True, expected_tip=target, expected_height=h,
                             step=(1, 0), budget=1, owner=[generation, revision])
-            compare(published, frame, h, replay=True)
+            attempt, = checked_attempts(published)
+            compare(attempt, frame, h, replay=True)
             same(published['work'], str(cumulative), f'H{h}: accumulated original header work')
             state = published['state']
             original_job = one(receipts(frame), 0)['job']
@@ -368,7 +409,45 @@ def exercise(archive, evidence, command=None, *, timeout=None):
             parent_state = state
         readback = actor.ask(dict(op='reportStatus'))
         same(readback['latestPublication'], published['publication'], 'same-session selected publication')
-        audit = actor.ask(dict(op='seedAudit', checkpoint=ACTIVATION - 1))
+        selected_tip = tip
+        cut = ACTIVATION - 1
+        rewound = ask('workRewind', 'checked', commit=True, expected_tip=cut_tip, expected_height=cut,
+                      step=(1, 0), rank=root_rank)
+        same([rewound[k] for k in ('state', 'work', 'progress')], [opened['state'], opened['work'], 0],
+             'nonempty H110-to-H107 rewind restores the checked incumbent')
+
+        def replan():
+            plan = ask('workPlan', 'checked')
+            same(plan['rank'], rank, 'greatest-work original suffix remains eligible after rewind')
+            contender, = (t for t in plan['checked'] if t['rank'] == rank)
+            same(contender, dict(rank=rank, tip=selected_tip, height=LAST, cut=cut, status='checked',
+                                 work=published['work']), 'exact retained H108–110 replay cut and score')
+
+        replan()
+        failed = ask('workPublish', 'blocked', step=(2, 0), budget=1, owner=[generation, revision])
+        same([failed['state'], failed['progress']], [rewound['state'], 1], 'late replay refusal changed the active cut')
+        attempt, = checked_attempts(failed)
+        compare(attempt, results[0][1], ACTIVATION, replay=True)
+        refusal, = (a for a in failed['attempts'] if a['kind'] == 'attempt' and a['status'] == 'refused')
+        same([refusal['height'], refusal['reason'], refusal['sourceHex']],
+             [ACTIVATION + 1, 'resource', results[1][1]['request']['sourceHex']],
+             'budget refusal followed a privately checked original H108')
+        readback = actor.ask(dict(op='reportStatus'))
+        same(readback['latestPublication'], rewound['publication'], 'failed replay displaced the rewind publication')
+
+        replan()
+        count = len(results)
+        replayed = ask('workPublish', 'published', commit=True, expected_tip=selected_tip, expected_height=LAST,
+                       step=(count, 0), budget=count, owner=[generation, revision])
+        for (h, frame), attempt in zip(results, checked_attempts(replayed), strict=True):
+            compare(attempt, frame, h, replay=True)
+        same([replayed[k] for k in ('state', 'work', 'progress')],
+             [published['state'], published['work'], count], 'exact original branch installed after reapplication')
+        require(replayed['publication']['head'] != published['publication']['head'],
+                'reapplication must issue a new handle for the same selected tip')
+        readback = actor.ask(dict(op='reportStatus'))
+        same(readback['latestPublication'], replayed['publication'], 'same-session reapplied publication')
+        audit = actor.ask(dict(op='seedAudit', checkpoint=cut))
         measurements = {}
         for h, frame in results:
             item, = (entry for entry in audit['entries'] if entry['height'] == h)
@@ -378,15 +457,129 @@ def exercise(archive, evidence, command=None, *, timeout=None):
     return dict(height=LAST, tip=tip, profileSha256=init['profileSha256'], orchard=orchard, accounting=measurements)
 
 
-def run(archive, work, evidence, actor_path, sha, timeout):
-    init = load_init(archive)
+def staged_inputs(init, work):
     configuration, genesis = work / 'initialize.jsonl', work / 'genesis.raw'
     same(json.loads(configuration.read_text()), local_validator_init(init), 'staged source deployment')
     same(sha256(genesis.read_bytes()).hexdigest(), init['consensus']['genesis']['rawSha256'], 'staged genesis')
+    return configuration, genesis
+
+
+def run(archive, work, evidence, actor_path, sha, timeout):
+    configuration, genesis = staged_inputs(load_init(archive), work)
     # A regular file cannot also contain provider binaries.
     command = [actor_path, sha, configuration / 'no-blake', configuration / 'no-native', configuration, 'local',
-               '--local-validator', genesis, '--local-joinsplit-signature', 'modern']
+               '--local-validator', genesis]
+    # Keep the original file and both claimed digests. Only the deployed
+    # rawHex changes, so header checks alone cannot reject this pair.
+    with TemporaryDirectory() as directory:
+        profile = json.loads(configuration.read_text())
+        data = bytearray(genesis.read_bytes())
+        data[-1] ^= 1
+        profile['consensus']['genesis']['rawHex'] = data.hex()
+        bad = Path(directory) / 'mismatched.jsonl'
+        bad.write_bytes(encode(profile))
+        refusal = subprocess.run([bad if arg == configuration else arg for arg in command],
+                                 input=b'', capture_output=True, timeout=timeout)
+        require(refusal.returncode != 0 and not refusal.stdout and b'local genesis:' in refusal.stderr,
+                'contradictory configured genesis bytes must be refused before initialization')
     return exercise(archive, evidence, command, timeout=timeout)
+
+
+def checked_history(archive, work, evidence, actor_path, sha, timeout):
+    init = load_init(archive)
+    configuration, genesis = staged_inputs(init, work)
+    command = [actor_path, sha, configuration / 'no-blake', '--local-validator', genesis, configuration,
+               '--note-tree', configuration / 'no-native', '--local-joinsplit-signature', 'modern']
+
+    def ownership(reply):
+        same([reply[k] for k in ('verdicts', 'orchardRecovery')], ['local', 'local'], 'checked-history ownership')
+
+    with Wire(evidence, list(map(str, command)), timeout=timeout).open() as channel:
+        start = channel.ask()
+        ownership(start)
+        identity = ('height', 'tip', 'profileSha256')
+        same([start['initialization']['outcome'], *[start['installed'][k] for k in identity]],
+             ['initialized', 0, init['consensus']['genesis']['blockHash'], init['profileSha256']],
+             'checked local genesis')
+        installed, modern = start['installed'], start['modern']
+        issuance = 0
+
+        def submit(frame, expected_jobs):
+            nonlocal issuance
+            issuance += 1
+            request = frame['request'] | {'job': issuance}
+            reply = channel.ask(frame | {'request': request})
+            ownership(reply)
+            same([reply[k] for k in ('request', 'receivedAt', 'before')],
+                 [request, frame['receivedAt'], installed], 'checked request and parent ownership')
+            same(reply['receiptJobs'], expected_jobs, 'exact residual schedule without covered verdicts or recovery')
+            return reply
+
+        for height, frame in enumerate(originals(archive, LAST), 1):
+            wire = local_validator_candidate(frame, standalone_signatures=True)
+            residual_jobs = [r['job'] for r in receipts(wire)]
+            header = one(receipts(frame), 0)['job']
+            same(header['parentHash'], installed['tip'], f'H{height}: checked original linkage')
+            if height == ACTIVATION:
+                recovery = one(receipts(frame), RECOVERY)
+                poisoned = submit(with_receipts(wire, receipts(wire) + [recovery]), residual_jobs)
+                same([poisoned[k] for k in ('status', 'kind', 'code', 'retained', 'ordinal', 'detail')],
+                     ['refused', 'association', 'local-state-residual', True, 0,
+                      dict(expectedJob=None, receivedJob=recovery['job'])],
+                     'H108: exact surplus native Orchard recovery refusal')
+                same([poisoned[k] for k in ('installed', 'modern')], [installed, modern],
+                     'H108: surplus native recovery changed the incumbent')
+                require('scriptTrace' not in poisoned, 'a refusal published a successful Script transcript')
+
+            reply = submit(wire, residual_jobs)
+            same(reply['status'], 'ok', f'H{height}: checked original accepted')
+            installed, modern = reply['installed'], reply['modern']
+            want = [height, header['blockHash'], init['profileSha256']]
+            same([installed[k] for k in identity], want, f'H{height}: installed source identity')
+            same([modern[k] for k in identity], want, f'H{height}: installed modern state identity')
+            if height < ACTIVATION:
+                continue
+
+            data, source = original(frame, height, init)
+            require(not residual_jobs, f'H{height}: original target should have no external jobs')
+            jobs = [r['job'] for r in receipts(frame)]
+            same(reply['localStateJobs'], [j for j in jobs if j['kind'] not in (6, 11)],
+                 f'H{height}: exact ordered local state jobs, including header, Script and commitment')
+            parent_root = one(receipts(frame), 13)['job']['history']['root']
+            expected = evaluate(frame['request'] | {'parentHistoryRoot': parent_root})
+            block_fields = ('hash', 'parentHash', 'rawSha256', 'merkleRoot', 'commitment')
+            same([reply['block'][k] for k in block_fields], [expected['block'][k] for k in block_fields],
+                 f'H{height}: original header and block digest')
+            fields = ('transactionRoot', 'authorizationRoot', 'legacyTailMutated', 'occurrences')
+            same([reply[k] for k in fields], [expected[k] for k in fields], f'H{height}: local Merkle and auth leaves')
+            same([reply['combined'], reply['block']['commitment']],
+                 [expected['combinedCommitment']] * 2, f'H{height}: exact local history/auth commitment')
+
+            scripts = reply['scriptTrace']
+            same([t['job'] for t in scripts], [j for j in jobs if j['kind'] == 1], f'H{height}: original Script jobs')
+            for trace in scripts:
+                same([row['inputIndex'] for row in trace['inputs']],
+                     list(range(len(trace['job']['previousOutputs']))), f'H{height}: resolved Script input order')
+            if height == LAST:
+                spend, = (t for t in scripts if t['job']['previousOutputs'])
+                require(spend['inputs'][0]['events'], 'H110: no transcript from the genuine resolved Script input')
+            if height == ACTIVATION:
+                notes = source_notes(data, coinbase(data, source)['orchard']['actions'])
+                payouts = [r['output'] for r in notes]
+                same(payouts, recovery['recoveredOutputs'], 'H108: independent V2 and native recipient/amount')
+                same(reply['orchardRecovered'], payouts, 'H108: checked Orchard recipient/amount')
+                same([n for n in reply['localCoinbaseNotes'] if n['pool'] == 'orchard'],
+                     [dict(pool='orchard', index=n['output']['outputIndex'], version=2, plaintext=n['plaintext'],
+                           recipient=n['output']['recipient'], value=n['output']['value']) for n in notes],
+                     'H108: source-bound complete Orchard V2 plaintext')
+                orchard, = payouts
+                require(orchard['value'] > 0, 'H108: no nonzero recovery')
+                pool = modern['pools']['orchard']
+                tree = one(receipts(frame), 12)
+                same([pool[k] for k in ('active', 'valueBalance', 'root', 'frontier')],
+                     [True, orchard['value'], tree['orchardRoot'], tree['orchardFrontier']],
+                     'H108: installed Orchard root, frontier and recovered value')
+    return dict(height=LAST, tip=installed['tip'], profileSha256=init['profileSha256'], orchard=orchard)
 
 
 def main():
@@ -394,24 +587,27 @@ def main():
     sub = cli.add_subparsers(dest='operation', required=True)
     stage = sub.add_parser('stage', help='extract existing inputs and frame the recovery-only variants')
     actor = sub.add_parser('run', help='exercise the genuine retained H108–110 route')
+    checked = sub.add_parser('checked-history', help='exercise the genuine original-byte checked-history worker')
     readback = sub.add_parser('readback', help='check a completed original actor transcript without validation replay')
-    for cmd in (stage, actor, readback):
+    for cmd in (stage, actor, checked, readback):
         cmd.add_argument('archive', type=Path, help='v7-local/inputs/legacy directory')
-    for cmd in (stage, actor):
+    for cmd in (stage, actor, checked):
         cmd.add_argument('work', type=Path)
-    actor.add_argument('evidence', type=Path, help='new transcript directory')
+    for cmd in (actor, checked):
+        cmd.add_argument('evidence', type=Path, help='new transcript directory')
+        cmd.add_argument('--actor', type=Path, required=True)
+        cmd.add_argument('--sha', type=Path, required=True)
+        cmd.add_argument('--timeout', type=int, default=180)
     readback.add_argument('evidence', type=Path, help='completed transcript directory')
-    actor.add_argument('--actor', type=Path, required=True)
-    actor.add_argument('--sha', type=Path, required=True)
-    actor.add_argument('--timeout', type=int, default=180)
     args = cli.parse_args()
     if args.operation == 'stage':
         result = components(args.archive.resolve(), args.work.resolve())
     elif args.operation == 'readback':
         result = exercise(args.archive.resolve(), args.evidence.resolve())
     else:
-        result = run(args.archive.resolve(), args.work.resolve(), args.evidence.resolve(),
-                     args.actor.resolve(), args.sha.resolve(), args.timeout)
+        exercise_route = checked_history if args.operation == 'checked-history' else run
+        result = exercise_route(args.archive.resolve(), args.work.resolve(), args.evidence.resolve(),
+                                args.actor.resolve(), args.sha.resolve(), args.timeout)
     print(encode(result).decode(), end='')
 
 
