@@ -6,6 +6,8 @@ The source bytes and receipt contexts are checked against the pinned capture.
 from historical_nu7_evidence import _scheduled, _fees
 from historical_nu6_evidence import claim_value
 from mixed_block_reference import _transaction
+from historical_reports import REPORT_FIELDS
+from report_transport import identical
 from utxo_provenance_reference import read_original
 
 
@@ -144,15 +146,7 @@ def boundary_ledger(state, audit, *, excess=0):
 
 
 def compare(actual, expected):
-    def equal(left, right):
-        if type(left) is not type(right):
-            return False
-        if isinstance(right, dict):
-            return left.keys() == right.keys() and all(equal(left[k], v) for k, v in right.items())
-        if isinstance(right, list):
-            return len(left) == len(right) and all(equal(a, b) for a, b in zip(left, right))
-        return left == right
-
-    require(type(actual) is dict and actual.keys() == expected.keys(), 'audit object shape')
+    require(type(actual) is dict and actual.keys() - (REPORT_FIELDS | {'status', 'progress'}) == expected.keys(),
+            'audit object shape')
     for key, value in expected.items():
-        require(equal(actual[key], value), 'audit mismatch: ' + key)
+        require(identical(actual[key], value), 'audit mismatch: ' + key)

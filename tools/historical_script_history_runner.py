@@ -31,6 +31,7 @@ LAST = 110
 def source_dependencies():
     names = ('historical_script_history.py', 'historical_script_history_builder.py', 'historical_script_branch.py',
              'branch_reference.py', 'concrete_blake_sessions.py', 'cross_pool_mixed_evidence.py',
+             'branch_sessions.py', 'historical_reports.py', 'report_transport.py', 'review_transport.py',
              'shielded_history_evidence.py', 'historical_difficulty_vectors.py',
              'historical_script_history_runner.py', 'historical_capture.py', 'historical_native_mutation.py',
              'historical_v5_bytes.py', 'mixed_block_reference.py', 'observations.py', 'script_sigops_exchange.py',
@@ -389,7 +390,7 @@ def schedule(report, io):
     _check_script(accepted, siblings[1]['finalize']['receipts'], valid_trace, consensus, builder.HEIGHT)
     branch_commands = retained_branch.commands('fast', frames, siblings)
     branch_command = [path('branch'), path('sha'), path('blake'), path('native'), str(init_path), 'native']
-    branch_rows = io.probe('retained-branch', branch_command, branch_commands, [init_path])
+    branch_rows = io.probe('retained-branch', branch_command, branch_commands, [init_path], historical=True)
     deployment = retained_branch.deployment(json.loads(profile.read_bytes()), manifest)
     retained_branch.check(branch_commands, branch_rows, 'fast', frames, trace, deployment, received, siblings, valid_trace)
     return {'originalThrough': LAST, 'selected': [101, 105, 110], 'v1Height': builder.HEIGHT,

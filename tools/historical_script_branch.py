@@ -1,10 +1,9 @@
 """Check retained Script runs against a schedule derived *before* looking at actor replies."""
-from copy import deepcopy
-
 from branch_reference import normalized
 from concrete_blake_sessions import _snapshot_components
 from cross_pool_mixed_evidence import _snapshot
 from historical_capture import require
+from report_transport import canonical_sha, fixture_copy
 from historical_difficulty_vectors import decode_compact
 from historical_v5_bytes import _strict_equal as equal
 from script_sigops_route import source_request
@@ -170,9 +169,25 @@ def check(requests, rows, name, frames, trace, profile, received, siblings=(), a
 
 def controls(requests, rows, verify):
     """Rebind the changed streams independently of the outer archive seal."""
-    from hashlib import sha256
-    import json
-    from script_sigops_exchange import wire
+    class Replacement:
+        def __init__(self, source, index, changed):
+            self.source, self.index, self.changed = source, index % len(source), changed
+
+        def __len__(self):
+            return len(self.source)
+
+        def __getitem__(self, key):
+            if isinstance(key, slice):
+                lo, hi, step = key.indices(len(self))
+                selected = self.source[key]
+                if self.index not in range(lo, hi, step):
+                    return selected
+                return Replacement(selected, (self.index - lo) // step, self.changed)
+            return self.changed if range(len(self))[key] == self.index else self.source[key]
+
+        def __iter__(self):
+            for i, row in enumerate(self.source):
+                yield self.changed if i == self.index else row
 
     def change_value(row):
         point, value = row['state']['maps']['utxos'][0]
@@ -207,14 +222,15 @@ def controls(requests, rows, verify):
     )
     rejected = {}
     for name, index, mutate, reason in cases:
-        commands, replies = list(requests), list(rows)
-        stream = commands if name in ('foreign-generation', 'wrong-undo', 'wrong-source') else replies
-        changed = deepcopy(stream[index])
+        input_control = name in ('foreign-generation', 'wrong-undo', 'wrong-source')
+        stream = requests if input_control else rows
+        original = stream[index]
+        changed = fixture_copy(original)
         mutate(changed)
-        encoded = wire(changed)
-        rebound = sha256(encoded).hexdigest()
-        require(rebound != sha256(wire(stream[index])).hexdigest(), name + ': unchanged control')
-        stream[index] = json.loads(encoded)
+        rebound = canonical_sha(changed)
+        require(rebound != canonical_sha(original), name + ': unchanged control')
+        substitute = Replacement(stream, index, changed)
+        commands, replies = (substitute, rows) if input_control else (requests, substitute)
         try:
             verify(commands, replies)
         except ValueError as exc:

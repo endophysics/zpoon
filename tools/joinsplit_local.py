@@ -465,8 +465,12 @@ def check_launch(path, dependencies, executable):
 
 
 def old_states(packet, targets):
+    from joinsplit_qualification import read_legacy_fixture
+
     states = {}
-    for row in rows(packet / "sprout/legacy-installed/retained.stdout.jsonl"):
+    original = packet / "sprout/legacy-installed"
+    command_count = sum(1 for _ in rows(original / "retained.stdin.jsonl"))
+    for row in read_legacy_fixture(original / "retained.stdout.jsonl", command_count):
         name = f"original-{row['height']}"
         if name in targets and row["status"] == "ok":
             state = row["state"]["snapshot"][0]["state"]

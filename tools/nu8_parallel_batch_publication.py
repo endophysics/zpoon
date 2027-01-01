@@ -37,6 +37,19 @@ SOURCE_FILES = (CHECKER, SUFFIX, PROFILE, LOCK, 'lean/lean-toolchain', 'lean/lak
                 'tools/nu8_header_provider.py', 'tools/nu8_recovery_exchange.py',
                 'tools/nu8_transport_exchange.py')
 STREAM_FILES = ('tools/bonsai_session.py', 'tools/nu8_reports.py', 'lean/Zcash/Runtime/NU8Report.lean')
+SHARED_STREAM_FILES = ('tools/report_transport.py', 'lean/Zcash/Runtime/Report.lean',
+                       'lean/Zcash/Runtime/ReportProducer.lean',
+                       'lean/Zcash/Runtime/Historical/BranchReport.lean')
+
+
+def stream_sources(source):
+    if not (source / STREAM_FILES[-1]).is_file():
+        return ()
+    if (source / 'lean/Zcash/Runtime/Report.lean').is_file():
+        return STREAM_FILES + SHARED_STREAM_FILES
+    return STREAM_FILES
+
+
 PINNED_ACTORS = {
     'sha': 'd99c805afda044758e3eaf5ccc985c2488145f516a22a91dc1776b16833994ea',
     'blake': '6f12f96cdcb2010d27f041f8ce4f8ef789332e7def2ba29f80651137ac8e8bdf',
@@ -1519,7 +1532,7 @@ def check_lane(out, name, inputs, images, *, control=None):
 
 
 def provenance(source):
-    names = SOURCE_FILES + (STREAM_FILES if (source / STREAM_FILES[-1]).is_file() else ())
+    names = SOURCE_FILES + stream_sources(source)
     return {name: seal(source / name) for name in names}
 
 

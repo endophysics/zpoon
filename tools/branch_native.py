@@ -9,6 +9,7 @@ internal Zebra state coordinate.
 from __future__ import annotations
 
 import hashlib
+from itertools import islice
 import json
 from pathlib import Path
 import shutil
@@ -16,6 +17,7 @@ import shutil
 from nu8_native_controls import Native, MANIFEST_SHA256, INDEX_SHA256, MANIFEST_SHA_PROFILE, SOURCE_PIN
 from source_identity import vendor_content
 from branch_sessions import executables
+from report_transport import array, identical
 from historical_difficulty_vectors import decode_compact
 from utxo_provenance_reference import read_original
 from sapling_recovery_transport import load_pinned_script_frames
@@ -148,11 +150,11 @@ def decode_snapshot(frames):
             set(frames[-1]) == {'schemaVersion', 'outcome', 'counts'} and frames[-1]['schemaVersion'] == 2,
             'incomplete native snapshot')
     pages, ordinals = {}, {}
-    for frame in frames[1:-1]:
+    for frame in islice(frames, 1, len(frames) - 1):
         require(set(frame) == {'schemaVersion', 'outcome', 'component', 'ordinal', 'entries'} and
                 frame['schemaVersion'] == 2 and frame['outcome'] == 'snapshot_page' and
                 isinstance(frame['component'], str) and type(frame['ordinal']) is int and
-                isinstance(frame['entries'], list) and 0 < len(frame['entries']) <= 256, 'bad snapshot page')
+                array(frame['entries']) and 0 < len(frame['entries']) <= 256, 'bad snapshot page')
         key = frame['component']
         require(frame['ordinal'] == ordinals.get(key, 0), 'bad snapshot ordinal')
         ordinals[key] = frame['ordinal'] + 1
@@ -327,10 +329,10 @@ def compare(native_dict, states, *, names=None):
         return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
 
     def equal(actual, expected, label):
-        require(canonical(actual) == canonical(expected), label + ': native/actor difference')
+        require(identical(actual, expected), label + ': native/actor difference')
 
     def keyed(rows, label):
-        require(isinstance(rows, list), label + ': missing map')
+        require(array(rows), label + ': missing map')
         result = {}
         for pair in rows:
             require(isinstance(pair, list) and len(pair) == 2, label + ': malformed map entry')

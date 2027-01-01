@@ -68,7 +68,12 @@ def probe(folder, report, label):
         path = folder/Path(item['path']).name
         require(path.name == label+'.'+suffix, label+': stream role')
         equal(capsule.content(path), capsule.identity(item), label+': stream content')
-    return tuple(records((folder/f'{label}.{suffix}.jsonl').read_bytes()) for suffix in ('input','stdout'))
+    sent, received = (folder/f'{label}.{suffix}.jsonl' for suffix in ('input', 'stdout'))
+    if label == 'retained-branch':
+        from branch_sessions import BranchRows, read_rows
+        requests = read_rows(sent)
+        return requests, BranchRows(received, requests, status=command['exitCode'])
+    return records(sent.read_bytes()), records(received.read_bytes())
 
 
 def checked(frame, row, state, h, trace, consensus, manifest):

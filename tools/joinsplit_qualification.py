@@ -16,6 +16,9 @@ import shutil
 import signal
 import subprocess
 
+from branch_sessions import BranchRows, legacy_fixture_rows
+from historical_reports import REPORT_FIELDS
+from report_transport import wire_equal
 from joinsplit_reference import PHGR_SHA256, branch_at, require, transaction
 from mixed_block_reference import evaluate
 from sprout_tree_reference import Frontier, checked, construct
@@ -43,7 +46,7 @@ def wire(value) -> bytes:
 
 
 def equal(actual, expected, label: str) -> None:
-    require(wire(actual) == wire(expected), label)
+    require(wire_equal(actual, expected), label)
 
 
 def digest(raw: bytes) -> str:
@@ -331,11 +334,19 @@ def check_jobs(jobs: list[dict], src: dict, cases: dict, height: int, coins, pre
 
 
 def retained(packet: Path, argv: list[str] | None, name: str, requests: list[dict], init: Path, genesis: Path,
-             providers: dict, *, expected_providers: dict | None = None) -> tuple[list[dict], list[dict]]:
+             providers: dict, *, expected_providers: dict | None = None, legacy_fixture=False):
     stdin = packet / f"{name}.stdin.jsonl"
     stdout, stderr = (packet / f"{name}.{suffix}" for suffix in ("stdout.jsonl", "stderr"))
     launch = packet / f"{name}.launch.json"
-    stored(stdin, b"".join(map(wire, requests)), argv is None)
+    with stdin.open("xb" if argv is not None else "rb") as stream:
+        for request in requests:
+            frame = wire(request)
+            if argv is not None:
+                stream.write(frame)
+            else:
+                require(stream.readline() == frame, f"{name}: different scheduled request")
+        if argv is None:
+            require(not stream.read(1), f"{name}: surplus scheduled requests")
     env = {"LC_ALL": "C", "TZ": "UTC", "LEAN_NUM_THREADS": "1"}
     if argv is not None:
         with stdin.open("rb") as in_, stdout.open("xb") as out, stderr.open("xb") as err:
@@ -344,20 +355,31 @@ def retained(packet: Path, argv: list[str] | None, name: str, requests: list[dic
                                      executable=executable(Path(argv[0])), providers=providers,
                                      init=identity(init), genesis=identity(genesis), stdout=identity(stdout), stderr=identity(stderr))))
     record = load(launch)
-    equal(record["exit"], 0, f"{name} never finished")
+    if legacy_fixture:
+        require(argv is None and record["exit"] == 0, "legacy mode is only for the pinned retained fixture")
+        answers = read_legacy_fixture(stdout, len(requests))
+    else:
+        answers = BranchRows(stdout, requests, status=record["exit"])
     if expected_providers is not None:
         equal(record["providers"], expected_providers, f"{name}: provider binaries changed between baseline and mutation")
     equal(select(record, ("environment", "init", "genesis", "stdout", "stderr")),
           dict(environment=env, init=identity(init), genesis=identity(genesis), stdout=identity(stdout), stderr=identity(stderr)),
           f"{name}: foreign retained record")
-    return lines(stdout.read_bytes()), lines(stderr.read_bytes())
+    return answers, lines(stderr.read_bytes())
+
+
+def read_legacy_fixture(path, commands):
+    require(commands <= 110, 'legacy JoinSplit fixture command limit')
+    answers = legacy_fixture_rows(path, rows=commands + 1, frame_bytes=4 * 1024**2, total_bytes=16 * 1024**2)
+    require(len(answers) == commands + 1, 'incomplete legacy JoinSplit fixture')
+    return answers
 
 
 def _retained_reply(answer: dict, *, status: str, code: str = "ok", progress: int, generation: int,
                     height: int, tip: str, head: int | None, observed: bool, source: dict | None = None) -> None:
     occurrence = (dict(issued=head, receivedAt=source["receivedAt"], sourceHex=source["request"]["sourceHex"])
                   if observed and source is not None else None)
-    equal({k: v for k, v in answer.items() if k != "state"},
+    equal({k: v for k, v in answer.items() if k not in REPORT_FIELDS | {"state", "stage"}},
           dict(status=status, code=code, progress=progress, generation=generation, height=height, tip=tip,
                head=head, occurrence=occurrence, issued=[], pending=None, jobs=None, captured=None),
           f"retained {status} reply differs at generation {generation}")
@@ -381,7 +403,7 @@ def _completion(row: dict, number: int, source: dict, sprout: dict | None) -> No
         equal(select(exchange["request"], fields), expected, f"retained source diagnostic differs for job {number}")
 
 
-def legacy(packet: Path, options=None) -> dict:
+def legacy(packet: Path, options=None, *, legacy_fixture=False) -> dict:
     live = options is not None
     if live:
         packet.mkdir(parents=True, exist_ok=False)
@@ -465,7 +487,8 @@ def legacy(packet: Path, options=None) -> dict:
     branch_argv = ([str(options.branch), str(options.sha), str(options.blake), str(options.note_worker), str(init_path),
                     "native", "--local-sprout", "--local-equihash", str(genesis)] if live else None)
     providers = {k: executable(getattr(options, k)) for k in ("sha", "blake", "note_worker")} if live else {}
-    answers, diagnostics = retained(packet, branch_argv, "retained", requests, init_path, genesis, providers)
+    answers, diagnostics = retained(packet, branch_argv, "retained", requests, init_path, genesis, providers,
+                                    legacy_fixture=legacy_fixture)
     require(len(answers) == len(requests) + 1, "missing or surplus retained replies")
     _retained_reply(answers[0], status="initialized", progress=0, generation=0, height=0,
                     tip=index[0]["blockHash"], head=None, observed=True)
@@ -673,7 +696,7 @@ SWAP_ORIGINAL = b"  let out := nf0.appendWireBytes out\n  let out := nf1.appendW
 SWAP_MUTANT = b"  let out := nf1.appendWireBytes out\n  let out := nf0.appendWireBytes out\n"
 
 
-def mutation(packet: Path, baseline: Path, options=None) -> dict:
+def mutation(packet: Path, baseline: Path, options=None, *, legacy_fixture=False) -> dict:
     live = options is not None
     if live:
         packet.mkdir(parents=True, exist_ok=False)
@@ -695,8 +718,10 @@ def mutation(packet: Path, baseline: Path, options=None) -> dict:
         baseline_exe = load(packet / "baseline-build.json")["programs"]["pedersen_branch"]
         equal(select(baseline_exe, ("bytes", "sha256")), select(base_launch["executable"], ("bytes", "sha256")),
               "baseline retained actor was not selected build")
-    base_answers = lines((baseline / "retained.stdout.jsonl").read_bytes())
     base_requests = lines((baseline / "retained.stdin.jsonl").read_bytes())
+    base_stdout = baseline / "retained.stdout.jsonl"
+    base_answers = (read_legacy_fixture(base_stdout, len(base_requests)) if legacy_fixture else
+                    BranchRows(base_stdout, base_requests, status=base_launch["exit"]))
     # The mutant gets byte-identical receipts and sources through the genuine
     # H101 deposit. Its last request retries valid H100 on the still-published
     # path after detaching just H100. No claim is made that the mutant can
@@ -711,11 +736,12 @@ def mutation(packet: Path, baseline: Path, options=None) -> dict:
         argv = [str(options.branch), str(options.sha), str(options.blake), str(options.note_worker), str(init),
                 "native", "--local-sprout", "--local-equihash", str(genesis)]
     answers, diagnostics = retained(packet, argv, "mutant", requests, init, genesis, providers,
-                                    expected_providers=base_launch["providers"])
+                                    expected_providers=base_launch["providers"], legacy_fixture=legacy_fixture)
     mutant = load(packet / "mutant.launch.json")["executable"]
     equal(build["executable"], mutant, "mutant run is not the compiled mutated executable")
     require(base_launch["executable"]["sha256"] != mutant["sha256"], "mutant reused baseline executable")
-    equal(answers[:101], base_answers[:101], "compiled mutant diverged before first hSig load")
+    for actual, expected in zip(answers[:101], base_answers[:101], strict=True):
+        equal(actual, expected, "compiled mutant diverged before first hSig load")
     require(len(answers) == 103 and len(diagnostics) == 102 and base_answers[101]["status"] == "ok",
             "mutation did not reach actual changed finisher")
     base_diagnostics = lines((baseline / "retained.stderr").read_bytes())

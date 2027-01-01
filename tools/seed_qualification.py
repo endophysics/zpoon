@@ -26,6 +26,7 @@ SOURCES = ('requirements/current-contract.json', 'profiles/configured-regtest-nu
            'tools/historical_mutation.py', 'tools/historical_mutants.py', 'tools/seed_distribution.py',
            'lean/Zcash/Accounting/Historical/Exec.lean', 'lean/Zcash/Accounting/Historical/Nsm.lean',
            'tools/branch_sessions.py', 'tools/lean_artifacts.py',
+           'tools/historical_reports.py', 'tools/report_transport.py',
            'tools/historical_nu7_evidence.py', 'tools/historical_nu6_evidence.py',
            'tools/mixed_block_reference.py', 'tools/utxo_provenance_reference.py',
            'tools/sapling_recovery_transport.py', 'tests/test_seed_evidence.py', 'tests/test_seed_histories.py',
@@ -191,7 +192,9 @@ def _controls(output, deps, root, observed, report, modules, validate_dependenci
                           [*values[:-1], dict(values[-1], loss=17)], coincident=True))
     from seed_mutation_runtime import compare_installation
     def installation(prefix):
-        return sessions.read_rows(output / 'mutations' / (prefix + '-nu7-seed-double-credit-history') / 'output.jsonl')
+        folder = output / 'mutations' / (prefix + '-nu7-seed-double-credit-history')
+        capture = sessions.BranchRows(folder / 'output.jsonl', sessions.iter_rows(folder / 'input.jsonl'))
+        return {i: capture[i] for i in (479, 481, 483)}
     baseline, mutant = installation('baseline'), installation('session')
     compare_installation(baseline, mutant)
     mutant[483]['state'] = baseline[483]['state']

@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 
 from historical_capture import records, require
+from branch_sessions import BranchRows
 from historical_v5_bytes import _strict_equal
 from observations import identity
 from orchard_action_context import _session
@@ -98,15 +99,32 @@ class Exchanges:
             require(path.read_bytes() == data, f'{name}: different scheduled input')
         return path
 
-    def probe(self, label, command, frames, inputs):
-        stdin = self.artifact(f'{label}.input.jsonl', b''.join(map(wire, frames)))
+    def probe(self, label, command, frames, inputs, *, historical=False):
+        if historical:
+            stdin = self.out / f'{label}.input.jsonl'
+            with stdin.open('xb' if self.saved is None else 'rb') as stream:
+                for frame in frames:
+                    if self.saved is None:
+                        stream.write(wire(frame))
+                    else:
+                        require(stream.readline() == wire(frame), f'{label}: different scheduled input')
+                if self.saved is not None:
+                    require(not stream.read(1), f'{label}: surplus commands')
+        else:
+            stdin = self.artifact(f'{label}.input.jsonl', b''.join(map(wire, frames)))
         stdout = self.out / f'{label}.stdout.jsonl'
         stderr = self.out / f'{label}.stderr.log'
+        status = 0
         if self.saved is None:
             with stdin.open('rb') as request, stdout.open('xb') as response, stderr.open('xb') as error:
                 result = subprocess.run(command, cwd=self.root, stdin=request, stdout=response, stderr=error,
                                         timeout=self.probe_timeout)
-            require(result.returncode == 0, f'{label}: probe exited {result.returncode}')
+            status = result.returncode
+        if historical:
+            rows = BranchRows(stdout, frames, status=status)
+        else:
+            require(status == 0, f'{label}: probe exited {status}')
+            rows = records(stdout.read_bytes())
         self.probes.append(dict(label=label, command=command, exitCode=0, inputs=[identity(p) for p in inputs],
                                 stdin=identity(stdin), stdout=identity(stdout), stderr=identity(stderr)))
-        return records(stdout.read_bytes())
+        return rows

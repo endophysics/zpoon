@@ -9,7 +9,6 @@ select controlled qualification cases, not a way to extract note openings.
 from argparse import ArgumentParser
 from copy import deepcopy
 from dataclasses import dataclass
-from hashlib import sha256
 from pathlib import Path
 import os
 import platform
@@ -18,13 +17,14 @@ import subprocess
 import sys
 
 import orchard_action_reference as authorization
-from branch_sessions import encode, read_rows
+from branch_sessions import BranchRows, encode, iter_rows, read_rows
 from historical_capture import require
 from historical_note_tree_reference import DOMAIN, compression_message, read_node
 from historical_v5_bytes import QualificationError, _strict_equal as equal
 from lifecycle_actors import check_actors
 from offline_config import strict_json
 from review_transport import load
+from report_transport import canonical_sha
 from shielded_witness_history import (
     LAST, PIN, POOLS, ZERO, Campaign, Inputs, Live, Replay, binary_identity,
     check_published, check_summary, compare_sdk, displayed, expected_state, put, table_map,
@@ -527,8 +527,9 @@ def verify(args):
 def challenge(args):
     inputs, output = Inputs(args.inputs), args.output
     comparison = detached(inputs, output)
-    branch_labels = [r['label'] for r in read_rows(output/'steps.jsonl') if r['actor'] == 'branch']
-    branch = dict(zip(branch_labels, read_rows(output/'output.jsonl'), strict=True))
+    branch_labels = [r['label'] for r in iter_rows(output/'steps.jsonl') if r['actor'] == 'branch']
+    rows = BranchRows(output/'output.jsonl', iter_rows(output/'input.jsonl'))
+    branch = dict(zip(branch_labels, range(len(rows)), strict=True))
 
     def old_from_new(row):
         row['evidence']['anchorPath'] = row['evidence']['selected']['newPath']
@@ -551,11 +552,11 @@ def challenge(args):
         return row
 
     def wrong_fork(row):
-        row['results'] = branch['funded-canonical']['results']
+        row['results'] = rows[branch['funded-canonical']]['results']
         return row
 
     def wrong_fork_map(row):
-        row['state']['maps']['ironwoodNullifiers'] = branch['install-424']['state']['maps']['ironwoodNullifiers']
+        row['state']['maps']['ironwoodNullifiers'] = rows[branch['install-424']]['state']['maps']['ironwoodNullifiers']
         return row
 
     def native_signing_message(row):
@@ -569,7 +570,7 @@ def challenge(args):
         return row
 
     def old_live_owner(row):
-        current = branch['funded-restored']
+        current = rows[branch['funded-restored']]
         equal([row['tip'], row['cut'], row['generation']], [current['tip'], current['cut'], current['generation']],
               'stale control did not keep reselected source coordinates')
         return current
@@ -602,11 +603,11 @@ def challenge(args):
         bound = {}
 
         def rebind(row):
-            original = encode(row)
+            original = canonical_sha(row)
             changed = mutate(row)
-            replacement = encode(changed)
+            replacement = canonical_sha(changed)
             require(original != replacement, name + ' nonseparating control')
-            bound.update(originalSha256=sha256(original).hexdigest(), replacementSha256=sha256(replacement).hexdigest())
+            bound.update(originalSha256=original, replacementSha256=replacement)
             return changed
 
         try:

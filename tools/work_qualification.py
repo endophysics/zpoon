@@ -34,6 +34,7 @@ SOURCES = ('requirements/current-contract.json', 'requirements/model.json', 'req
            *(f'tools/{m}.py' for m in ('work_actor_mutations', 'work_mutations', 'work_qualification', 'work_reference',
              'work_histories', 'work_delivery', 'seed_histories', 'seed_reference', 'branch_reference', 'branch_replay',
              'branch_sessions', 'utxo_provenance_reference', 'sapling_recovery_transport', 'mutation_module_closure',
+             'historical_reports', 'report_transport',
              'lean_artifacts', 'lean_header', 'review_transport', 'observations')),
            *(f'tests/test_work_{m}.py' for m in ('qualification', 'reference', 'delivery')),
            *('fixtures/' + name for name in seed_histories.FIXTURES))
