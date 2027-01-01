@@ -27,7 +27,7 @@ from bonsai_session import Session
 from nu8_reports import canonical_sha
 import nu8_local_sapling_fixtures as f
 from nu8_parallel_batch_publication import (ACTOR_NAMES, CAP, FINAL_STAGES, Group,
-    LOCK, STATE_SEALS, STREAM_FILES, check_group, seal, wire, work)
+    LOCK, STATE_SEALS, check_group, seal, stream_sources, wire, work)
 import nu8_sapling_lifecycle_issue as l
 from nu8_sapling_lifecycle_read import build_history
 from nu8_sapling_lifecycle_reference import frame, header, need, original_rows, same, sha
@@ -168,7 +168,11 @@ def attempt(trace, raw, height, owner, mode, *, status='ok', reason='', failure_
                           occurrence['fingerprint'], occurrence['block']),
                          (raw[a:b].hex(), r['ordinal'], int(r['format'][1]), owner, sha(raw), tip(raw)),
                          'signature comparison received a different exact original and scope')
-                plan, derived, _ = native_plan(raw, {'height': height, 'sourceSha256': sha(raw), 'spans': r}, trace['profile'])
+                resolved = trace['resolution']['rows'][r['ordinal']]
+                same((resolved['ordinal'], resolved['version']), (str(r['ordinal']), r['format'][1:]),
+                     'native Sapling previous outputs belong to a different occurrence')
+                plan, derived, _ = native_plan(raw, {'height': height, 'sourceSha256': sha(raw), 'spans': r},
+                                               trace['profile'], spent=resolved['spent'])
                 same(q['bundle'], plan['bundle'], 'native Sapling operands differ from the original occurrence')
                 compare_native(q, p['response'], plan, derived)
                 calls = p['response']['calls']
@@ -559,8 +563,7 @@ def source_seals(source):
              'tools/nu8_local_sapling_fixtures.py', 'lean/Zcash/Runtime/NU8Acceptance.lean',
              'lean/Zcash/Runtime/NU8Prefix.lean', 'lean/Zcash/Runtime/NU8Selection.lean',
              'lean/lean-toolchain', 'lean/lake-manifest.json', LOCK)
-    if (source / STREAM_FILES[-1]).is_file():
-        names += STREAM_FILES
+    names += stream_sources(source)
     return {n: seal(source / n) for n in names}
 
 

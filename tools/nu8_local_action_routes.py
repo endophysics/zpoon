@@ -226,10 +226,10 @@ def control_blocks(legacy, controls):
     return result
 
 
-def residual(candidate):
+def residual(candidate, native_comparison=False):
     finalized = candidate['finalize']
     previous = finalized['receipts']
-    receipts = [row for row in previous if not covered_historical(row['job'], True, True, True)]
+    receipts = [row for row in previous if not covered_historical(row['job'], not native_comparison, True, not native_comparison)]
     return candidate | {'finalize': finalized | {'receipts': receipts}}
 
 
@@ -242,7 +242,7 @@ def sprout_inventory(candidate):
             yield j['height'], proof | {k: j[k] for k in ('txIndex', 'joinSplitIndex')}
 
 
-def prefix(root, tape, out, height):
+def prefix(root, tape, out, height, native_comparison=False):
     deployment = fixtures.load(root / 'profile.json')['consensus']['activations']
     covered, proofs = [], []
     position = 0
@@ -265,7 +265,7 @@ def prefix(root, tape, out, height):
                     position += count
             covered.extend(job for job in original_jobs if original_action(job))
             proofs.extend(sprout_inventory(candidate))
-            stream.write(wire(row | {'blocks': [residual(candidate)]}))
+            stream.write(wire(row | {'blocks': [residual(candidate, native_comparison)]}))
     same(i, height, 'prefix height')
     if height >= deployment['nu5']:
         need(covered, 'prefix has no original covered authorization jobs')
@@ -294,13 +294,13 @@ def action_rows(attempt, raw, mode):
     return actual
 
 
-def scope(attempt, raw, height, owner, session, status, reason=''):
+def scope(attempt, raw, height, owner, session, status, reason='', *, native_sapling=False):
     same((attempt['generation'], attempt['height'], attempt['parent'], attempt['status'], attempt.get('reason', '')),
          (owner, height, reverse(raw[4:36].hex()), status, reason), 'exact reached attempt')
     original = attempt['scope']
     same((original['session'], original['generation'], original['block'], original['fingerprint']),
          (session, owner, sapling.tip(raw), sha(raw)), 'same live source')
-    need(not any(covered_shielded(q['request'], True, True) for q in attempt.get('shielded', [])),
+    need(not any(covered_shielded(q['request'], not native_sapling, True) for q in attempt.get('shielded', [])),
          'native shielded authorization entered a local attempt')
 
 
@@ -511,27 +511,28 @@ class Selector:
         return row
 
 
-def selected_attempt(tr, raw, height, generation, session, spend):
-    scope(tr, raw, height, generation, session, 'ok')
+def selected_attempt(tr, raw, height, generation, session, spend, native_sapling=False):
+    scope(tr, raw, height, generation, session, 'ok', native_sapling=native_sapling)
     action_rows(tr, raw, spend)
-    sapling.attempt(tr, raw, height, generation, 'local')
+    sapling.attempt(tr, raw, height, generation, 'native' if native_sapling else 'local')
 
 
-def selection(root, exchange, invalid=None):
+def selection(root, exchange, invalid=None, native_comparison=False):
     winner = block(root, crossing.WINNER)
     base = fixtures.load(root / 'baseline-states.json')
 
     def check_attempt(tr, raw, height, generation, session):
         if height < 600:
             same((tr['session'], tr['generation'], tr['height'], tr['parent'], tr['raw'], tr['status'],
-                  tr['saplingProofMode'], tr['ironwoodProofMode']),
-                 (session, generation, height, reverse(raw[4:36].hex()), sha(raw), 'ok', 'local-sapling', MODES[0][2:]),
+                  tr.get('saplingProofMode'), tr['ironwoodProofMode']),
+                 (session, generation, height, reverse(raw[4:36].hex()), sha(raw), 'ok',
+                  None if native_comparison else 'local-sapling', MODES[0][2:]),
                  'historical replacement used a different source or mode')
         else:
-            selected_attempt(tr, raw, height, generation, session, 'individual')
+            selected_attempt(tr, raw, height, generation, session, 'individual', native_comparison)
             if invalid is not None:
                 local_recovery(tr, raw)
-            if raw == winner:
+            if raw == winner and not native_comparison:
                 same([(s['transaction'], s['version'], s['spends'], s['outputs']) for s in tr['localSapling']],
                      [(1, 7, 1, 2), (2, 5, 0, 2), (3, 6, 0, 2)], 'mixed activation Sapling authorization')
 
@@ -543,7 +544,7 @@ def selection(root, exchange, invalid=None):
         for height, row in enumerate(fixtures.lines(root / f'{family}.jsonl'), 506):
             candidate, = row['blocks']
             raw = bytes.fromhex(candidate['request']['sourceHex'])
-            path.append(selector.admit(raw, height, path[-1], residual(candidate)))
+            path.append(selector.admit(raw, height, path[-1], residual(candidate, native_comparison)))
         same(height, 599, 'original historic fork interval')
         at_boundary = send('inspect', rank=path[-1])
         predecessor = at_boundary['detail']
@@ -720,17 +721,19 @@ def selection_action(legacy, exchange):
             'conditionalTickets': [r['sequence'] for r in rows[len(previous):]]}
 
 
-def guarded_launch(out, role, paths):
+def guarded_launch(out, role, paths, native_comparison=False):
     executable = paths['native' if role == 'historical' else role]
     wrapper = out / ('relay-' + role)
     command = [sys.executable, '-I', '-S', '-B', str(ROOT / 'tools/nu8_local_sapling_provider.py'),
-               role, str(executable), str(out / 'providers.jsonl'), '--refuse', '--refuse-action', '--refuse-sprout']
+               role, str(executable), str(out / 'providers.jsonl'), '--refuse-action']
+    if not native_comparison:
+        command.extend(['--refuse', '--refuse-sprout'])
     wrapper.write_text('#!/bin/sh\nexec ' + shlex.join(command) + ' "$@"\n')
     wrapper.chmod(0o755)
     return wrapper
 
 
-def provider_checks(out, deployment, covered, local_recovery=False, *, proofs=()):
+def provider_checks(out, deployment, covered, local_recovery=False, *, proofs=(), native_comparison=False):
     residual_calls = set()
     for row in fixtures.lines(out / 'providers.jsonl'):
         need(not row.get('blocked'), 'covered authorization reached guarded provider')
@@ -738,12 +741,13 @@ def provider_checks(out, deployment, covered, local_recovery=False, *, proofs=()
             if row.get('command') == 'execute':
                 need(not any(k in ACTION_AUTHORIZATION_KINDS for k in row['kinds']),
                      'native Action request in historical provider log')
-                need(5 not in row['kinds'], 'native Sprout proof request in historical provider log')
+                if not native_comparison:
+                    need(5 not in row['kinds'], 'native Sprout proof request in historical provider log')
             residual_calls.add(row.get('mode'))
         else:
             same(row['exit'], 0, 'unrelated shielded provider failed')
             for q in row['request']:
-                need(not covered_shielded(q, True, True), 'native authorization left the local worker')
+                need(not covered_shielded(q, not native_comparison, True), 'native authorization left the local worker')
                 residual_calls.add(q.get('recovery'))
     if covered:
         need({'--sapling-tree-lines', '--note-tree-lines'} <= residual_calls, 'independent tree providers were not exercised')
@@ -752,16 +756,27 @@ def provider_checks(out, deployment, covered, local_recovery=False, *, proofs=()
     # primitive process. Verify the actual installed trace at covered sites too.
     expected = {wire(job) for job in covered}
     reached, checked = set(), []
+    native_sites = set()
     for row in fixtures.lines(out / 'stderr.log'):
         if proofs and row.get('finished'):
-            same(row['sproutGroth16Mode'], 'local', 'selected historical proof owner')
+            same(row['sproutGroth16Mode'], 'compare' if native_comparison else 'local',
+                 'selected historical proof owner')
             checked.extend((row['height'], proof) for proof in row['sproutGroth16Proofs'])
-            need(not any(j['kind'] == 5 for j in row['receiptJobs']), 'Sprout proof leaked to residual jobs')
+            if native_comparison:
+                same(row['joinSplitSignatureMode'], 'compare', 'selected historical signature owner')
+                need('localSapling' not in row, 'native Sapling replaced by local proof')
+                for kind, field, keys in ((2, 'joinSplitSignatures', ('txIndex',)),
+                                          (5, 'sproutGroth16Proofs', ('txIndex', 'joinSplitIndex'))):
+                    same([tuple(j[k] for k in keys) for j in row['receiptJobs'] if j['kind'] == kind],
+                         [tuple(site[k] for k in keys) for site in row[field]], 'ordered comparison occurrence')
+                native_sites.update(j['kind'] for j in row['receiptJobs'])
+            else:
+                need(not any(j['kind'] == 5 for j in row['receiptJobs']), 'Sprout proof leaked to residual jobs')
         if row.get('ironwoodProofMode') != MODES[0][2:]:
             continue
         same(row['finished'], True, 'historical local gate did not finish')
         for job in row['receiptJobs']:
-            need(not covered_historical(job, True, True, True),
+            need(not covered_historical(job, not native_comparison, True, not native_comparison),
                  'historical authorization reappeared as a native verdict')
         for site in row['localAction']:
             job = site['job']
@@ -775,6 +790,8 @@ def provider_checks(out, deployment, covered, local_recovery=False, *, proofs=()
             same((site['revision'], site['instanceArity'], site['extractionPolicy'], site['signaturePolicy']),
                  (*expected_site, 'local-redpallas'), 'historical Action evidence was not full local for its era')
             reached.add(wire(job))
+    if native_comparison:
+        need({2, 5, 6} <= native_sites, 'missing original JoinSplit, Groth16 or Sapling receipt')
     same(reached, expected, 'startup/retained historical authorization evidence')
     same(checked, list(proofs), 'complete ordered startup and retained proof occurrences')
 
@@ -880,7 +897,8 @@ def session_growth(worker, exchange, installed):
 
 
 def run_worker(out, role, paths, fixture, tape, timeout, schedule, *, legacy_h600=False, height=505,
-               conditional=False, local_recovery=False, native_auth=False, retained_proofs=(), growth=False):
+               conditional=False, local_recovery=False, native_auth=False, retained_proofs=(), growth=False,
+               native_comparison=False):
     out.mkdir()
     accept = role == 'acceptance'
     if native_auth:
@@ -889,18 +907,21 @@ def run_worker(out, role, paths, fixture, tape, timeout, schedule, *, legacy_h60
                 f.write((fixture / source).read_bytes())
         native, shielded = paths['native'], paths['shielded']
     else:
-        deployment, covered, proofs = prefix(fixture, tape, out / 'prefix.jsonl', height)
-        native = guarded_launch(out, 'historical', paths)
-        shielded = guarded_launch(out, 'shielded', paths)
+        deployment, covered, proofs = prefix(fixture, tape, out / 'prefix.jsonl', height, native_comparison)
+        native = guarded_launch(out, 'historical', paths, native_comparison)
+        shielded = guarded_launch(out, 'shielded', paths, native_comparison)
     options = (['--parallel', '2', '--spend-batch', 'audit', '4', '2', '2'] if accept else
                ['--spend-batch', 'conditional', '6', '2', '2'] if conditional else [])
     if native_auth:
         options = ['--parallel', '2']
-    argv = [str(paths[role]), *options, *(() if native_auth else MODES), *(['--local-recovery'] if local_recovery else []),
+    modes = (MODES[0], '--compare-sprout-groth16') if native_comparison else MODES
+    argv = [str(paths[role]), *options, *(() if native_auth else modes), *(['--local-recovery'] if local_recovery else []),
             *(['--legacy-h600'] if legacy_h600 else []),
             str(fixture / 'profile.json'), str(fixture / 'initialize.jsonl'), str(out / 'prefix.jsonl'),
             str(paths['sha']), str(paths['blake']), str(native), str(paths['pq']), seal(paths['pq'])['sha256'],
             seal(ROOT / LOCK)['sha256'], str(shielded), *([] if accept else [str(height)])]
+    if native_comparison:
+        argv.extend(['--compare-joinsplit-signature', 'modern'])
     fixtures.save(out / 'launch.json', {'argv': argv})
     with (out / 'requests.jsonl').open('xb') as sent, Session(
             argv, cwd=ROOT, env=dict(os.environ, LEAN_NUM_THREADS='2'), timeout=None, step_timeout=timeout,
@@ -925,7 +946,7 @@ def run_worker(out, role, paths, fixture, tape, timeout, schedule, *, legacy_h60
                        for entry in b['finalize']['receipts'] if original_action(entry['job']))
     if not native_auth:
         proofs.extend(retained_proofs)
-        provider_checks(out, deployment, covered, local_recovery, proofs=proofs)
+        provider_checks(out, deployment, covered, local_recovery, proofs=proofs, native_comparison=native_comparison)
     return result
 
 
@@ -938,6 +959,8 @@ def main():
     source.add_argument('--miner', type=lambda s: Path(s).resolve(), help='existing nu8-suffix-miner executable')
     schedules = ('acceptance', 'selection', 'selection-action', 'selection-sprout')
     parser.add_argument('--role', choices=schedules, help='run only the selected schedule')
+    parser.add_argument('--native-comparison', action='store_true',
+                        help='selection: retain native Sapling, verify Groth16 and modern JoinSplit signatures both ways')
     parser.add_argument('--session-growth', action='store_true',
                         help='observe the installed selection-action state beyond the legacy session limit')
     parser.add_argument('--recovery-negative', type=Path, help='funded live-h602-invalid-note.raw for both schedules')
@@ -945,6 +968,8 @@ def main():
     parser.add_argument('--timeout', type=float, default=1200)
     args = parser.parse_args()
     legacy = args.inputs / 'legacy'
+    if args.native_comparison and (args.role != 'selection' or args.prepare_only or args.recovery_negative):
+        parser.error('--native-comparison requires --role selection without recovery controls')
     if args.session_growth and (args.role != 'selection-action' or args.prepare_only):
         parser.error('--session-growth requires --role selection-action')
     if args.prepare_only:
@@ -986,8 +1011,8 @@ def main():
             if invalid is not None:
                 same(sha(invalid), recovery.FUNDED['live-h602-invalid-note'], 'original funded invalid note')
             result['selection'] = run_worker(args.output / 'selection', 'selection', paths, args.crossing, 'replay.jsonl',
-                                             args.timeout, lambda exchange: selection(args.crossing, exchange, invalid),
-                                             local_recovery=invalid is not None)
+                                             args.timeout, lambda exchange: selection(args.crossing, exchange, invalid, args.native_comparison),
+                                             local_recovery=invalid is not None, native_comparison=args.native_comparison)
             if invalid is not None:
                 result['parallel-recovery'] = run_worker(
                     args.output / 'parallel-recovery', 'acceptance', paths, args.crossing, None, args.timeout,

@@ -33,10 +33,11 @@ def raw_case(inputs, name):
     return (inputs / f'{name}.raw').read_bytes()
 
 
-def native_plan(raw, case, profile):
+def native_plan(raw, case, profile, *, spent=()):
     version = int(case['spans']['format'][1])
     start, stop = case['spans']['txSpan']
-    owner = dict(transaction=1, original=raw[start:stop].hex(), version=version, spent=[],
+    ordinal = case['spans']['ordinal']
+    owner = dict(transaction=ordinal, original=raw[start:stop].hex(), version=version, spent=list(spent),
                  cut=dict(height=str(case['height'])))
     b, site_calls = independent(owner, raw)
     derived, calls = sapling_calls(b)
@@ -44,7 +45,7 @@ def native_plan(raw, case, profile):
         same(calls, site_calls, 'independent V7 verification operands')
     return dict(pool='sapling', revision='Sapling', bundle=b, calls=calls), derived, dict(
         case=case['sourceSha256'], sourceSpan=[str(start), str(stop)], tip=header(raw).hex(),
-        previous=raw[4:36].hex(), profile=profile, height=str(case['height']), ordinal='1')
+        previous=raw[4:36].hex(), profile=profile, height=str(case['height']), ordinal=str(ordinal))
 
 
 def compare_native(request, response, plan, derived, rejected=None):
