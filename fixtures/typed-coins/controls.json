@@ -630,11 +630,13 @@
   "reference": [
     "test_adjacent_failure_replacement",
     "test_aggregate_rounding",
+    "test_cancelled_turnover_is_not_an_inventory_bound",
     "test_changed_amount_reaches_shielded_signer",
     "test_continuation_and_boundary",
     "test_derived_signing_changes",
     "test_equal_output_ordinals",
     "test_fees_and_legacy_overflow",
+    "test_five_operand_decimal_boundary",
     "test_historical_alias_matrix",
     "test_index_retention",
     "test_inventory_and_flow",

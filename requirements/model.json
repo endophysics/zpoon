@@ -17213,7 +17213,7 @@
       "domains": ["transaction","encoding","runtime"],
       "upgrades": ["experimental"],
       "required_families": ["typed-accounting","typed-amounts","typed-capability","typed-coinbase","typed-consumption","typed-dependencies","typed-digest-coupling","typed-failure-continuation","typed-historical-alias-policy","typed-historical-alias-retained","typed-historical-alias-spent","typed-historical-import","typed-identity","typed-index-retention","typed-kind","typed-maturity","typed-mixed-dependencies","typed-mutation","typed-native-overlap","typed-origin-boundary","typed-origin-pq","typed-output-policy","typed-parent","typed-pq","typed-preservation","typed-signing","typed-sources","typed-spend-policy","typed-transport"],
-      "coin_controls_sha256": "9dbfeac9b0fc1db8bf2fb11ddcf61768e5e41703626e6297908a2f772a433145",
+      "coin_controls_sha256": "39dfa422a6a3c4570cfef5309a7bf5440f234dd9fc7072c55732ed37cf99c6dc",
       "coin_mutations": [
         {"fault":"guard-null","kind":"diagnostic-stage-separation","witness":"null-input","preserved":"digest-coupled"},
         {"fault":"kind","kind":"diagnostic-stage-separation","witness":"wrong-kind","preserved":"pq-parent-spend"},
