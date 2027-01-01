@@ -72,6 +72,14 @@ theorem LocalStateObserved.trees {p state authorization edge}
   obtain ⟨tree, _, source, effects⟩ := done.trees original selected finished
   exact ⟨scope, tree, done.scope_eq.symm, source, effects⟩
 
+/-- Export the original-byte binding of the actual returned preparation for
+clients consuming the typed verdict and recovery readbacks. -/
+theorem LocalStateObserved.original {p state authorization edge}
+    (observed : LocalStateObserved p state authorization edge) :
+    MixedBlockValidation.PreparedSource p.sha p.blake edge.before
+      ⟨edge.source.raw, 0, edge.source.raw.size⟩ edge.source.receivedAt edge.result.checked.scope := by
+  obtain ⟨_, _, prepared, _, done, _⟩ := observed
+  exact done.scope_eq.symm ▸ prepared
 open Zcash.Primitives.Historical (Job) in
 /-- The selected header witness belongs to the actual edge and the same
 source-bound preparation, not to an independently replayed contender. -/

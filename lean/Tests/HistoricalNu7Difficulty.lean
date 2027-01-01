@@ -1,9 +1,13 @@
 module
 
 import Tests.HistoricalLegacyDifficulty
-import Zcash.Header.Historical.Proofs
+import Tests.HistoricalGenesisFixtures
+import Zcash.Header.Historical.Authority
+import Zcash.Validation.Historical.Exec
 meta import Tests.HistoricalLegacyDifficulty
-meta import Zcash.Header.Historical.Proofs
+meta import Tests.HistoricalGenesisFixtures
+meta import Zcash.Header.Historical.Authority
+meta import Zcash.Validation.Historical.Exec
 
 namespace Tests.HistoricalNu7Difficulty
 
@@ -160,14 +164,37 @@ private def testnetActivationFloor : Consensus :=
 -- Threshold, not merely MeanTarget, is powLimit through the selected window
 -- height. This vector has all 102 available ancestors of an early activation.
 private def earlyNu7 : Consensus :=
-  { testnet with activations := { testnet.activations with nu7 := some 102 } }
+  { testnet with
+    activations := { testnet.activations with nu7 := some 102 }
+    pow := testPow (some 299_187) false
+    subsidy := { testnet.subsidy with fundingPeriodLength := 35_000 } }
 
-private def earlyHeaders (count : Nat) : Array HeaderRecord :=
-  (List.range count).toArray.map fun index =>
-    { hash := 0, time := 25 * index, nBits := limitBits, work := 0 }
+private def earlyProfile : Profile :=
+  { Tests.HistoricalGenesisFixtures.controlProfile with consensus := earlyNu7 }
 
-#guard expectedBitsAt earlyNu7 101 (earlyHeaders 102) 2550 == some limitBits
-#guard expectedBitsAt earlyNu7 102 (earlyHeaders 103) 2575 == some 0x0303EBAA
+private def earlyInput (height : Nat) : DifficultyInput :=
+  ⟨height - 1, (List.range height).toArray.map fun index =>
+    { hash := 0, time := 25 * index, nBits := limitBits, work := 0 }, 25 * height⟩
+
+private def checksBits (height bits : Nat) : Except RuleError Unit :=
+  let input := earlyInput height
+  let parent := { Tests.HistoricalGenesisFixtures.controlState with
+    profile := earlyProfile, height := input.parentHeight, headers := input.headers }
+  let candidate := { Tests.HistoricalGenesisFixtures.controlBlock with
+    parentHash := parent.tip, version := 4, time := input.candidateTime, nBits := bits }
+  headerChecks parent candidate candidate.time
+
+-- These timestamp/target components exercise the real contextual header
+-- check on supplied records; no authenticated raw ancestry is inferred.
+#guard validDeployment earlyProfile
+#guard (earlyInput 102).calculate earlyNu7 == some limitBits
+#guard (earlyInput 102).zebraBits earlyNu7 == some 0x0303e946
+#guard (checksBits 102 limitBits).isOk
+#guard match checksBits 102 0x0303e946 with | .error (.rejected .prepare .difficulty) => true | _ => false
+#guard (earlyInput 103).calculate earlyNu7 == some 0x0303ebaa
+#guard (earlyInput 103).zebraBits earlyNu7 == some 0x0303ebaa
+#guard (checksBits 103 0x0303ebaa).isOk
+#guard match checksBits 103 limitBits with | .error (.rejected .prepare .difficulty) => true | _ => false
 
 -- A bad target within the required suffix is a calculation failure, not a
 -- threshold fallback. Invalid zero span fails even with valid samples.

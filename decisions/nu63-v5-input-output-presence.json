@@ -1,0 +1,27 @@
+{
+  "$schema": "discrepancy.schema.json",
+  "schema_version": 1,
+  "id": "discrepancy:nu63-v5-input-output-presence",
+  "status": "approved_compatibility_decision",
+  "upstream_issue": "https://github.com/zcash/zips/blob/fe4349d6a619e05226c261a9b2517c86a5fe18bf/zips/zip-0229.md#L263-L279",
+  "upstream_state_observed": "Contradictory wording at the 2026-12-11 source pin; the link identifies the wording, not a separately established upstream issue or a claimed fix.",
+  "observation_date": "2026-12-11",
+  "source_wording": [
+    {"source_url": "https://github.com/zcash/zips/blob/fe4349d6a619e05226c261a9b2517c86a5fe18bf/zips/zip-0229.md#L263-L279", "scope": "The replacement labels the V5 input clause [NU5, pre-NU6.3], says likewise for outputs, and adds a distinct V6 clause from NU6.3."},
+    {"source_url": "https://github.com/zcash/zips/blob/fe4349d6a619e05226c261a9b2517c86a5fe18bf/protocol/protocol.tex#L14094-L14101", "scope": "The consolidated protocol keeps both V5 clauses from NU5 onward and extends only the V6 rule to count enabled Ironwood actions."},
+    {"source_url": "https://github.com/ZcashFoundation/zebra/blob/534549fe6b4c851b4785515fd03380cbea9e1a23/zebra-consensus/src/transaction/check.rs#L117-L138", "scope": "Zebra 7.1.0 uses the continuing V5 and separate V6 clauses, rejecting NoInputs before NoOutputs; the source transaction variant supplies the pool fields."},
+    {"source_url": "https://github.com/ZcashFoundation/zebra/blob/534549fe6b4c851b4785515fd03380cbea9e1a23/zebra-chain/src/transaction.rs#L623-L666", "scope": "The checks count a nonempty action component only if the corresponding spend/output flag is enabled; V5 does not carry an Ironwood component."}
+  ],
+  "affected_scope": {
+    "network": "Any validated deployment selecting a supported era. Original transaction framing, containing era, pool enablement, value restrictions and presence are separate conditions.",
+    "era": "V5 admission from NU5 onward through the selected historical route, including NU6.3 and supported NU7; V6 admission starts at NU6.3. Main's existing NU8 cutoff is unchanged.",
+    "operations": ["original V5/V6 projection", "transactionChecks", "prepareBlock and MixedBlockValidation", "Branch.Edge.sourceAuthorityWith and Branch.Forward.sourceAuthority"]
+  },
+  "compatibility_target": "consolidated_protocol_and_selected_zebra_7_1_0",
+  "compatibility_rule": "Both V5 sides must separately be nonempty: transparent count, corresponding Sapling count, or nonempty Orchard actions with the corresponding flag. V6 has the same clauses plus its own separately enabled Ironwood alternative. No V5 sunset and no Ironwood term in V5.",
+  "intent_disposition": "Use the consolidated protocol's continuing V5 rule rather than dropping the guard at NU6.3. The generic executable guard is equivalent to each version's rule on authentically framed and faithfully projected V5/V6 records; the selected containing era and actual preparation are preserved on mixed and retained results.",
+  "intent_status": "unresolved_upstream_issue_open",
+  "verification_scenario": "scenario:nu63-historical-composition",
+  "required_regression_cases": ["Tests.HistoricalPolicy.mixedPresenceChecks: one original serialized V5 Orchard-only transaction and one V6 Ironwood-only transaction both pass contextual transaction checks at and after NU6.3", "With V5 Orchard actions present but only outputs enabled and no other input, refuse the input side; with only spends enabled and no other output, refuse the output side", "Perform the reciprocal flag controls for the V6 Ironwood-only occurrence in the same frame"],
+  "limitations": ["A post-NU6.3 V5 record missing either side separates the selected rule from simply dropping the V5 clauses; this does not assert what an entire alternate implementation would accept.", "The original-byte boundary controls do not authenticate their proof bytes or claim a mined or accepted block. The comparison is scoped to the presence checks on original V5/V6 grammar, not arbitrary supplied DTOs or full native validator equivalence.", "The upstream ZIP replacement interval remains visible and is not declared resolved."]
+}

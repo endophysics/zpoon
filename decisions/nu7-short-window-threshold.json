@@ -1,0 +1,28 @@
+{
+  "$schema": "discrepancy.schema.json",
+  "schema_version": 1,
+  "id": "review:nu7-short-window-threshold",
+  "status": "approved_compatibility_decision",
+  "upstream_issue": "https://github.com/ZcashFoundation/zebra/blob/534549fe6b4c851b4785515fd03380cbea9e1a23/zebra-state/src/service/check/difficulty.rs",
+  "upstream_state_observed": "Pinned source versus comparator difference; the link identifies the affected comparator implementation, not a separately tracked upstream issue. No upstream change or new native run is claimed.",
+  "observation_date": "2027-01-01",
+  "source_wording": [
+    {"source_url": "https://github.com/zcash/zips/blob/fe4349d6a619e05226c261a9b2517c86a5fe18bf/protocol/protocol.tex#L15061-L15129", "scope": "After candidate-height NU7 selection, W=102 and spacing=25. Both MeanTarget and Threshold separately select powLimit when h <= W. Only above W is the mean divided by ideal span, multiplied by bounded damped span and capped. The Testnet shortcut has its own strict 450-second delay."},
+    {"source_url": "https://github.com/zcash/zips/blob/fe4349d6a619e05226c261a9b2517c86a5fe18bf/zips/zip-0218.md", "scope": "Candidate-height NU7 selection of the adjusted spacing and averaging window."},
+    {"source_url": "https://github.com/zcash/zips/blob/fe4349d6a619e05226c261a9b2517c86a5fe18bf/zips/zip-0259.md", "scope": "Retain the 450-second Testnet minimum-difficulty delay when NU7 changes spacing."},
+    {"source_url": "https://github.com/ZcashFoundation/zebra/blob/534549fe6b4c851b4785515fd03380cbea9e1a23/zebra-state/src/service/check/difficulty.rs#L197-L384", "scope": "For configured retargeting Testnet without a late-block exception, the comparator always adjusts the mean and uses the oldest time for the older median when h<=W. Its native accumulator preserves the full quotient/remainder carry in the mean."}
+  ],
+  "affected_scope": {
+    "network": "Validated configured Testnet selecting NU7 at or before H102. Public activations and the retained H480 activation history are outside the separating domain; they are not premises of the law.",
+    "separating_occurrence": "Supplied H102 component: H0–H101 have 25-second-spaced times and compact limit 0x03040000. Source returns 0x03040000. Zebra-model older endpoint is H0, younger median is H96 (2400 seconds), ideal 2550, signed damping -37, bounded span 2513 (bounds 2142,3366). floor(262144/2550)=102 and 102*2513=256326, yielding the retained native component bits 0x0303e946.",
+    "first_retarget": "Supplied H103 component: the target window is H1–H102, the older median uses the single H0 timestamp, and the younger median is H97 (2425 seconds). Ideal 2550, signed damping -31, bounded span 2519; both return 102*2519=256938, or 0x0303ebaa. The older window is nonempty at H103 and first has eleven timestamps at H113.",
+    "operations": ["Zcash.Header.Historical.expectedBitsAt", "Zcash.Validation.Historical.CandidateDifficulty.nu7_short", "Zcash.Validation.Historical.CandidateDifficulty.zebra_iff", "Zcash.Validation.Historical.CandidateDifficulty.zebra_above_window", "Zcash.Chain.Historical.Branch.LocalStateObserved.difficultyStep", "Zcash.Chain.Historical.Branch.LocalDifficultyPath.replace", "examples/downstream/DifficultyExec.lean"]
+  },
+  "compatibility_target": "pinned_protocol_threshold_not_comparator_short_window_mean",
+  "compatibility_rule": "Keep the source threshold check through the selected window height. No configured activation restriction is added to force comparator agreement. Keep candidate-selected spacing and window, fixed Regtest and strict Testnet minimum-difficulty branches distinct.",
+  "intent_disposition": "DifficultyInput.calculate_short uses valid deployment and the actual cache-size invariant to obtain the height threshold. DifficultyInput.calculate_eq_zebra_iff proves exact compact agreement using the complete target suffix and both upper medians, including shortened-but-nonempty older samples; DifficultyInput.olderSample_length proves min(h-W,11) older times. The exact short domain consists of fixed/strict eligible Testnet branches or short retargets whose capped compact encoding coincides with the source limit. The actual original-header check and retained installations consume the deployment and history invariants; no supplied expected-target premise replaces the guard.",
+  "intent_status": "unresolved_upstream_issue_open",
+  "verification_scenario": "scenario:nu7-historical-composition",
+  "required_regression_cases": ["Configured H102 source limit accepted and Zebra-model 0x0303e946 refused by contextual header checks", "H103 actual one-record older median yields shared 0x0303ebaa; continuing to accept powLimit must fail", "Preserve the existing exact native/component observations and their pinned revision"],
+  "limitations": ["The supplied H102/H103 records do not establish original bytes, authenticated ancestry, Equihash, or complete block admission. This wave ran local components only; the recorded native values are retained observations.", "A comparator-model equality applies to shared parameters and defined native arithmetic; it is not universal Zebra acceptance equivalence. No public activation or upstream resolution is inferred."]
+}
