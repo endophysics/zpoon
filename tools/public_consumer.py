@@ -636,8 +636,18 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
         _check_ordinary_client(nodes[module], module, (_PUBLIC_LEGACY_PROOFS[target],), module_header=False)
     if target == _SAPLING_PROOF_TARGET:
         _check_ordinary_client(nodes[module], module, _SAPLING_PROOF_IMPORTS)
-    if target in _SAPLING_CERT_TARGETS:
+    if target == _SAPLING_CERT_TARGET:
         _check_ordinary_client(nodes[module], module, (_SAPLING_CERT_IMPORT,))
+    if target == _SAPLING_CERT_NATIVE_TARGET:
+        # Only the linked CLI assembles and labels an accelerated observation.
+        # Neither the success printers nor its job dispatcher are public APIs.
+        client = nodes[module]
+        imports = [(edge["module"], edge["phase"], edge["exported"], edge["import_all"])
+                   for edge in client["imports"] if not edge["implicit"]]
+        expected = [(_SAPLING_CERT_IMPORT, "ordinary", False, True),
+                    ("Zcash.Pools.Sapling.Circuit.BellmanSetupOffline", "ordinary", False, True)]
+        if not client["module_header"] or client["prelude"] or imports != expected:
+            raise ValueError(f"{module} requires exactly the private Sapling setup runner imports")
     if target == _NU8_LOCAL_SAPLING_TARGET:
         _check_ordinary_client(nodes[module], module, _NU8_LOCAL_SAPLING_IMPORTS)
         for parent, node in nodes.items():

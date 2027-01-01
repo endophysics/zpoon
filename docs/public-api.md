@@ -81,7 +81,9 @@ Certification is separate from transaction authorization and is not a
 claim about ceremony honesty or knowledge extraction.
 For the optional faster evaluator, select `sapling_setup_certificate_accelerated`
 instead and pass `--sapling-cert-link SHIM_OBJECT RUST_ARCHIVE` built for the
-same host. The report identifies those native inputs separately. The
+same host. Only this linked entry point imports the private offline job
+and reporting helpers. It must pass an FFI discriminator before reporting
+its mode. The report identifies those native inputs separately. The
 accelerated result depends on the native pairing calculation agreeing with
 the Lean pairing equation; the linked positive and negative controls are not
 a proof of that agreement.

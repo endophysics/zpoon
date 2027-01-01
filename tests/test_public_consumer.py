@@ -651,6 +651,23 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
         with self.assertRaisesRegex(ValueError, "disagrees with mode"):
             check(json.dumps(receipt | ffi | {"inputs": bad}), "output", files, identities, ffi)
 
+    def test_only_linked_sapling_entry_can_use_the_private_setup_runners(self):
+        package = public_consumer.ROOT / "lean"
+        native = "sapling_setup_certificate_accelerated"
+        reference = "sapling_setup_certificate_client"
+        source = public_consumer.ROOT / "examples/public/SaplingSetupCertificateAccelerated.lean"
+        self.assertIn("Zcash.Pools.Sapling.Circuit.BellmanSetupOffline",
+                      public_consumer.scan_target(source, package, native))
+        with self.assertRaisesRegex(ValueError, "ordinary public imports"):
+            public_consumer.scan_target(source, package, reference)
+        changed = self.consumer / source.name
+        for extra in ("import all Zcash.Pools.Sapling.Circuit.HistoricalSetupCertificate",
+                      "meta import Zcash.Pools.Sapling.Circuit.BellmanSetupOffline"):
+            with self.subTest(extra=extra):
+                changed.write_text(source.read_text().replace("module\n", f"module\n{extra}\n", 1))
+                with self.assertRaisesRegex(ValueError, "private Sapling setup runner imports"):
+                    public_consumer.scan_target(changed, package, native)
+
     def test_accelerated_certificate_requires_explicit_native_link_artifacts(self):
         files = tuple(self.consumer / name for name in public_consumer._CERTIFICATE_FILES)
         for file in files:
