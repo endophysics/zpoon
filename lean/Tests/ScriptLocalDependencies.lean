@@ -2218,6 +2218,7 @@ import all Zcash.Pools.Orchard.Recovery.LocalExec
 import all Zcash.Pools.Orchard.Recovery.Proofs
 import all Zcash.Pools.Orchard.Recovery.ReplayProofs
 import all Zcash.Pools.Orchard.Recovery.Stop
+import all Zcash.Pools.Orchard.Recovery.V2
 import all Zcash.Pools.Sapling.CircuitInputs
 import all Zcash.Pools.Sapling.NoteTree.CodecProofs
 import all Zcash.Pools.Sapling.NoteTree.Compression
@@ -2551,9 +2552,13 @@ import all Zcash.Validation.Historical.JoinSplitPlan.LocalAuthorization
 import all Zcash.Validation.Historical.JoinSplitPlan.LocalGroth16
 import all Zcash.Validation.Historical.JoinSplitPlan.PackingProofs
 import all Zcash.Validation.Historical.JoinSplitPlan.SourceProofs
+import all Zcash.Validation.Historical.LocalCommitment
+import all Zcash.Validation.Historical.LocalHeader
 import all Zcash.Validation.Historical.LocalIronwoodRecovery
 import all Zcash.Validation.Historical.LocalJoinSplit
+import all Zcash.Validation.Historical.LocalOrchardRecovery
 import all Zcash.Validation.Historical.LocalSaplingRecovery
+import all Zcash.Validation.Historical.LocalScript
 import all Zcash.Validation.Historical.LocalStateExec
 import all Zcash.Validation.Historical.LocalStateMode
 import all Zcash.Validation.Historical.LocalTrees

@@ -4,10 +4,11 @@ import Zcash.Runtime.Historical.PedersenChecks
 import Zcash.Runtime.Historical.RecoveryKeysProofs
 import Zcash.Validation.Historical.RecoveryKeysProofs
 import Zcash.Runtime.Historical.LocalStateWire
+import Zcash.Chain.Historical.RecoverySelected
+import Zcash.Validation.Historical.LocalStateVerdicts
 
 namespace Zcash.Runtime.Historical.BranchProbe
 open Zcash.Chain.Historical.Branch Zcash.Validation.Historical
-
 /-- The selected decorator checks the actual inner return and cannot replace
 its rows. The equality is about the pure recovery decision underlying the
 runtime's recorded observations, not a premise that observations are true. -/

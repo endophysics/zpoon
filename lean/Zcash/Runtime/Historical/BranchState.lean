@@ -14,7 +14,36 @@ open Zcash.Chain.Historical.Branch Zcash.Validation.Historical
 def produceFailure : LocalState.Error → Failure
   | .sapling job (.note index stop) => .localRecovery (.sapling job index stop)
   | .ironwood job (.note index stop) => .localRecovery (.ironwood job index stop)
+  | .orchard job (.note index stop) => .localRecovery (.orchard job index stop)
+  | .header _ (.equihash .unsupportedProfile) => .provider
+  | .commitment _ .mismatch => .prepare .headerCommitment
   | error => .finish error.validation
+
+/-- The locally produced Script traces were never captured by the residual
+authorizer. Recompute their signing batches without moving its replay cursor.
+Lower coordinates belong to other checks and retain the selected exchange. -/
+def localScriptBlake
+    (other : List Zcash.Primitives.Blake2b256.Batch.Request →
+      Transport (List Zcash.Primitives.Blake2b256.Batch.Reply))
+    (requests : List Zcash.Primitives.Blake2b256.Batch.Request) :
+    Transport (List Zcash.Primitives.Blake2b256.Batch.Reply) :=
+  if 4 ≤ (requests.head?.bind (·.signingRequest)).getD 0 then
+    pure (ConcreteBlake.exchange requests)
+  else other requests
+
+/-- Only exchanges owned by the selected state mode are replaced; the
+residual inspector still checks the capture that the authorizer actually made. -/
+def stateExchanges (mode : LocalState.Mode) (calls : Exchanges Transport)
+    (rows : List Zcash.Primitives.Historical.Receipt) : Exchanges Transport :=
+  let calls := { calls with
+    receipts := rows
+    blake := if mode.verdicts then localScriptBlake calls.blake else calls.blake }
+  if mode.trees then
+    { calls with
+      history := fun call req => pure (ConcreteBlake.historyExchange call req)
+      note := fun req => pure (ConcreteSinsemilla.exchange req)
+      sapling := fun req => pure (ConcretePedersen.exchange req) }
+  else calls
 
 /-- Local producers run before the residual authorizer. Script enrichment
 and local JoinSplit signatures see only residual slots; they cannot supply or
@@ -28,12 +57,6 @@ def withState (mode : LocalState.Mode) (authorization : MixedBlockValidation.Rec
       let calls ← base.authorize scope rows
       let packet ← ExceptT.mk (pure ((plan.materialize produced calls.receipts).mapError
         (Failure.finish ∘ LocalState.Error.validation)))
-      if mode.trees then
-        return { calls with
-          receipts := packet.receipts
-          history := fun call req => pure (ConcreteBlake.historyExchange call req)
-          note := fun req => pure (ConcreteSinsemilla.exchange req)
-          sapling := fun req => pure (ConcretePedersen.exchange req) }
-      return { calls with receipts := packet.receipts } }
+      return stateExchanges mode calls packet.receipts }
 
 end Zcash.Runtime.Historical.BranchProbe

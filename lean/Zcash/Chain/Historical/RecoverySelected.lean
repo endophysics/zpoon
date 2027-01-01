@@ -1,6 +1,8 @@
 module
 
 public import Zcash.Chain.Historical.RecoveryKeyBranch
+public import Zcash.Chain.Historical.LocalState
+public import Zcash.Validation.Historical.LocalOrchardInstallation
 
 @[expose] public section
 
@@ -110,3 +112,67 @@ theorem Step.ironwood {v r} {p : IronwoodPrimitives} (step : Step selection sha 
   exact ironwoodSelected (p := p) prior step.observed step.gate selected response covered
 
 end Zcash.Validation.Historical.RecoveryKeys
+
+namespace Zcash.Chain.Historical.Branch
+
+open Zcash.Validation.Historical Zcash.Validation.Historical.LocalState
+open Zcash.Primitives.Historical
+
+/-- The selected original-byte worker exposes recovery from its actual
+accepted preparation and folded output inventory, without a native
+interpretation for the Orchard recovery job. -/
+theorem LocalStateObserved.orchard {p state authorization edge}
+    (observed : LocalStateObserved p state authorization edge) {index : Nat} {job : Job}
+    (scheduled : (authorization.jobs edge.result.checked.scope)[index]? = some job)
+    (selected : state.owner job.kind = .orchardRecovery) :
+    ∃ w, OrchardInstallation edge.result index job w ∧
+      MixedBlockValidation.PreparedSource p.sha p.blake edge.before
+        ⟨edge.source.raw, 0, edge.source.raw.size⟩ edge.source.receivedAt edge.result.checked.scope := by
+  obtain ⟨_, _, source, _, done, _⟩ := observed
+  rw [done.scope_eq] at scheduled
+  obtain ⟨w, installed⟩ := done.orchardAt scheduled selected
+  exact ⟨w, installed, done.scope_eq.symm ▸ source⟩
+
+/-- Read an exact indexed Orchard Action and its installed note from the
+same edge, combining its original wire spans with the compatibility fold. -/
+theorem orchard_action {p : Interpreters} {edge : Edge} {index job w}
+    (installed : OrchardInstallation edge.result index job w)
+    (original : MixedBlockValidation.PreparedSource p.sha p.blake edge.before
+      ⟨edge.source.raw, 0, edge.source.raw.size⟩ edge.source.receivedAt edge.result.checked.scope)
+    {i : Nat} {a : Zcash.Pools.Orchard.WireV5.Action.View} (hit : w.view.orchard.actions[i]? = some a) :
+    ∃ first last row, Zcash.Pools.Orchard.WireV5.Action.ViewWireSpec first a last ∧
+      first.bytes = edge.source.raw ∧ w.rows[i]? = some row ∧ row.index = i ∧ row.action = a ∧
+      Zcash.Pools.Orchard.Recovery.V2.Related Zcash.Pools.Orchard.Recovery.V2.primitives
+        (a.materialize edge.source.raw) row.note ∧
+      edge.result.completion.orchardRecovered[i]? = some (row.note.project i) ∧
+      (edge.result.receipts[index]?.bind (fun receipt => receipt.orchardPlaintexts[i]?)) = some row.note.plaintext ∧
+      row.note.plaintext.size = 564 ∧ row.note.memo.size = 512 ∧ (row.note.project i).plaintextVersion = 2 := by
+  obtain ⟨first, last, row, wire, bytes, present, ordinal, same, _, _, related, output, plaintext, full, memo, version⟩ :=
+    installed.source.occurrence_at original hit
+  refine ⟨first, last, row, wire, bytes, present, ordinal, same, related, installed.outputs.symm ▸ output,
+    ?_, full, memo, version⟩
+  simpa [installed.receipt] using plaintext
+
+/-- A fresh proof belongs to an edge in the actual published path. Rewind
+does not identify or substitute edges by a raw digest or recovered value. -/
+theorem Suffix.localOrchard {p state authorization base fresh tip}
+    (suffix : Suffix base fresh tip)
+    (checked : ∀ edge ∈ fresh, LocalStateObserved p state authorization edge)
+    {edge : Edge} (member : edge ∈ fresh) {index : Nat} {job : Job}
+    (scheduled : (authorization.jobs edge.result.checked.scope)[index]? = some job)
+    (selected : state.owner job.kind = .orchardRecovery) :
+    edge ∈ tip.records ∧ ∃ w, OrchardInstallation edge.result index job w ∧
+      MixedBlockValidation.PreparedSource p.sha p.blake edge.before
+        ⟨edge.source.raw, 0, edge.source.raw.size⟩ edge.source.receivedAt edge.result.checked.scope := by
+  have retained {base edges tip} (h : Suffix base edges tip) :
+      ∀ {e}, e ∈ edges → e ∈ tip.records := by
+    induction h with
+    | here => simp
+    | next _ ih =>
+      intro e present
+      rcases List.mem_append.mp present with earlier | last
+      · exact List.mem_cons_of_mem _ (ih earlier)
+      · exact List.mem_cons.mpr (Or.inl (List.mem_singleton.mp last))
+  exact ⟨retained suffix member, (checked edge member).orchard scheduled selected⟩
+
+end Zcash.Chain.Historical.Branch

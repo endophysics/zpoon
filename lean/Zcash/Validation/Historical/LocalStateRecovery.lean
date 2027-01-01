@@ -65,15 +65,17 @@ theorem Plan.filterState (p : Plan) (select : JobKind → Bool)
       simp [actionMap, MixedBlockValidation.residualJobs, Prepared.residualSaplingJobs, saplingFilter]
 
 inductive RecoveryPool where
-  | sapling | ironwood
+  | sapling | orchard | ironwood
 
 def RecoveryPool.kind : RecoveryPool → JobKind
   | .sapling => .coinbaseRecovery
+  | .orchard => .orchardCoinbaseRecovery
   | .ironwood => .ironwoodCoinbaseRecovery
 
 def RecoveryPool.outputs (pool : RecoveryPool) (completion : Completion) : List RecoveredOutput :=
   match pool with
   | .sapling => completion.recovered
+  | .orchard => completion.orchardRecovered
   | .ironwood => completion.ironwoodRecovered
 
 private def recoveries (pool : RecoveryPool) (jobs : List Job) (receipts : List Receipt) : List RecoveredOutput :=

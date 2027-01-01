@@ -2,10 +2,61 @@ module
 
 public import Zcash.Validation.Historical.LocalStateCompletion
 public import Zcash.Validation.Historical.LocalTrees.CompletionProofs
+import all Zcash.Validation.Historical.LocalTreesProofs
+import all Zcash.Validation.Historical.LocalTrees
 import all Zcash.Validation.Historical.MixedBlockValidationProofs
 import all Zcash.Validation.Historical.HistoryChainProofs
 
 @[expose] public section
+
+namespace Zcash.Validation.Historical.LocalTrees
+
+open Zcash.Pools.Orchard.NoteTree (Plan)
+
+/-- Lower-stage domain for the existing tree producer: each pool is checked
+against the original ordered leaves and retained frontiers. There is no
+tree producer success equation or supplied compatibility row. -/
+def InputSource (scope : MixedBlockValidation.Prepared) : Prop :=
+  ∃ (sprout : MixedBlockValidation.SproutReady scope), ∃ writer sapling inputs orchard ironwood history,
+    ConcreteSprout.prepare scope = .ok sprout ∧
+    MixedBlockValidation.sproutNativeCurrent sprout.result = some writer ∧
+    Plan.eval Zcash.Primitives.Pedersen.Protocol.compress
+      (SaplingTreeValidation.plan scope.prepared scope.commitments.projection) = .ok sapling ∧
+    NoteTreeValidation.prepare scope.prepared scope.commitments.projection = .ok inputs ∧
+    buildActions scope.prepared.before inputs = .ok (orchard, ironwood) ∧
+    HistorySource scope.prepared ⟨sapling.root, orchard.root, ironwood.root⟩ history
+
+theorem produce_complete {scope} (source : InputSource scope) : ∃ tree, produce scope = .ok tree := by
+  obtain ⟨sprout, writer, sapling, inputs, orchard, ironwood, history, ready, writerEq,
+    saplingEq, inputsEq, actionsEq, selection, parent, leaf, retained,
+    selected, parentEq, read, made, advanced⟩ := source
+  have built : buildHistory scope.prepared ⟨sapling.root, orchard.root, ironwood.root⟩ = .ok history := by
+    simp [buildHistory, selected, parentEq, read, made, advanced, bind, Except.bind, Except.mapError]
+  refine ⟨⟨sprout, writer, writerEq, sapling, orchard, ironwood, history⟩, ?_⟩
+  simp [produce, ready, saplingEq, inputsEq, actionsEq, built,
+    bind, pure, Except.bind, Except.pure, Except.mapError]
+  split
+  · rename_i absent
+    rw [writerEq] at absent
+    contradiction
+  · rename_i found same
+    cases Option.some.inj (same.symm.trans writerEq)
+    rfl
+
+/-- Only the history writer can lack a selected compatibility row. The
+canonical schedule requests it exactly when the locally built history exists. -/
+theorem history_receipt_complete {scope : MixedBlockValidation.Prepared} {result : Result scope}
+    (source : HistorySource scope.prepared result.roots result.history)
+    (binding : CanonicalPlan scope.prepared)
+    {job : Zcash.Primitives.Historical.Job} (listed : job ∈ scope.prepared.jobs) (owned : owns job.kind = true) :
+    ∃ row, result.receipt job = some row := by
+  cases kind : job.kind <;> simp [owns, kind] at owned <;> simp [Result.receipt, kind]
+  have present := source.presence.trans (historySlot_required binding listed kind)
+  cases history : result.history with
+  | none => simp [history] at present
+  | some h => exact ⟨_, rfl⟩
+
+end Zcash.Validation.Historical.LocalTrees
 
 namespace Zcash.Validation.Historical.LocalState
 

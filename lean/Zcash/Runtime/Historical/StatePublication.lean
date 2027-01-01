@@ -33,8 +33,8 @@ theorem withState_authorize_returned {state authorization base scope rows exchan
     | error => cases ok
     | ok x => exact congrArg Except.ok (Except.ok.inj ok)
   refine ⟨calls, produced, packet, checked production, replied, checked woven, ?_⟩
-  cases selected : state.trees <;> simp only [selected, ↓reduceIte] at rerun <;>
-    exact (congrArg (Exchanges.receipts (m := Transport)) (pure_returns rerun)).symm
+  cases pure_returns rerun
+  cases trees : state.trees <;> simp [stateExchanges, trees]
 
 /-- Implication derived from running the production wrapper. This contract
 is stable under replay input filtering, since `rows` are input only to the

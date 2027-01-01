@@ -262,6 +262,8 @@ private def receiptDoc (r : Receipt) : Series :=
     optionalDoc "sproutProof" r.sproutProof (fun p => Series.object (("source",Series.value "sprout-proof-v1") :: sproutSeriesFields p)) ++
     optionalDoc "sproutSignature" r.sproutSignature signatureDoc ++
     optionalDoc "scriptExecution" r.scriptExecution scriptDoc ++
+    (if r.orchardPlaintexts.isEmpty then [] else
+      [("orchardPlaintexts", Series.arrayList r.orchardPlaintexts Series.hex)]) ++
     (if r.saplingRecovery.isEmpty then [] else [("saplingRecovery",Series.arrayList r.saplingRecovery fun t =>
       Series.object [("rawSha256",Series.value t.rawSha256.displayHex), ("branchId",Series.value t.branchId),
         ("format",Series.value t.format), ("outputIndex",Series.value t.outputIndex), ("start",Series.value t.start),

@@ -160,10 +160,8 @@ private theorem unsigned_slot {p trees job slot}
     cases history : tree.history <;> simp [history] at found
     subst row
     rfl
-  · obtain ⟨w, _, same⟩ := source
-    cases Option.some.inj (same.symm.trans owned)
-    rfl
-  · obtain ⟨w, _, same⟩ := source
+  all_goals
+    obtain ⟨w, _, same⟩ := source
     cases Option.some.inj (same.symm.trans owned)
     rfl
 

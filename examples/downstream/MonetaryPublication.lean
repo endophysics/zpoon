@@ -53,7 +53,7 @@ open Zcash.Validation.Historical (StateInvariant) in
 of the joint Pedersen worker, with the original secure-cut premises. -/
 theorem pedersen_joint_selected
     {p providers extended profile localSprout limit book key result keys base primitives notes witnesses subsequent oldEdges oldInventory}
-    (joint : providers.state = ⟨true, true⟩)
+    (joint : providers.state = {trees := true, recovery := true})
     (laws : LocalIOExchanges p providers (replayBackend providers
       (withPedersenChecks none profile localSprout (ProofMode.fullLocal.receiptMode providers.localSapling.isSome) ∘
         withState providers.state (ProofMode.fullLocal.receiptMode providers.localSapling.isSome) ∘ extended)) .fullLocal)
