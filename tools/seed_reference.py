@@ -6,6 +6,7 @@ The source bytes and receipt contexts are checked against the pinned capture.
 from historical_nu7_evidence import _scheduled, _fees
 from historical_nu6_evidence import claim_value
 from mixed_block_reference import _transaction
+from branch_sessions import RowOverlay, same_rows
 from historical_reports import REPORT_FIELDS
 from report_transport import identical
 from utxo_provenance_reference import read_original
@@ -149,4 +150,6 @@ def compare(actual, expected):
     require(type(actual) is dict and actual.keys() - (REPORT_FIELDS | {'status', 'progress'}) == expected.keys(),
             'audit object shape')
     for key, value in expected.items():
-        require(identical(actual[key], value), 'audit mismatch: ' + key)
+        row = actual[key]
+        matches = same_rows(row, value) if key == 'entries' and isinstance(row, RowOverlay) else identical(row, value)
+        require(matches, 'audit mismatch: ' + key)

@@ -117,13 +117,15 @@ def _observe(output, deps, root, *, issue=False, alteration=None, coincident=Fal
         expected = Path(deps['output']) / 'sessions' / name / 'initialize.jsonl'
         require(load(folder / 'launch.json')['argv'] == [*programs, str(expected), mode],
                 'seed session binary substitution')
-        if alteration and not changed:
+        if alteration is not None and not changed and (not coincident or name == 'seed-coincident'):
             for i, command in enumerate(commands, 1):
-                if command.get('op') == 'seedAudit' and (
-                        not coincident or (name == 'seed-coincident' and rows[i]['height'] == 480)):
-                    alteration(rows[i])
+                if command.get('op') != 'seedAudit':
+                    continue
+                row = rows[i]
+                if not coincident or row['height'] == 480:
+                    alteration(row)
                     changed = True
-                    break
+                    return sessions.RowOverlay(rows, i, row)
         return rows
     result = histories.exercise(output / 'inputs', session)
     require({p.name for p in (output / 'sessions').iterdir()} == names, 'surplus seed sessions')
@@ -132,10 +134,12 @@ def _observe(output, deps, root, *, issue=False, alteration=None, coincident=Fal
 
 
 def _controls(output, deps, root, observed, report, modules, validate_dependencies):
-    def reject(name, fn):
+    def reject(name, fn, *, mismatch=None):
         try:
             fn()
-        except ValueError:
+        except ValueError as exc:
+            if mismatch is not None and str(exc) != mismatch:
+                raise
             return name
         raise ValueError('seed evidence challenge accepted: ' + name)
     def audit(name, field, change, *, coincident=False):
@@ -143,14 +147,15 @@ def _controls(output, deps, root, observed, report, modules, validate_dependenci
         def alter(row):
             row[field] = change(row[field])
             attempted.append(True)
-        result = reject(name, lambda: _observe(output, deps, root, alteration=alter, coincident=coincident))
+        result = reject(name, lambda: _observe(output, deps, root, alteration=alter, coincident=coincident),
+                        mismatch='audit mismatch: ' + field)
         require(attempted, 'audit challenge did not alter a response')
         return result
     controls = [
         audit('audit-tip-substitution', 'tip', lambda value: '00' * 32 if value != '00' * 32 else '11' * 32),
         audit('audit-credit-substitution', 'credit', lambda value: value + 1),
         audit('audit-checkpoint-substitution', 'checkpoint', lambda value: value + 1),
-        audit('audit-entry-substitution', 'entries', lambda value: value + [{}]),
+        audit('audit-entry-substitution', 'entries', lambda value: [*value, {}]),
     ]
     controls.append(reject('missing-obligation', lambda: _inventory(
         {k: v for k, v in observed.items() if k != histories.CASES[0]}, report, EVIDENCE_CASES)))
@@ -189,7 +194,7 @@ def _controls(output, deps, root, observed, report, modules, validate_dependenci
             observed, {'cases': replaced}, EVIDENCE_CASES)))
     controls.append(audit('coincident-reserve-substitution', 'stored', lambda value: value + 17, coincident=True))
     controls.append(audit('coincident-loss-substitution', 'entries', lambda values:
-                          [*values[:-1], dict(values[-1], loss=17)], coincident=True))
+                          sessions.RowOverlay(values, -1, dict(values[-1], loss=17)), coincident=True))
     from seed_mutation_runtime import compare_installation
     def installation(prefix):
         folder = output / 'mutations' / (prefix + '-nu7-seed-double-credit-history')

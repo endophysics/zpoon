@@ -5,6 +5,7 @@ companion groups to the audited Lake build.
 """
 from copy import deepcopy
 from hashlib import sha256
+from itertools import chain
 import os
 from pathlib import Path
 import shutil
@@ -14,6 +15,7 @@ import tempfile
 import branch_sessions as sessions
 from lean_artifacts import module_files
 from mutation_module_closure import Closure
+from report_transport import identical
 from review_transport import digest, load, require
 from seed_histories import prepare
 from work_histories import limits
@@ -28,11 +30,19 @@ CASES = {
     'drop-heaviest': (FILTER, FILTER[:-1] + ' && t.rank == 0)', 4),
     'require-audit': (FILTER, FILTER[:-1] + ' && (Seed.inspect t.path 0).backed)', 4),
     'trust-old-plan': ('unless key = ticket s t do', 'unless key.rank = t.rank do', 6),
+    # Retain the checked prefix of the actual attempt, not a second invocation
+    # of the reporting checker (which would corrupt mandatory attempt ordering).
     'partial-switch': (SWITCH,
-        '  let partialResult ← switchM check s.current (handles s t) ((replacement s t).take 1)\n'
-        '  let result := finish s t (← switchM check s.current (handles s t) (replacement s t))\n'
+        '  let traced : Checker (StateT (Option Controller) m) := fun c input => do\n'
+        '    let checked ← liftM (check c input)\n'
+        '    if let .ok accepted := checked then\n'
+        '      modify fun saved => if saved.isSome then saved else some (install accepted)\n'
+        '    return checked\n'
+        '  let (out, saved) ← (switchM traced s.current (handles s t) (replacement s t)).run none\n'
+        '  let result := finish s t out\n'
         '  if result.status == .blocked then\n'
-        '    return { result with book := { result.book with current := partialResult.published } }\n'
+        '    if let some checked := saved then\n'
+        '      return { result with book := { result.book with current := checked } }\n'
         '  return result', 9),
 }
 
@@ -101,35 +111,49 @@ def _clock_check(rows, frame, entry, t1):
         require((row['status'], row['rank']) == pair, 'invalid boundary positive')
     require(positive[3]['failure'] == {'stage': 'prepare', 'reason': 'local-future'},
             'boundary refusal did not reach local-future validation')
-    require(all('failure' not in row for row in positive[1:3] + positive[4:8]),
+    require(all('failure' not in row for row in chain(positive[1:3], positive[4:8])),
             'unexpected failure on boundary positive')
+    incumbent = positive[1]['state']
     require([(r['generation'], r['revision']) for r in positive[1:8]] ==
             [(0, 0), (0, 1), (1, 2), (1, 2), (2, 3), (2, 3), (3, 3)] and
-            all(r['state'] == positive[1]['state'] for r in positive[2:7]),
+            all(r['state'] == incumbent for r in positive[2:7]),
             'boundary retry changed the incumbent or operation scope')
-    require(positive[7]['height'] == 1 and positive[7]['tip'] == entry['tip'] and
+    published = positive[7]
+    require(published['height'] == 1 and published['tip'] == entry['tip'] and
             positive[5]['checked'][0]['tip'] == entry['tip'],
             'boundary positive did not publish the original checked child')
     audit = positive[8]
-    require(audit['height'] == 1 and audit['tip'] == positive[7]['tip'] and
+    require(audit['height'] == 1 and audit['tip'] == published['tip'] and
             len(audit['entries']) == 1 and
             audit['entries'][0]['sourceHex'] == frame['request']['sourceHex'] and
             audit['entries'][0]['receivedAt'] == t1,
             'boundary positive lost exact successful timing provenance')
-    require(positive[7]['checked'][0]['rank'] == positive[7]['checked'][0]['cut'] == 1 and
-            positive[9] == dict(positive[7], status='duplicate', progress=0) and positive[10] == audit,
+    require(published['checked'][0]['rank'] == published['checked'][0]['cut'] == 1 and
+            identical(positive[9], dict(published, status='duplicate', progress=0,
+                                        **sessions.empty_report_evidence())) and identical(positive[10], audit),
             'duplicate changed a published occurrence or its first rank')
 
     for name, n in CLOCK_CASES.items():
         mutant = rows[name]
         expected = positive[:n]
-        if name == 'rewrite-accepted-clock':
+        if name == 'shift-attempt-clock':
+            # The changed observation is visible in the mandatory check and
+            # publication attempts before the final audit observes it.
+            for index in (5, 7):
+                row = positive[index]
+                attempts = row['attempts']
+                attempt = attempts[0]
+                require(attempt['kind'] == 'attempt' and attempt['receivedAt'] == t1,
+                        'boundary positive lost the accepted attempt time')
+                expected = sessions.RowOverlay(
+                    expected, index, dict(row, attempts=[dict(attempt, receivedAt=t1 + 1), *attempts[1:]]))
+        elif name == 'rewrite-accepted-clock':
             # Rewriting the published edge first shortens its cut against
             # the unmodified checked path. The next audit exposes the time.
             duplicate = expected[-1]
             leaf, root = duplicate['checked']
-            expected[-1] = dict(duplicate, checked=[dict(leaf, cut=0), root])
-        require(mutant[:-1] == expected, name + ': unrelated divergence before challenge')
+            expected = sessions.RowOverlay(expected, -1, dict(duplicate, checked=[dict(leaf, cut=0), root]))
+        require(sessions.same_rows(mutant[:-1], expected), name + ': unrelated divergence before challenge')
         row = mutant[-1]
         if name == 'freeze-clock':
             require(row['status'] == 'timeDeferred' and row['rank'] == 1 and
@@ -143,7 +167,7 @@ def _clock_check(rows, frame, entry, t1):
                     row['failure'] == {'stage': 'prepare', 'reason': 'local-future'},
                     name + ': wrong local-clock classification')
         else:
-            require(row == dict(audit, entries=[dict(audit['entries'][0], receivedAt=t1 + 1)]),
+            require(identical(row, dict(audit, entries=[dict(audit['entries'][0], receivedAt=t1 + 1)])),
                     name + ': accepted clock was not rewritten')
 
 
@@ -161,7 +185,8 @@ def _check(rows, entries):
         if name in CLOCK_CASES:
             continue
         row = rows[name][-1]
-        require(rows[name][:-1] == rows['positive'][:k], name + ': unrelated divergence before challenge')
+        require(sessions.same_rows(rows[name][:-1], rows['positive'][:k]),
+                name + ': unrelated divergence before challenge')
         require((row['status'], row['rank']) == diagnoses[name], name + ': wrong diagnostic')
         if name in ('trust-old-plan', 'partial-switch'):
             require(row['height'] == 1 and row['tip'] == entries[0]['tip'] and row['state'] != initial['state'] and

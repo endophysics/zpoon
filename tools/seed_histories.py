@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import shutil
 
+from branch_sessions import empty_report_evidence, same_rows
 from sapling_recovery_transport import SCRIPT_AUTHORITY, load_pinned_script_frames
 import seed_reference as reference
 
@@ -464,8 +465,8 @@ def _refusals(init, entries):
 
 
 def _pending(session, init, frames, entries):
-    # Both a negative budget and invalid audit requests must leave the *same*
-    # pending owner usable. A fresh prepare after an accidental retirement is not enough.
+    # Invalid audit requests must leave the *same* pending owner usable.
+    # A fresh prepare after an accidental retirement is not enough.
     frame = frames[0]
     commands = [
         dict(op='prepare', generation=0, observe=False, blocks=[frame]),
@@ -477,10 +478,14 @@ def _pending(session, init, frames, entries):
         dict(op='seedAudit', checkpoint=1),
     ]
     rows = session('seed-pending', 'native', init, commands)
-    require(rows[1]['status'] == 'ok' and rows[1]['pending'] == 0 and rows[1]['jobs'], 'no live H1 preparation')
+    require(len(rows) == len(commands) + 1, 'wrong pending-audit reply count')
+    prepared = rows[1]
+    require(prepared['status'] == 'ok' and prepared['pending'] == 0 and prepared['jobs'], 'no live H1 preparation')
     reference.compare(rows[2], reference.expected(init, entries, 0, 0))
-    require(rows[3:6] == [{'error': 'invalid checkpoint'}] * 3, 'invalid audit not refused at observer')
-    require(rows[6]['status'] == 'ok' and rows[6]['pending'] is None, 'audit invalidated pending work')
+    refused = dict(error='invalid checkpoint', status='refused', progress=0, generation=0, **empty_report_evidence())
+    require(same_rows(rows[3:6], (refused,) * 3), 'invalid audit not refused at observer')
+    resumed = rows[6]
+    require(resumed['status'] == 'ok' and resumed['pending'] is None, 'audit invalidated pending work')
     reference.compare(rows[7], reference.expected(init, entries, 1, 1))
 
 

@@ -1,5 +1,6 @@
 """Check retained Script runs against a schedule derived *before* looking at actor replies."""
 from branch_reference import normalized
+from branch_sessions import RowOverlay
 from concrete_blake_sessions import _snapshot_components
 from cross_pool_mixed_evidence import _snapshot
 from historical_capture import require
@@ -134,7 +135,9 @@ def forward(rows, frames, trace, profile, observed):
 def check(requests, rows, name, frames, trace, profile, received, siblings=(), alternative=None):
     h = CUT[name]
     plan = commands(name, frames, siblings)
-    equal(requests, plan, 'retained commands')
+    require(len(requests) == len(plan), 'retained command count')
+    for index, (request, expected) in enumerate(zip(requests, plan)):
+        equal(request, expected, f'retained commands[{index}]')
     require(len(rows) == len(plan)+1, 'retained reply count')
     for n, frame in enumerate(frames[:h], 1):
         equal(frame['request'], source_request(f'original-{n}', n, trace.blocks[n].raw), 'original occurrence')
@@ -169,26 +172,6 @@ def check(requests, rows, name, frames, trace, profile, received, siblings=(), a
 
 def controls(requests, rows, verify):
     """Rebind the changed streams independently of the outer archive seal."""
-    class Replacement:
-        def __init__(self, source, index, changed):
-            self.source, self.index, self.changed = source, index % len(source), changed
-
-        def __len__(self):
-            return len(self.source)
-
-        def __getitem__(self, key):
-            if isinstance(key, slice):
-                lo, hi, step = key.indices(len(self))
-                selected = self.source[key]
-                if self.index not in range(lo, hi, step):
-                    return selected
-                return Replacement(selected, (self.index - lo) // step, self.changed)
-            return self.changed if range(len(self))[key] == self.index else self.source[key]
-
-        def __iter__(self):
-            for i, row in enumerate(self.source):
-                yield self.changed if i == self.index else row
-
     def change_value(row):
         point, value = row['state']['maps']['utxos'][0]
         value['value'] += 1
@@ -229,7 +212,7 @@ def controls(requests, rows, verify):
         mutate(changed)
         rebound = canonical_sha(changed)
         require(rebound != canonical_sha(original), name + ': unchanged control')
-        substitute = Replacement(stream, index, changed)
+        substitute = RowOverlay(stream, index, changed)
         commands, replies = (substitute, rows) if input_control else (requests, substitute)
         try:
             verify(commands, replies)

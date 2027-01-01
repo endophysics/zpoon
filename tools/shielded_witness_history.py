@@ -22,7 +22,7 @@ from report_transport import array, canonical_sha, fixture_copy, iter_wire
 from cross_pool_mixed_evidence import _snapshot, _snapshot_pages
 from historical_capture import SessionCapture, read_hash_map, records, require
 from historical_note_tree_reference import DEPTH, EMPTY_ROOT, encode_frontier, read_node
-from historical_v5_bytes import QualificationError, _strict_equal as equal
+from historical_v5_bytes import QualificationError, _strict_equal as equal, _strict_projection
 from mixed_block_context import _transitions
 from mixed_block_reference import evaluate
 from observations import identity
@@ -415,6 +415,11 @@ def compare_sdk(query, events, sdk, height):
     return expected, table, frontiers
 
 
+def check_witness_source(source, scope, roots, events, label):
+    equal(source, dict(scope, status='ok', pools={pool: dict(root=roots[pool][-1], events=events[pool])
+                                                  for pool in POOLS}), label + ' exact live source')
+
+
 def expected_state(scope, activations, events, balances, roots, frontiers):
     """Selected branch only. Register block-end roots, never intermediate Action roots."""
     pools, maps = {}, {}
@@ -479,6 +484,25 @@ def check_published(state, expected, label):
             equal(read_hash_map(compat[name], name), entries, owner + '.snapshot.' + name)
 
 
+_WITNESS_ENVELOPE = dict(progress=0, publication=None, attempts=[],
+                         diagnostics=dict(retained=0, dropped=0, retainedBytes=0, spoolBytes=0))
+
+
+def _branch_reply(report, query, label, mutation=None):
+    row = report.body if mutation is None else mutation(fixture_copy(report.body))
+    op = query.get('op') if query is not None else None
+    if op not in ('witnessSource', 'witness'):
+        return row
+
+    # These commands return a witness of the installed state, not a publication
+    # or a checker attempt. All non-envelope fields reach the exact comparator.
+    outcome = report.outcome
+    equal(outcome.get('operation'), op, label + ' read-only outcome.operation')
+    equal(outcome['committed'], False, label + ' read-only outcome.committed')
+    equal(row.get('generation'), outcome['owner'][0], label + ' read-only generation')
+    return _strict_projection(row, _WITNESS_ENVELOPE, label + ' read-only envelope')
+
+
 class Live:
     def __init__(self, path, commands):
         self.path, self.commands, self.results = path, commands, {}
@@ -519,7 +543,7 @@ class Live:
                 process.stdin.write(raw)
                 process.stdin.flush()
             if name == 'branch':
-                return self.branch.read(process.stdout, query, capture=got).body
+                return _branch_reply(self.branch.read(process.stdout, query, capture=got), query, label)
             data = process.stdout.readline()
         require(data, f'{name} closed before {label}; see capture stderr')
         got.write(data)
@@ -552,8 +576,7 @@ class Replay:
         for name in ('branch', 'native', 'sdk'):
             prefix = '' if name == 'branch' else name + '.'
             sent, received = (path/f'{prefix}{part}.jsonl' for part in ('input', 'output'))
-            self.logs[name] = [iter_rows(sent),
-                               (r.body for r in iter_reports(received, iter_rows(sent)))
+            self.logs[name] = [iter_rows(sent), iter_reports(received, iter_rows(sent))
                                if name == 'branch' else iter_rows(received)]
         self.overrides = dict(overrides)
 
@@ -565,9 +588,9 @@ class Replay:
         row = next(got, None)
         require(row is not None, label + ' missing reply')
         mutation = self.overrides.get((name, label))
-        if mutation is not None:
-            return mutation(fixture_copy(row) if name == 'branch' else deepcopy(row))
-        return row
+        if name == 'branch':
+            return _branch_reply(row, query, label, mutation)
+        return row if mutation is None else mutation(deepcopy(row))
 
     def finish(self):
         require(next(self.steps, None) is None and all(next(stream, None) is None
@@ -716,8 +739,6 @@ class Campaign:
         height, generation, tip = self.height, self.generation, self.path[-1].block_hash
         scope = dict(generation=generation, cut=height, tip=tip)
         source = self.io.exchange('branch', label + '-source', dict(op='witnessSource'))
-        equal({k: source[k] for k in scope}, scope, label + ' exact live source')
-        equal(source['status'], 'ok', label + ' source')
         events, balances = self.effects()
         original = self.source.originals
         query = []
@@ -754,9 +775,7 @@ class Campaign:
         expected, actual_table, frontiers = compare_sdk(query, events, sdk, height)
         for key, result in actual_table.items():
             equal(self.table.setdefault(key, result), result, 'inconsistent cross-branch CRH result')
-        for pool in POOLS:
-            root = sdk['roots'][pool][-1]
-            equal(source['pools'][pool], dict(root=root, events=events[pool]), label + ' source-derived pool ' + pool)
+        check_witness_source(source, scope, sdk['roots'], events, label)
         selected = expected_state(self.scope(), self.source.activations, events, balances, sdk['roots'], frontiers)
         if self.observation is None:
             equal(selected, self.verified, label + ' retained parent')
@@ -1015,7 +1034,7 @@ def challenge(args):
         ('wrong-original-action', 'branch', 'repeat-424-original', wrong_origin, 'exact witness/absence'),
         ('suppress-nullifier-hit', 'branch', 'failed-switch-retains-original', hide_nullifier, 'exact witness/absence'),
         ('stale-at-repeat-tip', 'branch', 'repeat-424-original-stale', stale_success, 'retired live owner'),
-        ('pool-source-swapped', 'branch', 'post-activation-fork-source', swap_sources, 'source-derived pool'),
+        ('pool-source-swapped', 'branch', 'post-activation-fork-source', swap_sources, 'exact live source.pools'),
         ('disabled-action-omitted', 'branch', 'activated-ironwood', disabled, 'exact witness/absence'),
         ('same-height-wrong-cache', 'branch', 'post-activation-fork', stale_cache, 'exact witness/absence'),
     ]

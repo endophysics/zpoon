@@ -27,7 +27,7 @@ from review_transport import load
 from report_transport import canonical_sha
 from shielded_witness_history import (
     LAST, PIN, POOLS, ZERO, Campaign, Inputs, Live, Replay, binary_identity,
-    check_published, check_summary, compare_sdk, displayed, expected_state, put, table_map,
+    check_published, check_summary, check_witness_source, compare_sdk, displayed, expected_state, put, table_map,
 )
 from utxo_provenance_reference import replay_component
 
@@ -155,8 +155,7 @@ class Lifecycle(Campaign):
         expected, table, frontiers = compare_sdk(asks, events, sdk, self.height)
         for key, result in table.items():
             equal(self.table.setdefault(key, result), result, 'cross-branch compression consistency')
-        equal(source, dict(scope, status='ok', pools={p: dict(root=sdk['roots'][p][-1], events=events[p])
-                                                      for p in POOLS}), label + ' exact live source')
+        check_witness_source(source, scope, sdk['roots'], events, label)
         selected = expected_state(self.scope(), self.source.activations, events, balances, sdk['roots'], frontiers)
         if self.observation is None:
             equal(selected, self.verified, label + ' retained publication')

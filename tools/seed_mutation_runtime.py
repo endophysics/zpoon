@@ -13,6 +13,12 @@ ACCOUNTING = INSTALL_EDIT.path.removesuffix('.lean').replace('/', '.')
 EXEC = 'Zcash.Chain.Historical.SeedExec'
 PROBE = 'Zcash.Runtime.Historical.BranchProbe'
 ACTOR = 'Zcash.Runtime.Historical.BranchMain'
+_ACTOR_STATE = '  incomplete : Option Delivery := none\n'
+_AUDIT_REPLY = ('        return ← present svc.sink ref actor (outcome "ok" 0 false) width '
+                '(body := pure (auditFields c k (Seed.audit c k).2))\n')
+_PRESENT_AUDIT = ('        return ← present svc.sink ref updated (outcome "ok" 0 false) width '
+                  '(body := pure (auditFields c k report))\n')
+_RESULT_STATUS = '    let status := if result.failure.isNone then "ok" else "refused"\n'
 MUTANTS = {
     'unconditional-backing': (EXEC,
         'eligible c k && decide (seed c ≤ checkpointLoss)',
@@ -26,34 +32,28 @@ MUTANTS = {
         '              (if nsmReissuanceActive rules consensus height then parentReserve\n'
         '               else nsmLogicalParentReserve consensus height parentReserve)\n'),
     'height-only-reuse': (PROBE, (
-        ('  let capture ← IO.mkRef ({} : Capture)\n',
-         '  let capture ← IO.mkRef ({} : Capture)\n'
-         '  let heightCache ← IO.mkRef ([] : List (Nat × Seed.Report))\n'),
-        ('          let (unchanged, report) := Seed.audit c k\n',
-         '          let (unchanged, report) := Seed.audit c k\n'
-         '          let cached ← heightCache.get\n'
-         '          let report ← match cached.find? (fun row => row.1 == c.active.state.height) with\n'
-         '            | none => do\n'
-         '              heightCache.modify fun rows => (c.active.state.height, report) :: rows\n'
-         '              pure report\n'
-         '            | some (_, saved) => pure { report with\n'
-         '                checkpointLoss := saved.checkpointLoss, backed := saved.backed, exact := saved.exact }\n')), None),
+        (_ACTOR_STATE, _ACTOR_STATE + '  heightCache : List (Nat × Seed.Report) := []\n'),
+        (_AUDIT_REPLY,
+         '        let report := (Seed.audit c k).2\n'
+         '        let height := c.active.state.height\n'
+         '        let (updated, report) := match actor.heightCache.find? (fun row => row.1 == height) with\n'
+         '          | none => ({actor with heightCache := (height, report) :: actor.heightCache}, report)\n'
+         '          | some (_, saved) => (actor, {report with\n'
+         '              checkpointLoss := saved.checkpointLoss\n'
+         '              backed := saved.backed\n'
+         '              exact := saved.exact})\n' + _PRESENT_AUDIT))),
     'global-accumulator': (PROBE, (
-        ('  let capture ← IO.mkRef ({} : Capture)\n',
-         '  let capture ← IO.mkRef ({} : Capture)\n  let leakedLoss ← IO.mkRef (0 : Int)\n'),
-        ('          let (unchanged, report) := Seed.audit c k\n',
-         '          let (unchanged, report) := Seed.audit c k\n'
-         '          let leaked ← leakedLoss.modifyGet fun previous =>\n'
-         '            let total := max previous report.lossTotal\n'
-         '            (total, total)\n'
-         '          let report := { report with lossTotal := leaked }\n')), None),
-    'audit-rejection': (PROBE,
-        '    c := result.published\n    plan := next',
-        '    let result := if result.failure.isNone && result.published.active.state.height > 0 &&\n'
+        (_ACTOR_STATE, _ACTOR_STATE + '  leakedLoss : Int := 0\n'),
+        (_AUDIT_REPLY,
+         '        let report := (Seed.audit c k).2\n'
+         '        let leakedLoss := max actor.leakedLoss report.lossTotal\n'
+         '        let updated := {actor with leakedLoss}\n'
+         '        let report := {report with lossTotal := leakedLoss}\n' + _PRESENT_AUDIT))),
+    'audit-rejection': (PROBE, _RESULT_STATUS,
+        '    let (result, committed) := if committed && result.published.active.state.height > 0 &&\n'
         '        !(Seed.inspect result.published.active (result.published.active.state.height - 1)).backed then\n'
-        '      (⟨retire c, some .unavailable, 0⟩ : Outcome)\n'
-        '    else result\n'
-        '    c := result.published\n    plan := next'),
+        '      ({result with published := rollback c result.published, failure := some .unavailable}, false)\n'
+        '    else (result, committed)\n' + _RESULT_STATUS),
 }
 
 
@@ -72,8 +72,8 @@ def scenarios(inputs, name):
         return [('history', short, seed_histories.forward(short, rebound, {479: [279], 480: [279]}), entries)]
     if name == 'audit-rejection':
         zero, zero_frames = seed_histories.research(init, frames[:1], 0)
-        return [('positive', zero, [_audit(0), _advance(zero_frames[0], 0)], entries),
-                ('negative', init, [_audit(0), _advance(frames[0], 0)], entries)]
+        return [('positive', zero, [_audit(0), _advance(zero_frames[0], 0), _audit(0)], entries),
+                ('negative', init, [_audit(0), _advance(frames[0], 0), _audit(0)], entries)]
     if name == 'height-only-reuse':
         from copy import deepcopy
         sibling, alternative = seed_histories.alternate_h279(inputs, init, frames)
@@ -128,15 +128,20 @@ def outcomes(name, session, init, entries, rows, mutant):
         _audit_is(rows[482], expected(init, entries, 480, 279), backed=mutant)
         return
     if name == 'audit-rejection':
-        require(len(rows) == 3, 'wrong genesis session length')
+        require(len(rows) == 4, 'wrong genesis session length')
         _audit_is(rows[1], expected(init, entries, 0, 0))
-        if session == 'negative' and mutant:
-            require(rows[2]['status'] == 'refused' and rows[2]['code'] == 'unavailable' and
-                    rows[2]['height'] == 0 and rows[2]['generation'] == 1,
-                    'audit improperly rejected the otherwise admitted block')
+        rejected = session == 'negative' and mutant
+        height = 0 if rejected else 1
+        result = rows[2]
+        require(result['height'] == height and result['generation'] == 1 and result['progress'] == 1,
+                'wrong publication result or retired generation')
+        if rejected:
+            require(result['status'] == 'refused' and result['code'] == 'unavailable' and
+                    result['publication'] is None, 'expected audit rejection before publication')
         else:
-            require(rows[2]['status'] == 'ok' and rows[2]['height'] == 1 and rows[2]['generation'] == 1,
+            require(result['status'] == 'ok' and result['publication'] is not None,
                     'healthy original-byte continuation failed')
+        _audit_is(rows[3], expected(init, entries, height, 0, generation=1))
         return
     if name == 'height-only-reuse':
         original, alternative, restored = entries

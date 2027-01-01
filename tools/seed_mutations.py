@@ -58,10 +58,7 @@ def _changed(closure, directory, name, definitions):
     source = (directory / closure.relative(module)).read_text()
     if isinstance(old, Edit):
         return {module: apply_edit(source, old)}
-    new = replacement[0]
-    edits = [(old, new)]
-    if isinstance(old, tuple):
-        edits = list(old)
+    edits = old if isinstance(old, tuple) else ((old, replacement[0]),)
     for before, after in edits:
         require(source.count(before) == 1, name + ': mutation site missing or ambiguous')
         source = source.replace(before, after, 1)
