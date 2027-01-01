@@ -4,10 +4,16 @@ import Tests.HistoricalLegacyDifficulty
 import Zcash.Validation.Historical.Exec
 import Zcash.Accounting.Historical.Spec
 import Zcash.Validation.Historical.V4SignatureDigestExec
+import Zcash.Validation.Historical.MixedBlockProjectionExec
+import Zcash.Primitives.Sha256.Exec
+import Zcash.Primitives.Blake2b256.Exec
 meta import Tests.HistoricalLegacyDifficulty
 meta import Zcash.Validation.Historical.Exec
 meta import Zcash.Accounting.Historical.Spec
 meta import Zcash.Validation.Historical.V4SignatureDigestExec
+meta import Zcash.Validation.Historical.MixedBlockProjectionExec
+meta import Zcash.Primitives.Sha256.Exec
+meta import Zcash.Primitives.Blake2b256.Exec
 
 namespace Tests.HistoricalPolicy
 
@@ -228,6 +234,52 @@ private def v6BothPools : Transaction :=
 #guard uniqueNullifiers true v6BothPools
 #guard !(uniqueNullifiers true { v6BothPools with
   ironwood := some { twoActionOutputOnly with actions := [⟨71, 72⟩, ⟨71, 74⟩] } })
+
+/-! Framed original-byte presence controls. The proof, action and signature
+bytes are deliberately not authenticated: this exercises wire selection,
+original projection and contextual transaction checks, not block acceptance. -/
+
+private def fillPresence (count : Nat) (byte : UInt8) : ByteArray :=
+  ByteArray.mk (Array.replicate count byte)
+
+private def actionPresenceBytes (flags : UInt8) : ByteArray :=
+  ByteArray.mk #[1] ++ fillPresence 820 0 ++ ByteArray.mk #[flags] ++ fillPresence 40 0 ++
+    ByteArray.mk #[0xfd, 0x80, 0x13] ++ fillPresence (4992 + 64 + 64) 0
+
+private def modernPresenceBytes (v6 : Bool) (branch : Nat) (flags : UInt8) : ByteArray :=
+  (if v6 then ByteArray.mk #[6, 0, 0, 0x80, 0x98, 0xb6, 0x84, 0xd8]
+    else ByteArray.mk #[5, 0, 0, 0x80, 0x0a, 0x27, 0xa7, 0x26]) ++
+    ByteArray.mk (#[0, 8, 16, 24].map fun shift => UInt8.ofNat (branch >>> shift)) ++
+    fillPresence 12 0 ++ (if v6 then ByteArray.mk #[0] else ByteArray.empty) ++ actionPresenceBytes flags
+
+private def mixedPresenceChecks (profile : Profile) (height : Nat) (v5Flags v6Flags : UInt8) :
+    Option (Option RejectReason × Option RejectReason) := do
+  let .selected selected := selectPolicy profile ⟨⟨height - 1⟩, height⟩ | none
+  let branch := branchId selected.era
+  let bytes := fillPresence 141 0 ++ ByteArray.mk #[2] ++
+    modernPresenceBytes false branch v5Flags ++ modernPresenceBytes true branch v6Flags
+  let block ← (MixedBlockProjection.decodeExact Zcash.Primitives.Sha256.hash
+    Zcash.Primitives.Blake2b256.hash ⟨bytes, 0, bytes.size⟩).toOption
+  let check := transactionChecks profile.consensus selected height 900
+  match block.block.transactions with
+  | [v5, v6] => some (rejection (check v5), rejection (check v6))
+  | _ => none
+
+private def presenceNu7Profile : Profile :=
+  { deployment with consensus := { deployment.consensus with
+      activations := { deployment.consensus.activations with nu7 := some 42 }
+      subsidy := { deployment.consensus.subsidy with fundingPeriodLength := 6 }
+      nu7 := some ⟨0, 44⟩ } }
+
+-- Only V5 Orchard and V6 Ironwood can contribute presence in this mixed
+-- frame. Toggle each bit separately to refuse the corresponding side even
+-- though the transaction and its action remain parsable.
+#guard mixedPresenceChecks deployment 34 3 3 == some (none, some .transactionVersion)
+#guard mixedPresenceChecks deployment 35 3 3 == some (none, none)
+#guard mixedPresenceChecks deployment 35 2 1 == some (some .transactionShape, some .transactionShape)
+#guard mixedPresenceChecks deployment 35 1 2 == some (some .transactionShape, some .transactionShape)
+#guard mixedPresenceChecks presenceNu7Profile 42 3 3 == some (none, none)
+#guard mixedPresenceChecks presenceNu7Profile 42 2 1 == some (some .transactionShape, some .transactionShape)
 
 #guard rejection (checks 23 { v5 with consensusBranchId := some (branchId .nu6) }) == some .transactionVersion
 #guard (checks 25 { v5Nu61 with orchard := some outputOnly }).toOption.isSome

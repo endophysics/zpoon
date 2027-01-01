@@ -71,6 +71,31 @@ structure PublicNu61ReserveSchedule (network : Zcash.Network.Network) (consensus
   payoutAmounts : consensus.subsidy.lockboxDisbursements.toList.map (·.value) =
     List.replicate 10 787500000000
 
+/-- Audit the actual profile's reserve schedule, independently of its name
+or the supplied parent's balance. This is a public characterisation check,
+not a new admission requirement for configured deployments. -/
+def checkPublicNu61ReserveSchedule (network : Zcash.Network.Network) (consensus : Consensus) : Bool :=
+  decide (
+    consensus.activations.blossom = some (Zcash.Network.activationHeight network .blossom).toNat ∧
+    consensus.activations.canopy = some (Zcash.Network.activationHeight network .canopy).toNat ∧
+    consensus.activations.nu6 = some (publicNu61AccrualStart network) ∧
+    consensus.activations.nu6_1 = some (publicNu61Activation network) ∧
+    consensus.activations.nu7 = some (publicNu7Activation network) ∧
+    consensus.subsidy.slowStartInterval = 20000 ∧
+    consensus.subsidy.postBlossomHalvingInterval = 1680000 ∧
+    consensus.subsidy.maxSubsidy = 1250000000 ∧
+    consensus.subsidy.fundingStreams.toList.filter mayDefer =
+      [deferredStream (publicNu61AccrualStart network) (publicNu61AccrualEnd network),
+        deferredStream (publicNu61Activation network)
+          (if consensus.nu7.isSome then publicNu7FundingEnd network else publicNu61Revision2End network)] ∧
+    consensus.subsidy.lockboxDisbursements.toList.map (·.value) = List.replicate 10 787500000000)
+
+theorem checkPublicNu61ReserveSchedule_iff (network : Zcash.Network.Network) (consensus : Consensus) :
+    checkPublicNu61ReserveSchedule network consensus = true ↔ PublicNu61ReserveSchedule network consensus := by
+  rw [checkPublicNu61ReserveSchedule, decide_eq_true_eq]
+  constructor <;> rintro ⟨blossom, canopy, nu6, nu61, nu7, slow, interval, subsidy, streams, payments⟩ <;>
+    exact ⟨blossom, canopy, nu6, nu61, nu7, slow, interval, subsidy, streams, payments⟩
+
 private def obligationDeferredValue (obligation : FundingObligation) : Int :=
   if obligation.recipient.isDeferred then obligation.value else 0
 

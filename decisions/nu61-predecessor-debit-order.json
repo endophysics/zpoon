@@ -1,0 +1,26 @@
+{
+  "$schema": "discrepancy.schema.json",
+  "schema_version": 1,
+  "id": "discrepancy:nu61-predecessor-debit-order",
+  "status": "approved_compatibility_decision",
+  "upstream_issue": "https://github.com/zcash/zips/issues/1418",
+  "upstream_state_observed": "Open at the 2026-11-25 review; not rechecked for this local decision. The pinned ZIP still specifies the intermediate debit.",
+  "observation_date": "2026-11-25",
+  "source_wording": [
+    {"source_url": "https://github.com/zcash/zips/blob/fe4349d6a619e05226c261a9b2517c86a5fe18bf/zips/zip-0271.md#L64-L90", "scope": "NU6.1 deducts L from the predecessor reserve D before adding any contribution C; the intermediate D-L must be nonnegative. The public payout is 7,875,000,000,000 zatoshis."},
+    {"source_url": "https://github.com/ZcashFoundation/zebra/blob/534549fe6b4c851b4785515fd03380cbea9e1a23/zebra-state/src/service/finalized_state.rs#L516-L534", "scope": "Zebra 7.1.0 derives the contribution and subtracts the scheduled payout as a signed delta C-L."},
+    {"source_url": "https://github.com/ZcashFoundation/zebra/blob/534549fe6b4c851b4785515fd03380cbea9e1a23/zebra-chain/src/value_balance.rs#L358-L383", "scope": "The installed value vector is constrained after applying the signed change; there is no separate D >= L guard."}
+  ],
+  "affected_scope": {
+    "network": "All configured historical profiles for the selected installed-balance check; public-history agreement only under the verified Mainnet or Testnet reserve schedule and the interpreted genesis-derived prefix.",
+    "era": "The discrepancy concerns the scheduled NU6.1 disbursement, not ordinary pre- or post-activation accounting.",
+    "operations": ["checkedCoinbaseClaimAndDelta prepares C-L", "acceptPrepared range-checks and installs D+(C-L)", "SourceAcceptedHistory.publicNu61Installed and Branch.FullSource.publicNu61Installed bind the checked result to the public prefix and schedule", "Branch.Edge.sourceAuthorityWith consumes the same result under local receipt selection"]
+  },
+  "compatibility_target": "selected_zebra_7_1_0_net_installation",
+  "compatibility_rule": "Keep the signed C-L delta and require 0 <= D+(C-L) <= maxMoney at installation, with the existing configured pool-vector/total checks. Do not separately require D >= L on arbitrary parents.",
+  "intent_disposition": "Keep ZIP 271's independent SourceDeferredPreDebit. On the bounded amount domain, the guard agrees with the stronger guard exactly when D >= L or the final-net check already rejects. On the interpreted public activation prefix the schedule derives D=L, so the intermediate is zero and the installed balance equals (D-L)+C. Public agreement needs no assumed reserve or second installation.",
+  "intent_status": "unresolved_upstream_issue_open",
+  "verification_scenario": "scenario:nu61-historical-composition",
+  "required_regression_cases": ["Tests.CrossPoolAccountingSource: supplied D=9, L=10, C=1 fails the ZIP intermediate condition but acceptPrepared installs zero", "The same supplied component at D=8 is rejected by acceptPrepared with amount failure", "The public schedule theorem derives the payout and predecessor reserve on both networks under the existing source/native premises", "Decode the retained Mainnet historical and Mainnet NU7 profile JSONs, check their actual public reserve schedule, and refuse a shifted NU6.1 height"],
+  "limitations": ["Only the deferred coordinate is compared here, not full block acceptance or arbitrary-profile source/oracle equivalence.", "The bounded witnesses are supplied components, not raw blocks, a public replay, or public-chain failure evidence.", "The profile schedule check does not authenticate genesis, original ancestry, native/provider meaning, payout addresses, or cryptography. The public result uses the separate SourceAcceptedHistory premises."]
+}

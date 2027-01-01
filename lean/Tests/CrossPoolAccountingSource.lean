@@ -422,6 +422,11 @@ set_option maxRecDepth 4096 in
 example : installedIndividualRejected = true ∧ installedTotalRejected = true ∧ installedDeferredOnce = true := by decide
 set_option maxRecDepth 4096 in
 example : preDebitDistinguished = true ∧ trackedLedgerValue issuedState = 20 := by decide
+-- Lower the very same configured predecessor by one zatoshi: the selected
+-- net rule now refuses the negative installed balance at the real checker.
+set_option maxRecDepth 4096 in
+example : amountRejected (installPrepared { preDebitPrepared with
+    before := { preDebitBefore with deferredValueBalance := 8 } }) = true := by decide
 example : (preDebitSourceHolds = true) ↔ SourceDeferredPreDebit preDebitPrepared := by
   have fails : ¬ SourceDeferredPreDebit preDebitPrepared := by
     rintro ⟨remaining, ⟨nonnegative, _⟩, equation⟩

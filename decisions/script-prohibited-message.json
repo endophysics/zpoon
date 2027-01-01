@@ -1,0 +1,21 @@
+{
+  "id": "script-prohibited-message",
+  "status": "approved_compatibility_decision",
+  "scope": "Pre-NU8 original V5/V6 transparent signing demands; the containing era must admit the original layout and serialized branch. This does not impose a new hash-type policy on V4 in an overlapping era, and is not a claim about a mined block.",
+  "reason": "Apply ZIP 244 S.2a and ZIP 229's inherited V6 signing rule: a reached digest demand with a suffix outside {01,02,03,81,82,83}, or with 03/83 and no corresponding output at the original spent input index, is a terminal Script failure. Return hashType before single; do not make a substitute digest or push a Boolean. Keep empty signatures, earlier operand failures and non-reached instructions distinct from digest demands.",
+  "reproducer": {
+    "sourcePin": "fe4349d6a619e05226c261a9b2517c86a5fe18bf",
+    "sourceRules": [
+      "zips/zip-0244.rst:519–533 (S.2a; violation causes validation failure)",
+      "zips/zip-0229.md:369–375 (V6 signature digests inherit ZIP 244 except for Ironwood and anchor changes)",
+      "protocol/protocol.tex:7162–7172 (canonical modern encodings and version-specific signing algorithms)"
+    ],
+    "zebraPin": "534549fe6b4c851b4785515fd03380cbea9e1a23",
+    "zebraOperation": "zebra-script/src/lib.rs:193–268, CachedFfiTransaction's calculate_sighash callback. Only once called, the version >= 5 tag and output guards yield None; the callback replaces that result with a fresh random 32-byte message for C++ Script.",
+    "cases": ["v5-undefined-not", "v5-single-missing-not", "v6-undefined-not", "v6-single-missing-not"],
+    "operation": "Use tools/script_vm_native.py fixture_requests: original supplied transaction bytes, ordered resolved outputs and exact input 0; CHECKSIG NOT with admitted DER syntax and zero scalars. The source path stops at the attempt; the retained comparator verdict is true after false CHECKSIG, independent of the substitute's bytes. These components do not establish unrelated block or transaction admission rules.",
+    "agreement": "Only on message availability, the branch without a substitution is precisely the set of reached modern digest requests with a defined tag and, for SINGLE, a corresponding original output. Earlier Script checks, ECDSA outcomes, and independent refusal reasons do not follow from this agreement. Outside the domain a native acceptance need not be a source acceptance, and the final verdict need not differ for every program.",
+    "consumer": "LocalScript.produce_prohibited_cause reads the selected original occurrence and positionally resolved input from the local producer's rejection. ScriptExecution.InputSource.no_substitute checks the boundary on successful input readback, including the accepted/retained Script input source. examples/public/ScriptAuthority.lean reruns the local components with a legal false-then-NOT control.",
+    "upstreamDisposition": "The selected comparator's callback deviation remains; no newer native run, upstream resolution or public-chain failure is asserted."
+  }
+}

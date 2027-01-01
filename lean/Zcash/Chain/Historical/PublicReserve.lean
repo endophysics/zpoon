@@ -50,10 +50,10 @@ private theorem payoutValue_sum (values : List LockboxDisbursement) (total : Int
 before NU6.1 accrue exactly the fixed source reserve. The public profile pins
 NU7 after this predecessor, so the inherited height-only deferred recurrence
 is used only in its explicit pre-NU7 scope. -/
-theorem publicNu61PredecessorReserve (primitives : HistoricalPrimitives) (state : State)
+theorem SourceAcceptedHistory.publicNu61PredecessorReserve (primitives : HistoricalPrimitives) (state : State)
     (network : Zcash.Network.Network)
     (schedule : PublicNu61ReserveSchedule network state.profile.consensus)
-    (observed : InterpretedExecutionHistory primitives state)
+    (source : SourceAcceptedHistory primitives state)
     (predecessor : state.height + 1 = publicNu61Activation network) :
     state.deferredValueBalance = 7875000000000 := by
   let consensus := state.profile.consensus
@@ -72,7 +72,6 @@ theorem publicNu61PredecessorReserve (primitives : HistoricalPrimitives) (state 
         have inactiveAt : sourceActiveAt (some (publicNu7Activation network)) state.height = false := by
           simp [sourceActiveAt, Nat.not_le_of_gt beforeNu7]
         simpa [consensus, sourceNsmActive, parameters, schedule.nu7] using inactiveAt
-  have source := (interpretedExecutionHistory_sound primitives state observed).2.1
   have recurrence :=
     SourceAcceptedHistory.deferred_monetary_sound_before_nu7 primitives state source nsmInactive
   have beforePayout (height : Nat) (bound : height ≤ state.height) :
@@ -94,6 +93,27 @@ theorem publicNu61PredecessorReserve (primitives : HistoricalPrimitives) (state 
     scheduledTotal_window start stop 18750000 state.height positive ordered, predecessor]
   cases network <;> decide
 
+theorem publicNu61PredecessorReserve (primitives : HistoricalPrimitives) (state : State)
+    (network : Zcash.Network.Network)
+    (schedule : PublicNu61ReserveSchedule network state.profile.consensus)
+    (observed : InterpretedExecutionHistory primitives state)
+    (predecessor : state.height + 1 = publicNu61Activation network) :
+    state.deferredValueBalance = 7875000000000 :=
+  SourceAcceptedHistory.publicNu61PredecessorReserve primitives state network schedule
+    (interpretedExecutionHistory_sound primitives state observed).2.1 predecessor
+
+/-- The payout is selected from the actual candidate height and the bound
+public schedule; it is not guessed from the parent balance. -/
+theorem publicNu61Payout {network : Zcash.Network.Network} {consensus : Consensus}
+    (schedule : PublicNu61ReserveSchedule network consensus) :
+    sourceDeferredDisbursement consensus (publicNu61Activation network) = 7875000000000 := by
+  have nu6 : sourceActiveAt consensus.activations.nu6 (publicNu61Activation network) = true := by
+    rw [schedule.nu6]
+    cases network <;> decide
+  simp only [sourceDeferredDisbursement, nu6, Bool.not_true, Bool.false_eq_true, ite_false,
+    sourceScheduledLockboxDisbursements, schedule.nu6_1, ite_true, payoutValue_sum, schedule.payoutAmounts]
+  decide
+
 /-- The ZIP 271 intermediate balance after debiting the full public payout is
 nonnegative on the specified predecessor histories. There the debit-first
 result equals the pinned operational result; this implication does not extend
@@ -113,14 +133,9 @@ theorem publicNu61DebitPermitted (primitives : HistoricalPrimitives) (state : St
         (state.deferredValueBalance - payout) +
           sourceDeferredContribution consensus height totalSubsidy := by
   dsimp only
-  have nu6 : sourceActiveAt state.profile.consensus.activations.nu6 (publicNu61Activation network) = true := by
-    rw [schedule.nu6]
-    cases network <;> decide
   have payout : sourceDeferredDisbursement state.profile.consensus (state.height + 1) = 7875000000000 := by
     rw [predecessor]
-    simp only [sourceDeferredDisbursement, nu6, Bool.not_true, Bool.false_eq_true, ite_false,
-      sourceScheduledLockboxDisbursements, schedule.nu6_1, ite_true, payoutValue_sum, schedule.payoutAmounts]
-    decide
+    exact publicNu61Payout schedule
   have reserve := publicNu61PredecessorReserve primitives state network schedule observed predecessor
   rw [sourceDeferredNetChange, payout, reserve]
   exact ⟨rfl, by decide, by omega⟩

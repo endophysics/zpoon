@@ -1,0 +1,20 @@
+{
+  "id": "protocol-nu5-branch-literal",
+  "status": "approved_compatibility_decision",
+  "scope": "The NU5 containing-block signing epoch of a validated supported deployment, on the public schedule or a valid configured schedule, including original V4 transparent inputs. A raw digest caller may explicitly choose any UInt32, but that does not admit a block or identify the containing epoch.",
+  "reason": "Give precedence to the defining upgrade declaration (ZIP 252), corroborated by the locked Zebra deployment and existing registry. Protocol §4.10 claims to cite ZIP 252 but prints the different word 0xF919A198. Select 0xc2d6d0b4 without changing or equating the source quotation. The V4 layout chooses ZIP 243, while the containing height chooses its signing branch; V5 encodes the branch and must match the epoch.",
+  "reproducer": {
+    "sourcePin": "fe4349d6a619e05226c261a9b2517c86a5fe18bf",
+    "sourceRules": [
+      "protocol/protocol.tex:7183–7184: NU5 transactions use F919A198 'as defined in' ZIP 252",
+      "zips/zip-0252.rst:69–79: CONSENSUS_BRANCH_ID is 0xc2d6d0b4 (Mainnet 1687104, Testnet second activation 1842420)"
+    ],
+    "zebraPin": "534549fe6b4c851b4785515fd03380cbea9e1a23",
+    "zebraOperation": "zebra-chain/src/parameters/network_upgrade.rs:232–247 maps Nu5 to 0xc2d6d0b4 and does not list 0xF919A198. crates/offline-native/src/bin/script-vm-observe.rs applies the selected upgrade to V4 without reading an encoded branch and refuses mismatched encoded branches on V5/V6.",
+    "cases": ["execution-v4-p2pkh-nu5-1-input-0", "v4-nu5-pdf-literal-zebra-refusal"],
+    "operation": "Replay the original V4 overlap vector from tools/historical_script_qualification.py under a configured NU5 selection: the reached ZIP 243 digest matches the fixture and verifies. On that same input the explicit prose word still produces a raw digest but not the selected one, and contextual Script admission refuses it. tools/v4_signature_digest_cases.py separately specifies a native typed-branch refusal for the prose word.",
+    "agreement": "Contextual agreement with ZIP 252 and pinned Zebra's NU5 mapping holds on the validated containing-epoch domain; no agreement with the conflicting inline protocol word is asserted. For V4 the branch is an input to personalization, not a transaction field. No hash injectivity claim is made.",
+    "consumer": "ScriptExecution.prepared_nu5 binds the original checked scope to the deployment; AcceptedInput.nu5_v4_digest and ScriptOccurrence.nu5_v4_digest read that epoch back at the actual reached verification and corresponding original resolution, including a retained replacement via published_input. ScriptExecution.raw_v4_all_branch_words keeps raw construction separate from admission. examples/public/ScriptAuthority.lean checks the existing V4 vector and the raw/contextual split.",
+    "upstreamDisposition": "The conflicting protocol wording at the selected pin remains. No globally updated registry, native rerun, public replay or upstream correction is asserted."
+  }
+}
