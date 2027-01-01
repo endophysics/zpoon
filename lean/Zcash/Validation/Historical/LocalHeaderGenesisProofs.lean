@@ -19,6 +19,7 @@ abbrev blake := Zcash.Primitives.Blake2b256.hash
 /-- Source data sufficient for genesis, without a decoded DTO supplied by the
     caller, a receipt, work/final-state claims, or an authorization tree. -/
 structure GenesisInput (profile : Profile) (raw : ByteArray) : Prop where
+  configured : EthLib.Base.hexBytes? profile.consensus.genesis.rawHex.toList = some raw
   deployment : validDeployment profile = true
   size : raw.size ≤ Zcash.Types.maxBlockBytes
   original : ∃ plan : MixedBlockProjection.Plan,
@@ -32,6 +33,7 @@ structure GenesisInput (profile : Profile) (raw : ByteArray) : Prop where
 /-- Successful initialization certifies the actual founding state and the
     independent original header predicates. -/
 structure GenesisSource (profile : Profile) (raw : ByteArray) (state : State) : Prop where
+  configured : EthLib.Base.hexBytes? profile.consensus.genesis.rawHex.toList = some raw
   original : ∃ (projection : MixedBlockProjection.Projection) (observed : Observation)
     (tree : Commitments.TransactionMerkle.Result),
     MixedBlockProjection.Source sha blake ⟨raw, 0, raw.size⟩ projection ∧
@@ -64,10 +66,15 @@ private theorem old_init_eq {profile block view tree observed}
 
 theorem initializeGenesis_sound {profile raw state} (ok : initializeGenesis profile raw = .ok state) :
     GenesisSource profile raw state := by
+  by_cases configured : EthLib.Base.hexBytes? profile.consensus.genesis.rawHex.toList = some raw
+  case neg =>
+    by_cases deployment : validDeployment profile = true <;>
+      by_cases size : raw.size ≤ Zcash.Types.maxBlockBytes <;>
+      simp [initializeGenesis, deployment, size, configured] at ok
   by_cases deployment : validDeployment profile = true
   · by_cases size : raw.size ≤ Zcash.Types.maxBlockBytes
     · cases planned : MixedBlockProjection.planExact ⟨raw, 0, raw.size⟩ with
-      | error error => simp [initializeGenesis, deployment, size, MixedBlockProjection.decodeExact, planned] at ok
+      | error error => simp [initializeGenesis, configured, deployment, size, MixedBlockProjection.decodeExact, planned] at ok
       | ok plan =>
         let projection := plan.project sha blake
         let tree := reduce sha projection.transactionLeaves
@@ -75,22 +82,22 @@ theorem initializeGenesis_sound {profile raw state} (ok : initializeGenesis prof
           simp [MixedBlockProjection.decodeExact, planned, projection]
         by_cases identity : GenesisBinding profile projection.block
         · by_cases hasTx : projection.view.transactions = []
-          · simp [initializeGenesis, deployment, size, decoded, identity, hasTx] at ok
+          · simp [initializeGenesis, configured, deployment, size, decoded, identity, hasTx] at ok
           · cases observed : observe profile projection.block projection.view (reduce sha projection.transactionLeaves) with
-            | error error => simp [initializeGenesis, deployment, size, decoded, identity, hasTx, observed] at ok
+            | error error => simp [initializeGenesis, configured, deployment, size, decoded, identity, hasTx, observed] at ok
             | ok obs =>
               by_cases limit : obs.legacySigops ≤ Zcash.Types.maxBlockSigops
               · have installed : genesisState profile projection.block (2 ^ 256 / (obs.target + 1)) = state := by
-                  simpa [initializeGenesis, deployment, size, decoded, identity, hasTx, observed, limit] using ok
+                  simpa [initializeGenesis, configured, deployment, size, decoded, identity, hasTx, observed, limit] using ok
                 have source := observe_iff.mp observed
-                refine ⟨projection, obs, tree, MixedBlockProjection.planExact_project_source sha blake planned,
+                refine ⟨configured, projection, obs, tree, MixedBlockProjection.planExact_project_source sha blake planned,
                   treeSpec_reduce sha _, ?_, source, limit, hasTx, installed.symm⟩
                 exact initializeGenesis_success_origin profile projection.block _ state
                   ((old_init_eq deployment identity source limit).trans (congrArg Except.ok installed))
-              · simp [initializeGenesis, deployment, size, decoded, identity, hasTx, observed, limit] at ok
-        · simp [initializeGenesis, deployment, size, decoded, identity] at ok
-    · simp [initializeGenesis, deployment, size] at ok
-  · simp [initializeGenesis, deployment] at ok
+              · simp [initializeGenesis, configured, deployment, size, decoded, identity, hasTx, observed, limit] at ok
+        · simp [initializeGenesis, configured, deployment, size, decoded, identity] at ok
+    · simp [initializeGenesis, configured, deployment, size] at ok
+  · simp [initializeGenesis, configured, deployment] at ok
 
 theorem initializeGenesis_complete {profile raw} (input : GenesisInput profile raw) :
     ∃ state, initializeGenesis profile raw = .ok state ∧ GenesisSource profile raw state := by
@@ -105,7 +112,7 @@ theorem initializeGenesis_complete {profile raw} (input : GenesisInput profile r
   let state := genesisState profile projection.block (2 ^ 256 / (obs.target + 1))
   have sameIdentity : GenesisBinding profile projection.block := identity
   have success : initializeGenesis profile raw = .ok state := by
-    simp [initializeGenesis, input.deployment, input.size, decoded, sameIdentity, nonempty, reduced, observed, limit, state]
+    simp [initializeGenesis, input.configured, input.deployment, input.size, decoded, sameIdentity, nonempty, reduced, observed, limit, state]
   exact ⟨state, success, initializeGenesis_sound success⟩
 
 /-- The exact original buffer supplies both digests, the parsed fields, and

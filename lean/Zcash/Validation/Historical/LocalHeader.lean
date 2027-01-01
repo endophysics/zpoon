@@ -2,6 +2,7 @@ module
 
 public import Zcash.Validation.Historical.ConcreteEquihash
 public import Zcash.Primitives.Blake2b256.Exec
+public import Zcash.Primitives.EthLib.Base.Hex
 
 @[expose] public section
 
@@ -118,6 +119,7 @@ instance (profile : Profile) (block : Block) : Decidable (GenesisBinding profile
 def initializeGenesis (profile : Profile) (raw : ByteArray) : Except Error State := do
   unless validDeployment profile do throw (.genesis .profile)
   unless raw.size ≤ Zcash.Types.maxBlockBytes do throw (.genesis .blockShape)
+  unless EthLib.Base.hexBytes? profile.consensus.genesis.rawHex.toList = some raw do throw (.genesis .profile)
   let projection ← (MixedBlockProjection.decodeExact Zcash.Primitives.Sha256.hash
     Zcash.Primitives.Blake2b256.hash ⟨raw, 0, raw.size⟩).mapError .projection
   let block := projection.block

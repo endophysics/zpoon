@@ -120,8 +120,9 @@ NU8 interval, let M be MAX_MONEY. All arithmetic below is exact before checking.
 * Transaction: keep checked legacy inputs, outputs, fees and claim stages. Check
   signed shielded balances in [−M,M], directions, nonnegative money operands,
   exact V7 zero sum and appropriate fee/removal signs (ZIP 248:847–918,1194–1248).
-  No map-order prefix constraint. V7 gross release and deposit totals over M
-  remain unsupported, not a consensus verdict.
+  No map-order prefix constraint or separate V7 gross release/deposit cap.
+  The sums are exact. V5/V6 retain their checked transparent sums. This
+  distinction does not establish historical backing for a supplied inventory.
 * Block: for **operational** agreement, start each of the five physical deltas
   at zero. Add each complete transaction's deposit minus release, coinbase first,
   checking [−M,M] after every addition. This is the negation of Zebra's

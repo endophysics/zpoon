@@ -405,11 +405,18 @@ These bounds are not elapsed-time, physical-memory, or cancellation claims.
   use. This conservative simultaneous reserve is **not** a consensus rule.
   The block cap alone does not establish it, especially with large spent scripts.
 - Economic preparation uses exact integer V7 map sums and physical turnover.
-  There is no extra aggregate release/deposit limit. This changes neither
-  the number of input rows nor their encoding: summing at most `n` bounded
-  magnitudes `M` needs at most `n * M` magnitude, plus sign. Gross totals are
-  internal; the wire still carries individual amounts and bounded settled
-  coordinates. This is not a compiled-memory bound or a new capacity run.
+  There is no extra aggregate release/deposit limit. The transaction wire
+  is unchanged. For `n` contributing operands of magnitude at most `M`,
+  allow magnitude `n*M`, plus sign where signed. In worker diagnostics
+  `TypedCoinReport` emits decimal strings for physical `flows`, `grossIn`
+  and `grossOut`: budget up to `digits(n*M)` for **each** nonnegative sum
+  (one digit for zero), counting all contributing pools for gross totals.
+  Five transparent operands of `M = 2100000000000000` per side need 17
+  digits instead of 16 for four totals even at zero net. `Attempts.record`
+  measures the actual optional document; if it exceeds the remaining budget
+  the attempt summary carries `diagnosticsOmitted: limit`. A spool failure
+  still requires the separate delivery conditions. This is not a compiled
+  memory bound or a new capacity run.
 - Source replies (including existing source authorization and resource rules),
   configuration, activation, generation below 2^64, prior fidelity, initial
   tree agreements and local-time eligibility remain premises. Realization

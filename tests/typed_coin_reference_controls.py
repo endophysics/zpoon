@@ -152,6 +152,22 @@ class TypedCoinReferenceControls(unittest.TestCase):
         self.assertEqual(transfer['flows'][0], [turnover, turnover])
         self.assertEqual(transfer['after'], coinbase['after'])
 
+    def test_five_operand_decimal_boundary(self):
+        def projected(amount):
+            c = typed_coin_cases
+            request = self.requests['gross-overflow-cancelled-net'].copy()
+            coins = [c._coin(i, amount) for i in range(50, 55)]
+            request['entries'] = [c._entry(coin) for coin in coins]
+            request['transactions'] = request['transactions'][:1]
+            c._add(request, c._tx(ins=[c._input(coin) for coin in coins],
+                                  outs=[c.tr.legacy(amount, b'\x51') for _ in coins]))
+            return typed_coin_reference.expected(request)['rows'][1]
+
+        small, wide = projected(1_900_000_000_000_000), projected(typed_coin_reference.MAX)
+        self.assertEqual(small['after'], wide['after'])
+        for row, expected in ((small, '9500000000000000'), (wide, '10500000000000000')):
+            self.assertEqual([*row['flows'][0], row['grossIn'], row['grossOut']], [expected] * 4)
+
     def test_inventory_and_flow(self):
         result=self.results['digest-coupled']
         self.assertNotIn('error',result)

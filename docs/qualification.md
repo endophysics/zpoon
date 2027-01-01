@@ -1766,8 +1766,9 @@ Signing extends the original V7 roots with the resolved amounts and
 conditions. Even a shielded signer commits to this vector. A `demand`
 signature operand is supplied, not a VM execution trace. A V7 transparent
 delta is inputs minus outputs; the physical ledger change has the opposite
-sign. Separate gross limits still apply even at zero net. The live inventory
-is not a pool-balance certificate. The checked fee, removal and reserve
+sign. V7 checks individual amounts and sums exact physical flows even
+when either total exceeds MAX_MONEY. Legacy V5/V6 checked sums remain.
+The live inventory is not a pool-balance certificate. The fee, removal and reserve
 rules retain the [monetary limitations](nu8-source-inventory.md).
 
 The JSONL probe uses decimal strings for cut fields, amounts, ordinals,
@@ -3619,8 +3620,9 @@ seed, automatic debit, fallback address or FDLDF withdrawal is enabled.
 `Source.accounting` separates issued money (including both lockboxes) from
 reserve. `History.conservation` preserves the initial signed supply gap;
 `History.supply` additionally consumes a historical seed certificate.
-The inherited unresolved V7 gross-amount restriction is reported as
-unsupported, not as consensus invalidity. The SHA interpretation, soundness
+V7 gross turnover is not an extra rejection condition. Earlier qualification
+results that classified it as unsupported describe the old domain only.
+The SHA interpretation, soundness
 of successful staged SHA replies, and Ironwood operation meanings other
 than the two locally replayed BLAKE2b-256 calls remain explicit. Native
 invalid-note rejection also relies on the selected SDK's failure behavior.

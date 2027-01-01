@@ -4664,7 +4664,7 @@
         {"id":"claim:transaction:experimental-typed-coins-inventory","declaration":"Zcash.Experimental.NU8.Coins.Walk.inventory","kind":"property","subject":"Characterize remaining keys and prior creators","scope":"Both directions, no double consumption, and earlier origin or initial lookup under coverage.","properties":["inventory"]},
         {"id":"claim:transaction:experimental-typed-coins-legacy","declaration":"Zcash.Experimental.NU8.Coins.SourceResolvedInputs.toTyped","kind":"property","subject":"Preserve historical resolution","scope":"Non-null representable legacy subset, same ordered metadata, total, origin flag and remaining map.","properties":["legacy"]},
         {"id":"claim:transaction:experimental-typed-coins-migrate","declaration":"Zcash.Experimental.NU8.Coins.legacy_readback_subset","kind":"property","subject":"Retain the parent-only fee interpretation","scope":"Same exact old body and ordered previous outputs under the inherited earlier-height and uniqueness premises.","properties":["migrate"]},
-        {"id":"claim:transaction:experimental-typed-coins-assess","declaration":"Zcash.Experimental.NU8.Coins.assess_iff","kind":"equivalence","subject":"Assess resolved economic rows","scope":"Ordered rows, gross bounds, retained funding, checked settlement and reserve. Resolution supplied separately."},
+        {"id":"claim:transaction:experimental-typed-coins-assess","declaration":"Zcash.Experimental.NU8.Coins.assess_iff","kind":"equivalence","subject":"Assess resolved economic rows","scope":"Ordered rows, bounded operands, legacy checked sums, exact V7 turnover, retained funding, checked prefixes, fees, balances, supply and reserve. Resolution supplied separately."},
         {"id":"claim:transaction:experimental-typed-coins-component","declaration":"Zcash.Experimental.NU8.Coins.submit_iff","kind":"equivalence","subject":"Construct the conditional proposal","scope":"One original ordered batch, retained cut, local import, resolution, signing and checked assessment. Not installation."},
         {"id":"claim:transaction:experimental-typed-coins-residual","declaration":"Zcash.Experimental.NU8.Coins.submit_inventory","kind":"property","subject":"Derive exact live inventory from success","scope":"Initial and eligible candidate entries minus consumed keys. Relative to the local import.","properties":["residual"]},
         {"id":"claim:transaction:experimental-typed-coins-self","declaration":"Zcash.Experimental.NU8.Coins.submit_no_self","kind":"property","subject":"Exclude self references","scope":"Without digest injectivity or a fixed-point assumption.","properties":["self"]},
@@ -8280,7 +8280,7 @@
     {
       "id": "obligation:transaction:experimental-typed-coins",
       "subject": "Experimental typed coin resolution, signing and public transfers",
-      "scope": "One typed outpoint namespace at a selected experimental cut; original V5/V6/V7 creator hashes, physical output slots and ordered erasure. The same vector feeds variant-zero signing and checked gross effects, reserve and issued balances. Preserve raw historical versions under the creation-era format; construct exact imports at certified cuts.",
+      "scope": "One typed outpoint namespace at a selected experimental cut; original V5/V6/V7 creator hashes, physical output slots and ordered erasure. The same vector feeds variant-zero signing and physical flows (checked legacy sums, exact V7 turnover), reserve and issued balances. Preserve raw historical versions under the creation-era format; construct exact imports at certified cuts.",
       "support": "partial",
       "unknown_gaps": ["Relative to a retained inventory and supplied economic parent. Historical import needs the actual certified cut. No Script, Bonsai, shielded verification, finality, authenticated deployment or funding, block framing, global budgets, or state installation."],
       "provisions": [
@@ -12133,7 +12133,7 @@
       "revision": "experimental-nu8-zip248",
       "upgrades": ["experimental"],
       "transaction_formats": [5,6,7],
-      "definition_scope": "One typed outpoint namespace at a selected experimental cut; original V5/V6/V7 creator hashes, physical output slots and ordered erasure. The same vector feeds variant-zero signing and checked gross effects, reserve and issued balances. Preserve raw historical versions under the creation-era format; construct exact imports at certified cuts.",
+      "definition_scope": "One typed outpoint namespace at a selected experimental cut; original V5/V6/V7 creator hashes, physical output slots and ordered erasure. The same vector feeds variant-zero signing and physical flows (checked legacy sums, exact V7 turnover), reserve and issued balances. Preserve raw historical versions under the creation-era format; construct exact imports at certified cuts.",
       "definition": {"kind":"lean","declaration":"Zcash.Experimental.NU8.Coins.Walk"},
       "executors": [
         {"kind":"lean","declaration":"Zcash.Experimental.NU8.Coins.readFrame"},
@@ -12161,7 +12161,7 @@
         {"obligation":"obligation:transaction:experimental-typed-coins","locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14179-14208"}
       ],
       "unknown_gaps": ["Relative to a retained inventory and supplied economic parent. Historical import needs the actual certified cut. No Script, Bonsai, shielded verification, finality, authenticated deployment or funding, block framing, global budgets, or state installation."],
-      "application_conditions": "Exact supported original intervals, selected activation, matching nonzero epoch and sufficient capacity. Supplied parent and funding expectations; checked public gross subdomain. Candidate proposal only."
+      "application_conditions": "Exact supported original intervals, selected activation, matching nonzero epoch and sufficient capacity. Supplied parent and funding expectations; bounded operands, checked legacy sums, exact V7 turnover and bounded settlement. Candidate proposal only."
     },
     {
       "id": "operation:transaction:experimental-v7-digests",
