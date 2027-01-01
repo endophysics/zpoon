@@ -39,14 +39,16 @@ private theorem encoded_field {w : Hash32} {f : BaseField} (h : decodeBase w = s
 private theorem nonidentity {w : Hash32} {p : Point} (raw : w ≠ 0) (h : Point.Decodes w p) :
     p ≠ .identity := fun id => raw (h.symm.trans (id ▸ Point.identity_representation))
 
-private def restriction (iron : Bool) (flags : UInt8) : Bool :=
+/-- The selected historical statement uses the same restriction bit as its
+V7 pool; the historical flags and the original tail remain distinct inputs. -/
+def oldRestriction (iron : Bool) (flags : UInt8) : Bool :=
   if iron then !Zcash.Validation.Historical.V6Projection.Body.enableCrossAddress flags else true
 
 private theorem oldCoordinates {iron t a rows} (valid : oldActionRow iron t a rows = true) :
     t.anchor.value < pallasQ ∧
     ((∃ e, Point.Decodes a.ephemeralKey e ∧ e ≠ .identity) → ActionDomain a) ∧
     ∀ {anchor s u}, decodeBase t.anchor = some anchor →
-      SourceAction anchor t.flags (some (restriction iron t.flags)) a s u →
+      SourceAction anchor t.flags (some (oldRestriction iron t.flags)) a s u →
       u.inputs.instanceValues.map encodeBase = rows := by
   match rows with
   | [anchor, cx, cy, nf, rx, ry, cmx, spends, outputs, cross] =>
@@ -63,7 +65,7 @@ private theorem oldCoordinates {iron t a rows} (valid : oldActionRow iron t a ro
       Option.map_some, Option.toList_some, List.cons_append, List.nil_append, List.map_cons, List.map_nil,
       cvEq, rkEq, cv.property.2.1, cv.property.2.2, rk.property.2.1, rk.property.2.2,
       encoded_field atAnchor, encoded_field source.nullifier, encoded_field source.cmx,
-      Ironwood.encode_flag, hs, ho, restriction, hc]
+      Ironwood.encode_flag, hs, ho, oldRestriction, hc]
   | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] | [_, _, _, _, _] | [_, _, _, _, _, _]
   | [_, _, _, _, _, _, _] | [_, _, _, _, _, _, _, _] | [_, _, _, _, _, _, _, _, _]
   | _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ => simp [oldActionRow] at valid
@@ -111,7 +113,7 @@ private theorem oldRows_eq {i tx prev msg iron c t rows}
     (valid : oldActionRows iron t c.actions rows = true) :
     Ironwood.encodedRows p.input.actions = rows := by
   have atAnchor : decodeBase t.anchor = some p.anchor := by simpa [wire, oldWire] using p.anchorAt
-  have cross : p.wire.cross = restriction iron t.flags := by
+  have cross : p.wire.cross = oldRestriction iron t.flags := by
     rw [wire]
     cases iron <;> rfl
   have cols := zipColumns (raw := tx.bytes) (msg := msg) len

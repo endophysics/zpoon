@@ -1,12 +1,15 @@
-import Zcash.Runtime.NU8SourceActionRows
+import Zcash.Runtime.NU8SourceActionOriginal
 import Zcash.Runtime.NU8SourceActionConsumption
 import Zcash.Experimental.NU8.Acceptance.ActionLocal
+import Zcash.Experimental.NU8.Authorization.Shielded.Ironwood.Coverage
 import Zcash.Runtime.Historical.LocalOriginalGatesActionProof
 
 namespace Zcash.Runtime.NU8SourceAction
 open Zcash.Types Zcash.Pools.Orchard.Statement
 open Zcash.Experimental.NU8 Acceptance LocalActionCheck Authorization.Shielded
 open Zcash.Primitives.Ironwood (Supported)
+open Zcash.Pools.Orchard.Historical (SourceProofLength)
+open Zcash.Validation.Historical.ActionAuthorization (ActionUse SourceRows)
 open Zcash.Validation.Historical.Ironwood
 open Zcash.Runtime.Historical.BranchProbe.LocalOriginalGates (ProofEquation)
 open MixedShielded (ActionCommitments ActionFold)
@@ -77,13 +80,163 @@ private theorem Compatibility.interpreted {m j c} (compatibility : Compatibility
     first | exact compatibility.proof _ _ valid | exact (compatibility.spend _ _ _ _).mpr valid |
       exact (compatibility.binding _ _ _).mpr valid | contradiction
 
-/-- Primitive validity on original physical call arguments. In particular,
-the folded key is fixed by the commitments and signed balance, not selected
-from the Binding signature or a returned receipt. -/
+/-- Internal call-level inventory derived from `OriginalSource`. The folded
+key and full layout are exposed for the existing checker correspondence. -/
 def SourceValid (j : MixedShielded.Job) : Prop :=
   ∃ key calls, SourceArguments.Layout j key calls ∧
     j.KeyFold Zcash.Primitives.Pallas.group key ∧ j.EphemeralMeaning ∧
     ∀ c ∈ calls, CallValid c
+
+/-- The selected V7 equations over typed inputs and the original signing
+sites. Signature indices belong to the bundle, while messages are per site. -/
+structure ModernEquations (b : ActionPlan) (inputs : List PublicInputs) : Prop where
+  proof : ProofEquation ⟨.postNu63, inputs, Ironwood.proofBytes b⟩
+  spend : ∀ (i : Nat) a, b.actions[i]? = some a →
+    Zcash.Primitives.RedPallas.Valid .spendAuth a.effect.rk.toWireBytes a.auth.message.val a.auth.signature
+  binding : Zcash.Primitives.RedPallas.Valid .binding
+    (sourceBindingKey inputs b.source.owner.balance).toWireBytes b.binding.message.val b.binding.signature
+
+/-- The selected V5/V6 equations read the original proof and signature spans
+and share the mixed transaction's resolved message. -/
+structure HistoricalEquations (r : MixedShielded.OldRow) (c : Zcash.Pools.Orchard.WireV5.View)
+    (t : Zcash.Pools.Orchard.WireV5.Tail.View) (uses : List ActionUse) : Prop where
+  proof : ProofEquation ⟨.postNu63, uses.map ActionUse.inputs, t.proof.extract r.view.bytes⟩
+  spend : ∀ (i : Nat) a sig, c.actions[i]? = some a → t.actionSigs[i]? = some sig →
+    Zcash.Primitives.RedPallas.Valid .spendAuth a.rk.toWireBytes r.message.val (sig.extract r.view.bytes)
+  binding : Zcash.Primitives.RedPallas.Valid .binding
+    (sourceBindingKey (uses.map ActionUse.inputs) t.balance).toWireBytes r.message.val
+    (t.bindingSig.extract r.view.bytes)
+
+/-- Source-facing Action contract. The original job fixes the pool, message
+context and proof/signature spans. Only represented rows, byte-format facts
+and mathematical verification equations are inputs; no layout or checker
+success is required. -/
+inductive OriginalSource : MixedShielded.Job → Prop where
+  | old {r iron c t anchor uses}
+      (region : r.view.region (if iron then .ironwood else .orchard) = some c)
+      (tail : c.tail = some t) (atAnchor : decodeBase t.anchor = some anchor)
+      (flags : t.flags.toNat < (if iron then 8 else 4))
+      (count : 0 < c.actions.length ∧ c.actions.length < 65536)
+      (rows : SourceRows anchor t.flags (some (oldRestriction iron t.flags)) c.actions t.actionSigs uses)
+      (span : SourceProofLength c.actions.length (t.proof.extract r.view.bytes).size)
+      (equations : HistoricalEquations r c t uses) :
+      OriginalSource (.old r (if iron then .ironwood else .orchard))
+  | modern {j b flags inputs} (atBundle : j.bundle = .protocol b) (encoding : VariantZero b)
+      (atFlags : b.source.body.effects.flags = some flags)
+      (shape : Zcash.Transaction.V7.Shielded.Protocol.FlagsShape b.pool flags)
+      (count : 0 < b.actions.length ∧ b.actions.length < 65536)
+      (rows : OrderedActions (Ironwood.RowSource b flags) b.actions inputs)
+      (epks : MixedShielded.ActionEphemerals (b.actions.map (·.effect.ephemeralKey)))
+      (span : SourceProofLength b.actions.length (Ironwood.proofBytes b).size)
+      (equations : ModernEquations b inputs) : OriginalSource (.modern j)
+
+open Zcash.Transaction.Digest.V7 Zcash.Transaction.V7.Shielded in
+/-- For an original V7 bundle already in the independent signing inventory,
+read its variant bytes, count and full proof extent from that inventory and
+its physical wire. Only the canonical rows and verification equations are new. -/
+theorem OriginalSource.modern_of_planned {profile request plan ordinal occurrence resolved view roots signed bs b flags inputs}
+    (planned : Authorization.Shielded.Planned profile request plan ordinal occurrence resolved view roots signed bs)
+    (member : Bundle.protocol b ∈ bs) (atFlags : b.source.body.effects.flags = some flags)
+    (rows : OrderedActions (Ironwood.RowSource b flags) b.actions inputs)
+    (epks : MixedShielded.ActionEphemerals (b.actions.map (·.effect.ephemeralKey)))
+    (equations : ModernEquations b inputs) :
+    OriginalSource (.modern (job request.parent.economics.cut signed (.protocol b))) := by
+  have src := Ironwood.planSource_of_planned planned member
+  obtain ⟨_, _, wire⟩ := src.envelopeWire
+  have key := (src.owner.records wire).2.2.1
+  have info (u : SignedSite) (hit : u ∈ (Bundle.protocol b).signed) :
+      u.site.record.info.extract u.site.owner.authCursor.bytes = ByteArray.mk #[0] := by
+    have inSites : u.site ∈ (bs.flatMap Bundle.signed).map SignedSite.site :=
+      List.mem_map.mpr ⟨u, List.mem_flatMap.mpr ⟨_, member, hit⟩, rfl⟩
+    rw [planned.inventory.sites] at inSites
+    have reached : shieldedSite u.site ∈ Zcash.Transaction.Digest.V7.inventory view := by
+      rw [inventory_split]
+      exact List.mem_append_right _ (List.mem_map.mpr ⟨_, inSites, rfl⟩)
+    obtain ⟨n, index⟩ := List.mem_iff_getElem?.mp reached
+    have all := planned.bound.computation.all_sites (coins := Coins.signingCoins resolved) (by
+      simp only [Coins.signingQuery, planned.bound.selection])
+    simp only [planned.bound.view, Coins.signingQuery, planned.bound.ordinal] at all
+    exact (all.2.2 n _ index).1
+  have shape := src.wire.2.1.2
+  rw [atFlags] at shape
+  refine .modern rfl ⟨congrArg (·.typeId) key, congrArg (·.variant) key, ?_, ?_⟩
+    atFlags shape src.count rows epks src.proofLength equations
+  · intro a hit
+    exact info a.auth (List.mem_append_left _ (List.mem_map.mpr ⟨a, hit, rfl⟩))
+  · exact info b.binding (List.mem_append_right _ List.mem_cons_self)
+
+theorem OriginalSource.encoding {j} (h : OriginalSource j) : JobEncoding j := by
+  cases h with
+  | @old _ iron => cases iron <;> trivial
+  | modern atBundle encoding => simpa [JobEncoding, atBundle] using encoding
+
+private theorem modernCallsValid {b inputs} (valid : ModernEquations b inputs)
+    (supported : Supported ⟨.postNu63, inputs, Ironwood.proofBytes b⟩) :
+    ∀ c ∈ b.callsWith (Ironwood.encodedRows inputs) (sourceBindingKey inputs b.source.owner.balance),
+      CallValid c := by
+  intro c mem
+  rw [ActionPlan.callsWith, List.mem_cons, List.mem_append] at mem
+  rcases mem with rfl | spends | binding
+  · exact ⟨inputs, rfl, supported, valid.proof⟩
+  · obtain ⟨⟨a,i⟩, hit, rfl⟩ := List.mem_map.mp spends
+    exact valid.spend i a (List.mk_mem_zipIdx_iff_getElem?.mp hit)
+  · rcases List.mem_singleton.mp binding with rfl
+    exact valid.binding
+
+private theorem historicalCallsValid {r c t uses} (valid : HistoricalEquations r c t uses)
+    (supported : Supported ⟨.postNu63, uses.map ActionUse.inputs, t.proof.extract r.view.bytes⟩) :
+    ∀ call ∈ historicalCalls r c t uses, CallValid call := by
+  intro call mem
+  rw [historicalCalls, List.mem_cons, List.mem_append] at mem
+  rcases mem with rfl | spends | binding
+  · exact ⟨uses.map ActionUse.inputs, rfl, supported, valid.proof⟩
+  · obtain ⟨⟨⟨a,sig⟩,i⟩, hit, rfl⟩ := List.mem_map.mp spends
+    have indexed := List.mk_mem_zipIdx_iff_getElem?.mp hit
+    simp only [List.zip, List.getElem?_zipWith] at indexed
+    cases atAction : c.actions[i]? <;> cases atSig : t.actionSigs[i]? <;>
+      simp only [atAction, atSig, Option.some.injEq, Prod.mk.injEq] at indexed
+    · contradiction
+    · contradiction
+    · contradiction
+    · obtain ⟨rfl,rfl⟩ := indexed
+      exact valid.spend i _ _ atAction atSig
+  · rcases List.mem_singleton.mp binding with rfl
+    exact valid.binding
+
+/-- Construct the source inventory before any Action decoder, checker or
+worker runs. This also fixes the binding key to the same typed row vector. -/
+theorem OriginalSource.sourceValid {j} (h : OriginalSource j) : SourceValid j := by
+  cases h with
+  | @old r iron c t anchor uses region tail atAnchor flags count rows span equations =>
+    obtain ⟨_, cv, epks⟩ := oldMatrix atAnchor rows
+    have len := rows.lengths.1
+    have supported : Supported ⟨.postNu63, uses.map ActionUse.inputs, t.proof.extract r.view.bytes⟩ := by
+      refine ⟨rfl, by simpa [len] using count, by simpa [len] using span, ?_⟩
+      intro input mem
+      obtain ⟨u, hit, rfl⟩ := List.mem_map.mp mem
+      obtain ⟨n, atUse⟩ := List.mem_iff_getElem?.mp hit
+      obtain ⟨_,_,_,_,src⟩ := rows.atIndex atUse
+      simp [PublicInputs.CircuitDomain, src.crossAddress]
+    have valid := historicalCallsValid equations supported
+    have layout := oldLayout_of_source region tail atAnchor flags count rows
+    have fold : ActionFold Zcash.Primitives.Pallas.group (c.actions.map (·.cv)) t.balance
+        (sourceBindingKey (uses.map ActionUse.inputs) t.balance) :=
+      ⟨uses.map (·.inputs.cv), cv, by simp [sourceBindingKey, List.map_map, Function.comp_def]⟩
+    cases iron <;>
+      simp only [Bool.false_eq_true, ↓reduceIte] at region <;>
+      exact ⟨_, _, layout,
+        by simpa [MixedShielded.Job.KeyFold, region, tail] using fold,
+        by simpa [MixedShielded.Job.EphemeralMeaning, region] using epks, valid⟩
+  | @modern j b flags inputs atBundle _ atFlags shape count rows epks span equations =>
+    let m : Ironwood.Matrix b flags b.actions (Ironwood.encodedRows inputs) := ⟨inputs, rows, rfl⟩
+    have supported : Supported ⟨.postNu63, inputs, Ironwood.proofBytes b⟩ :=
+      ⟨rfl, rows.length_eq ▸ count, rows.length_eq ▸ span, m.domain⟩
+    have layout := modernLayout_of_source atFlags shape rows
+    refine ⟨_, _, by simpa [SourceArguments.Layout, atBundle] using layout, ?_,
+      by simpa [MixedShielded.Job.EphemeralMeaning, atBundle] using epks,
+      modernCallsValid equations supported⟩
+    simp only [MixedShielded.Job.KeyFold, atBundle]
+    exact ⟨inputs.map (·.cv), (modernMatrix rows).2, rfl⟩
 
 structure ValidAt (m : Meaning) (j : MixedShielded.Job) : Prop where
   encoding : JobEncoding j
@@ -96,6 +249,13 @@ theorem ValidAt.concrete (keys : Option Zcash.Validation.Historical.SaplingGroth
     (native : Meaning) {j} (encoding : JobEncoding j) (valid : SourceValid j) :
     ValidAt (ActionLocal.meaning LocalDecision.check keys native) j :=
   ⟨encoding, valid, .selected keys native encoding.nonSapling⟩
+
+/-- Apply the selected interpretation directly to the independent source
+contract. No compatibility or layout premise is added by the facade. -/
+theorem OriginalSource.selected (keys : Option Zcash.Validation.Historical.SaplingGroth16.Keys)
+    (native : Meaning) {j} (h : OriginalSource j) :
+    ValidAt (ActionLocal.meaning LocalDecision.check keys native) j :=
+  ValidAt.concrete keys native h.encoding h.sourceValid
 
 /-- The same independent equations also supply the non-local source
 inventory used by the source transition, without any checker-success premise. -/
@@ -252,5 +412,41 @@ theorem ValidAt.run {m j} (h : ValidAt m j) (owner : Owner) :
       LocalActionCheck.run LocalDecision.check owner j = .ok (some (x.evidence owner)) := by
   obtain ⟨x, material⟩ := h.realize owner
   exact ⟨x, material, x.run owner⟩
+
+/-- Realize an original source occurrence at the actual individual gate. -/
+theorem OriginalSource.run (keys : Option Zcash.Validation.Historical.SaplingGroth16.Keys)
+    (native : Meaning) {j} (h : OriginalSource j) (owner : Owner) :
+    ∃ x : ActionInput LocalDecision.check j,
+      Material (ActionLocal.meaning LocalDecision.check keys native) j
+        x.prepared.bindingPoint.representation (x.residual owner).calls ∧
+      LocalActionCheck.run LocalDecision.check owner j = .ok (some (x.evidence owner)) :=
+  (h.selected keys native).run owner
+
+-- A mixed V5/V6/V7 source schedule supplies the actual individual gate at
+-- each physical job position, without a manually supplied prepared input.
+example (p : Policy.Prepared) (old5 old6 : MixedShielded.OldRow)
+    (tx5 : Zcash.Transaction.V5.View) (tx6 : Zcash.Transaction.V6.View)
+    (modern : Authorization.Shielded.Job) (native : Meaning) (session : Nat)
+    (h5 : OriginalSource (.old {old5 with view := .v5 tx5, pools := [.orchard]} .orchard))
+    (h6 : OriginalSource (.old {old6 with view := .v6 tx6, pools := [.ironwood]} .ironwood))
+    (h7 : OriginalSource (.modern modern)) :
+    let r5 := {old5 with view := .v5 tx5, pools := [.orchard]}
+    let r6 := {old6 with view := .v6 tx6, pools := [.ironwood]}
+    let plan : MixedShielded.Plan := ⟨p, [.old r5, .old r6, .modern [modern]]⟩
+    ∀ (i : Nat) j, (MixedShielded.jobs plan)[i]? = some j →
+      ∃ x : ActionInput LocalDecision.check j,
+        let owner := LocalSaplingCheck.owner session p i
+        LocalActionCheck.run LocalDecision.check owner j = .ok (some (x.evidence owner)) := by
+  intro r5 r6 plan i j hit
+  have mem : j ∈ ([.old r5 .orchard, .old r6 .ironwood, .modern modern] : List MixedShielded.Job) :=
+    List.mem_of_getElem? hit
+  have source : OriginalSource j := by
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
+    rcases mem with rfl | rfl | rfl
+    · exact h5
+    · exact h6
+    · exact h7
+  obtain ⟨x, _, actual⟩ := source.run none native (LocalSaplingCheck.owner session p i)
+  exact ⟨x, actual⟩
 
 end Zcash.Runtime.NU8SourceAction
