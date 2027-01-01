@@ -59,6 +59,24 @@ private def checkCapacity : IO Unit := do
       throw (IO.userError "tree response lost its request or result")
   | _ => throw (IO.userError "healthy tree command failed")
 
+private def checkLastJob : IO Unit := do
+  let note ← Backend.create ""
+  let sapling ← Backend.createSapling ""
+  let last := Wire.jobBound - 1
+  note.nextJob.set last
+  sapling.nextJob.set last
+  for tree in [note, sapling] do
+    let issued ← tree.allocateJob
+    unless issued.toOption == some last && (← tree.activeJob.get) == some last do
+      throw (IO.userError "the final tree identifier was not allocated and activated")
+  for tree in [note, sapling] do
+    match ← tree.allocateJob with
+    | .error .requestLimit =>
+      unless (← tree.nextJob.get) == Wire.jobBound && (← tree.activeJob.get).isNone do
+        throw (IO.userError "tree exhaustion changed the clock or kept its last job active")
+    | _ => throw (IO.userError "tree allocation did not refuse after the final identifier")
+
+#eval checkLastJob
 #eval checkCapacity
 
 end Tests.NoteTreeCapacity

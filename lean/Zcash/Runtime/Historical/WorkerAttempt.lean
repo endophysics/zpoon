@@ -144,11 +144,14 @@ def LocalSource (p : Interpreters) (providers : Providers) (equihash replay : Bo
   Nonempty (LocalPlan p providers equihash replay parent x after)
 
 /-- Only ready can issue. After issuance the cursor points at the tail; it
-cannot become ready again until the exact checked row is acknowledged. -/
+cannot become ready again until the exact checked row is acknowledged.
+The full-local branch worker reserves its tree identifiers between
+`prepared` and `allocated`, before creating the capture cells. -/
 inductive LocalPhase where
   | ready
   | issued (input : Candidate)
   | prepared (input : Candidate)
+  | allocated (input : Candidate)
   | inspected (input : Candidate)
   | checked (input : Candidate)
 
