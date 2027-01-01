@@ -66,9 +66,9 @@ private def recording (p : ProbeProviders) (capture : IO.Ref Capture) (last : Na
       else if kind == "wrong-result" then {p with scriptChallenge := some kind} else p
     return ← attemptWith provider.toProviders (if kind == "resource" then last else last + 1) realize p.localSprout p.policy work x
 
-private def pendingEvidence (p : ProbeProviders) (saved : Pending) : List (String × Document) :=
-  [("owner", value saved.generation), ("sourceHex", hex saved.source.raw),
-    ("receivedAt", value saved.source.receivedAt), ("jobs", Protocol.encodeJobsDocument (p.toProviders.wireJobs saved.jobs))]
+private def pendingSeries (p : ProbeProviders) (saved : Pending) : List (String × Report.Series) :=
+  [("owner", Report.Series.value saved.generation), ("sourceHex", Report.Series.hex saved.source.raw),
+    ("receivedAt", Report.Series.value saved.source.receivedAt), ("jobs", Report.Series.arrayList (p.toProviders.wireJobs saved.jobs) Protocol.jobSeries)]
 
 private def signatureObservations (mode : JoinSplitPlan.LocalSignatureMode) (accepted : MixedBlockValidation.Accepted) :
     Document := array fun emit => do
@@ -97,7 +97,7 @@ private def observation (p : ProbeProviders) (snapshot : State → IO Document) 
     | none => pure null
     | some saved => do
       let parent ← snapshot saved.parent
-      pure <| object (pendingEvidence p saved ++
+      pure <| object ((pendingSeries p saved).map (fun r => (r.1, r.2.document)) ++
         [("current", value (current c saved saved.generation saved.source)), ("parent", parent)])
   let signatureFields := match p.joinSplitSignatures with
     | none => []
@@ -343,7 +343,8 @@ controller and outcome, not from operation-specific observations. -/
   fun write => do
     let extra ← body
     object (uniqueFields (extra ++ [
-      ("status", value o.status), ("progress", value o.progress), ("generation", value generation),
+      ("status", (Report.Series.value o.status).document), ("progress", (Report.Series.value o.progress).document),
+      ("generation", (Report.Series.value generation).document),
       ("publication", publication), ("attempts", attempts), ("diagnostics", diagnostics)])) write
 
 /-- The state cells and publication document prepared for the *same* actor
@@ -377,17 +378,20 @@ The latest undelivered outcome is retained independently of subsequent reports. 
       pure false
   ref.set (actor.delivered o complete)
 
-private def modeDocument (p : ProbeProviders) : Document :=
-  object (fields (stateFields p.state ++ JoinSplitProofs.fields p.sproutGroth16.mode) ++ [
-    ("hash", value (if p.localHash then "local" else "native")),
-    ("script", value p.script.name), ("action", value p.action.mode.name),
-    ("localSapling", value p.localSapling.isSome), ("localSprout", value p.localSprout),
-    ("joinSplitSignatures", value (p.joinSplitSignatures.map JoinSplitSignatures.name))])
+private def seriesFields (rows : List (String × Json)) : List (String × Report.Series) :=
+  rows.map fun (name, row) => (name, Report.Series.json row)
+
+private def modeSeries (p : ProbeProviders) : Report.Series :=
+  Report.Series.object (seriesFields (stateFields p.state ++ JoinSplitProofs.fields p.sproutGroth16.mode) ++ [
+    ("hash", Report.Series.value (if p.localHash then "local" else "native")),
+    ("script", Report.Series.value p.script.name), ("action", Report.Series.value p.action.mode.name),
+    ("localSapling", Report.Series.value p.localSapling.isSome), ("localSprout", Report.Series.value p.localSprout),
+    ("joinSplitSignatures", Report.Series.value (p.joinSplitSignatures.map JoinSplitSignatures.name))])
 
 private def decisionEvidence (o : Report.Outcome) (c : Controller) (reason : String)
-    (extra : List (String × Document) := []) : Document :=
-  object (fields (outcomeFields o) ++ [("kind", value "decision"), ("reason", value reason),
-    ("selected", identity o.invocation c)] ++ extra)
+    (extra : List (String × Report.Series) := []) : Document :=
+  (Report.Series.object (seriesFields (outcomeFields o) ++ [("kind", Report.Series.value "decision"), ("reason", Report.Series.value reason),
+    ("selected", WorkerPublication.identitySeries o.invocation c)] ++ extra)).document
 
 /-- Decide whether this exact private selection result needs a mandatory
 decision row before the actor can retain the updated book. -/
@@ -400,7 +404,7 @@ decision row before the actor can retain the updated book. -/
   let changed := proposed.generation != before.generation || (op == some "workOpen" && step.next.isSome) ||
     revision != (selection.map (·.book.revision)).getD 0 || op == some "workPlan"
   if changed then some (decisionEvidence (outcome status step.progress step.committed) proposed
-    ((step.failure.map code).getD status) [("revision", value revision), ("rank", value step.rank)]) else none
+    ((step.failure.map code).getD status) [("revision", Report.Series.value revision), ("rank", Report.Series.value step.rank)]) else none
 
 public structure SelectedInstall where
   controller : Controller
@@ -475,7 +479,7 @@ private def saveSubmission (persist : Document → IO Bool) (context : AttemptCo
     (owner : Option Nat) (input : Candidate) : IO Bool := do
   let identity := [("kind", value "submission"), ("invocation", value context.invocation),
     ("operation", value context.operation), ("owner", value context.owner), ("pendingOwner", value owner),
-    ("mode", context.mode), ("parent", hash c.active.state.tip), ("receivedAt", value input.source.receivedAt)]
+    ("mode", context.mode.document), ("parent", hash c.active.state.tip), ("receivedAt", value input.source.receivedAt)]
   let saved ← persist (object (identity ++ [("sourceHex", hex input.source.raw),
     ("supplied", Protocol.encodeReceiptsDocument input.receipts)]))
   unless saved do
@@ -522,7 +526,7 @@ private def runCommand (svc : Service) (ref : IO.Ref Actor) (invocation width : 
   Report.withAttempts (optionalBytes := 0) fun spool => do
     let failed ← IO.mkRef false
     let failedAttempt ← IO.mkRef none
-    let context : AttemptContext := ⟨invocation, owner, op, modeDocument p, failedAttempt⟩
+    let context : AttemptContext := ⟨invocation, owner, op, modeSeries p, failedAttempt⟩
     let observeFailure : IO (List (String × Document)) := do
       return (← failedAttempt.get).toList.map ("spoolFailure", ·)
     let wrap := persistAttempt context spool failed
@@ -556,8 +560,8 @@ private def runCommand (svc : Service) (ref : IO.Ref Actor) (invocation width : 
     let changed := result.published.generation != c.generation ||
       op == some "prepare" || op == some "resume" || op == some "deliver"
     let (result, saved) ← sealDecision persist c result changed fun _ =>
-      let preparation := (pending.map fun item => object (pendingEvidence p item)).getD null
-      let captured := (log.plan.map fun item => object (pendingEvidence p item)).getD null
+      let preparation := (pending.map fun item => Report.Series.object (pendingSeries p item)).getD (Report.Series.text "null")
+      let captured := (log.plan.map fun item => Report.Series.object (pendingSeries p item)).getD (Report.Series.text "null")
       decisionEvidence (outcome status result.progress committed) result.published
         ((result.failure.map code).getD "ok") [("pending", preparation), ("captured", captured)]
     let (pending, status, log) ← if saved then pure (pending, status, log)

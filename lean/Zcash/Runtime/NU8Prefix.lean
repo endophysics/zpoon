@@ -179,7 +179,7 @@ private def typedEntry (entry : OutPoint × Coins.Coin) : Document :=
     ("version", value coin.version), ("creator", value coin.creator)]
 
 private def withEntries (r : Replay) (s : State) (coinCount : Nat)
-    (coins : ((OutPoint × Utxo) → IO Unit) → IO Unit)
+    (coins : BranchProbe.CoinSource)
     (entries : Document) (fdldf : Int) : Document :=
   object [("historical",BranchProbe.historicalDocument r.initial r.consensus s coinCount coins),("entries",entries),("fdldf",value fdldf),
     ("decision",value "decision:nu8-conformance-2026-12-21"),
@@ -189,7 +189,7 @@ private def withEntries (r : Replay) (s : State) (coinCount : Nat)
 no encoded copy of a spent script are needed to observe either phase. -/
 def observe (r : Replay) : Acceptance.RetainedCore.Phase → Document
   | .historical s =>
-    withEntries r s s.utxos.size (fun emit => do for entry in s.utxos do emit entry)
+    withEntries r s s.utxos.size (BranchProbe.coinsOf s)
       (array fun emit => do for (k,u) in s.utxos do emit (typedEntry (k,Coins.embedLegacy u))) 0
   | .modern s =>
     let historicalView : State := {
@@ -200,10 +200,10 @@ def observe (r : Replay) : Acceptance.RetainedCore.Phase → Document
       nsmValueBalance := s.nsmValueBalance, «prefix» := s.prefix }
     let count := s.entries.foldl (fun n (_,c) => match c.payload with
       | .legacy _ => n + 1 | .pq _ => n) 0
-    withEntries r historicalView count (fun emit => do
-      for (k,c) in s.entries do
-        if let .legacy o := c.payload then
-          emit (k,⟨c.point,⟨o.value,o.scriptPubKey⟩,c.created,c.coinbase,c.version⟩))
+    withEntries r historicalView count (BranchProbe.coinsFrom s.entries fun (k,c) =>
+      match c.payload with
+      | .legacy o => some (k,⟨c.point,⟨o.value,o.scriptPubKey⟩,c.created,c.coinbase,c.version⟩)
+      | .pq _ => none)
       (array fun emit => do for entry in s.entries do emit (typedEntry entry)) s.fdldf
 
 end Zcash.Runtime.NU8Prefix

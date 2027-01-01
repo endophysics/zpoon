@@ -2,7 +2,7 @@ module
 
 public import Zcash.Chain.Historical.SelectionExec
 public import Zcash.Runtime.LegacyIdentity.Sha256
-public import Zcash.Runtime.Report
+public import Zcash.Runtime.ReportSeries
 import Zcash.Runtime.Historical.Ironwood
 import Zcash.Runtime.Historical.BranchDiagnostics
 
@@ -29,11 +29,11 @@ private def policy (j : Json) : Except String Limits := do
 
 def label (status : Status) := ((reprStr status).splitOn ".").getLast!
 
-private def describe (s : Book) (t : Tip) : Document := object [
-  ("rank", value t.rank), ("height", value t.path.state.height),
-  ("tip", value t.path.state.tip.displayHex), ("work", value (toString (score t))),
-  ("cut", value (cut s.current.active t.path)),
-  ("status", value (label (assess s.limits s.current.active t.path)))]
+private def describe (s : Book) (t : Tip) : Series := Series.object [
+  ("rank", Series.value t.rank), ("height", Series.value t.path.state.height),
+  ("tip", Series.value t.path.state.tip.displayHex), ("work", Series.value (toString (score t))),
+  ("cut", Series.value (cut s.current.active t.path)),
+  ("status", Series.value (label (assess s.limits s.current.active t.path)))]
 
 private def failureDetail (e : Branch.Failure) : Document :=
   let (stage, reason) := match e with
@@ -85,14 +85,14 @@ structure Transition where
 def observation (snapshot : Zcash.Validation.Historical.State → IO Document)
     (s : Book) (step : Transition) (full : Bool) (spoolFailed : Bool) : IO (List (String × Document)) := do
   let active := s.current.active.state
-  let state ← if full then snapshot active else pure (text "null")
-  let checked := if full then array (fun emit => do for tip in s.tips do emit (describe s tip))
-                 else text "null"
-  return [("status", value (if spoolFailed then "report" else label step.status)), ("rank", value step.rank),
-    ("generation", value s.current.generation), ("revision", value s.revision),
-    ("height", value active.height), ("tip", value active.tip.displayHex),
-    ("work", value (toString active.chainWork)), ("progress", value step.progress),
-    ("checked", checked), ("state", state)] ++
+  let state ← if full then snapshot active else pure (Series.text "null").document
+  let checked := if full then Series.arrayList s.tips (describe s) else Series.text "null"
+  let scalars := [("status", Series.value (if spoolFailed then "report" else label step.status)), ("rank", Series.value step.rank),
+    ("generation", Series.value s.current.generation), ("revision", Series.value s.revision),
+    ("height", Series.value active.height), ("tip", Series.value active.tip.displayHex),
+    ("work", Series.value (toString active.chainWork)), ("progress", Series.value step.progress),
+    ("checked", checked)]
+  return scalars.map (fun entry => (entry.1,entry.2.document)) ++ [("state", state)] ++
     (if spoolFailed then [("failure", object [("stage", value "report"), ("reason", value "spool")])]
      else step.failure.toList.map (fun failure => ("failure", failureDetail failure)))
 

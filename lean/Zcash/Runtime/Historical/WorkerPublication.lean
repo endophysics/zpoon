@@ -17,7 +17,7 @@ structure AttemptContext where
   invocation : Nat
   owner : List Nat
   operation : Option String
-  mode : Document
+  mode : Series
   failedAttempt : IO.Ref (Option Document)
 
 /-- The spool is monotone: a torn append invalidates further writes for this
@@ -29,24 +29,28 @@ def persistPublication (spool : Attempts) (spoolFailed : IO.Ref Bool) (body : Do
   return saved
 
 private def attemptIdentity (context : AttemptContext) (c : Controller) (input : Candidate) :
-    List (String × Document) :=
-  [("invocation", value context.invocation), ("owner", value context.owner), ("operation", value context.operation),
-    ("mode", context.mode), ("generation", value c.generation), ("parent", value c.active.state.tip.displayHex),
-    ("height", value (c.active.state.height + 1)), ("profile", value c.active.state.profile.profileId),
-    ("profileSha256", value c.active.state.profile.profileSha256), ("receivedAt", value input.source.receivedAt)]
+    List (String × Series) :=
+  [("invocation", Series.value context.invocation), ("owner", Series.value context.owner), ("operation", Series.value context.operation),
+    ("mode", context.mode), ("generation", Series.value c.generation), ("parent", Series.value c.active.state.tip.displayHex),
+    ("height", Series.value (c.active.state.height + 1)), ("profile", Series.value c.active.state.profile.profileId),
+    ("profileSha256", Series.value c.active.state.profile.profileSha256), ("receivedAt", Series.value input.source.receivedAt)]
 
 /-- Record authorization against the exact entered parent, original bytes,
 received time and caller receipts. A successful row contains both the exact
 finisher receipts and the local authorizations absent from that schedule. -/
+@[no_expose] def attemptSeries (context : AttemptContext) (c : Controller) (input : Candidate)
+    (answer : Except Failure (Checked c input)) : Series :=
+  let (status, reason, normalized, localAuthorization) := match answer with
+    | .error e => ("refused", code e, Series.text "null", Series.text "null")
+    | .ok ok => ("checked", "ok", Protocol.receiptsSeries ok.result.receipts,
+        localAuthorizationSeries ok)
+  Series.object (attemptIdentity context c input ++ [("kind", Series.value "attempt"), ("sourceHex", Series.hex input.source.raw),
+    ("supplied", Protocol.receiptsSeries input.receipts), ("normalized", normalized),
+    ("localAuthorization", localAuthorization), ("status", Series.value status), ("reason", Series.value reason)])
+
 @[no_expose] def attemptDocument (context : AttemptContext) (c : Controller) (input : Candidate)
     (answer : Except Failure (Checked c input)) : Document :=
-  let (status, reason, normalized, localAuthorization) := match answer with
-    | .error e => ("refused", code e, text "null", text "null")
-    | .ok ok => ("checked", "ok", Protocol.encodeReceiptsDocument ok.result.receipts,
-        localAuthorizationDocument ok)
-  object (attemptIdentity context c input ++ [("kind", value "attempt"), ("sourceHex", hex input.source.raw),
-    ("supplied", Protocol.encodeReceiptsDocument input.receipts), ("normalized", normalized),
-    ("localAuthorization", localAuthorization), ("status", value status), ("reason", value reason)])
+  (attemptSeries context c input answer).document
 
 /-- The wrapper cannot return the checker's successful result before its
 mandatory record is acknowledged. On spool failure retain small identifying
@@ -55,7 +59,7 @@ metadata only; it is not replayable evidence and never licenses publication. -/
     (check : Checker IO) : Checker IO := fun c input => do
   let answer ← check c input
   if ← persistPublication spool spoolFailed (attemptDocument context c input answer) then return answer
-  context.failedAttempt.set (some (object (attemptIdentity context c input ++
+  context.failedAttempt.set (some (object ((attemptIdentity context c input).map (fun r => (r.1,r.2.document)) ++
     [("incomplete", value "spool"), ("sourceBytes", value input.source.raw.size),
      ("reason", value (match answer with | .error e => code e | .ok _ => "checked"))])))
   return .error .resource
@@ -88,9 +92,11 @@ def rollback (before proposed : Controller) : Controller :=
 
 /-- A mandatory publication record is prepared only for the already chosen
 controller. Report transport can neither substitute it nor rerun validation. -/
-def identity (invocation : Nat) (c : Controller) : Document :=
-  object [("invocation", value invocation), ("generation", value c.generation),
-    ("height", value c.active.state.height), ("tip", value c.active.state.tip.displayHex),
-    ("head", value (c.active.records.head?.map Edge.issued))]
+def identitySeries (invocation : Nat) (c : Controller) : Series :=
+  Series.object [("invocation", Series.value invocation), ("generation", Series.value c.generation),
+    ("height", Series.value c.active.state.height), ("tip", Series.value c.active.state.tip.displayHex),
+    ("head", Series.value (c.active.records.head?.map Edge.issued))]
+
+def identity (invocation : Nat) (c : Controller) : Document := (identitySeries invocation c).document
 
 end Zcash.Runtime.Historical.BranchProbe.WorkerPublication

@@ -184,8 +184,8 @@ def Attempts.recordMandatory (a : Attempts) (body : Document) : IO Bool := do
 def emptyAttempts : Document := text "[]"
 
 private def diagnosticFields (s : AttemptStats) : Document :=
-  object [("retained",value s.retained),("dropped",value s.dropped),
-    ("retainedBytes",value s.retainedBytes),("spoolBytes",value s.bytes)]
+  object [("retained",text (toJson s.retained).compress),("dropped",text (toJson s.dropped).compress),
+    ("retainedBytes",text (toJson s.retainedBytes).compress),("spoolBytes",text (toJson s.bytes).compress)]
 
 def emptyDiagnostics : Document := diagnosticFields {}
 
