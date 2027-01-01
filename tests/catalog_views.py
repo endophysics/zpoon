@@ -754,7 +754,7 @@ class CatalogViews(unittest.TestCase):
         self.assertIn("TimingInput", timing_scope)
         self.assertNotIn("historical full transaction", timing_scope.lower())
 
-    def test_public_experimental_reservation_is_an_open_exact_provision(self) -> None:
+    def test_public_experimental_reservation_is_contextual_agreement_not_a_codec_verdict(self) -> None:
         suffix = "transaction:public-experimental-reservation"
         selected = catalog.semantic_inventory.view(
             self.catalog, catalog.view(self.catalog, obligation=f"obligation:{suffix}"),
@@ -766,14 +766,67 @@ class CatalogViews(unittest.TestCase):
         self.assertEqual(provision["digest"], "2073380ed71f215f7c7c4e036069e4b44e5aa189321990e4edd5d9e003e594a0")
         self.assertIn("Public Mainnet", obligation["normative_scope"])
         self.assertIn("Testnet", obligation["normative_scope"])
-        self.assertEqual(obligation["support"], "unknown")
-        self.assertEqual(obligation["definition_status"]["kind"], "missing")
+        self.assertEqual(obligation["support"], "partial")
         operation, = selected["operations"]
         self.assertEqual(operation["id"], f"operation:{suffix}")
-        self.assertEqual(operation["execution"]["lean"], [])
+        for direction in ("forward", "converse"):
+            proof, = operation["refinement"][direction]["claims"]
+            self.assertTrue(proof["declaration"].endswith(".operational_format_iff_protocol_of_agreement"))
+            self.assertEqual(proof["role"]["executable_predicates"],
+                             ["Zcash.Validation.Historical.validTransactionFormat"])
+            self.assertIn("Zcash.Validation.Historical.ExperimentalReservation.SourceExperimentalReservationAgreement",
+                          proof["role"]["source_predicates"])
         self.assertEqual(operation["execution"]["native"], [])
-        self.assertFalse(any(row["claims"] for row in operation["refinement"].values()))
-        self.assertEqual(operation["properties"], [])
+
+    def test_zip213_queries_separate_shape_maturity_and_era_specific_recovery(self) -> None:
+        source = "source:zip:zip-0213-rst"
+        picked = {}
+        for era in ("Blossom", "Heartwood", "NU5", "NU6.3"):
+            query = catalog.view(self.catalog, source=source, upgrade=era)
+            picked[era] = {row["id"]: row for row in query["operations"]}
+        sapling = "operation:sapling:local-coinbase-recovery"
+        orchard = "operation:orchard:local-coinbase-recovery"
+        ironwood = "operation:ironwood:local-coinbase-recovery"
+        self.assertNotIn(sapling, picked["Blossom"])
+        self.assertIn(sapling, picked["Heartwood"])
+        self.assertIn(orchard, picked["NU5"])
+        self.assertNotIn(orchard, picked["NU6.3"])
+        self.assertNotIn(ironwood, picked["NU5"])
+        self.assertIn(ironwood, picked["NU6.3"])
+        selected = catalog.semantic_inventory.view(self.catalog, catalog.view(self.catalog, source=source, upgrade="NU5"))
+        operations = {row["id"]: row for row in selected["operations"]}
+        admission = operations["operation:transaction:historical-coinbase-shielded-admission"]
+        self.assertFalse(admission["refinement"]["converse"]["claims"])
+        self.assertIn("obligation:zip213:coinbase-shielded-component-constraints", admission["obligations"])
+        spend = operations["operation:transparent:historical-coinbase-spend"]
+        self.assertIn("obligation:zip213:transparent-coinbase-spend-shielding", spend["obligations"])
+        self.assertIn("obligation:transparent:coinbase-transparent-output-maturity", spend["obligations"])
+        recovery, = operations[orchard]["refinement"]["converse"]["claims"]
+        self.assertTrue(recovery["declaration"].endswith(".LocalOrchardRecovery.produce_complete"))
+
+    def test_final_catalog_scopes_typed_readback_and_verifier_refinement(self) -> None:
+        view = catalog.semantic_inventory.view(self.catalog, catalog.view(self.catalog))
+        operations = {row["id"]: row for row in view["operations"]}
+        typed = operations["operation:validation:experimental-nu8-typed-session"]
+        self.assertFalse(typed["refinement"]["converse"]["claims"])
+        names = {claim["declaration"] for claim in typed["refinement"]["forward"]["claims"]}
+        self.assertIn("Zcash.Validator.NU8Worker.validate_return", names)
+        self.assertIn("Zcash.Validator.NU8Worker.install_return", names)
+        worker = operations["operation:validation:experimental-nu8-selected-worker-entrance"]
+        edge, = [claim for claim in worker["refinement"]["converse"]["claims"]
+                 if claim["declaration"] == "Zcash.Validator.NU8.Proofs.edge_complete"]
+        self.assertEqual(edge["role"]["executable_predicates"],
+                         ["Zcash.Runtime.NU8AttemptCapacity.observedWorker"])
+        action = operations["operation:orchard:experimental-nu8-source-action-realization"]
+        self.assertIn("Zcash.Runtime.NU8SourceAction.trailing_proof_invalid",
+                      {claim["declaration"] for claim in action["properties"]})
+        phgr = operations["operation:primitives:phgr-final-reduction"]
+        verdict, = [proof for proof in phgr["refinement"]["forward"]["claims"]
+                    if proof["declaration"].endswith(".checkProof_eq_reference")]
+        self.assertEqual(verdict["role"]["source_predicates"],
+                         ["Zcash.Primitives.PHGR.checkProofReference"])
+        self.assertEqual(verdict["role"]["executable_predicates"],
+                         ["Zcash.Primitives.PHGR.checkProof"])
 
     def test_nu7_component_equivalences_have_both_scoped_directions(self) -> None:
         inventory = catalog.semantic_inventory.view(

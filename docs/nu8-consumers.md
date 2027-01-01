@@ -45,6 +45,23 @@ bound does not include local curve arithmetic.
 
 ## One selection from genesis through activation
 
+The [typed API](public-api.md#typed-experimental-validator) offers a separate
+source-to-execution direction. `Proofs.ofSourceRows` uses independent original
+Sapling and Action equations, including the selected message, encoding and
+proof revision. `realize` produces the selected evidence; `edge_complete`
+produces the actual observed result. `runWorker_original_complete` and
+`selector_worker_concrete_source_session` consume the checked deployment,
+original historical prefix and finite command sources, including refusals.
+Their operating hypotheses describe reached IO turns, not successful loops.
+Use `selector_worker_concrete_recorded_source_session` for a live batch owner.
+
+`individualMoney` uses deterministic evidence. `settlementFromCut` and
+`settledMoney` keep the actual returned controller, ancestry and cumulative
+debit record. Monetary soundness on conditional paths still requires the
+opening laws, live entropy/owner conditions and exclusion or a bound on the
+relevant bad events. Valid member acceptance alone needs no such exclusion.
+Published amounts are not private inventory disclosures.
+
 ```sh
 nu8_acceptance --local-validator GENESIS.raw PROFILE --signature-deployment modern ADVANCES
 nu8_selection --local-validator GENESIS.raw PROFILE --signature-deployment modern REPLAY CUT

@@ -99,6 +99,40 @@ its session from a successful publication. See [the retained selection
 conditions](nu8-consumers.md#opt-in-ironwood-spendauth-batching). These
 proof clients do not run the worker campaigns.
 
+## Typed experimental validator
+
+Import `Zcash.Validator.NU8` deliberately. The
+[external client](../examples/downstream/NU8Validator.lean) opts in to
+`Zcash.Validator.NU8.Proofs` for source-to-worker results. Neither promotes
+experimental rules or the formal verifier to `import Zcash`.
+
+* `openGenesis` takes the original deployment bytes, execution policy, limits
+  and raw genesis. The pinned H600 overlay is explicit. Legacy and modern
+  signature rules are not interchangeable. Use `.local` for receipt-free
+  validation. Only hybrid PHGR can consume external proof receipts (`phgrJobs`).
+  A missing anchor is not research mode.
+* `current`, `receive`, `receiveAfter`, `refresh` and `validate` keep the source
+  and parent attached to the live owner. `nominate` returns a ticket for the
+  eligible retained winner, not a publication. `install` rechecks its suffix;
+  use the returned `installed` state, `committed`, refusal and progress. Retry
+  with a fresh nomination. `Publication.deliver` records output failure without
+  changing the decision. `observe` reads the installed state and accounting.
+* `checkpoint` moves a live session into a single-use `openCut` capability.
+  Old tickets and submissions cannot be resurrected by a rewind or by moving
+  back to equal bytes. Close the handle or unused cut. This is process-local,
+  not durable storage or fork choice over unseen blocks.
+* Individual validation is the default. A `BatchBudget` belongs to the live
+  session. `setAuthorization` does not replenish it. Failed work, retry and
+  strict audit can each cost credit. Audit of a later suffix does not certify
+  earlier conditional ancestors. Separate malformed input, unsupported policy,
+  quota, rejection, stale ownership and operational error from delivery status.
+
+The facade and stream selector use the same recorded `Selection.completeM`
+and `Selection.publishM` calls. `NU8Worker.validate_return` and `install_return`
+connect the typed decisions to those calls; `install_delivered` covers output.
+For the converse direction use [source sessions](nu8-consumers.md#one-selection-from-genesis-through-activation)
+and [operating conditions](nu8-resources.md#capacity-on-the-streamed-workers).
+
 ## Route assurance
 
 Read each row as a conditional claim about the named route, not a claim

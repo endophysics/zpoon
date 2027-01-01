@@ -6,6 +6,16 @@ Neither changes block validity, provider deadlines, fork choice or deployment re
 
 ## Capacity on the streamed workers
 
+For local source completeness the schedule determines the selected work and
+record demand, including reached unsuccessful attempts. The host supplies
+capacity coverage, identifier room, actual read/write and append turns,
+reference/worker-pool service and, for batching, admitted entropy and a live
+funded owner. Supply these only at reached occurrences. Neither a ready-made
+positive response trace nor a successful selector frame is a resource bound.
+The full local route has no external consensus-verdict jobs. Hybrid PHGR and
+comparison providers have different obligations. See the
+[original-session client](../examples/downstream/NU8Validator.lean).
+
 `Zcash.Runtime.NU8ReturnedSelection` connects the recorded selector to
 publication on the served worker. For the [unified selection](nu8-consumers.md#one-selection-from-genesis-through-activation),
 price the original prefix, new suffix, concrete digest and proof work,

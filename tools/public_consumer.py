@@ -281,7 +281,7 @@ def _scan(source: Path, package: Path, *, client_module: str = "PublicClient",
             if namespace in RETIRED_MODULES:
                 raise ValueError(f"retired dependency in consumer closure: {dependency}")
             forbidden = ("Tests", "Zcash.Meta")
-            if not (runtime_bridges and (name.startswith("Zcash.Runtime.") or
+            if not (runtime_bridges and (name in runtime_bridges or name.startswith("Zcash.Runtime.") or
                     (name == client_module and dependency in runtime_bridges))):
                 forbidden += ("Zcash.Runtime",)
             if any(dependency == prefix or dependency.startswith(prefix + ".") for prefix in forbidden):
@@ -619,7 +619,9 @@ def local_targets(client: Path) -> tuple[str, ...]:
 def scan_target(source: Path, package: Path, target: str) -> dict:
     module, boundary = _PUBLIC_TARGETS.get(target, (target, ()))
     legacy = _PUBLIC_LEGACY_PROOFS.get(target, LEGACY_PROOF_CLIENTS.get(target))
-    if legacy and legacy.startswith("Zcash.Runtime."):
+    if legacy == "Zcash.Validator.NU8.Proofs":
+        bridges = frozenset((legacy, "Zcash.Validator.NU8", "Zcash.Validator.NU8Core", "Zcash.Validator.NU8Worker"))
+    elif legacy and legacy.startswith("Zcash.Runtime."):
         bridges = frozenset((legacy,))
     else:
         bridges = frozenset(name for name, _ in _PUBLICATION_IMPORTS.get(target, ())
@@ -668,7 +670,8 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
                 imported = edge["module"]
                 if imported.startswith(experimental) and not (parent == module and imported in bridges):
                     raise ValueError(f"{module} imported outside its experimental bridge: {parent} -> {imported}")
-    elif target not in _PUBLICATION_IMPORTS and target not in ("V7Lifecycle", "NU8MonetaryPublication", "NU8Capacity") and (
+    elif target not in _PUBLICATION_IMPORTS and target not in ("V7Lifecycle", "NU8MonetaryPublication", "NU8Capacity",
+                                                               "NU8Validator") and (
             target in _PUBLIC_TARGETS or target in _PUBLIC_LEGACY_PROOFS or target in LEGACY_PROOF_CLIENTS
             or target in _HISTORICAL_PROOFS) and any(name.startswith(experimental) for name in nodes):
         raise ValueError(f"stable client imported experimental modules: {target}")

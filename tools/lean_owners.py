@@ -28,6 +28,9 @@ PALLAS_PORT = frozenset({
     'CompElliptic.Isogenies.Homomorphism', 'CompElliptic.Isogenies.VeluCertificates',
 })
 IRONWOOD_LEGACY = frozenset({
+    'Zcash.Runtime.Historical.LocalOriginalGatesAction',
+    'Zcash.Runtime.Historical.LocalOriginalGatesActionCodec',
+    'Zcash.Runtime.Historical.LocalOriginalGatesActionProof',
     'Zcash.Primitives.Ironwood', 'Zcash.Primitives.Ironwood.Verifier',
     'Zcash.Primitives.Ironwood.Invocation', 'Zcash.Primitives.Ironwood.Wire',
     'Zcash.Primitives.Ironwood.Transport', 'Zcash.Primitives.Ironwood.PostNu63',
@@ -59,9 +62,29 @@ IRONWOOD_LEGACY_WORKERS = frozenset({
     'Zcash.Runtime.Historical.RedJubjub.Main',
     'Zcash.Runtime.Historical.LocalAcceptanceIO',
     'Zcash.Runtime.NU8AcceptanceProbe', 'Zcash.Runtime.NU8SelectionMain',
+    'Zcash.Validator.NU8',
 })
 IRONWOOD_META = 'Zcash.Meta.IronwoodAudit'
 NU8_IRONWOOD_LEGACY = frozenset({
+    'Zcash.Runtime.NU8AcceptanceSessionOriginal',
+    'Zcash.Runtime.NU8SelectionSessionConcrete',
+    'Zcash.Runtime.NU8SelectionSessionLocal',
+    'Zcash.Runtime.NU8SelectionSessionStartup',
+    'Zcash.Runtime.NU8SessionMoney',
+    'Zcash.Runtime.NU8SessionMoneyRecorded',
+    'Zcash.Runtime.NU8SessionMoneySelected',
+    'Zcash.Runtime.NU8SessionMoneySelectedOwner',
+    'Zcash.Runtime.NU8SourceAction',
+    'Zcash.Runtime.NU8SourceActionConsumption',
+    'Zcash.Runtime.NU8SourceHistorical',
+    'Zcash.Runtime.NU8SourceHistoricalAction',
+    'Zcash.Runtime.NU8SourceHistoricalDelivery',
+    'Zcash.Runtime.NU8SourceHistoricalFinish',
+    'Zcash.Runtime.NU8SourceHistoricalStartup',
+    'Zcash.Runtime.NU8SourceHistoricalStartupOriginal',
+    'Zcash.Runtime.NU8SourceOpening',
+    'Zcash.Runtime.NU8SourceSupplyConcrete',
+    'Zcash.Validator.NU8.Proofs',
     'Zcash.Experimental.NU8.Authorization.Shielded.Ironwood.Formal',
     'Zcash.Experimental.NU8.Authorization.Shielded.Ironwood.Knowledge',
     'Zcash.Experimental.NU8.Acceptance.Lifecycle',
@@ -75,6 +98,7 @@ NU8_IRONWOOD_LEGACY = frozenset({
     'Zcash.Experimental.NU8.Acceptance.Ironwood',
 })
 LEGACY_PROOF_CLIENTS = {
+    'NU8Validator': 'Zcash.Validator.NU8.Proofs',
     'NativeScriptCapacity': 'Zcash.Runtime.Historical.ScriptTraceCapacity',
     'LocalStatePublication': 'Zcash.Runtime.Historical.StateRecoveryPublication',
     'HistoricalPoseidon': 'Zcash.Chain.Historical.Ironwood.Poseidon',
