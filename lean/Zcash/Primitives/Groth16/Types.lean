@@ -2,6 +2,7 @@ module
 
 public import Zcash.Pools.Sapling.CircuitInputs
 public import Zcash.Primitives.EthLib.Cryptography.Bls.Compress
+public import Zcash.Primitives.Groth16.Errors
 
 @[expose] public section
 
@@ -25,10 +26,6 @@ structure VerifyingKey where
   delta : G2
   ic : List G1
 
-inductive DecodeError where
-  | proofLength | keyLength | icLength
-  | invalidG1 | invalidG2 | infinity | subgroup
-  deriving Repr, DecidableEq
 
 /-- The parameter prefix ends after six uncompressed points, a big-endian
     u32 count, and exactly `n` uncompressed G1 points. -/

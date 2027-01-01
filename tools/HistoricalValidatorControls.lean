@@ -28,7 +28,12 @@ private def phgr (h : Handle) (blocks : System.FilePath) (receivedAt : Nat) : IO
     parent.state.tip.displayHex == "0d304b9cc19e45b341a28ba20b0ab2139826fdcba8d47ad05557749ded329490") "H100"
   let bad ← input (blocks / ".." / "controls" / "malformed-phgr.raw")
   let rejected ← expect "receive malformed proof" (receive h parent bad)
-  let .error (.rejected .rejected) ← validate h rejected | throw (IO.userError "PHGR negative")
+  let .error (.rejected (.finish (.joinSplitInputs (.localPhgrInvalid tx js _)))) ← validate h rejected
+    | throw (IO.userError "PHGR negative did not reach the original proof verifier")
+  let unchanged ← expect "after PHGR refusal" (observe h)
+  require (unchanged.state.tip == parent.state.tip &&
+    unchanged.last.any (fun d => !d.committed && d.generation == unchanged.generation)) "PHGR refusal published"
+  let .error .stale ← validate h rejected | throw (IO.userError "failed original submission reused")
   let raw ← original 101
   let issued ← expect "receive H101" (receive h parent raw)
   let checked ← expect "check H101" (validate h issued)
@@ -41,11 +46,17 @@ private def phgr (h : Handle) (blocks : System.FilePath) (receivedAt : Nat) : IO
   require (winner.commonHeight == 100 && winner.required == 1 && result.committed && result.progress == 1 &&
     result.delivery == .complete && after.state.tip == checked.state.tip &&
     after.state.tip.displayHex == "0cdbe1955e945ec1204cf5055417b5feec0df952b13baf5b6269850de189c8fb") "H101 publication"
-  IO.println s!"H101 PHGR: malformed rejected, original checked and freshly installed {after.state.tip.displayHex}"
+  IO.println s!"H101 PHGR: original proof ({tx},{js}) rejected; healthy original freshly installed {after.state.tip.displayHex}"
 
-/-- Use the shipped original deployment and the original fixed Sprout corpus. -/
+/-- Supply an exclusive TMPDIR to let this process exercise real mandatory
+spool failure without touching the parent process's temporary storage. -/
 def main (args : List String) : IO Unit := do
-  let [profile, blocks] := args | throw (IO.userError "expected original profile and blocks directory")
+  let [profile, blocks, tmp] := args
+    | throw (IO.userError "expected original profile, blocks directory and exclusive TMPDIR")
+  require ((← IO.getEnv "TMPDIR") == some tmp) "TMPDIR is not the exclusive test directory"
+  let spool := System.FilePath.mk tmp
+  let unavailable := System.FilePath.mk (tmp ++ ".unavailable")
+  require ((← spool.isDir) && !(← unavailable.pathExists)) "expected unused exclusive spool directory"
   let original := fun file => IO.FS.readBinFile (System.FilePath.mk blocks / file)
   let bytes ← IO.FS.readBinFile profile
   let .ok cfg := Config.ofProfile bytes (.local .legacy) | throw (IO.userError "profile")
@@ -56,10 +67,10 @@ def main (args : List String) : IO Unit := do
   let some text := String.fromUTF8? bytes | throw (IO.userError "profile encoding")
   let .ok doc := Lean.Json.parse text | throw (IO.userError "profile JSON")
   let forged := doc.setObjVal! "profileSha256" (.str (String.ofList (List.replicate 64 '0')))
-  let .error (.malformed _) := Config.ofProfile forged.compress.toUTF8 cfg.execution
-    | throw (IO.userError "accepted supplied fingerprint")
+  let .error (.malformed .transport _) := Config.ofProfile forged.compress.toUTF8 cfg.execution
+    | throw (IO.userError "supplied fingerprint did not report profile document failure")
   let oversize := ByteArray.mk (Array.replicate (Zcash.Types.maxBlockBytes + 1) 0)
-  let .error (.malformed _) ← openGenesis cfg oversize | throw (IO.userError "oversize genesis")
+  let .error (.malformed .caller _) ← openGenesis cfg oversize | throw (IO.userError "oversize genesis")
   let genesis ← original "0000000000.raw"
   let one : Input := ⟨← original "0000000001.raw", 1794911646⟩
   let two : Input := ⟨← original "0000000002.raw", 1794911646⟩
@@ -73,22 +84,28 @@ def main (args : List String) : IO Unit := do
   let policy : Limits := ⟨.research, 0, none⟩
   let old ← expect "open" (openGenesis {cfg with limits := policy, sink := some sink} genesis)
   let root ← expect "root" (current old)
-  let .error (.malformed _) ← receive old root ⟨oversize, one.receivedAt⟩
+  let .error (.malformed .caller _) ← receive old root ⟨oversize, one.receivedAt⟩
     | throw (IO.userError "oversize block")
-  let .error (.malformed _) ← receive old root ⟨ByteArray.empty, one.receivedAt⟩
-    | throw (IO.userError "malformed input")
-  let .error (.malformed _) ← receive old root {one with receivedAt := 2^64}
+  let .error (.wire _) ← receive old root ⟨ByteArray.empty, one.receivedAt⟩
+    | throw (IO.userError "malformed wire input")
+  let .error (.malformed .caller _) ← receive old root {one with receivedAt := 2^64}
     | throw (IO.userError "unrepresentable local time")
   let orphan ← expect "context receive" (receive old root two)
-  let .error (.rejected .unknownParent) ← validate old orphan
-    | throw (IO.userError "context refusal")
+  let .error (.selection .wrongContext) ← validate old orphan
+    | throw (IO.userError "framed block checked against the wrong parent did not refuse context")
   let first ← expect "receive" (receive old root one)
-  let .error (.quota _) ← validate old first 0 | throw (IO.userError "check quota")
+  let .error (.quota quota) ← validate old first 0 | throw (IO.userError "check quota")
+  require (quota.resource == .checkerBudget && quota.available == some 0 && quota.reached == some 0)
+    "wrong checker quota kind or counts"
   let .error .stale ← validate old first | throw (IO.userError "consumed occurrence")
   let x ← expect "receive retry" (receive old root one)
   require (x.rank == first.rank) "receipt ordinal changed"
   let a ← expect "check first" (validate old x)
+  let early ← expect "receive early successor" (receive old a {two with receivedAt := 0})
+  let .error (.deferred .time) ← validate old early | throw (IO.userError "early receipt was not deferred")
+  let .error .stale ← validate old early | throw (IO.userError "deferred submission reused")
   let y ← expect "receive successor" (receive old a two)
+  require (y.rank == early.rank) "new receipt time changed original ordinal"
   let b ← expect "check successor" (validate old y)
   require (a.source == some one && b.source == some two && b.parent == some a.rank) "source association"
   let before ← expect "observe" (observe old)
@@ -98,15 +115,36 @@ def main (args : List String) : IO Unit := do
   let .error .stale ← install old obsolete | throw (IO.userError "replaced nomination")
   require (key.required == 2 && key.rank == b.rank && key.commonHeight == 0) "wrong work winner"
   let failed ← expect "refused replacement" (install old key (some 1))
-  let some (.quota _) := failed.refusal | throw (IO.userError "refusal classification")
+  let some (.quota quota) := failed.refusal | throw (IO.userError "refusal classification")
+  require (quota.resource == .replacementBudget && quota.reached == some 1) "wrong replacement quota"
   require (!failed.committed && failed.progress == 1 && failed.installed.state.tip == root.state.tip &&
     failed.installed.generation > before.generation && failed.delivery == .complete) "private suffix escaped"
   let .error .stale ← install old key | throw (IO.userError "spent ticket")
+  let denied ← expect "nominate before mandatory spool failure" (nominate old)
+  IO.FS.rename spool unavailable
+  let notSaved ←
+    try expect "install with unavailable spool" (install old denied)
+    finally IO.FS.rename unavailable spool
+  let some (.operational .spool _) := notSaved.refusal | throw (IO.userError "missing typed spool refusal")
+  let still ← expect "observe after spool failure" (observe old)
+  let kept ← expect "retained tip after spool failure" (retained old b.rank)
+  require (!notSaved.committed && notSaved.progress == 0 && notSaved.delivery == .complete &&
+    still.state.tip == root.state.tip && still.generation == notSaved.installed.generation &&
+    still.generation > failed.installed.generation && kept.source == some two &&
+    still.last.any (fun d => !d.committed && d.generation == still.generation)) "spool refusal lost or installed state"
+  let .error .stale ← install old denied | throw (IO.userError "spool-refused ticket reused")
   let next ← expect "renominate" (nominate old)
   fail.set true
   let out ← expect "publication with torn output" (install old next)
   require (out.committed && out.refusal.isNone && out.delivery == .incomplete && out.progress == 2 &&
     out.installed.state.tip == b.state.tip && out.installed.rank == b.rank) "delivery rolled back publication"
+  let published ← expect "observe after torn publication" (observe old)
+  require (published.state.tip == out.installed.state.tip &&
+    published.revision == out.installed.revision && published.generation == out.installed.generation &&
+    published.last.any (fun d => d.committed && d.operation == some "workPublish" &&
+      d.progress == out.progress && d.delivery == .incomplete &&
+      published.incomplete.any (fun missing => missing.invocation == d.invocation))) "torn delivery changed observation"
+  let .error .stale ← install old next | throw (IO.userError "torn delivery allowed stale replay")
   fail.set false
   let cut ← expect "checkpoint" (checkpoint old)
   let .error .closed ← observe old | throw (IO.userError "use after transfer")
@@ -114,6 +152,7 @@ def main (args : List String) : IO Unit := do
   try
     let .error .closed ← openCut cut | throw (IO.userError "cut reopened twice")
     let .error .stale ← rewind h root | throw (IO.userError "foreign retained capability")
+    let .error .stale ← install h next | throw (IO.userError "foreign election capability")
     let h1 ← expect "retained parent" (retained h a.rank)
     let undo ← expect "rewind" (rewind h h1)
     require (undo.committed && undo.installed.state.tip == a.state.tip) "rewound wrong ancestor"
@@ -127,7 +166,7 @@ def main (args : List String) : IO Unit := do
     let last ← terminal.get
     require (count > 0 && last.endsWith "\n" && last.contains "\"complete\"")
       s!"incomplete stream: {count} frames, last={last.take 160}"
-    IO.println s!"checked H1,H2; refused progress={failed.progress}; installed={after.state.height} tip={after.state.tip.displayHex} generation={after.generation}; incomplete delivery retained; replay={final.progress}; frames={count}"
+    IO.println s!"checked H1,H2 after time/context/quota contrast; quota progress={failed.progress}; mandatory spool withheld progress={notSaved.progress}; installed={after.state.height} tip={after.state.tip.displayHex} generation={after.generation}; incomplete delivery retained; replay={final.progress}; frames={count}"
     IO.println s!"original profile {cfg.profile.profileSha256}; supplied fingerprint and oversize inputs refused"
     phgr h blocks one.receivedAt
   finally discard (close h)

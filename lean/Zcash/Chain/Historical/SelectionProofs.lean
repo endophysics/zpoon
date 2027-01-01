@@ -37,14 +37,15 @@ theorem Managed.afterRegister (h : Managed p root s) (n : Notice) :
 
 theorem Managed.afterReceive (h : Managed p root s) {n : Notice} {s' : Book} {rank : Nat}
     (result : receive s n = .ok (s', rank)) : Managed p root s' := by
-  unfold receive receiveWith at result
-  simp only [bind, Except.bind, pure, Except.pure] at result
-  split at result
-  · contradiction
-  · split at result
-    · have eq := congrArg Prod.fst (Except.ok.inj result)
+  by_cases bound : n.parent > s.notices.length
+  · simp [receive, receiveWith, receiveExact, Except.mapError, bound, bind, Except.bind, throw] at result
+  · cases decoded : Zcash.Block.Supported.decodeExact ⟨n.source.raw, 0, n.source.raw.size⟩ with
+    | error e => simp [receive, receiveWith, receiveExact, Except.mapError, bound, decoded, throw] at result
+    | ok value =>
+      simp [receive, receiveWith, receiveExact, Except.mapError, bound, decoded, pure] at result
+      change Except.ok (register s n) = Except.ok (s', rank) at result
+      have eq := congrArg Prod.fst (Except.ok.inj result)
       simpa only [eq] using h.afterRegister n
-    · contradiction
 
 theorem Managed.afterComplete (h : Managed p root s) (sound : Refines p check)
     (rank : Nat) (attempt : Candidate) : Managed p root (completeM check s rank attempt).1 := by
@@ -207,7 +208,7 @@ theorem excluded (notAllowed : ¬ Permitted s.limits s.current.active s.current.
 
 def publish (check : Checker Id) (s : Book) (key : Ticket) : Result := publishM check s key
 
-theorem stale (old : plan s ≠ .ok key) : publish check s key = ⟨s, .stale, 0⟩ := by
+theorem stale (old : plan s ≠ .ok key) : publish check s key = ⟨s, .stale, 0, none⟩ := by
   cases n : nominate s with
   | error e => simp [publish, publishM, n, pure]
   | ok t =>
@@ -218,7 +219,7 @@ theorem stale (old : plan s ≠ .ok key) : publish check s key = ⟨s, .stale, 0
 
 theorem stale_owner (old : key.generation ≠ s.current.generation ∨ key.revision ≠ s.revision ∨
     key.limits ≠ s.limits ∨ key.profile ≠ s.current.active.state.profile ∨
-    key.active ≠ originals s.current.active) : publish check s key = ⟨s, .stale, 0⟩ := by
+    key.active ≠ originals s.current.active) : publish check s key = ⟨s, .stale, 0, none⟩ := by
   apply stale
   intro eq
   cases n : nominate s with
@@ -231,7 +232,7 @@ theorem stale_owner (old : key.generation ≠ s.current.generation ∨ key.revis
 theorem attempt_stales_ticket {rank : Nat} {x : Candidate} {c candidate}
     (ready : checkedAt s rank x = .ok (c, candidate)) (u : Tip) (publishCheck : Checker Id) :
     let next := (completeM check s rank x).1
-    publish publishCheck next (ticket s u) = ⟨next, .stale, 0⟩ := by
+    publish publishCheck next (ticket s u) = ⟨next, .stale, 0, none⟩ := by
   apply stale_owner
   left
   rw [(complete_attempt_advances (check := check) ready).2]

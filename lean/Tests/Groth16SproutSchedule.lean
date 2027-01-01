@@ -72,7 +72,7 @@ def run (args : List String) : IO Unit := do
   let .ok key := selectedSproutKey | throw (IO.userError "could not initialize the selected Sprout key")
   let compare := fun scope (call : ProofCall) rows => normalizeGroth16Calls scope true key [call.job] [call] rows
   let disagreement := Error.localGroth16Disagreement 8 0
-  let invalid := Error.localGroth16Invalid 8 0 (reprStr (LocalGroth16Error.verifier .equation))
+  let invalid := Error.localGroth16Invalid 8 0 (.verifier .equation)
   accept "both positive" [original.localReceipt] (compare prepared original [original.localReceipt])
   reject "local positive / native negative" disagreement (compare prepared original [nativeNo original])
   reject "local negative / native positive" disagreement (compare changedPrepared altered [altered.localReceipt])

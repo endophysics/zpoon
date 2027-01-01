@@ -6,6 +6,8 @@ public import Zcash.Validation.Historical.Exec
 public import Zcash.Transaction.SignatureDigest.Sprout.Exec
 public import Zcash.Transaction.SignatureDigest.V4.Batches
 public import Zcash.Primitives.Sha256.Batch.Exec
+public import Zcash.Primitives.Groth16.Errors
+public import Zcash.Primitives.PHGR.Errors
 
 @[expose] public section
 
@@ -106,6 +108,30 @@ structure Target where
   view : TransactionView
   authorization : AuthorizationView
 
+inductive LocalGroth16Error where
+  | profile
+  | keyIdentity
+  | hSig
+  | verifier (error : Zcash.Primitives.Groth16.CheckError)
+  deriving Repr, DecidableEq
+
+inductive LocalPhgrError where
+  | profile
+  | keyIdentity
+  | hSig
+  | verifier (error : Zcash.Primitives.PHGR.CheckError)
+  deriving Repr, DecidableEq
+
+/-- The selected proof itself, not the authority or schedule that supplies it, failed. -/
+def LocalGroth16Error.isInvalidProof : LocalGroth16Error → Bool
+  | .verifier (.proof _) | .verifier .equation => true
+  | _ => false
+
+def LocalPhgrError.isInvalidProof : LocalPhgrError → Bool
+  | .verifier (.proof _) | .verifier .commitmentA | .verifier .commitmentB
+  | .verifier .commitmentC | .verifier .divisibility | .verifier .consistency => true
+  | _ => false
+
 inductive Error where
   | source (txIndex : Nat)
   | signatureDigest (txIndex : Nat)
@@ -116,9 +142,9 @@ inductive Error where
   | localSignatureUnsupported (txIndex : Nat)
   | localSignatureDisagreement (txIndex : Nat) (adapter : String) (input : SignatureInput)
   | localSignatureInvalid (txIndex : Nat) (adapter : String) (input : SignatureInput)
-  | localGroth16Invalid (txIndex joinSplitIndex : Nat) (reason : String)
+  | localGroth16Invalid (txIndex joinSplitIndex : Nat) (reason : LocalGroth16Error)
   | localGroth16Disagreement (txIndex joinSplitIndex : Nat)
-  | localPhgrInvalid (txIndex joinSplitIndex : Nat) (reason : String)
+  | localPhgrInvalid (txIndex joinSplitIndex : Nat) (reason : LocalPhgrError)
   | localPhgrDisagreement (txIndex joinSplitIndex : Nat)
   | proof (txIndex joinSplitIndex : Nat)
   deriving DecidableEq, Repr

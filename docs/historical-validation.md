@@ -78,6 +78,15 @@ Chunks may split UTF-8 or JSON tokens. Use `tools/branch_sessions.py` and
 reader is only for bounded, explicitly selected archival inputs. Size disk
 for the actual acknowledged attempt rows, separators, publication decision
 and reader spool; size the sink for the complete wire, not just its payload.
+
+New logical bodies carry `causeSchema: 1`. A refused checker attempt has a
+`cause` object with stable `category` and `code`; `txIndex` and `itemIndex`
+identify the original site where available. Successful attempts have no
+cause (absent or null). The physical protocol, decision, owner and legacy
+status fields are unchanged. Readers also accept unmarked legacy sessions,
+but not a schema switch, unknown typed code or incomplete frame sequence.
+Do not treat an interpretation failure as consensus rejection.
+
 Each checked attempt binds its own source, supplied and normalized receipts
 and `localAuthorization` (Sapling sites and Action sites/coverage; null for an
 unselected authorizer). These inventories come from the checked occurrence,

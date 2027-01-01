@@ -66,7 +66,10 @@ private def failureDetail (e : Branch.Failure) : Document :=
         | .invalid _ | .invalidSignature .. | .disagreement _ => "finish"
       (stage, Ironwood.branchCode error)
     | .provider => ("operational", "provider")
-    | .resource => ("operational", "resource")
+    | .resource | .attemptBudget => ("operational", "resource")
+    | .spool => ("report", "spool")
+    | .wire _ => ("receive", "wire")
+    | .localHeader _ => ("finish", "validation")
     | .stale | .unavailable => ("operational", "context")
     | .record => ("input", "record")
   let fields := match e with
@@ -74,11 +77,11 @@ private def failureDetail (e : Branch.Failure) : Document :=
     | .finish (.joinSplitInputs (.localSignatureDisagreement tx adapter input)) =>
       [("detail", json (JoinSplitSignatures.signatureDetail tx adapter input))]
     | .finish (.joinSplitInputs (.localGroth16Invalid tx js reason)) =>
-      [("detail", object [("txIndex", value tx), ("joinSplitIndex", value js), ("checkError", value reason)])]
+      [("detail", object [("txIndex", value tx), ("joinSplitIndex", value js), ("checkError", value (reprStr reason))])]
     | .finish (.joinSplitInputs (.localGroth16Disagreement tx js)) =>
       [("detail", object [("txIndex", value tx), ("joinSplitIndex", value js)])]
     | .finish (.joinSplitInputs (.localPhgrInvalid tx js reason)) =>
-      [("detail", object [("txIndex", value tx), ("joinSplitIndex", value js), ("checkError", value reason)])]
+      [("detail", object [("txIndex", value tx), ("joinSplitIndex", value js), ("checkError", value (reprStr reason))])]
     | .finish (.joinSplitInputs (.localPhgrDisagreement tx js)) =>
       [("detail", object [("txIndex", value tx), ("joinSplitIndex", value js)])]
     | .localRecovery stop => ("ordinal", value (BranchDiagnostics.recoveryOrdinal stop)) ::
@@ -147,8 +150,9 @@ def perform (checker : Nat → Branch.Checker IO) (publish : Nat → Book → Ti
   match command with
   | .configure limits => return ⟨keep (configure s limits), .checked, none, 0, false, none⟩
   | .receive notice badWire =>
-    match receiveWith badWire s notice with
-    | .error reason => return refuse reason
+    match receiveExact s notice with
+    | .error .unknownParent => return refuse .unknownParent
+    | .error (.wire reason) => return {refuse (badWire reason) with failure := some (.wire reason)}
     | .ok (next, rank) =>
       let status := if s.revision == next.revision then Status.duplicate else .pending
       return ⟨keep next, status, some rank, 0, false, none⟩
@@ -172,7 +176,7 @@ def perform (checker : Nat → Branch.Checker IO) (publish : Nat → Book → Ti
   | .publish key budget =>
     let result ← publish (s.current.generation + publishAllowance s key budget) s key
     return ⟨some ⟨result.book, none⟩, result.status, some key.rank, result.progress,
-      result.status == .published, none⟩
+      result.status == .published, result.failure⟩
 
 /-- The stateful actor retains its own ticket. The transport cannot post a
 path, a score, an ancestor index or a generation for the captured evidence.

@@ -2431,6 +2431,7 @@ import all Zcash.Primitives.Pallas.Order.Trace
 import all Zcash.Primitives.Pallas.Representation
 import all Zcash.Primitives.Pallas.Wire
 import all Zcash.Primitives.Pedersen.Exec
+import all Zcash.Primitives.Pedersen.FixedWindows
 import all Zcash.Primitives.Pedersen.Proofs
 import all Zcash.Primitives.Pedersen.Protocol
 import all Zcash.Primitives.Pedersen.Spec
@@ -2450,6 +2451,7 @@ import all Zcash.Primitives.Sha512.Bytes
 import all Zcash.Primitives.Sha512.Internal.Exec
 import all Zcash.Primitives.Sinsemilla.Concrete
 import all Zcash.Primitives.Sinsemilla.Kernel
+import all Zcash.Runtime.Historical.AttemptCause
 import all Zcash.Runtime.Historical.AuthorizationMode
 import all Zcash.Runtime.Historical.BranchAttemptReport
 import all Zcash.Runtime.Historical.BranchAuthorizationReport
@@ -2563,6 +2565,8 @@ import all Zcash.Validation.Historical.ShieldedInventory
 import all Zcash.Validation.Historical.SinsemillaExchange
 import all Zcash.Validation.Historical.SproutSourceProofs
 import all Zcash.Validation.Historical.V5PreparedContextProofs
+import all Zcash.Validator.Historical.Cause
+import all Zcash.Validator.Outcome
 -- END generated private audit imports
 
 namespace Tests.SelectionDependencies
@@ -2581,7 +2585,7 @@ private def workContract : Prop := ∀ {p : Interpreters} {path : Path},
   Certified p path → SourceTotal path path.state.chainWork
 
 private def staleContract : Prop := ∀ {s : Book} {key : Ticket} {check : Checker Id},
-  plan s ≠ .ok key → publish check s key = ⟨s, .stale, 0⟩
+  plan s ≠ .ok key → publish check s key = ⟨s, .stale, 0, none⟩
 
 private def publicationContract : Prop :=
   ∀ {p : Interpreters} {root : Path} {s : Book} {key : Ticket} {check : Checker Id},
@@ -2739,7 +2743,7 @@ run_cmd do
       ``Zcash.Runtime.Historical.BranchProbe.WorkerPublication.sealSelected,
       ``Zcash.Runtime.Historical.BranchProbe.WorkerPublication.persistPublication,
       ``Zcash.Runtime.Historical.BranchProbe.replayBackend,
-      ``Zcash.Runtime.Historical.JoinSplitSignatures.replayReceipts, ``receiveWith,
+      ``Zcash.Runtime.Historical.JoinSplitSignatures.replayReceipts, ``receiveExact,
       ``Zcash.Block.Supported.decodeExact, ``register,
       ``completeM, ``checkedAt, ``plan, ``nominate, ``winner, ``eligible, ``score, ``choose,
       ``publishM, ``ticket, ``handles, ``replacement, ``Edge.result, ``MixedBlockValidation.Accepted.receipts,

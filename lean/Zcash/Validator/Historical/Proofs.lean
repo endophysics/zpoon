@@ -29,7 +29,7 @@ local macro "sessionPrivate%" n:ident : term =>
   return Lean.mkIdent ((Lean.Name.num `_private.Zcash.Validator.Historical.FacadeSession 0) ++
     `Zcash.Validator.Historical.Proofs ++ n.getId)
 
-private abbrev parentController (i : Index) (path : Path) : Controller := ⟨path,i.generation⟩
+abbrev parentController (i : Index) (path : Path) : Controller := ⟨path,i.generation⟩
 
 def checkCommand (x : Submission) : SelectionProbe.Command :=
   .check x.rank (BranchProbe.LocalSource.candidate x.source) (some 1)
@@ -62,7 +62,7 @@ def CheckHost (memory : Memory) (sdk : Deployment) (h : Handle) (i : Index) (x :
         ∀ v, persistPublication spool failed (attemptDocument ctx (parentController i path) raw (.ok quote.checked)) u = .ok true v →
           ∃ cursor, RowHost spool failed v (attemptDocumentBytes attempt) (fragmentBytes rows.decision) cursor
 
-private theorem checkedContext {h i x path} (received : ReceivedAt h i x path) :
+theorem checkedContext {h i x path} (received : ReceivedAt h i x path) :
     Selection.checkedAt i.book x.rank (BranchProbe.LocalSource.candidate x.source) =
       .ok (parentController i path, BranchProbe.LocalSource.candidate x.source) := by
   have associated : Selection.AttemptFor ⟨x.parent,x.source⟩ x.source := ⟨rfl,Nat.le_refl _,received.clock⟩
@@ -126,7 +126,10 @@ def ValidatedAt (memory : Memory) (sdk : Deployment) (root : State) (h : Handle)
     retained.state = child ∧ j.state = i.state ∧ LiveAt memory sdk root h j t ∧
     RetainedAt h j retained nextPath ∧ nextPath.records = edge :: path.records ∧ edge.before = path.state ∧
     edge.source = x.source ∧ edge.after = child ∧ Evidence j.provider edge ∧
-      j.provider.wireJobs (edge.result.receipts.map (·.job)) = []
+      j.provider.wireJobs (edge.result.receipts.map (·.job)) = [] ∧
+      j.book.current.active = i.book.current.active ∧ j.book.tips = ⟨x.rank,nextPath⟩ :: i.book.tips ∧
+      j.book.notices = i.book.notices ∧ Valid sdk path.state x.source child ∧
+      ∃ delivery, ReportedAt i j (checkCommand x) false 0 delivery
 
 /-- `validate` accepts the exact submission produced by `receive_complete`.
 The returned opaque contender identifies the original, its retained parent
@@ -139,7 +142,7 @@ theorem validate_complete {memory sdk root h i s x path child}
     (finalize : Finalize memory h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ retained j,
       out = .ok retained ∧ ValidatedAt memory sdk root h i j x path child retained t) := by
-  obtain ⟨live,cell,coordinates,session,controller,quiet⟩ := current.storage
+  obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
   obtain ⟨selected⟩ := current.selection
   have provider : i.provider = RawLive.provider live := congrArg Index.provider coordinates
   have invocation : i.invocation = RawLive.invocation live := congrArg Index.invocation coordinates
@@ -149,7 +152,10 @@ theorem validate_complete {memory sdk root h i s x path child}
       retained.source = some x.source ∧ retained.state = child ∧ j.state = i.state ∧
       LiveAt memory sdk root h j t ∧ RetainedAt h j retained nextPath ∧
       nextPath.records = edge :: path.records ∧ edge.before = path.state ∧ edge.source = x.source ∧
-      edge.after = child ∧ Evidence j.provider edge ∧ j.provider.wireJobs (edge.result.receipts.map (·.job)) = []
+      edge.after = child ∧ Evidence j.provider edge ∧ j.provider.wireJobs (edge.result.receipts.map (·.job)) = [] ∧
+      j.book.current.active = i.book.current.active ∧ j.book.tips = ⟨x.rank,nextPath⟩ :: i.book.tips ∧
+      j.book.notices = i.book.notices ∧ Valid sdk path.state x.source child ∧
+      ∃ delivery, ReportedAt i j (checkCommand x) false 0 delivery
   suffices composed : At (validate h x) s post by
     refine composed.weaken ?_
     rintro _ _ ⟨r,j,edge,nextPath,ret,proof⟩
@@ -174,20 +180,21 @@ theorem validate_complete {memory sdk root h i s x path child}
       Nonempty (BranchProbe.LocalSource.StartupSelection sdk j.provider) ∧ Registry sdk root j ∧
       RetainedAt h j r nextPath ∧ nextPath.records = edge :: path.records ∧ edge.before = path.state ∧
       edge.source = x.source ∧ edge.after = child ∧ Evidence j.provider edge ∧
-      j.provider.wireJobs (edge.result.receipts.map (·.job)) = []
-    have ran := perform_at (post := meaning) (memory.available_of transfer ready) (memory.held_of transfer lock)
-      session controller quiet (command := cmd)
+      j.provider.wireJobs (edge.result.receipts.map (·.job)) = [] ∧
+      j.book.current.active = i.book.current.active ∧ j.book.tips = ⟨x.rank,nextPath⟩ :: i.book.tips ∧
+      j.book.notices = i.book.notices ∧ ∃ delivery, ReportedAt i j (checkCommand x) false 0 delivery
+    have ran := perform_at (m := (handleCell h).mutex) (post := meaning) (memory.available_of transfer ready)
+      session controller (command := cmd)
       (answer := fun _ selected step saved _ =>
-        if saved then do
-          unless step.status == .checked do throw (refusal step.status step.failure)
-          (historical% atRank) h selected.book x.rank
-        else .error (.operational "mandatory spool"))
+        if saved then (historical% checkResult) h x 1 selected step
+        else .error (.operational .spool "mandatory spool"))
       (fun spool failed ctx t started => ?_)
     · refine ran.weaken ?_
       rintro ⟨after,out⟩ _ ⟨held,j,r,edge,nextPath,ret,rank,parent,original,state,stable,selection,certificate,
-        registry,retained,spine,before,bytes,childAt,seen,wire⟩
+        registry,retained,spine,before,bytes,childAt,seen,wire,active,tips,notices,reported⟩
       exact ⟨held,fun _ stored _ => ⟨r,j,edge,nextPath,ret,rank,parent,original,state,stable,
-        (sessionPrivate% LiveAt.mk) ⟨after,stored,selection⟩ certificate registry,retained,spine,before,bytes,childAt,seen,wire⟩⟩
+        (sessionPrivate% LiveAt.mk) ⟨after,stored,selection⟩ certificate registry,retained,spine,before,bytes,childAt,seen,wire,
+        active,tips,notices,source,reported⟩⟩
     · have physical : Started v i.provider i.invocation [i.generation,i.revision] cmd spool failed ctx t := by
         simpa only [provider,invocation] using started
       have atLock := memory.held_of transfer lock
@@ -219,12 +226,13 @@ theorem validate_complete {memory sdk root h i s x path child}
       let next : SelectionProbe.Session := {i.run with book := {i.book with
         current := Branch.retire i.book.current, revision := i.revision + 1,
         tips := ⟨x.rank,nextPath⟩ :: i.book.tips}}
-      obtain ⟨clean,owns⟩ := finalize v spool failed ctx t atLock physical (step,true) w sealed
-      let after := finishCommand live cmd ctx step
+      obtain ⟨output,service⟩ := finalize live ⟨coordinates,session,controller⟩
+        v spool failed ctx t atLock physical (step,true) w sealed
+      let after := finishCommand live cmd ctx step true output
       let j := indexOf after next
       have sameProvider : j.provider = i.provider := provider.symm
-      have coords := finishCoordinates (command := cmd) (context := ctx)
-        (show SelectedAt i live from ⟨coordinates,session,controller,quiet⟩) (show step.next = some next from rfl)
+      have coords := finishCoordinates (command := cmd) (context := ctx) (output := output)
+        (acknowledgedSelection (live := live) (show step.next = some next from rfl))
       have hit : Selection.findTip j.book x.rank = some ⟨x.rank,nextPath⟩ := by
         simp [j,indexOf,next,Selection.findTip]
       have parentEq : (j.book.notices.lookup x.rank).map (·.parent) = some x.parent := by
@@ -236,15 +244,20 @@ theorem validate_complete {memory sdk root h i s x path child}
         simp [hit,parentEq,r,pure,Except.pure,nextPath,Branch.install,BranchProbe.LocalSource.candidate]
       have checked := newPathEvidence (current.registry.tips _ (findTip_member received.parent)) source state observed
       have reg := checkRegistry current.registry sameProvider rfl rfl rfl received.position received.pending checked sameProvider.symm
-      refine ⟨(step,true),w,?_,rfl,clean,owns,next,rfl,j,r,edge,nextPath,?_,rfl,rfl,rfl,state,rfl,coords,
+      obtain ⟨_,_,_,_,_,_,contextEq⟩ := physical.allocated
+      have report := finishReported (show SelectedAt i live from ⟨coordinates,session,controller⟩) coords
+        (congrArg AttemptContext.operation contextEq) (congrArg AttemptContext.invocation contextEq)
+      refine ⟨(step,true),w,?_,output,service,next,rfl,j,r,edge,nextPath,?_,rfl,rfl,rfl,state,rfl,coords,
         sameProvider.symm ▸ current.selection,reg,(sessionPrivate% RetainedAt.mk) rfl hit rfl rfl parentEq.symm,
-        rfl,rfl,rfl,state,sameProvider.symm ▸ observed,sameProvider.symm ▸ wire⟩
+        rfl,rfl,rfl,state,sameProvider.symm ▸ observed,sameProvider.symm ▸ wire,rfl,rfl,rfl,outputDelivery output,report⟩
       · simpa only [provider,cmd,checkCommand,step] using sealed
-      · exact readBack
+      · change (historical% checkResult) h x 1 next step = .ok r
+        unfoldHistorical checkResult
+        exact readBack
   · rintro _ _ ⟨_,_,cert⟩
     exact cert
 
-private theorem retainedSource {sdk root i} (history : Registry sdk root i) :
+theorem retainedSource {sdk root i} (history : Registry sdk root i) :
     LocalHistory.RetainedSource sdk i.provider root i.book where
   rootInvariant := history.invariant
   rootWork := history.work
@@ -260,9 +273,11 @@ def publicationCommand (i : Index) (winner : Selection.Tip) : SelectionProbe.Com
 source-measured replacement, including the final mandatory decision. The
 storage premises are about reached physical cursors, not a successful vote,
 check, replay, append, install or delivery. -/
-def PublishHost (memory : Memory) (sdk : Deployment) (root : State) (h : Handle)
+def PublishReplayHost (memory : Memory) (sdk : Deployment) (root : State) (h : Handle)
     (i : Index) (winner : Selection.Tip) (history : Registry sdk root i)
-    (chosen : Selection.nominate i.book = .ok winner) : Prop :=
+    (chosen : Selection.nominate i.book = .ok winner)
+    (decision : AttemptContext → Report.Attempts → IO.Ref Bool → World → SelectionProbe.Transition →
+      Nat → Nat → Prop) : Prop :=
   ∀ s spool failed ctx t, memory.held (handleCell h).mutex s →
     Started s i.provider i.invocation [i.generation,i.revision] (publicationCommand i winner) spool failed ctx t →
     ∀ selected : BranchProbe.LocalSource.StartupSelection sdk i.provider,
@@ -276,8 +291,14 @@ def PublishHost (memory : Memory) (sdk : Deployment) (root : State) (h : Handle)
       ∀ u, LocalDelivery.TreeFunded i.provider live .ready
         ((ReplayOrigin.selected i.book winner job 0 t).terminal quote.result.book.current.active) []
         (job + (Selection.replacement i.book winner).length) (quote.rows.attempts.foldl rowCharge 0) u →
-      ∃ cursor, RowHost spool failed u (quote.rows.attempts.foldl rowCharge 0)
-        (fragmentBytes quote.rows.decision) cursor
+      decision ctx spool failed u (publishTransition (Selection.ticket i.book winner) quote.result)
+        (quote.rows.attempts.foldl rowCharge 0) (fragmentBytes quote.rows.decision)
+
+abbrev PublishHost (memory : Memory) (sdk : Deployment) (root : State) (h : Handle)
+    (i : Index) (winner : Selection.Tip) (history : Registry sdk root i)
+    (chosen : Selection.nominate i.book = .ok winner) : Prop :=
+  PublishReplayHost memory sdk root h i winner history chosen
+    (fun _ spool failed u _ bytes extent => ∃ cursor, RowHost spool failed u bytes extent cursor)
 
 private theorem rewind_keeps {generation : Nat} {path base : Path} {keys : List Branch.Handle}
     (cut : Branch.rewind generation path keys = .ok base) :
@@ -311,7 +332,8 @@ structure InstalledAt (i j : Index) (winner : Selection.Tip) (result : Publicati
   committed : result.committed = true
   refusal : result.refusal = none
   progress : result.progress = (Selection.replacement i.book winner).length
-  delivery : result.delivery = .notRequested
+  observation : result.installed = j.observation
+  report : ReportedAt i j (publicationCommand i winner) true result.progress result.delivery
   installedState : result.installed.state = j.state
   installedRank : result.installed.rank = winner.rank
   indexRank : j.rank = winner.rank
@@ -338,7 +360,7 @@ theorem install_complete {memory sdk root h i s ticket winner}
     At (install h ticket) s (fun out t => ∃ result j,
       out = .ok result ∧ LiveAt memory sdk root h j t ∧ InstalledAt i j winner result ∧
       j.book.tips = i.book.tips ∧ j.book.notices = i.book.notices) := by
-  obtain ⟨live,cell,coordinates,session,controller,quiet⟩ := current.storage
+  obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
   obtain ⟨selected⟩ := current.selection
   have provider : i.provider = RawLive.provider live := congrArg Index.provider coordinates
   have invocation : i.invocation = RawLive.invocation live := congrArg Index.invocation coordinates
@@ -364,16 +386,10 @@ theorem install_complete {memory sdk root h i s ticket winner}
       ∃ j result, pair.2 = .ok result ∧ SelectedAt j pair.1 ∧
       Nonempty (BranchProbe.LocalSource.StartupSelection sdk j.provider) ∧ Registry sdk root j ∧
       InstalledAt i j winner result ∧ j.book.tips = i.book.tips ∧ j.book.notices = i.book.notices
-    have ran := perform_at (post := meaning) (memory.available_of transfer ready) (memory.held_of transfer lock)
-      session controller quiet (command := cmd)
+    have ran := perform_at (m := (handleCell h).mutex) (post := meaning) (memory.available_of transfer ready)
+      session controller (command := cmd)
       (answer := fun after selected step saved delivery =>
-        let error := if !saved then some (.operational "mandatory spool" : Error)
-          else match cmd, step.status with
-          | .publish .., .published | .rewind _, .checked => none
-          | .publish _ (some n), .blocked =>
-            some (if n == step.progress then .quota "replacement budget" else refusal step.status)
-          | _, status => some (refusal status step.failure)
-        .ok ⟨saved && step.committed,error,step.progress,(historical% observation) after selected.book,delivery⟩)
+        .ok ((historical% publicationResult) cmd after selected step saved delivery))
       (fun spool failed ctx t started => ?_)
     · refine ran.weaken ?_
       rintro ⟨after,out⟩ _ ⟨held,j,result,ret,selection,certificate,registry,installed,tips,notices⟩
@@ -398,21 +414,28 @@ theorem install_complete {memory sdk root h i s ticket winner}
         (priorBytes := quote.rows.attempts.foldl rowCharge 0) unique picked checked retired ⟨cursor,fits,ops⟩
       let step := publishTransition key quote.result
       let next : SelectionProbe.Session := ⟨quote.result.book,none⟩
-      obtain ⟨clean,owns⟩ := finalize v spool failed ctx t atLock physical (step,true) w sealed
-      let after := finishCommand live cmd ctx step
+      obtain ⟨output,service⟩ := finalize live ⟨coordinates,session,controller⟩
+        v spool failed ctx t atLock physical (step,true) w sealed
+      let after := finishCommand live cmd ctx step true output
       let j := indexOf after next
       have sameProvider : j.provider = i.provider := provider.symm
-      have coords := finishCoordinates (command := cmd) (context := ctx)
-        (show SelectedAt i live from ⟨coordinates,session,controller,quiet⟩) (show step.next = some next from rfl)
+      have coords := finishCoordinates (command := cmd) (context := ctx) (output := output)
+        (acknowledgedSelection (live := live) (show step.next = some next from rfl))
       have publishedAt : quote.result.status = .published := published
       have committed : step.committed = true := by
         simp only [step,publishTransition,publishedAt]
         rfl
       have rank : j.rank = winner.rank := by
-        simp [j,indexOf,after,finishCommand,RawLive.rank,RawLive.mk,selectedInstall,committed,step,publishTransition,key,
+        simp [j,indexOf,after,finishCommand,RawLive.rank,RawLive.mk,selectedInstall,step,publishTransition,key,
           Selection.ticket,publishedAt,show (Selection.Status.published == Selection.Status.published) = true by rfl]
       let result : Publication := ⟨true,none,(Selection.replacement i.book winner).length,
-        (historical% observation) after j.book,.notRequested⟩
+        (historical% observation) after j.book,outputDelivery output⟩
+      obtain ⟨_,_,_,_,_,_,contextEq⟩ := physical.allocated
+      have reported : ReportedAt i j cmd true result.progress result.delivery := by
+        have atReport := finishReported (show SelectedAt i live from ⟨coordinates,session,controller⟩) coords
+          (congrArg AttemptContext.operation contextEq) (congrArg AttemptContext.invocation contextEq)
+        rw [show (true && step.committed) = true by simp [committed]] at atReport
+        exact atReport
       obtain ⟨edges,suffix,originals,observed⟩ := fresh
       have active : CheckedPath sdk j.provider root j.book.current.active := by
         refine ⟨spine,?_⟩
@@ -430,13 +453,14 @@ theorem install_complete {memory sdk root h i s ticket winner}
         intro tip mem
         rw [sameProvider]
         exact current.registry.tips tip mem
-      refine ⟨(step,true),w,?_,rfl,clean,owns,next,rfl,j,result,?_,coords,
+      refine ⟨(step,true),w,?_,output,service,next,rfl,j,result,?_,coords,
         sameProvider.symm ▸ current.selection,inventory,?_,rfl,rfl⟩
       · simpa only [provider,cmd,publicationCommand,step,key,quote] using sealed
-      · simp only [cmd,publicationCommand,result,step,publishTransition,Bool.not_true,
+      · unfoldHistorical publicationResult
+        simp only [cmd,publicationCommand,result,step,publishTransition,Bool.not_true,
           Bool.true_and,quote,LocalHistory.RetainedMeasurement.result]
         rfl
-      · refine ⟨rfl,rfl,rfl,rfl,rfl,rank,rank,rfl,rfl,retired,matchesTip,greatest,invariant,
+      · refine ⟨rfl,rfl,rfl,rfl,reported,rfl,rank,rank,rfl,rfl,retired,matchesTip,greatest,invariant,
           quote.base,edges,quote.restored,suffix,originals,?_⟩
         intro e mem
         rw [sameProvider]

@@ -10,20 +10,6 @@ namespace Zcash.Primitives.PHGR
 
 open EthLib.Base
 
-inductive CheckError where
-  | keyIdentity
-  | keyLength
-  | keyLayout
-  | keyPoint
-  | proof (error : DecodeError)
-  | arity
-  | scalar
-  | commitmentA
-  | commitmentB
-  | commitmentC
-  | divisibility
-  | consistency
-  deriving DecidableEq, Repr
 
 def phgrArity : Nat := 9
 

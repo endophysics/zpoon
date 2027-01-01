@@ -94,6 +94,23 @@ theorem finallyIO {α β} {act : IO α} {finish : IO β} {s a t b u}
   change (EST.bind (MonadFinally.tryFinally' act (fun _ => finish)) _) s = _
   simp [EST.bind, MonadFinally.tryFinally', run, cleanup, EST.pure]
 
+theorem finallyIO_readback {α β} {act : IO α} {finish : IO β} {s a t}
+    (ran : (try act finally finish) s = .ok a t) :
+    ∃ u, act s = .ok a u := by
+  change (EST.bind (MonadFinally.tryFinally' act (fun _ => finish)) _) s = _ at ran
+  cases h : act s with
+  | error e u =>
+    cases cleanup : finish u <;>
+      simp [EST.bind,MonadFinally.tryFinally',h,cleanup] at ran
+  | ok r u =>
+    cases cleanup : finish u with
+    | error => simp [EST.bind,MonadFinally.tryFinally',h,cleanup] at ran
+    | ok b v =>
+      have actual : (EST.Out.ok r v : EST.Out IO.Error IO.RealWorld α) = EST.Out.ok a t := by
+        simpa [EST.bind,MonadFinally.tryFinally',h,cleanup,EST.pure] using ran
+      exact ⟨u,congrArg (fun x => (EST.Out.ok x u : EST.Out IO.Error IO.RealWorld α))
+        (EST.Out.ok.inj actual).1⟩
+
 theorem Memory.new_at {memory : Memory} {s} (ready : memory.available s) (x : α) :
     ∃ m t, (Std.Mutex.new x : BaseIO (Std.Mutex α)) s = .mk m t ∧ memory.cell m x t ∧
       memory.unchanged s t ∧ (∀ other, memory.held other s → m.mutex ≠ other) := by
@@ -173,5 +190,21 @@ theorem withAttempts_at {memory : Memory} {α : Type} {s : World}
   apply finallyIO _ cleanup
   simp only [bindIO, EST.bind, lifted statsAt]
   exact ran
+
+/-- Removing the spool lifetime from a successful return preserves the
+actual invocation and reached world. This is readback, not a second run. -/
+theorem withAttempts_readback {memory : Memory} {s : World}
+    {act : Report.Attempts → IO α} {answer t}
+    (ready : memory.available s) (ran : Report.withAttempts act 0 s = .ok answer t) :
+    ∃ spool u v, SpoolStart s spool u ∧ memory.available u ∧ act spool u = .ok answer v := by
+  obtain ⟨file,v,allocate,init⟩ := memory.allocate ready (none : FileSlot)
+  obtain ⟨stats,u,statsAt,more⟩ := memory.allocate (memory.available_of init ready)
+    ({} : reportPrivate% AttemptStats)
+  let spool : Report.Attempts := (reportPrivate% Attempts.mk) file stats 0
+  unfold Report.withAttempts at ran
+  simp only [bindIO,EST.bind,lifted allocate] at ran
+  obtain ⟨w,body⟩ := finallyIO_readback ran
+  simp only [bindIO,EST.bind,lifted statsAt] at body
+  exact ⟨spool,u,w,⟨file,stats,v,allocate,statsAt,rfl⟩,memory.available_of (memory.trans init more) ready,body⟩
 
 end Zcash.Validator.Historical.Proofs

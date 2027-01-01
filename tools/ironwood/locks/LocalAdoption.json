@@ -21,8 +21,8 @@
   ],
   "client": "028dcb8cab408ea5114b49317bb4b65a76b699ce05f6760f2b4671bb27fea4d0",
   "dependency": {
-    "count": 1361,
-    "sha256": "a6024bbc60cb040a1837c3814ebde5ad1ea36803a0d99559018d8c965c462b20"
+    "count": 1366,
+    "sha256": "358ffde66fae55645365557f5b6b86d71cdc1f5e052bb8dc6db3b690b444f4a6"
   },
   "endpoints": [
     [
@@ -475,8 +475,8 @@
   ],
   "exporter": "de7112db5aaecac62ad45834643951bfb75cc0f337ff7e251ca802abe869a2c9",
   "loaded": {
-    "count": 6874,
-    "sha256": "0ce801b37a7facaddbaec1ff9cc665e58957aa5d534fee497828b7ca80961b51"
+    "count": 6877,
+    "sha256": "e1cd98f50d3351c3acebe3ee47917f76ce6aa599d83b5817dc1a48595552b050"
   },
   "lowerings": [
     [
@@ -7942,58 +7942,6 @@
     ],
     [
       "executable",
-      "Std.Format.FlattenAllowability.ctorIdx",
-      "Init.Data.Format.Basic",
-      "Std.Format.FlattenAllowability.ctorIdx._impl",
-      null,
-      null,
-      null,
-      null,
-      false,
-      false,
-      true
-    ],
-    [
-      "executable",
-      "Std.Format.FlattenAllowability.ctorIdx._impl",
-      "Init.Data.Format.Basic",
-      null,
-      null,
-      null,
-      null,
-      null,
-      true,
-      false,
-      true
-    ],
-    [
-      "executable",
-      "Std.Format.FlattenBehavior.ctorIdx",
-      "Init.Data.Format.Basic",
-      "Std.Format.FlattenBehavior.ctorIdx._impl",
-      null,
-      null,
-      null,
-      null,
-      false,
-      false,
-      true
-    ],
-    [
-      "executable",
-      "Std.Format.FlattenBehavior.ctorIdx._impl",
-      "Init.Data.Format.Basic",
-      null,
-      null,
-      null,
-      null,
-      null,
-      true,
-      false,
-      true
-    ],
-    [
-      "executable",
       "String.Internal.append",
       "Init.Data.String.Bootstrap",
       null,
@@ -8002,120 +7950,6 @@
           "all",
           "standard",
           "lean_string_append"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "executable",
-      "String.Internal.extract",
-      "Init.Data.String.Bootstrap",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_string_utf8_extract"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "executable",
-      "String.Internal.length",
-      "Init.Data.String.Bootstrap",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_string_length"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "executable",
-      "String.Internal.next",
-      "Init.Data.String.Bootstrap",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_string_utf8_next"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "executable",
-      "String.Internal.offsetOfPos",
-      "Init.Data.String.Bootstrap",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_string_offsetofpos"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "executable",
-      "String.Internal.posOf",
-      "Init.Data.String.Bootstrap",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_string_posof"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "executable",
-      "String.Internal.pushn",
-      "Init.Data.String.Bootstrap",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_string_pushn"
         ]
       ],
       null,
@@ -10888,32 +10722,6 @@
     ],
     [
       "executable",
-      "_private.Init.Data.Format.Basic.0.Std.Format.be",
-      "Init.Data.Format.Basic",
-      null,
-      null,
-      null,
-      null,
-      "_private.Init.Data.Format.Basic.0.Std.Format.be._unsafe_rec",
-      false,
-      false,
-      false
-    ],
-    [
-      "executable",
-      "_private.Init.Data.Format.Basic.0.Std.Format.spaceUptoLine'",
-      "Init.Data.Format.Basic",
-      null,
-      null,
-      null,
-      null,
-      "_private.Init.Data.Format.Basic.0.Std.Format.spaceUptoLine'._unsafe_rec",
-      false,
-      false,
-      false
-    ],
-    [
-      "executable",
       "_private.Init.Data.List.Attach.0.List.attachWithImpl",
       "Init.Data.List.Attach",
       null,
@@ -11049,19 +10857,19 @@
     ]
   ],
   "override": {
-    "count": 218,
-    "sha256": "1b00d5b0e7857c2448120da9d3c2a0719e3c13367c0bf2edfd373361cefebe1b"
+    "count": 224,
+    "sha256": "09b6c220a630e7b748676d3aa81c058ff4d2c9a3b27f05d23a78cc7e9a5d739a"
   },
-  "packageConfig": "5dd968be6d3cfc4769543b3e990c063c1552bca2cb5b488b23a574b1747bb033",
+  "packageConfig": "eb5a5ac9fc7bf6c0a735dcacb8fedcf2efee75b2505a6542ed36440d23658781",
   "packageManifest": "c28b76ee92faea0176a3490949070faf16f1ec38a0865643152452041f9970b4",
   "runtime": {
-    "count": 18707,
-    "sha256": "fd00c0dce874d9befb71c9176804400abfe2a52451a249abc14a6366ad411760"
+    "count": 18583,
+    "sha256": "7277f965b0185bee11663db770d1d4b56111feb81336c54f6e7fa69f35f25555"
   },
   "schema": "zcash.ironwood.closure.v1",
   "sources": {
-    "count": 1210,
-    "sha256": "3a9d9ef111846cd68625b278b1ca98263e2e7f2873efcaa54fc18b5bfcd72e1b"
+    "count": 1213,
+    "sha256": "6318b0a36973e4d1f310fad746f2376e059468a5a5cf2e9208da29474515772e"
   },
   "statements": {
     "count": 41,

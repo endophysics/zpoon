@@ -115,13 +115,13 @@ private def observation (p : Providers) (snapshot : State → IO Document) (resu
     match result.failure with
     | some (.finish (.joinSplitInputs (.localGroth16Invalid tx js reason))) =>
       [("kind", toJson "complete"), ("detail", Json.mkObj
-        [("txIndex", toJson tx), ("joinSplitIndex", toJson js), ("checkError", toJson reason)])]
+        [("txIndex", toJson tx), ("joinSplitIndex", toJson js), ("checkError", toJson (reprStr reason))])]
     | some (.finish (.joinSplitInputs (.localGroth16Disagreement tx js)))
     | some (.finish (.joinSplitInputs (.localPhgrDisagreement tx js))) =>
       [("kind", toJson "provider"), ("detail", Json.mkObj [("txIndex", toJson tx), ("joinSplitIndex", toJson js)])]
     | some (.finish (.joinSplitInputs (.localPhgrInvalid tx js reason))) =>
       [("kind", toJson "complete"), ("detail", Json.mkObj
-        [("txIndex", toJson tx), ("joinSplitIndex", toJson js), ("checkError", toJson reason)])]
+        [("txIndex", toJson tx), ("joinSplitIndex", toJson js), ("checkError", toJson (reprStr reason))])]
     | _ => []
   let phgrObservations := if p.sproutPhgr.mode != .native && result.failure.isNone && result.progress != 0 then
     c.active.records.head?.toList.map fun edge =>
@@ -362,6 +362,7 @@ controller and outcome, not from operation-specific observations. -/
     object (uniqueFields (extra ++ [
       ("status", (Report.Series.value o.status).document), ("progress", (Report.Series.value o.progress).document),
       ("generation", (Report.Series.value generation).document),
+      ("causeSchema", (Report.Series.value (1 : Nat)).document),
       ("publication", publication), ("attempts", attempts), ("diagnostics", diagnostics)])) write
 
 /-- The state cells and publication document prepared for the *same* actor
@@ -421,8 +422,9 @@ decision row before the actor can retain the updated book. -/
   let status := SelectionProbe.label step.status
   let changed := proposed.generation != before.generation || (op == some "workOpen" && step.next.isSome) ||
     revision != (selection.map (·.book.revision)).getD 0 || op == some "workPlan"
-  if changed then some (decisionEvidence (outcome status step.progress step.committed) proposed
-    ((step.failure.map code).getD status) [("revision", Report.Series.value revision), ("rank", Report.Series.value step.rank)]) else none
+  let result := outcome status step.progress step.committed
+  let reason := if result.operation == some "workPublish" then status else (step.failure.map code).getD status
+  if changed then some (decisionEvidence result proposed reason [("revision", Report.Series.value revision), ("rank", Report.Series.value step.rank)]) else none
 
 public structure SelectedInstall where
   controller : Controller

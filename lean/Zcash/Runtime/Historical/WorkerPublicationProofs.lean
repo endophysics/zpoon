@@ -467,7 +467,7 @@ structure PublishCommand (run : SelectionProbe.Session) (frame : Lean.Json)
 
 def publishTransition (key : Ticket) (result : Result) : SelectionProbe.Transition :=
   ⟨some ⟨result.book, none⟩, result.status, some key.rank, result.progress,
-    result.status == .published, none⟩
+    result.status == .published, result.failure⟩
 
 /-- This is the actual worker parser/dispatcher branch, not a reconstruction
 of a reported winning rank. It calls the supplied publisher once. -/

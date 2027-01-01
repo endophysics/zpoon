@@ -70,7 +70,7 @@ theorem RetainedMeasurement.baseInvariant {sdk providers root book tip context e
 def RetainedMeasurement.result {sdk providers root book tip context equihash}
     (quote : RetainedMeasurement sdk providers root book tip context equihash) : Result :=
   let current : Controller := ⟨quote.attempts.terminal.active,book.current.generation + max (replacement book tip).length 1⟩
-  ⟨{book with current},.published,(replacement book tip).length⟩
+  ⟨{book with current},.published,(replacement book tip).length,none⟩
 
 def RetainedMeasurement.rows {sdk providers root book tip context equihash}
     (quote : RetainedMeasurement sdk providers root book tip context equihash) : CommandRows :=
@@ -200,7 +200,7 @@ theorem choose_retained {sdk providers root book tip s job bytes context spool f
   simp only [nominated, ↓reduceIte]
   apply bind_at ran
   apply At.pure
-  have finished : finish book tip out = ⟨{book with current := out.published},.published,out.progress⟩ := by
+  have finished : finish book tip out = ⟨{book with current := out.published},.published,out.progress,none⟩ := by
     simp only [finish,ok,matchTip,↓reduceIte]
   rw [finished]
   refine ⟨?_,rfl,positive,matchTip,best,after.symm ▸ invariant,

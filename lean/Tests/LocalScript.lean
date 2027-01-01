@@ -74,6 +74,19 @@ private def legacy : Bool := Id.run do
     trials failed == [(expected, false)] && failed.index == 0 &&
     second.index == 1 && second.events.isEmpty && second.signing.isEmpty && cb.execution.inputs.isEmpty
 
+-- The first genuinely signed spend passes; the second original input fails.
+-- If the first signature is also corrupted, the reported site must move
+-- back to input zero, not retain the old last input or an association error.
+private def lateSecond : Bool := Id.run do
+  let coins : List Output := [⟨5000, p2pkh⟩, ⟨5001, hex "00"⟩]
+  let some scope := scopeFor .sprout (tx (hex "01000000") v1Unlock .empty) coins | return false
+  let .error (.script 1 .falseTop late) := LocalScript.produce scope (LocalScript.originalJob scope 1 coins)
+    | return false
+  let some bad := scopeFor .sprout (tx (hex "01000000") (v1Unlock.set! 5 7) .empty) coins | return false
+  let .error (.script 1 .falseTop first) := LocalScript.produce bad (LocalScript.originalJob bad 1 coins)
+    | return false
+  return late.index == 1 && late.signing.isEmpty && (trials first).map Prod.snd == [false] && first.index == 0
+
 -- One rejected verification trial must reach the next candidate, not reject
 -- the input or get erased from the accepted transcript.
 private def multisig : Bool := Id.run do
@@ -129,6 +142,7 @@ private def boundary (over : Bool) : Option Nat := do
   return w.receipt.sigops
 
 #guard legacy
+#guard lateSecond
 #guard multisig
 #guard aliasRedeem
 #guard zipSpend

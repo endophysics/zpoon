@@ -49,15 +49,23 @@ def register (s : Book) (n : Notice) : Book × Nat :=
     let rank := s.notices.length + 1
     ({ s with revision := s.revision + 1, notices := (rank,n) :: s.notices }, rank)
 
-/-- The parent test precedes decoding. Callers may expose a more specific
-wire refusal without inspecting the bytes a second time. -/
-def receiveWith (badWire : Zcash.Block.Supported.Error → Status) (s : Book) (n : Notice) :
-    Except Status (Book × Nat) := do
+/-- The parent test precedes decoding, and decoding retains its exact cause. -/
+inductive ReceiveFailure where
+  | unknownParent
+  | wire (cause : Zcash.Block.Supported.Error)
+
+def receiveExact (s : Book) (n : Notice) : Except ReceiveFailure (Book × Nat) := do
   if n.parent > s.notices.length then throw .unknownParent
   let raw := n.source.raw
   match Zcash.Block.Supported.decodeExact ⟨raw, 0, raw.size⟩ with
   | .ok _ => return register s n
-  | .error reason => throw (badWire reason)
+  | .error cause => throw (.wire cause)
+
+def receiveWith (badWire : Zcash.Block.Supported.Error → Status) (s : Book) (n : Notice) :
+    Except Status (Book × Nat) :=
+  (receiveExact s n).mapError fun
+    | .unknownParent => .unknownParent
+    | .wire reason => badWire reason
 
 def receive (s : Book) (n : Notice) : Except Status (Book × Nat) :=
   receiveWith (fun _ => .unsupported) s n
@@ -72,15 +80,21 @@ def classify : Failure → Status
   | .prepare (.prepare (.rejected _ .receipt)) => .blocked
   | .prepare (.prepare (.rejected ..)) | .prepare .transactionRoot | .prepare .headerCommitment
   | .finish (.joinSplitInputs (.localSignatureInvalid ..))
-  | .finish (.joinSplitInputs (.localGroth16Invalid ..))
-  | .finish (.joinSplitInputs (.localPhgrInvalid ..))
   | .finish (.scriptExecution (.script ..)) => .rejected
+  | .finish (.joinSplitInputs (.localGroth16Invalid _ _ error)) =>
+    if error.isInvalidProof then .rejected else .blocked
+  | .finish (.joinSplitInputs (.localPhgrInvalid _ _ error)) =>
+    if error.isInvalidProof then .rejected else .blocked
   | .localAction (.invalid _) | .localAction (.invalidSignature ..) => .rejected
   | .localAction (.unsupported _) => .unsupported
   | .localRecovery stop => if stop.contractFailure then .blocked else .rejected
   | .nativeActionSignature _ => .rejected
   | .finish (.sproutConstruction (.unknownAnchor ..)) => .rejected
-  | .finish (.completion .receipt) => .blocked
+  | .localSapling _ (.signature _)
+  | .localSapling _ (.proof _ _ (.proof _)) | .localSapling _ (.proof _ _ .equation)
+  | .localHeader _ => .rejected
+  | .finish (.completion .receipt) | .finish (.completion .nativeInvalid)
+  | .finish (.completion .profile) | .finish (.completion .parent) => .blocked
   | .finish (.completion _) => .rejected
   | _ => .blocked
 
@@ -162,20 +176,27 @@ structure Result where
   book : Book
   status : Status
   progress : Nat
+  failure : Option Branch.Failure := none
 
 def finish (s : Book) (t : Tip) (out : Outcome) : Result :=
   let refused := { s with current := ⟨s.current.active, out.published.generation⟩ }
   match out.failure with
-  | some f => ⟨refused, classify f, out.progress⟩
+  | some f => ⟨refused, classify f, out.progress, some f⟩
   | none => if Matches out.published.active t.path then
-      ⟨{ s with current := out.published }, .published, out.progress⟩
-    else ⟨refused, .mismatch, out.progress⟩
+      ⟨{ s with current := out.published }, .published, out.progress, none⟩
+    else ⟨refused, .mismatch, out.progress, none⟩
+
+@[simp] theorem finish_failure (s : Book) (t : Tip) (out : Outcome) :
+    (finish s t out).failure = out.failure := by
+  cases h : out.failure with
+  | none => by_cases same : Matches out.published.active t.path <;> simp [finish, h, same]
+  | some e => simp [finish, h]
 
 /-- No stored child is ever installed. Both the handles and the chronological
 replacement come from the current collection, never the supplied ticket. -/
 def publishM [Monad m] (check : Checker m) (s : Book) (key : Ticket) : m Result := do
-  let .ok t := nominate s | return ⟨s, .stale, 0⟩
-  unless key = ticket s t do return ⟨s, .stale, 0⟩
+  let .ok t := nominate s | return ⟨s, .stale, 0, none⟩
+  unless key = ticket s t do return ⟨s, .stale, 0, none⟩
   return finish s t (← switchM check s.current (handles s t) (replacement s t))
 
 /-- Explicit offline undo, not a preference override or a competing selection.

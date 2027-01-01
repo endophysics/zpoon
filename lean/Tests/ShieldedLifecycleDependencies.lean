@@ -2481,6 +2481,7 @@ import all Zcash.Primitives.Pallas.Order.Trace
 import all Zcash.Primitives.Pallas.Representation
 import all Zcash.Primitives.Pallas.Wire
 import all Zcash.Primitives.Pedersen.Exec
+import all Zcash.Primitives.Pedersen.FixedWindows
 import all Zcash.Primitives.Pedersen.Proofs
 import all Zcash.Primitives.Pedersen.Protocol
 import all Zcash.Primitives.Pedersen.Spec

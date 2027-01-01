@@ -264,12 +264,12 @@ theorem register_same_key {s : Book} {old new : Notice} {rank : Nat}
 theorem registry_receive {p root s} (h : Registry p root s) {n : Notice} {s' rank}
     (result : receive s n = .ok (s', rank)) : Registry p root s' := by
   by_cases bound : n.parent > s.notices.length
-  · simp [receive, receiveWith, bound, bind, Except.bind, throw] at result
+  · simp [receive, receiveWith, receiveExact, Except.mapError, bound, bind, Except.bind, throw] at result
   · cases decoded : Zcash.Block.Supported.decodeExact
         ⟨n.source.raw, 0, n.source.raw.size⟩ with
-    | error e => simp [receive, receiveWith, bound, decoded, throw] at result
+    | error e => simp [receive, receiveWith, receiveExact, Except.mapError, bound, decoded, throw] at result
     | ok value =>
-      simp [receive, receiveWith, bound, decoded, pure] at result
+      simp [receive, receiveWith, receiveExact, Except.mapError, bound, decoded, pure] at result
       change Except.ok (register s n) = Except.ok (s', rank) at result
       have eq := congrArg Prod.fst (Except.ok.inj result)
       simpa only [eq] using registry_register h n

@@ -1,11 +1,11 @@
 import Zcash.Validator.Historical
 import Zcash.Validator.Historical.Physical
-import Zcash.Runtime.Historical.WorkerPublicationProofs
+import Zcash.Validator.Historical.FacadeOutput
 
 namespace Zcash.Validator.Historical.Proofs
 
 open Zcash.Runtime Zcash.Runtime.Historical Zcash.Runtime.Historical.BranchProbe
-open WorkerReplay WorkerPublication
+open WorkerReplay WorkerPublication Zcash.Runtime.Report
 open Zcash.Chain.Historical Zcash.Chain.Historical.Branch
 
 -- Only this proof adapter needs the implementation names of the legacy
@@ -18,6 +18,11 @@ local macro "unfoldHistorical " n:ident : tactic => do
   let id := Lean.mkIdent ((Lean.Name.num `_private.Zcash.Validator.Historical 0) ++
     `Zcash.Validator.Historical ++ n.getId.eraseMacroScopes)
   `(tactic| unfold $id:ident)
+
+local macro "unfoldHistoricalAt " n:ident " at " h:ident : tactic => do
+  let id := Lean.mkIdent ((Lean.Name.num `_private.Zcash.Validator.Historical 0) ++
+    `Zcash.Validator.Historical ++ n.getId.eraseMacroScopes)
+  `(tactic| unfold $id:ident at $h:ident)
 
 abbrev RawLive := historical% Live
 
@@ -45,17 +50,77 @@ structure Started (s : World) (provider : Providers) (invocation : Nat) (owner :
   allocated : ∃ t u ref, SpoolStart s spool t ∧ IO.mkRef false t = .mk failed u ∧
     IO.mkRef none u = .mk ref w ∧ context = ⟨invocation,owner,some command.name,modeSeries provider,ref⟩
 
--- Neither byte delivery nor reconstruction of the actor occurs here; this is
--- the pure post-seal projection of `perform`'s no-sink arm.
+def outputDelivery : Option Bool → Historical.Delivery
+  | none => .notRequested
+  | some true => .complete
+  | some false => .incomplete
+
+def finishActor (actor : Actor) (context : AttemptContext) (step : SelectionProbe.Transition)
+    (saved : Bool) (output : Option Bool) : Actor :=
+  let installed := selectedInstall actor.controller actor.selection step saved
+  let chosen := actor.afterSelection step installed
+  let outcome := selectionOutcome context step installed
+  match output with
+  | none => chosen.installed outcome
+  | some complete => chosen.delivered outcome complete
+
+theorem finishActor_coordinates (actor : Actor) (context : AttemptContext)
+    (step : SelectionProbe.Transition) (saved : Bool) (output : Option Bool) :
+    let installed := selectedInstall actor.controller actor.selection step saved
+    (finishActor actor context step saved output).controller = installed.controller ∧
+      (finishActor actor context step saved output).selection = installed.selection := by
+  cases output <;> simp only [finishActor, Actor.delivered] <;>
+    unfold Actor.installed <;> split <;> exact ⟨rfl,rfl⟩
+
+theorem finishActor_keep_incomplete (actor : Actor) (context : AttemptContext)
+    (step : SelectionProbe.Transition) (saved : Bool) (output : Option Bool)
+    (notTorn : output ≠ some false) :
+    (finishActor actor context step saved output).incomplete = actor.incomplete := by
+  cases output with
+  | none =>
+    simp only [finishActor]
+    unfold Actor.installed
+    split <;> rfl
+  | some complete =>
+    cases complete
+    · exact (notTorn rfl).elim
+    · simp only [finishActor,Actor.delivered,↓reduceIte]
+      unfold Actor.installed
+      split <;> rfl
+
+/-- The selected state and the delivery mark are computed from the same
+sealed invocation, including the rollback when the spool did not seal. -/
 def finishCommand (live : RawLive) (command : SelectionProbe.Command) (context : AttemptContext)
-    (step : SelectionProbe.Transition) : RawLive :=
-  let installed := selectedInstall live.actor.controller live.actor.selection step true
-  let actor := (live.actor.afterSelection step installed).installed (selectionOutcome context step installed)
+    (step : SelectionProbe.Transition) (saved : Bool) (output : Option Bool) : RawLive :=
+  let installed := selectedInstall live.actor.controller live.actor.selection step saved
+  let actor := finishActor live.actor context step saved output
   let rank := if installed.committed then step.rank.getD live.rank else live.rank
   let last : Delivered := ⟨live.invocation, context.operation, actor.controller.generation,
-    installed.committed, step.progress, .notRequested⟩
+    installed.committed, step.progress, outputDelivery output⟩
   let nomination := match command with | .plan => live.invocation | _ => live.nomination
   RawLive.mk live.provider actor rank (live.invocation + 1) nomination live.sink (some last)
+
+abbrev publicSnapshot := historical% deliverySnapshot
+
+/-- The reached side of a sealed command: optional report storage and
+delivery, reading back its temporary actor reference, then file cleanup.
+No callback may reenter the locked handle; no arbitrary IO termination or
+durability assumption is needed. -/
+structure FinishHost (memory : Memory) (mutex : Std.BaseMutex) (live : RawLive)
+    (context : AttemptContext) (spool : Attempts) (step : SelectionProbe.Transition)
+    (saved : Bool) (s : World) (output : Option Bool) : Prop where
+  reached : ∃ t,
+    (match live.sink, output with
+     | none, none => t = s
+     | some sink, some complete => ∃ ref u v,
+       IO.mkRef live.actor s = .mk ref u ∧
+       OutputPrimitives sink publicSnapshot ref live.actor context spool step saved complete u v ∧
+       (ref.get : IO Actor) v = .ok (finishActor live.actor context step saved output) t
+     | _, _ => False) ∧ SpoolClose memory spool t ∧ memory.held mutex t
+
+theorem finishActor_has_delivery (actor : Actor) (context : AttemptContext)
+    (step : SelectionProbe.Transition) (saved complete : Bool) :
+    (finishActor actor context step saved (some complete)).last.any (·.complete) = complete := rfl
 
 theorem newHandle_at {memory : Memory} {s} (ready : memory.available s) (live : RawLive) :
     ∃ h t, (historical% newHandle) live s = .ok h t ∧ memory.cell (handleCell h) (some live) t ∧
@@ -67,49 +132,73 @@ theorem newHandle_at {memory : Memory} {s} (ready : memory.available s) (live : 
     simp only [bindIO, EST.bind, lifted keyAt, lifted make, pureIO]
   · exact fun other held => fresh other (memory.held_of frame held)
 
-/-- Lift the chosen selected-command result through the real optional-spool
-lifetime and the exact callback of `perform`. The only wraparound host
-requirements at the reached seal are cleanup and continued lock ownership. -/
+/-- Lift the genuine selected command through both sides of the mandatory
+spool gate and the optional report. The postcondition describes the callback
+on the exact actor that will be installed in the public handle's cell. -/
 theorem perform_at {memory : Memory} {m : Std.BaseMutex} {live : RawLive} {run s command}
-    {answer : RawLive → SelectionProbe.Session → SelectionProbe.Transition → Bool → Delivery → Except Error α}
+    {answer : RawLive → SelectionProbe.Session → SelectionProbe.Transition → Bool → Historical.Delivery → Except Error α}
     {post : (RawLive × Except Error α) → Prop}
-    (ready : memory.available s) (owned : memory.held m s)
+    (ready : memory.available s)
     (session : live.actor.selection = some run) (controller : live.actor.controller = run.book.current)
-    (quiet : live.sink = none)
     (body : ∀ spool failed context t, Started s live.provider live.invocation
         [run.book.current.generation,run.book.revision] command spool failed context t →
       At (TypedSelection.runSealed live.provider context spool failed run command) t (fun sealed u =>
-        sealed.2 = true ∧ SpoolClose memory spool u ∧ memory.held m u ∧
-        ∃ next, sealed.1.next = some next ∧
-          post (finishCommand live command context sealed.1,
-            answer (finishCommand live command context sealed.1) next sealed.1 true .notRequested))) :
+        ∃ output, FinishHost memory m live context spool sealed.1 sealed.2 u output ∧
+          ∃ next, (selectedInstall live.actor.controller live.actor.selection sealed.1 sealed.2).selection =
+            some next ∧
+          post (finishCommand live command context sealed.1 sealed.2 output,
+            answer (finishCommand live command context sealed.1 sealed.2 output) next sealed.1 sealed.2
+              (outputDelivery output)))) :
     At ((historical% perform) live run command answer) s (fun out t => memory.held m t ∧ post out) := by
   unfoldHistorical perform
   apply withAttempts_at ready
-  intro spool t started frame available
+  intro spool t started _ available
   obtain ⟨failed,u,failedAt,first⟩ := memory.allocate available false
   obtain ⟨diag,v,diagAt,_⟩ := memory.allocate (memory.available_of first available) (none : Option Report.Document)
   let ctx : AttemptContext := ⟨live.invocation,[run.book.current.generation,run.book.revision],some command.name,
     modeSeries live.provider,diag⟩
-  obtain ⟨⟨step,saved⟩,w,ran,savedAt,cleanup,held,next,stepNext,ret⟩ :=
+  obtain ⟨⟨step,saved⟩,w,ran,output,service,next,selected,ret⟩ :=
     body spool failed ctx v ⟨t,u,diag,started,failedAt,diagAt,rfl⟩
-  change saved = true at savedAt
-  subst saved
-  refine ⟨(finishCommand live command ctx step, answer (finishCommand live command ctx step) next step true .notRequested),
-    w,?_,cleanup,fun z frame => ⟨memory.held_of frame held,ret⟩⟩
-  have after : (finishCommand live command ctx step).actor.selection = some next := by
-    change ((live.actor.afterSelection step (selectedInstall live.actor.controller live.actor.selection step true)).installed _).selection = _
-    have nextAt : step.next = some next := stepNext
-    unfold Actor.installed
-    split <;> simp [Actor.afterSelection, selectedInstall, nextAt]
-  dsimp only [Prod.fst] at ret
-  simp only [controller, bindIO, EST.bind, lifted failedAt, lifted diagAt]
-  rw [show (TypedSelection.runSealed live.provider ctx spool failed run command) v = _ from ran]
-  simp only [quiet, bindIO, EST.bind, pureIO]
-  simp only [finishCommand, RawLive.actor, RawLive.mk, controller, ctx] at after
-  rw [after]
-  simp only [pureIO, finishCommand, RawLive.mk, controller, ctx, quiet]
-  rfl
+  obtain ⟨z,report,cleanup,held⟩ := service.reached
+  let after := finishCommand live command ctx step saved output
+  refine ⟨(after, answer after next step saved (outputDelivery output)),z,?_,cleanup,
+    fun _ frame => ⟨memory.held_of frame held,ret⟩⟩
+  have nextAt : (finishActor live.actor ctx step saved output).selection = some next :=
+    (finishActor_coordinates live.actor ctx step saved output).2.trans selected
+  suffices presented :
+      (historical% deliverSelection) live ctx spool step saved
+        (selectedInstall live.actor.controller live.actor.selection step saved) w =
+        .ok (finishActor live.actor ctx step saved output,outputDelivery output) z by
+    simp only [controller, bindIO, EST.bind, lifted failedAt, lifted diagAt]
+    rw [show (TypedSelection.runSealed live.provider ctx spool failed run command) v = _ from ran]
+    simp only [controller,RawLive.actor,RawLive.provider,RawLive.invocation,ctx] at presented
+    simp only [presented]
+    simp only [RawLive.actor,RawLive.provider,RawLive.invocation,ctx] at nextAt
+    simp only [nextAt,pureIO,after,finishCommand,controller]
+    rfl
+  unfoldHistorical deliverSelection
+  change (match live.sink with
+    | none => (pure (finishActor live.actor ctx step saved none, Outcome.Delivery.notRequested) :
+        IO (Actor × Historical.Delivery))
+    | some sink => do
+      let ref ← IO.mkRef live.actor
+      presentSelected sink publicSnapshot ref live.actor ctx spool 0 false (step,saved)
+      let chosen : Actor ← ref.get
+      pure (chosen, if chosen.last.any BranchProbe.Delivery.complete then .complete else .incomplete)) w =
+    .ok (finishActor live.actor ctx step saved output,outputDelivery output) z
+  cases mode : live.sink <;> cases output
+  · obtain rfl : z = w := by simpa only [mode] using report
+    rfl
+  · simp [mode] at report
+  · simp [mode] at report
+  · rename_i sink complete
+    have ops : ∃ ref a b, IO.mkRef live.actor w = .mk ref a ∧
+        OutputPrimitives sink publicSnapshot ref live.actor ctx spool step saved complete a b ∧
+        (ref.get : IO Actor) b = .ok (finishActor live.actor ctx step saved (some complete)) z := by
+      simpa only [mode] using report
+    obtain ⟨ref,a,b,alloc,send,read⟩ := ops
+    simp only [bindIO, EST.bind, lifted alloc, send.ran, read, finishActor_has_delivery, pureIO]
+    cases complete <;> rfl
 
 theorem withLive_at {memory : Memory} {h : Handle} {live : RawLive} {run s}
     {action : RawLive → SelectionProbe.Session → IO (RawLive × Except Error α)}
@@ -134,5 +223,62 @@ theorem withLive_at {memory : Memory} {h : Handle} {live : RawLive} {run s}
   change ((liftM (handleCell h).mutex.lock : IO Unit) >>= _) s = _
   simp only [bindIO, EST.bind, lifted lock, atomicBind, atomicGet, readIO, session, atomicLift, ran,
     atomicSet, writeIO, atomicPure, pureIO]
+
+/-- Read the exact action return from a successful call through the public
+mutex, including the entry world of its body. -/
+theorem withLive_readback {memory : Memory} {h : Handle} {live : RawLive} {run s t}
+    {action : RawLive → SelectionProbe.Session → IO (RawLive × Except Error α)}
+    {out : Except Error α}
+    (current : memory.cell (handleCell h) (some live) s) (session : live.actor.selection = some run)
+    (ran : ((historical% withLive) h action) s = .ok out t) :
+    ∃ u v after, memory.held (handleCell h).mutex u ∧ memory.available u ∧
+      action live run u = .ok (after,out) v := by
+  obtain ⟨r,u,lock,read,owns,ready⟩ := memory.enter current
+  unfoldHistoricalAt withLive at ran
+  rw [mutexAtomic] at ran
+  obtain ⟨v,entered⟩ := finallyIO_readback ran
+  have readIO : ((mutexRef (handleCell h)).get : IO (Option RawLive)) r = .ok (some live) u := lifted read
+  change ((liftM (handleCell h).mutex.lock : IO Unit) >>= _) s = _ at entered
+  simp only [bindIO,EST.bind,lifted lock,atomicBind,atomicGet,readIO,session,atomicLift] at entered
+  let keep := fun (pair : RawLive × Except Error α) => do
+    let (after,answer) := pair
+    ((mutexRef (handleCell h)).set (some after) : IO Unit)
+    pure answer
+  have body : (action live run >>= keep) u = .ok out v := by
+    simpa only [keep,bindIO,EST.bind,atomicSet,atomicPure] using entered
+  obtain ⟨⟨after,answer⟩,w,acted,stored⟩ := returned_bind body
+  obtain ⟨_,z,_,done⟩ := returned_bind (show (((mutexRef (handleCell h)).set (some after) : IO Unit) >>=
+    fun _ => (pure answer : IO (Except Error α))) w = .ok out v from stored)
+  have same := (EST.Out.ok.inj (show EST.Out.ok answer z = EST.Out.ok out v from done)).1
+  exact ⟨u,w,after,owns,ready,same ▸ acted⟩
+
+/-- A successful public callback witnesses the actual sealed selection.
+There is no assumption about arbitrary report success in this direction. -/
+theorem perform_success_readback {memory : Memory} {live : RawLive} {run s t command after out}
+    {answer : RawLive → SelectionProbe.Session → SelectionProbe.Transition → Bool → Historical.Delivery → Except Error α}
+    (ready : memory.available s) (controller : live.actor.controller = run.book.current)
+    (ran : ((historical% perform) live run command answer) s = .ok (after,.ok out) t) :
+    ∃ spool failed context step saved chosen delivery,
+      Returned (TypedSelection.runSealed live.provider context spool failed run command) (step,saved) ∧
+      answer after chosen step saved delivery = .ok out := by
+  unfoldHistoricalAt perform at ran
+  obtain ⟨spool,u,v,_,available,body⟩ := withAttempts_readback ready ran
+  obtain ⟨failed,w,failedAt,first⟩ := memory.allocate available false
+  obtain ⟨diag,z,diagAt,_⟩ := memory.allocate (memory.available_of first available) (none : Option Document)
+  let ctx : AttemptContext := ⟨live.invocation,[run.book.current.generation,run.book.revision],some command.name,
+    modeSeries live.provider,diag⟩
+  simp only [controller,bindIO,EST.bind,lifted failedAt,lifted diagAt] at body
+  change (TypedSelection.runSealed live.provider ctx spool failed run command >>= _) z = _ at body
+  obtain ⟨⟨step,saved⟩,w,chosen,delivered⟩ := returned_bind body
+  change ((historical% deliverSelection) live ctx spool step saved
+    (selectedInstall run.book.current live.actor.selection step saved) >>= _) w = _ at delivered
+  obtain ⟨⟨actor,delivery⟩,_,_,callback⟩ := returned_bind delivered
+  cases selected : actor.selection with
+  | none => simp only [selected,pureIO] at callback
+            cases (Prod.mk.inj (EST.Out.ok.inj callback).1).2
+  | some run' =>
+    simp only [selected,pureIO] at callback
+    obtain ⟨same,result⟩ := Prod.mk.inj (EST.Out.ok.inj callback).1
+    exact ⟨spool,failed,ctx,step,saved,run',delivery,⟨z,w,chosen⟩,same ▸ result⟩
 
 end Zcash.Validator.Historical.Proofs

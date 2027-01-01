@@ -30,11 +30,11 @@ example (input : JoinSplitPlan.SignatureInput) :
 -- preserve the incumbent; only the definite equation failure is invalid.
 open Zcash.Chain.Historical.Branch in
 example (check : Checker Id) (s : Book) (rank : Nat) (x : Candidate) (c : Controller)
-    (ready : checkedAt s rank x = .ok (c, x)) (tx js : Nat) (reason : String)
-    (invalid : check c x = .error (.finish (.joinSplitInputs (.localGroth16Invalid tx js reason)))) :
+    (ready : checkedAt s rank x = .ok (c, x)) (tx js : Nat)
+    (invalid : check c x = .error (.finish (.joinSplitInputs (.localGroth16Invalid tx js (.verifier .equation))))) :
     let (book, status) := completeM check s rank x
     status = .rejected ∧ book.current.active = s.current.active ∧ book.current.generation = s.current.generation + 1 ∧
-      book.tips = s.tips ∧ book.refusals = (rank, .finish (.joinSplitInputs (.localGroth16Invalid tx js reason))) :: s.refusals := by
+      book.tips = s.tips ∧ book.refusals = (rank, .finish (.joinSplitInputs (.localGroth16Invalid tx js (.verifier .equation)))) :: s.refusals := by
   simp only [completeM, ready, invalid, bind, pure]
   exact ⟨rfl, rfl, rfl, trivial, trivial⟩
 

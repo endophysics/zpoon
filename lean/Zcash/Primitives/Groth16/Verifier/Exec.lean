@@ -64,11 +64,6 @@ def saplingExplicitInputs (k : SaplingCircuitKind) (inputs : k.Inputs) : List Sa
 theorem sapling_primary_eq (k : SaplingCircuitKind) (inputs : k.Inputs) :
     k.primary inputs = 1 :: saplingExplicitInputs k inputs := rfl
 
-inductive CheckError where
-  | key : DecodeError → CheckError
-  | proof : DecodeError → CheckError
-  | equation
-  deriving Repr
 
 /-- Check the exact original bytes against a key selected for this input family. -/
 def checkSaplingProof {k : SaplingCircuitKind} (key : SelectedKey k) (inputs : k.Inputs)

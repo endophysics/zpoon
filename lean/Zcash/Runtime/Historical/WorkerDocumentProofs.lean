@@ -67,8 +67,9 @@ def selectionDecisionFields (before : Controller) (outcome : String → Nat → 
   let proposed := (step.next.map (·.book.current)).getD before
   let revision := (step.next.map (·.book.revision)).getD 0
   let status := SelectionProbe.label step.status
-  decisionFields (outcome status step.progress step.committed) proposed ((step.failure.map code).getD status)
-    [("revision", Series.value revision), ("rank", Series.value step.rank)]
+  let result := outcome status step.progress step.committed
+  let reason := if result.operation == some "workPublish" then status else (step.failure.map code).getD status
+  decisionFields result proposed reason [("revision", Series.value revision), ("rank", Series.value step.rank)]
 
 abbrev SelectionDecisionTrace (before : Controller) (outcome : String → Nat → Bool → Report.Outcome)
     (step : SelectionProbe.Transition) := StagedDecisionTrace (selectionDecisionFields before outcome step)
@@ -98,7 +99,8 @@ collector or for an already assembled body. -/
 def reportFields (o : Report.Outcome) (generation : Nat) (publication attempts diagnostics : Document)
     (extra : List (String × Document)) : List (String × Document) :=
   uniqueFields (extra ++ [("status", (Series.value o.status).document), ("progress", (Series.value o.progress).document),
-    ("generation", (Series.value generation).document), ("publication", publication), ("attempts", attempts),
+    ("generation", (Series.value generation).document), ("causeSchema", (Series.value (1 : Nat)).document),
+    ("publication", publication), ("attempts", attempts),
     ("diagnostics", diagnostics)])
 
 theorem reportDocument_locked {o generation publication attempts diagnostics body} {s t : World}

@@ -90,7 +90,7 @@ a proof of that agreement.
 
 For the supported historical route, import `Zcash.Validator.Historical`.
 [HistoricalValidator](../examples/downstream/HistoricalValidator.lean) adds
-`.Proofs` for the execution theorems. Neither import is required by `import Zcash`.
+`.Outcomes` for the execution theorems. Neither import is required by `import Zcash`.
 The executable opts into the original formal verifier. No native validator or
 parameter setup executable is needed to elaborate the example.
 
@@ -117,7 +117,20 @@ parameter setup executable is needed to elaborate the example.
    handle or an unused cut. There is no crash-recovery or network-wide choice
    guarantee.
 
-For local operation without an output sink, `Proofs.openGenesis_complete`
+Use `Error.category` and `Error.code` for stable classification. Match the
+payload for the exact rule and original occurrence, not diagnostic text.
+
+| Observation | What it establishes |
+|---|---|
+| `malformed` | Inspect representation provenance: wire decoding, transport and a bad caller argument have different boundaries. |
+| `rejected` | Inspect the historical branch failure and `branchSite`. The tag alone is not a proof of source invalidity. |
+| `deferred`, `unsupported`, `context` | Distinguish a later clock observation, a different supported deployment and an unavailable or mismatched parent. |
+| `quota`, `operational` | Resource and available counts where known, versus a failed service, association or mandatory spool. Neither is a negative proof verdict. |
+| `ownership` | Stale or closed; a stale plan is not a retry capability. |
+| Checked, not installed | Retain the checked contender. Only a selected publication can replace the incumbent. |
+| `committed` and delivery | `notRequested`, `complete` and `incomplete` describe output separately. Observe the installed result before taking further action. |
+
+For local operation, `Proofs.openGenesis_complete`
 produces a live handle from the original genesis, deployment and key facts.
 `retained_complete` and `receive_complete` derive the checked parent and
 submission facts. `validate_complete` gives the actual public `validate`
@@ -125,6 +138,28 @@ return and the still-installed incumbent. `validate_phgr` covers an original
 nonempty JoinSplit. `nominate_complete` and `install_complete` give the
 winner and fresh publication at the continuing handle. The checked cut can
 be transferred with `checkpoint_complete` and `openCut_complete`.
+
+Import `Zcash.Validator.Historical.Outcomes` for the two-sided contract.
+`Proofs.validate_iff_source` relates each returned child or `rejected` cause
+to the same original submission on `SourceJudgment`: either a valid source
+or an independently reached negative site after its successful prefix.
+It requires the selected keys and deployment, live retained parent, receipt
+and clock facts, reached services for each case and command finalization.
+`validate_public_outcomes` additionally treats reached PHGR or Groth16
+JoinSplit proof failures, retaining the applicable occurrence without
+promising a unique defect. `validate_refused_source` includes the ordered
+Action, Script, recovery, commitment, JoinSplit signature, Sapling and final
+sigops cases. The negative proofs require the corresponding successful
+prefix, not a fully valid block. `validate_checked_original` reads back
+worker evidence independently of that case split. This does not classify
+every invalid input. `validate_zero_budget` and `validate_stale_generation`
+do not establish invalidity.
+
+`install_spool_denied` covers withheld publication. For a selected install,
+`observe_installed` reads back the installed state even if the requested
+output failed. This requires the stated returned sink and storage behavior,
+not reentrant callbacks or crash recovery. Do not retry validation to repair
+an incomplete delivery.
 
 These results require sufficient work capacity, storage and reached memory,
 lock and spool operations. Output delivery is separate. See

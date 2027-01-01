@@ -1,8 +1,7 @@
 module
 
 public import Zcash.Runtime.Historical.ExecutionConfig
-public import Zcash.Chain.Historical.SelectionExec
-public import Zcash.Validation.Historical.LocalHeader
+public import Zcash.Validator.Historical.Cause
 
 @[expose] public section
 
@@ -14,19 +13,7 @@ abbrev Execution := Zcash.Runtime.Historical.ExecutionConfig
 abbrev Input := Branch.Input
 abbrev Limits := Selection.Limits
 
-inductive Error where
-  | malformed (reason : String)
-  | genesis (error : LocalHeader.Error)
-  | unsupported (reason : String)
-  | quota (reason : String)
-  | rejected (status : Selection.Status)
-  | operational (reason : String)
-  | selection (status : Selection.Status)
-  | stale | closed
-
-inductive Delivery where
-  | notRequested | complete | incomplete
-  deriving Repr, DecidableEq
+abbrev Delivery := Outcome.Delivery
 
 structure Delivered where
   invocation : Nat
@@ -53,22 +40,12 @@ structure Publication where
   installed : Observation
   delivery : Delivery
 
-/-- Wire failures are scoped to reception; time deferral at validation is
-neither a wire failure nor evidence of consensus invalidity. -/
-def wireRefusal : Zcash.Block.Supported.Error → Selection.Status
-  | .transaction _ (.unsupported _) => .unsupported
-  | .resourceRefused => .blocked
+/-- Project legacy observation labels without discarding the decoder error
+retained in the underlying selection transition. -/
+def wireRefusal (error : Zcash.Block.Supported.Error) : Selection.Status :=
+  match (blockWireError error).category with
+  | .unsupported => .unsupported
+  | .quota => .blocked
   | _ => .wrongContext
-
-def refusal (status : Selection.Status) (failure : Option Branch.Failure := none) : Error :=
-  match failure with
-  | some .resource => .quota "checker budget"
-  | some (.localSapling _ (.signature _)) | some (.localSapling _ (.proof ..)) => .rejected .rejected
-  | _ => match status with
-    | .unsupported => .unsupported "deployment or transaction format"
-    | .rejected | .unknownParent => .rejected status
-    | .stale => .stale
-    | .blocked => .operational "checker unavailable or incomplete evidence"
-    | other => .selection other
 
 end Zcash.Validator.Historical

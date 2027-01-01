@@ -1,4 +1,4 @@
-import Zcash.Validator.Historical.Proofs
+import Zcash.Validator.Historical.Outcomes
 
 namespace Downstream.HistoricalValidator
 
@@ -92,7 +92,7 @@ private def firstOriginal (cfg : Config) (genesis : ByteArray) (input : Input) :
 /-- Open from original genesis and check a first successor. Nonempty PHGR
 work is covered separately at the parent where it occurs. -/
 theorem firstOriginal_complete {memory : Memory} {sdk} {cfg : Config} {genesis} {input : Input} {child s}
-    (genesisSource : Opening sdk cfg.profile genesis) (execution : cfg.execution = .local sdk) (quiet : cfg.sink = none)
+    (genesisSource : Opening sdk cfg.profile genesis) (execution : cfg.execution = .local sdk)
     (keys : Parameters) (refs : StartHost) (physical : refs.live 9 s)
     (allocation : ∀ p root t, BranchProbe.RawLocalOpening.Opened refs keys sdk cfg.profile genesis p root t →
       memory.available t)
@@ -105,7 +105,7 @@ theorem firstOriginal_complete {memory : Memory} {sdk} {cfg : Config} {genesis} 
       out = .ok (h,r) ∧ LocalHeader.GenesisSource cfg.profile genesis root ∧
       r.state = child ∧ r.source = some input ∧ LiveAt memory sdk root h j t) := by
   unfold firstOriginal
-  apply (openGenesis_complete genesisSource execution quiet keys refs physical allocation).bind
+  apply (openGenesis_complete genesisSource execution keys refs physical allocation).bind
   rintro _ u ⟨h,i,root,rfl,_,_,_,opened,_,represented,fresh,live⟩
   obtain ⟨wire,cleanup,spool⟩ := services h i root u live
   have edge := source root opened
@@ -163,9 +163,9 @@ theorem publishAndResume_complete {memory sdk root h i s}
   rintro _ v ⟨result,k,rfl,after,installed,_,_⟩
   simp only [installed.refusal]
   apply (checkpoint_complete after).bind
-  rintro _ w ⟨cut,l,rfl,book,rank,_,cutAt⟩
+  rintro _ w ⟨cut,l,rfl,book,rank,_,cutAt,_,_⟩
   apply (openCut_complete cutAt).bind
-  rintro _ _ ⟨h',rfl,resumed⟩
+  rintro _ _ ⟨h',rfl,resumed,_⟩
   exact At.pure ⟨result,h',l,k,j,winner,rfl,resumed,book,
     rank.trans (installed.indexRank.trans installed.installedRank.symm),installed⟩
 
@@ -189,10 +189,90 @@ theorem resumeOriginal_complete {memory sdk root cut i s rank path input child}
       LiveAt memory sdk root h j t ∧ CheckedOriginalPhgr j path.state input) := by
   unfold resumeOriginal
   apply (openCut_complete cutAt).bind
-  rintro _ u ⟨h,rfl,live⟩
+  rintro _ u ⟨h,rfl,live,_⟩
   obtain ⟨wire,cleanup,spool⟩ := services h u live
   apply (atRank_complete live represented edge original clock fresh wire cleanup spool).bind
   rintro _ _ ⟨r,j,rfl,state,bytes,after,proof⟩
   exact At.pure ⟨h,r,j,rfl,state,bytes,after,proof⟩
+
+/-- The invalid original has its own source judgment under the currently
+selected provider. The source certificate need not supply a valid child. -/
+structure RejectSupply (memory : Memory) (sdk : Deployment) (root : State) (h : Handle)
+    (i : Index) (rank : Nat) (input : Input) (path : Path)
+    (cause : Zcash.Chain.Historical.Branch.Failure) : Prop where
+  represented : Selection.findTip i.book rank = some ⟨rank,path⟩
+  framed : Framed input
+  clock : input.receivedAt < 2 ^ 64
+  source : RefusedSource sdk i.provider path.state input cause
+  fresh : i.fresh rank input
+  receiveStorage : DecisionStorage memory h i (.receive ⟨rank,input⟩ wireRefusal) (receiveDecision i rank input)
+  receiveCleanup : Finalize memory h i (.receive ⟨rank,input⟩ wireRefusal)
+  physical : ∀ x j u, x.source = input → LiveAt memory sdk root h j u → ReceivedAt h j x path →
+    RefusedSource.Support memory h j x path sdk cause ∧ Finalize memory h j (checkCommand x)
+
+theorem checkRetained_invalid {memory sdk root h i s rank input path cause}
+    (live : LiveAt memory sdk root h i s) (supply : RejectSupply memory sdk root h i rank input path cause) :
+    At (checkRetained h rank input) s (fun out t => ∃ j accepted x,
+      out = .error (.rejected cause) ∧ x.parent = rank ∧ x.source = input ∧
+      LiveAt memory sdk root h j t ∧ RefusedAt accepted j x 1 cause) := by
+  unfold checkRetained
+  apply (retained_complete live supply.represented).bind
+  rintro _ u ⟨parent,rfl,parentRank,parentAt,ready⟩
+  apply (receive_framed ready parentAt supply.framed supply.clock (parentRank.symm ▸ supply.fresh)
+    (parentRank.symm ▸ supply.receiveStorage) (parentRank.symm ▸ supply.receiveCleanup)).bind
+  rintro _ v ⟨x,accepted,rfl,original,fromParent,_,before,received,provider,_,_⟩
+  have originalFailure : RefusedSource sdk accepted.provider path.state x.source cause :=
+    provider.symm ▸ original.symm ▸ supply.source
+  obtain ⟨host,cleanup⟩ := supply.physical x accepted v original before received
+  refine (validate_refused_source before received originalFailure host cleanup).weaken ?_
+  rintro _ _ ⟨j,result,after,refused⟩
+  exact ⟨j,accepted,x,result,fromParent.trans parentRank,original,after,refused⟩
+
+private def prefixRefuseContinue (h : Handle) (earlier : List (Nat × Input)) (bad good : Nat × Input) :
+    IO (Except Error (List Retained × Except Error Retained × Retained)) := do
+  match ← checkPrefix h earlier with
+  | .error e => return .error e
+  | .ok contenders =>
+    let attempted ← checkRetained h bad.1 bad.2
+    return (← checkRetained h good.1 good.2).map (fun r => (contenders,attempted,r))
+
+/-- The eventual healthy check starts at the same handle and the exact
+generation, retained book and world left by a source-derived late failure.
+It reacquires its parent and submits fresh bytes rather than reusing a
+spent submission. The prefix may include checked side contenders. -/
+theorem prefixRefuseContinue_complete {memory sdk root h i s earlier bad good cause}
+    (live : LiveAt memory sdk root h i s) (prefixSupply : PrefixSupply memory sdk root h earlier i s)
+    (refusal : ∀ checked rs u, LiveAt memory sdk root h checked u →
+      CheckedPrefix memory sdk root h i earlier rs checked →
+      ∃ path, RejectSupply memory sdk root h checked bad.1 bad.2 path cause)
+    (resume : ∀ accepted after x t, x.parent = bad.1 → x.source = bad.2 →
+      LiveAt memory sdk root h after t → RefusedAt accepted after x 1 cause →
+      ∃ path child, StepSupply memory sdk root h after good.1 good.2 path child) :
+    At (prefixRefuseContinue h earlier bad good) s (fun out t => ∃ rs r checked accepted refused final x,
+      out = .ok (rs,.error (.rejected cause),r) ∧ CheckedPrefix memory sdk root h i earlier rs checked ∧
+      RefusedAt accepted refused x 1 cause ∧
+      AcceptedStep memory sdk root h refused final good.1 good.2 r t) := by
+  unfold prefixRefuseContinue
+  apply (checkPrefix_complete live prefixSupply).bind
+  rintro _ u ⟨rs,checked,rfl,after,proof⟩
+  obtain ⟨_,badSupply⟩ := refusal checked rs u after proof
+  apply (checkRetained_invalid after badSupply).bind
+  rintro _ v ⟨j,accepted,x,rfl,parent,original,remaining,stopped⟩
+  obtain ⟨_,_,healthy⟩ := resume accepted j x v parent original remaining stopped
+  apply (checkRetained_complete remaining healthy).bind
+  rintro _ _ ⟨r,k,rfl,continuation⟩
+  exact At.pure ⟨rs,r,checked,accepted,j,k,x,rfl,proof,stopped,continuation⟩
+
+theorem submitted_original_iff {memory sdk root h i s x path child}
+    (live : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (domain : SourceJudgment sdk i.provider path.state x.source)
+    (validSupply : ∀ child (source : Valid sdk path.state x.source child),
+      CheckHost memory sdk h i x path child source)
+    (invalidSupply : ∀ f, RefusedSource sdk i.provider path.state x.source f →
+      RefusedSource.Support memory h i x path sdk f)
+    (finish : Finalize memory h i (checkCommand x)) :
+    Valid sdk path.state x.source child ↔
+      ∃ (r : Retained) (t : World), validate h x 1 s = .ok (.ok r) t ∧ r.state = child :=
+  (validate_iff_source live received domain validSupply invalidSupply finish).1 child
 
 end Downstream.HistoricalValidator

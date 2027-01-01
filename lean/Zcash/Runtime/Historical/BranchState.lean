@@ -16,6 +16,10 @@ def produceFailure : LocalState.Error → Failure
   | .ironwood job (.note index stop) => .localRecovery (.ironwood job index stop)
   | .orchard job (.note index stop) => .localRecovery (.orchard job index stop)
   | .header _ (.equihash .unsupportedProfile) => .provider
+  | .header _ (.equihash .invalidSolution) => .localHeader .equihash
+  | .header _ .proofOfWork => .localHeader .proofOfWork
+  | .header _ .merkle => .localHeader .merkle
+  | .header _ .mutated => .localHeader .mutated
   | .commitment _ .mismatch => .prepare .headerCommitment
   | error => .finish error.validation
 

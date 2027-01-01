@@ -2461,6 +2461,7 @@ import all Zcash.Primitives.EthLib.Cryptography.Word64.Four
 import all Zcash.Primitives.EthLib.Cryptography.Word64.Six
 import all Zcash.Primitives.Groth16.Codec
 import all Zcash.Primitives.Groth16.CodecProofs
+import all Zcash.Primitives.Groth16.Errors
 import all Zcash.Primitives.Groth16.KeyPoints
 import all Zcash.Primitives.Groth16.Keys
 import all Zcash.Primitives.Groth16.ProofWire
@@ -2478,6 +2479,7 @@ import all Zcash.Primitives.Jubjub.GroupHash.Generators
 import all Zcash.Primitives.Jubjub.GroupHash.SignatureBases
 import all Zcash.Primitives.PHGR.Curve
 import all Zcash.Primitives.PHGR.Encoding
+import all Zcash.Primitives.PHGR.Errors
 import all Zcash.Primitives.PHGR.Field
 import all Zcash.Primitives.PHGR.FieldLaws
 import all Zcash.Primitives.PHGR.Key
@@ -2504,6 +2506,7 @@ import all Zcash.Primitives.Pallas.Order.Trace
 import all Zcash.Primitives.Pallas.Representation
 import all Zcash.Primitives.Pallas.Wire
 import all Zcash.Primitives.Pedersen.Exec
+import all Zcash.Primitives.Pedersen.FixedWindows
 import all Zcash.Primitives.Pedersen.Proofs
 import all Zcash.Primitives.Pedersen.Protocol
 import all Zcash.Primitives.Pedersen.Spec

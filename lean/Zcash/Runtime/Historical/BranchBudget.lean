@@ -23,7 +23,7 @@ theorem attemptWith_budget_eq {p realize c x lo hi}
 
 /-- Zero admits no checker call. Neither allocation nor validation is reached. -/
 theorem attemptWith_budget_zero {p realize c x} :
-    attemptWith p c.generation realize c x = pure (.error .resource) := by
+    attemptWith p c.generation realize c x = pure (.error .attemptBudget) := by
   simp only [attemptWith, Nat.le_refl, ↓reduceIte]
 
 /-- The sealed actor preserves the mandatory append (or append refusal)

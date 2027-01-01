@@ -10,12 +10,6 @@ namespace Zcash.Validation.Historical.JoinSplitPlan
 open Zcash.Primitives
 open Zcash.Primitives.Groth16
 
-inductive LocalGroth16Error where
-  | profile
-  | keyIdentity
-  | hSig
-  | verifier (error : CheckError)
-  deriving Repr
 
 /-- The caller schedules this on the original plan row, which already carries
 its logical tuple, byte order and unreduced multipacking. Check the concrete

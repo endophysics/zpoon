@@ -27,7 +27,7 @@ The original-layout antecedent is discharged by `ActionSource.realize`. -/
 def ActionSource (scope : MixedBlockValidation.Prepared) : Prop :=
   ∀ (site : Occurrence) raw, site.Original scope.prepared scope.commitments.projection raw → ActionValid site
 
-private theorem proofDomain {site : Occurrence} {prepared projection raw plan}
+theorem proofDomain {site : Occurrence} {prepared projection raw plan}
     (original : site.Original prepared projection raw)
     (source : SourcePlan Primitives.Pallas.group Blake2b256.hash site plan) :
     Selected.Supported (Ironwood.input site plan) := by

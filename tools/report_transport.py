@@ -74,6 +74,57 @@ def nat(value):
     return type(value) is int and value >= 0
 
 
+# Logical schema 1 rides on the unchanged v1 frame and commit acknowledgement.
+# Old captures have no marker. A live connection cannot switch vocabularies.
+_CAUSES = {
+    'malformed': {'wire', 'transport', 'caller'},
+    'deferred': {'time', 'readiness'},
+    'unsupported': {'era', 'transaction-version', 'mode', 'deployment'},
+    'quota': {'wire-count', 'checker-budget', 'replacement-budget', 'attempt-budget',
+              'spend-auth-lifetime', 'spend-auth-fallback', 'spend-auth-strict-audit'},
+    'operational': {'provider', 'io', 'storage', 'cancelled', 'incomplete', 'association', 'spool'},
+    'context': {'unknown-parent', 'wrong-context', 'pending', 'missing-anchor', 'outside-anchor',
+                'pruned', 'horizon', 'no-winner', 'active-excluded', 'duplicate', 'mismatch'},
+    'ownership': {'stale', 'closed'},
+}
+HISTORICAL_RULES = {
+    'equihash', 'proof-of-work', 'merkle', 'mutated-merkle', 'transaction-root', 'header-commitment',
+    'header-time', 'difficulty', 'script', 'joinsplit-signature', 'sprout-groth16', 'sprout-phgr',
+    'sprout-anchor', 'sapling-signature', 'sapling-proof', 'action-proof', 'action-signature',
+    'coinbase-recovery', 'historical-prepare', 'historical-finalize',
+}
+_CAUSE_FIELDS = {'category', 'code', 'txIndex', 'itemIndex', 'pool', 'revision', 'requested', 'available', 'reached'}
+
+
+def cause_schema(body, previous):
+    schema = body.get('causeSchema')
+    require('causeSchema' not in body or (nat(schema) and schema == 1), 'unknown cause schema')
+    version = schema or 0
+    require(previous is None or version == previous, 'changed cause schema')
+    return version
+
+
+def check_cause(row, required, rules=HISTORICAL_RULES):
+    cause = row.get('cause')
+    if not required:
+        require(cause is None, 'unexpected failure cause')
+        return None
+    require(isinstance(cause, dict) and cause.keys() <= _CAUSE_FIELDS, 'missing or malformed failure cause')
+    category, code = cause.get('category'), cause.get('code')
+    require(type(category) is str and type(code) is str
+            and code in (rules if category == 'rejected' else _CAUSES.get(category, ())), 'unknown cause code')
+    for key in ('txIndex', 'itemIndex', 'requested', 'available', 'reached'):
+        if key in cause:
+            require(nat(cause[key]) and (category == 'quota' or key in ('txIndex', 'itemIndex')),
+                    'invalid cause occurrence or quota')
+    require('itemIndex' not in cause or 'txIndex' in cause, 'cause item without transaction')
+    if 'pool' in cause or 'revision' in cause:
+        require(category == 'rejected' and code.startswith('local-action-')
+                and cause.get('pool') in ('orchard', 'ironwood') and cause.get('revision') == 'postNu63',
+                'invalid cause pool or revision')
+    return cause
+
+
 def loads(data):
     def number(value):
         result = float(value)

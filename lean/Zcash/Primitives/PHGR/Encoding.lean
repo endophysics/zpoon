@@ -1,6 +1,7 @@
 module
 
 public import Zcash.Primitives.PHGR.Curve
+public import Zcash.Primitives.PHGR.Errors
 public import Zcash.Primitives.EthLib.Base.ByteOrder
 public import Zcash.Primitives.EthLib.Base.Bytes
 import Zcash.Primitives.EthLib.Base.Proofs.ByteOrder
@@ -11,13 +12,6 @@ namespace Zcash.Primitives.PHGR
 
 open EthLib.Base EthLib.Base.ByteOrder
 
-inductive DecodeError where
-  | length
-  | tag
-  | coordinate
-  | curve
-  | subgroup
-  deriving DecidableEq, Repr
 
 def proofSize : Nat := 296
 

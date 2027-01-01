@@ -119,9 +119,10 @@ private def canonicalBlock (keys : Keys) (profile : Profile) (path : String) : I
   let [firstChanged, secondChanged] := changed.transaction.spends | throw (IO.userError "anchor mutation lost shape")
   require (a.anchor != b.anchor && decodeBase firstChanged.anchor == some a.anchor &&
     decodeBase secondChanged.anchor == some b.anchor) "V4 incorrectly used a common anchor or reversed the Spend order"
-  match keys.verify .spend b (secondChanged.proofSpan.extract changed.transaction.bytes) with
-  | .error .equation => pure ()
-  | _ => throw (IO.userError "original second Spend proof was not refused at its changed public anchor")
+  match checkRows keys.verify changed.transaction.bytes .spend 0 [a,b]
+      [firstChanged.proofSpan,secondChanged.proofSpan] with
+  | .error (.proof .spend 1 .equation) => pure ()
+  | _ => throw (IO.userError "original ordered Spends did not accept the first and refuse the changed second anchor")
   IO.println "h431: accepted original two Spends and two Outputs; wrong branch and distinct-anchor controls refused"
 
 public def main (args : List String) : IO Unit := do
