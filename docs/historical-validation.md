@@ -394,12 +394,52 @@ supplies recovered outputs, even for an unselected pool. The generic
 `Branch.guardRecoveryKeys` only vetoes ordinary successes: a checker that
 already failed cannot supply its prepared receipts to that adapter.
 
+### Historical deployment choices
+
+The selections below concern the original occurrence and its admitted parent.
+They do not change the pinned specification, repair an SDK or resolve an upstream issue.
+
+| Decision | Installed rule and comparison boundary |
+|---|---|
+| [Prohibited signing demand](../decisions/script-prohibited-message.json) | A reached V5/V6 digest demand with a prohibited suffix or missing SINGLE output stops before ECDSA. An ordinary false verification can be negated; a missing message cannot. The pinned callback's substitute is not the selected result. |
+| [NU5 branch](../decisions/protocol-nu5-branch-literal.json) | Use ZIP 252's `0xc2d6d0b4`, not the conflicting protocol literal. Even original V4 at NU5 uses the containing upgrade for its ZIP 243 branch. |
+| [Short histories](../decisions/historical-short-history-difficulty.json) and [NU7](../decisions/nu7-short-window-threshold.json) | The checked history includes the retained genesis and uses the deployed averaging window. Through height `W` select the limit; then use the contextual rule. This is not universal agreement with Zebra's short-history or window-change threshold. |
+| [NU6.1 debit](../decisions/nu61-predecessor-debit-order.json) | Check the installed deferred balance `D + (C − L)`. On an accepted public prefix with the checked schedule, the activation predecessor has `D = L`, so debit-first agrees. At a supplied `D = 9, C = 1, L = 10` the two guards differ. |
+| [V5 input/output presence](../decisions/nu63-v5-input-output-presence.json) | At NU6.3 and later apply the rule to each original layout. V5 does not gain a V6 Ironwood input or output from another transaction in its block. |
+
+`ScriptAuthority`, `DifficultyExec` and `SourceAuthority` demonstrate these
+public projections, including a fresh replacement edge and a public-reserve
+corollary. Supplied headers and configured deployments are not public ancestry.
+
 ### Covered historical validation
 
+`Zcash.Runtime.Historical.ExecutionConfig` fixes hash, state, authorization
+and JoinSplit signature deployment for the invocation. In
+`Zcash.Runtime.Historical.LocalStartup`, `BranchProbe.startLocal` checks the
+original genesis before constructing the worker. Use `LocalExecution` for
+an external caller of the retained endpoint and the indexed publication
+result, and `HistoricalPhgr` for original-site readback on both workers.
+
 ```sh
-historical_branch_probe SHA BLAKE NATIVE INIT local --local-validator GENESIS.raw
-redjubjub_history SHA BLAKE --local-validator GENESIS.raw INIT --note-tree NATIVE
+historical_branch_probe --local-validator GENESIS.raw INIT --signature-deployment modern
+redjubjub_history --local-validator GENESIS.raw INIT --signature-deployment modern
 ```
+
+| Selection | External verdicts and applicability |
+|---|---|
+| `.local` / `--local-validator` | None for covered validation. Send `finalize.receipts = []` even with JoinSplits. Local SHA and BLAKE, header, Script, history/auth commitment, trees, eligible recovery, Sapling, Action, Sprout proofs and JoinSplit signatures are checked afresh. |
+| `.hybrid` / `--hybrid-validator` | Same entrypoints, except send exactly the original PHGR jobs (kind 3) in plan order. A positive is external evidence, not a local equation. |
+| Positional reference, proof-only or comparison | The selected uncovered jobs and services remain required. Comparison is an additional check; a missing reference or disagreement is not a consensus negative. |
+
+Supply `modern` or `legacy` explicitly. The SDK authority and the containing
+era select the signature rule, not the transaction version. Legacy is
+unsupported from Canopy onward; a replay cannot silently change authority.
+`Sha256.Batch.localExchange` preserves the scheduled SHA/SHA256d stages and
+original message bytes. No external hash envelope, subprocess availability or
+recorder supplies a digest. The original size and in-process resource checks
+remain. As with other compiled producers, the compiler/runtime, checked
+parameters, host IO and existing accelerator and certificate boundaries
+remain trusted separately from the returned source theorem.
 
 This selects one profile for genesis, validation and retained replay through
 NU7. Supply the original raw genesis file and a profile-only `INIT`: exactly
@@ -412,24 +452,15 @@ parameters, the original serialized input and solution, target, Merkle root
 and mutation bit. Contextual difficulty and time checks still use the retained
 parent. Header legacy and Script P2SH counts must fit the same 20,000 limit.
 
-`SHA` remains the SHA batch provider where the historical preparation uses
-it. `BLAKE` and `NATIVE` retain their positional slots but need not name
-executables for this profile. Local BLAKE, Script, note trees, append and
-recovery operations compose with Sapling, Action and Sprout Groth16 checks.
-External header (0), Script (1), history/auth commitment (13) and earlier
-Orchard recovery (14) replies are not inputs. History append is separate
-from checking the commitment over the parent history and ordered auth data.
-Send **only** the remaining jobs in original order: PHGR (3) and JoinSplit
-signatures (2) where scheduled. Append `--local-joinsplit-signature modern`
-or `legacy` for the deployment to remove (2) too. There is no comparison
-fallback. Native, proof-only and additional-check profiles remain distinct.
-
-Use `branch_sessions.local_validator_init` and `local_validator_candidate`
-for the profile and residual projection. The two workers have different
-session protocols. `redjubjub_history` checks one original block at a time;
-inspect `receiptJobs`, `localStateJobs`, `scriptTrace`, `orchardRecovered`
-and the complete `localCoinbaseNotes`. A rejected occurrence does not advance
-its installed parent. The existing independent flags do not select this mode.
+`branch_sessions.local_validator_init` projects profile-only metadata.
+For fresh candidates use `local_validator_candidate` with
+`standalone_signatures=True` and `standalone_phgr=True` (false for hybrid).
+The older positional `--local-validator` keeps the supplied PHGR and,
+unless separately selected, signature slots. Its SHA and BLAKE are now
+local too. `redjubjub_history` checks one original block at a time; inspect
+`receiptJobs`, `localStateJobs`, `scriptTrace`, `orchardRecovered` and
+`localCoinbaseNotes`. A rejected occurrence does not advance the installed
+parent. In both workers a computed internal receipt is not a provider call.
 
 Use `historical_branch_probe` for retention, staging and fork selection.
 The staged protocol keeps supplied
@@ -574,6 +605,19 @@ requirements. See [the proof boundaries](public-api.md#historical-joinsplit-sign
 
 ### Historical Sprout proof ownership
 
+Import `Zcash.Primitives.PHGR.Verifier` for `checkProof_iff` and
+`Zcash.Validation.Historical.JoinSplitPlan.ProofSchedule` for original-site
+checking. `Zcash.Chain.Historical.SproutPhgrInstalled` exposes
+`LocalSproutPhgr.atOccurrence`. The selected key is byte-checked against the
+1,449-byte production encoding (SHA-256
+`4bd498dae0aacfd8e98dc306338d017d9c08dd0918ead18172bd0aec2fc5df82`).
+The verifier checks canonical points, public-input packing and the five
+pairing equations. The compatibility reference is Strict at
+`0512e9eb00f97172346e0fac854625d59771e4f7`, not an SDK which skips PHGR.
+The original component checks cover V2 and V3; editing the V2 version word
+exercises effective-V2 framing only. Verification does **not** prove PHGR
+knowledge, extraction or the backing of an inherited Sprout balance.
+
 Choose **one** of `--local-sprout-groth16` and `--compare-sprout-groth16`,
 or omit both for native proofs. This is separate from transaction signatures,
 anchor construction and all other authorization flags. The option fixes one
@@ -582,7 +626,7 @@ It neither permits JoinSplits after the configured freeze nor enables them in V7
 
 | Operation | Producer and remaining external work |
 |---|---|
-| V2/V3 PHGR proof (3) | Native only. A compatible response is not a knowledge argument. |
+| V2/V3 PHGR proof (3) | `--local-sprout-phgr` omits this slot. `--compare-sprout-phgr` requires the associated Strict reply and local check. Otherwise native on positional routes. |
 | V4 Sprout proof (5) | Native by default. Local removes just these jobs, rejects surplus receipts and verifies the original bytes. Compare keeps the ordered native statements **and** requires the local check. |
 | JoinSplit Ed25519 (2) | One per nonempty transaction, not one per proof. Native unless the separate signature mode selects local or comparison checking. |
 | Global Sprout append (4) and transaction-local trace (8) | Native unless that historical worker separately selects `--local-sprout`. Local trace roots reset between transactions. |

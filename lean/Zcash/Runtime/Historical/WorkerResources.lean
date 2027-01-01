@@ -16,41 +16,44 @@ open WorkerPreparation WorkerReplay
 limit, irrespective of how much primitive traffic the entire command needs. -/
 def preparationWireLimit : Nat := 64 * 1024 * 1024
 
-/-- The host covers the actual plan, including the selected concrete BLAKE
-input limit when applicable. Each request is tied to a real remaining suffix
-of the plan and an indexed provider cursor, not a repeatedly callable world
-invariant. The native envelope and local input axes are independent of total
-work and of the command's input frame quota. -/
-def PreparationSupply (localHash : Bool) (plan : Schedule α) (s : World) (post : World → Prop) : Prop :=
-  ∃ cursor : List Turn → World → Prop,
+/-- Only native preparation has a provider cursor. Each request belongs to a
+real remaining suffix and is subject to that transport's frame and coordinate
+limits, independent of total work and the command's input frame quota. -/
+def PreparationSupply (p : Interpreters) (b : Backend Transport)
+    (plan : PrepSchedule α) (s : World) (post : World → Prop) : Prop :=
+  ∃ cursor : List PrepTurn → World → Prop,
     cursor plan.turns s ∧
     (∀ earlier step tail w, earlier ++ step :: tail = plan.turns →
-      cursor (step :: tail) w → (Turn.total (step :: tail)).Fits plan.traffic →
-      step.traffic.wire ≤ preparationWireLimit →
-      (localHash = true → step.traffic.blakeInput ≤ Zcash.Primitives.Blake2b256.Batch.maxInputBytes) →
-      step.coordinates →
-      ∃ t, step.run w t ∧ cursor tail t) ∧
+      cursor (step :: tail) w → (PrepTurn.total false (step :: tail)).Fits (plan.traffic false) →
+      (step.traffic false).wire ≤ preparationWireLimit → step.nativeCoordinates →
+      ∃ t, step.run p b w t ∧ cursor tail t) ∧
     (∀ t, cursor [] t → post t)
 
-theorem PreparationSupply.needs {localHash α} {plan : Schedule α} {s post}
-    (service : PreparationSupply localHash plan s post) (admitted : plan.Covered) : plan.needs s post := by
+theorem PreparationSupply.needs {p b α} {plan : PrepSchedule α} {s post}
+    (service : PreparationSupply p b plan s post) (admitted : plan.Covered) :
+    PrepSchedule.needs plan p b s post := by
   obtain ⟨cursor, initial, step, done⟩ := service
-  change Turn.deliver plan.turns s post
-  have deliver (remaining earlier) (w : World) (suffix : earlier ++ remaining = plan.turns)
-      (ready : cursor remaining w) (funded : (Turn.total remaining).Fits plan.traffic) :
-      Turn.deliver remaining w post := by
+  change WorkerPreparation.deliver (PrepTurn.run p b) plan.turns s post
+  have follow (remaining earlier) (w : World) (suffix : earlier ++ remaining = plan.turns)
+      (ready : cursor remaining w) (funded : (PrepTurn.total false remaining).Fits (plan.traffic false)) :
+      WorkerPreparation.deliver (PrepTurn.run p b) remaining w post := by
     induction remaining generalizing earlier w with
     | nil => exact done w ready
     | cons turn tail ih =>
       have domain := admitted turn (by
         rw [← suffix]
         exact List.mem_append_right _ (List.mem_cons_self ..))
-      rw [Turn.total] at funded
-      obtain ⟨t, ran, next⟩ := step earlier turn tail w suffix ready funded
-        domain.1 (fun _ => domain.2.1) domain.2.2
+      rw [PrepTurn.total] at funded
+      obtain ⟨t, ran, next⟩ := step earlier turn tail w suffix ready funded domain.1 domain.2.2
       exact ⟨t, ran, ih (earlier ++ [turn]) t (by simpa only [List.append_assoc, List.singleton_append] using suffix)
         next funded.tail⟩
-  exact deliver plan.turns [] s rfl initial ⟨le_rfl, le_rfl, le_rfl, le_rfl, le_rfl⟩
+  exact follow plan.turns [] s rfl initial ⟨le_rfl, le_rfl, le_rfl, le_rfl, le_rfl⟩
+
+/-- The staged local workload still counts calls, input bytes, maximum batch
+width and maximum BLAKE preimage; only the transport frame disappears. -/
+theorem localPreparation_traffic (p : Interpreters) (b : Backend Transport) (input : Input) :
+    (demand p b input).traffic true = { (demand p b input).traffic false with wire := 0 } :=
+  PrepTurn.total_local _
 
 /-- `backendCore` increments before returning the job. Empty workloads fit
 even after the last admissible job has been used. -/

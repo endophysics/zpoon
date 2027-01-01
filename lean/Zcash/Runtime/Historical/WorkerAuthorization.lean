@@ -10,7 +10,7 @@ import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.JoinSplitSignatures
 import all Zcash.Runtime.Historical.NoteTree
 import all Zcash.Runtime.Historical.ScriptTrace
-import all Zcash.Validation.Historical.JoinSplitPlan.Groth16Schedule
+import all Zcash.Validation.Historical.JoinSplitPlan.ProofSchedule
 import all Init.System.IO
 import all Init.System.ST
 
@@ -74,12 +74,12 @@ theorem capture_vacant {p : Providers} {scope : MixedBlockValidation.Prepared} {
   simp [ScriptTrace.captureWithOrigins, vacant, ScriptTrace.vacantCapture, io_bind, EST.bind, getCursor, getFlag, io_pure]
 
 /-- Source normalizers use the exact jobs selected by the worker: state and
-signature filtering precede Groth16, then signature normalization fills its
-own transaction slots. These are pure checked computations, not effects. -/
+signature filtering precede the proof schedule, then signature normalization
+fills its own transaction slots. These are checked computations, not effects. -/
 @[no_expose] def proofRows (p : Providers) (scope : MixedBlockValidation.Prepared) (rows : List Receipt) :
     Except Failure (List Receipt) :=
-  if p.sproutGroth16.mode = .native then .ok rows else
-    (p.sproutGroth16.normalize scope
+  if !p.proofRoute.enabled then .ok rows else
+    (p.proofRoute.normalize scope
       (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state (p.receiptMode.jobs scope))) rows).mapError
         (Failure.finish ∘ MixedBlockValidation.Error.joinSplitInputs)
 
@@ -134,18 +134,15 @@ theorem SignatureSource.standalone_wire {p scope supplied signed deployment}
   | selectedLocal on _ _ => cases Option.some.inj (on.symm.trans selected); rfl
 
 theorem proofRows_from_source {p scope supplied rows}
-    (source : JoinSplitPlan.Groth16Route.Source scope
+    (source : JoinSplitPlan.ProofRoute.Source scope
       (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state (p.receiptMode.jobs scope)))
-      p.sproutGroth16 supplied rows) : proofRows p scope supplied = .ok rows := by
+      p.proofRoute supplied rows) : proofRows p scope supplied = .ok rows := by
   have normalized := source.complete
-  by_cases native : p.sproutGroth16.mode = .native
-  · have route : p.sproutGroth16 = .native := by
-      cases selected : p.sproutGroth16 <;> first | rfl | simp [selected, JoinSplitPlan.Groth16Route.mode] at native
-    rw [route] at normalized
-    change Except.ok supplied = .ok rows at normalized
-    simp only [proofRows, native, ↓reduceIte, Except.ok.injEq]
-    exact Except.ok.inj normalized
-  · simp [proofRows,native,normalized,Except.mapError]
+  cases selected : p.proofRoute.enabled
+  · have same : supplied = rows := by
+      simpa [JoinSplitPlan.ProofRoute.normalize, selected] using normalized
+    simp [proofRows, selected, same]
+  · simp [proofRows, selected, normalized, Except.mapError]
 
 @[no_expose] def callsFor := @authorizeExchanges
 
@@ -397,14 +394,16 @@ theorem backend_authorize_from_source {p b scope supplied proof signed s post}
     rfl
   refine ⟨calls.val,t,?_,abi,known⟩
   rw [same]
-  by_cases native : p.sproutGroth16.mode = .native
-  · have eq : supplied = proof := Except.ok.inj (by simpa only [proofRows,native,↓reduceIte] using proofs)
-    simpa only [withSproutGroth16,native,↓reduceIte,eq] using opened
+  cases native : p.proofRoute.enabled
+  · have eq : supplied = proof := Except.ok.inj (by
+      simpa only [proofRows,native,Bool.not_false,↓reduceIte] using proofs)
+    simpa only [withSproutGroth16,native,Bool.not_false,↓reduceIte,eq] using opened
   · have normal := proofs
-    simp only [proofRows,native,↓reduceIte] at normal
+    simp only [proofRows,native,Bool.not_true,Bool.false_eq_true,↓reduceIte] at normal
     change base.authorize scope proof s = _ at opened
-    simp only [withSproutGroth16,native,↓reduceIte,transport_bind_at,transport_bind_raw,EST.bind,ExceptT.bindCont,
-      ExceptT.run, ExceptT.mk, io_pure, transport_pure_raw, normal,opened,sealSproutProofSchedule,positive]
+    simp only [withSproutGroth16,native,Bool.not_true,Bool.false_eq_true,↓reduceIte,transport_bind_at,
+      transport_bind_raw,EST.bind,ExceptT.bindCont, ExceptT.run, ExceptT.mk, io_pure, transport_pure_raw,
+      normal,opened,sealSproutProofSchedule,positive]
 
 /-- Applying the independent signature and proof owners is still a stable
 subsequence of the original state residual; no later owner can restore a
@@ -417,7 +416,7 @@ theorem wireJobs_state_sublist (p : Providers) (scope : MixedBlockValidation.Pre
     cases selected : p.joinSplitSignatures with
     | none => simpa only [JoinSplitSignatures.wireJobs, selected] using List.Sublist.refl jobs
     | some mode => cases mode <;> simp [JoinSplitSignatures.wireJobs, selected, List.filter_sublist]
-  have projected := (p.sproutGroth16.mode.wireJobs_sublist _).trans signed
+  have projected := (p.proofRoute.wireJobs_sublist _).trans signed
   simpa only [Providers.wireJobs, jobs, externalJobs, enabled, ↓reduceIte, LocalState.Plan.residualJobs,
     LocalState.Plan.jobs] using projected
 
@@ -446,19 +445,48 @@ when no optional external decorator is selected. It orders the existing
 Equihash gate, local-state adapter and replay receipt projection exactly as
 the branch actor does. -/
 def configured (p : Providers) (equihash replay : Bool) (b : Backend Transport) : Backend Transport :=
-  let build := withState p.state p.receiptMode ∘ if equihash && !p.state.verdicts then withEquihash else id
+  let build := withSelectedState p ∘ if equihash && !p.state.verdicts then withEquihash else id
   if replay then replayBackend p build b else build b
 
 def suppliedRows (p : Providers) (replay : Bool) (original : List Receipt) : List Receipt :=
   if replay then replayReceipts p original else original
 
-private theorem configuredCall (p : Providers) (equihash replay : Bool) (b : Backend Transport)
+theorem configuredCall (p : Providers) (equihash replay : Bool) (b : Backend Transport)
     (scope : MixedBlockValidation.Prepared) (original : List Receipt) :
     (configured p equihash replay b).authorize scope original =
-      (withState p.state p.receiptMode
-        ((if equihash && !p.state.verdicts then withEquihash else id) b)).authorize scope
+      (withSelectedState p ((if equihash && !p.state.verdicts then withEquihash else id) b)).authorize scope
         (suppliedRows p replay original) := by
   cases replay <;> rfl
+
+theorem configured_job (p : Providers) (equihash replay : Bool) (b : Backend Transport) :
+    (configured p equihash replay b).job = b.job := by
+  cases replay <;> cases gate : (equihash && !p.state.verdicts) <;>
+    cases enabled : p.state.enabled <;> cases config : p.config.isNone <;>
+    simp [configured, replayBackend, withSelectedState, withState, withEquihash, gate, enabled, config]
+
+/-- Passing the selected deployment gate never changes or supplies the
+authorizer's return. -/
+theorem selectedState_returned {p base scope rows calls}
+    (ran : Returns ((withSelectedState p base).authorize scope rows) calls) :
+    Returns ((withState p.state p.receiptMode base).authorize scope rows) calls := by
+  cases selected : p.config.isNone with
+  | true => simpa only [withSelectedState, selected, ↓reduceIte] using ran
+  | false =>
+    simp only [withSelectedState, selected, Bool.false_eq_true, ↓reduceIte] at ran
+    obtain ⟨passed, _, ran⟩ := transport_bind ran
+    cases passed
+    exact ran
+
+private theorem selectedStateAt {p base scope rows calls s t}
+    (era : p.checkEra scope = .ok ())
+    (run : ((withState p.state p.receiptMode base).authorize scope rows).run s = .ok (.ok calls) t) :
+    ((withSelectedState p base).authorize scope rows).run s = .ok (.ok calls) t := by
+  cases selected : p.config.isNone with
+  | true => simpa only [withSelectedState, selected, ↓reduceIte] using run
+  | false =>
+    simp only [withSelectedState, selected, Bool.false_eq_true, ↓reduceIte,
+      transport_bind_at, ExceptT.run, ExceptT.mk, EST.bind, io_pure, era, ExceptT.bindCont]
+    exact run
 
 private theorem gatedFromSource {base : Backend Transport} {equihash : Bool}
     {scope rows s calls t}
@@ -536,7 +564,7 @@ theorem StateRows.turns {p scope captured rows prior post} (source : StateRows p
 retained input projection. The only IO inputs are the reached primitive
 turns in `Turns`, not a successful authorizer or completion. -/
 theorem configured_authorize_from_source {p b scope original proof signed s post prior equihash replay}
-    (issued : Returned (backend p) b)
+    (issued : Returned (backend p) b) (era : p.checkEra scope = .ok ())
     (gate : (equihash && !p.state.verdicts) = true →
       ConcreteEquihash.checkCandidate scope (suppliedRows p replay original) = .ok ())
     (proofs : proofRows p scope (suppliedRows p replay original) = .ok proof)
@@ -551,10 +579,11 @@ theorem configured_authorize_from_source {p b scope original proof signed s post
   rw [configuredCall]
   cases state with
   | external off continued =>
-    exact ⟨calls,t,by simpa only [withState,off,Bool.not_false,↓reduceIte] using selected,abi,continued calls t ready⟩
+    refine ⟨calls,t,selectedStateAt era ?_,abi,continued calls t ready⟩
+    simpa only [withState,off,Bool.not_false,↓reduceIte] using selected
   | state on made woven =>
     obtain ⟨packet,bound,done⟩ := woven calls t ready
-    refine ⟨stateExchanges p.state calls packet.receipts,t,stateAt on made selected bound,?_,done⟩
+    refine ⟨stateExchanges p.state calls packet.receipts,t,selectedStateAt era (stateAt on made selected bound),?_,done⟩
     cases trees : p.state.trees <;> simpa only [stateExchanges,trees,Bool.false_eq_true,↓reduceIte] using abi
 
 open Zcash.Chain.Historical.Selection (Book Tip replacement)
@@ -585,10 +614,10 @@ theorem retained_coinbase_authorize {p b scope equihash live sha raw prim s}
     {oldVersion oldBranch}
     (retained : suppliedRows p true (replacement book tip)[edge].receipts =
       leading ++ { r with scriptExecution := some ⟨r.job, oldVersion, oldBranch, []⟩ } :: original)
-    (issued : Returned (backend p) b)
+    (issued : Returned (backend p) b) (era : p.checkEra scope = .ok ())
     (gate : (equihash && !p.state.verdicts) = true → ConcreteEquihash.checkCandidate scope
       (suppliedRows p true (replacement book tip)[edge].receipts) = .ok ())
-    (proofMode : p.sproutGroth16.mode = .native) (signatureMode : p.joinSplitSignatures = none)
+    (proofMode : p.proofRoute.enabled = false) (signatureMode : p.joinSplitSignatures = none)
     (stateMode : p.state.enabled = false) (challenge : p.scriptChallenge = none)
     (exact : ExactSuccessfulReceipts (externalJobs p.state (p.receiptMode.jobs scope))
       (leading ++ { r with scriptExecution := some ⟨r.job, oldVersion, oldBranch, []⟩ } :: original))
@@ -617,10 +646,10 @@ theorem retained_coinbase_authorize {p b scope equihash live sha raw prim s}
   have signatures : SignatureSource p scope supplied supplied := .native signatureMode supplied
   have positive : supplied.all (·.ok) = true := (ordered_successful exact).1
   refine configured_authorize_from_source (prior := fun calls _ => calls.receipts = fresh)
-    issued gate ?_ signatures.complete ?_ positive (.external stateMode (fun _ _ h => h))
-  · simp only [proofRows, proofMode, ↓reduceIte, retained, supplied, row]
+    issued era gate ?_ signatures.complete ?_ positive (.external stateMode (fun _ _ h => h))
+  · simp only [proofRows, proofMode, Bool.not_false, ↓reduceIte, retained, supplied, row]
   · intro base route
-    have same : b = base := by simpa only [withSproutGroth16, proofMode, ↓reduceIte] using route
+    have same : b = base := by simpa only [withSproutGroth16, proofMode, Bool.not_false, ↓reduceIte] using route
     subst base
     obtain ⟨noteJob,u,v,note,sapling,ready,⟨service⟩⟩ := services
     have native : p.state.verdicts = false := by

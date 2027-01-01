@@ -51,6 +51,7 @@ IRONWOOD_LEGACY = frozenset({
     'Zcash.Runtime.Historical.StatePublication', 'Zcash.Runtime.Historical.StateRecoveryPublication',
     'Zcash.Chain.Historical.Monetary.ActionLocal', 'Zcash.Runtime.Historical.MonetaryPublication',
     'Zcash.Runtime.Historical.SproutAssurance',
+    'Zcash.Runtime.Historical.WorkerLocalExecution',
     'Zcash.Runtime.Ironwood.Transport', 'Zcash.Runtime.Ironwood.Work', 'Zcash.Runtime.Ironwood.Main',
 })
 # These exact entrypoints import the legacy concrete decision to specialize a
@@ -73,6 +74,7 @@ LEGACY_PROOF_CLIENTS = {
     'LocalStatePublication': 'Zcash.Runtime.Historical.StateRecoveryPublication',
     'MonetaryPublication': 'Zcash.Runtime.Historical.MonetaryPublication',
     'ActiveSproutMonetary': 'Zcash.Runtime.Historical.SproutAssurance',
+    'LocalExecution': 'Zcash.Runtime.Historical.WorkerLocalExecution',
 }
 
 

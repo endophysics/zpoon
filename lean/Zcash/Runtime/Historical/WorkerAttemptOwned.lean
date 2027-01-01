@@ -24,6 +24,7 @@ structure OwnedPlan (p : Interpreters) (providers : Providers) (replay : Bool)
   original : MixedBlockValidation.PreparedSource p.sha p.blake parent ⟨x.source.raw,0,x.source.raw.size⟩
     x.source.receivedAt scope
   rawSize : x.source.raw.size ≤ Zcash.Types.maxBlockBytes
+  era : providers.checkEra scope = .ok ()
   hash : p.blake = Blake2b256.hash
   selected : providers.state.verdicts = true
   profile : providers.script = ScriptLocal.combined
@@ -33,10 +34,10 @@ structure OwnedPlan (p : Interpreters) (providers : Providers) (replay : Bool)
   countAlignment : WorkerCompletion.SigopsAlignment scope
   proofRows : List Receipt
   signedRows : List Receipt
-  proofSchedule : JoinSplitPlan.Groth16Route.Source scope
+  proofSchedule : JoinSplitPlan.ProofRoute.Source scope
     (JoinSplitSignatures.wireJobs providers.joinSplitSignatures
       (externalJobs providers.state (providers.receiptMode.jobs scope)))
-    providers.sproutGroth16 (suppliedRows providers replay x.receipts) proofRows
+    providers.proofRoute (suppliedRows providers replay x.receipts) proofRows
   positive : proofRows.all (·.ok) = true
   signatureSchedule : SignatureSource providers scope proofRows signedRows
   residualShapes : ExactNativeReceiptShapes scope.prepared
@@ -67,7 +68,7 @@ theorem OwnedPlan.complete {p providers replay parent x after}
     source.selected produced woven source.residualShapes source.countAlignment.build source.residualClean source.residualCounts
     (source.rules out packet · · produced woven)
   have enabled : providers.state.enabled = true := by simp [Mode.enabled, source.selected]
-  refine ⟨⟨source.scope, source.prepared, source.rawSize, source.sprout, source.sprouted, ?_,
+  refine ⟨⟨source.scope, source.prepared, source.rawSize, source.era, source.sprout, source.sprouted, ?_,
     source.proofRows, source.signedRows, source.signedRows, packet.receipts,
     source.proofSchedule, source.positive, source.signatureSchedule,
     .ofLocalVerdicts source.selected source.residualClean, .assembled enabled produced woven, ?_,

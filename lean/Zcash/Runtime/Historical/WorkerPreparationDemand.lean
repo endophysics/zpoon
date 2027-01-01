@@ -13,30 +13,30 @@ open Zcash.Chain.Historical.Branch Zcash.Validation.Historical
 open Zcash.Primitives Zcash.Commitments Zcash.Transaction.Digest.V5.Staged
 open MixedBlockCommitments.Staged
 
-/-- The selected physical transport limits. Calls and total hashed bytes
-are separate additive demand and are not ordinary wire limits. -/
-def Turn.Covered (t : Turn) : Prop :=
-  t.traffic.wire ≤ 64 * 1024 * 1024 ∧
-  t.traffic.blakeInput ≤ Blake2b256.Batch.maxInputBytes ∧ t.coordinates
+/-- Physical limits for the native preparation transport, not for the local
+producer. Calls and total hashed bytes are separate additive demand. -/
+def PrepTurn.Covered (t : PrepTurn) : Prop :=
+  (t.traffic false).wire ≤ 64 * 1024 * 1024 ∧
+  (t.traffic false).blakeInput ≤ Blake2b256.Batch.maxInputBytes ∧ t.nativeCoordinates
 
-def Schedule.Covered (s : Schedule α) : Prop := ∀ t ∈ s.turns, t.Covered
+def ScheduleOf.Covered (s : PrepSchedule α) : Prop := ∀ t ∈ s.turns, t.Covered
 
-private theorem Schedule.covered_pure (a : α) : (pure a : Schedule α).Covered := by
+private theorem Schedule.covered_pure (a : α) : (pure a : PrepSchedule α).Covered := by
   intro t hit
   cases hit
 
-private theorem Schedule.covered_bind (s : Schedule α) (next : α → Schedule β)
+private theorem Schedule.covered_bind (s : PrepSchedule α) (next : α → PrepSchedule β)
     (first : s.Covered) (rest : (next s.value).Covered) : (s >>= next).Covered := by
   intro t hit
   rcases List.mem_append.mp hit with hl | hr
   · exact first t hl
   · exact rest t hr
 
-private theorem sha_value (p : Interpreters) (b : Backend Transport) (qs) :
-    (shaTurn p b qs).value = Sha256.Batch.ideal p.sha qs := rfl
+private theorem sha_value (p : Interpreters) (qs) :
+    (shaTurn p qs).value = Sha256.Batch.ideal p.sha qs := rfl
 
-private theorem blake_value (p : Interpreters) (b : Backend Transport) (qs) :
-    (blakeTurn p b qs).value = Blake2b256.Batch.ideal p.blake qs := rfl
+private theorem blake_value (p : Interpreters) (qs) :
+    (blakeTurn p qs).value = Blake2b256.Batch.ideal p.blake qs := rfl
 
 private theorem sum_const {α : Type} (items : List α) (f : α → Nat) (k : Nat)
     (h : ∀ a ∈ items, f a = k) : (items.map f).sum = k * items.length := by
@@ -60,7 +60,7 @@ variable (p : Interpreters) (b : Backend Transport)
 private theorem sha_covered (qs : List Sha256.Batch.Request)
     (abi : ∀ r ∈ qs, r.job < 2 ^ 64 ∧ r.index < 2 ^ 64 ∧ LegacyIdentity.StageABI r.stage)
     (bytes : (qs.map (·.input.size)).sum ≤ 8388608) (width : qs.length ≤ 262144) :
-    (shaTurn p b qs).Covered := by
+    (shaTurn p qs).Covered := by
   have enc := LegacyIdentity.encoded_le qs abi
   intro t hit
   have same := List.mem_singleton.mp hit
@@ -76,7 +76,7 @@ private theorem blake_covered (qs : List Blake2b256.Batch.Request)
     (each : ∀ r ∈ qs, r.input.size ≤ Blake2b256.Batch.maxInputBytes ∧ SignatureDigest.requestInRange r = true ∧
       r.signingRequest = none)
     (small : 2 + 2 * InputBytes qs + 320 * qs.length ≤ 64 * 1024 * 1024) :
-    (blakeTurn p b qs).Covered := by
+    (blakeTurn p qs).Covered := by
   have abi := fun r mem => (each r mem).2.1
   have enc := Nat.le_trans (SignatureDigest.encoded_le_tight qs abi) small
   have mode : saplingDigestBatch qs = false := by
@@ -98,7 +98,7 @@ private theorem blake_covered (qs : List Blake2b256.Batch.Request)
 private theorem frontier_covered {scope} (abi : ScopeABI scope) {fuel w}
     (fits : w.Fits Blake2b256.Batch.maxInputBytes) (bytes : Work.payload w ≤ 31000000)
     (width : w.weight ≤ 32) :
-    (runWorkM (blakeTurn p b) scope Blake2b256.Batch.maxInputBytes fuel w).Covered := by
+    (runWorkM (blakeTurn p) scope Blake2b256.Batch.maxInputBytes fuel w).Covered := by
   induction fuel generalizing w with
   | zero => cases w <;> exact Schedule.covered_pure _
   | succ fuel ih =>
@@ -123,7 +123,7 @@ private theorem frontier_covered {scope} (abi : ScopeABI scope) {fuel w}
       | nil => exact Schedule.covered_pure _
       | cons q qs =>
         apply Schedule.covered_bind
-        · apply blake_covered p b (q :: qs)
+        · apply blake_covered p (q :: qs)
           · simpa only [first] using bounds.requests
           · have size := bounds.bytes
             have len := bounds.width
@@ -140,13 +140,13 @@ private theorem frontier_covered {scope} (abi : ScopeABI scope) {fuel w}
             · exact Schedule.covered_pure _
 
 private theorem digest_covered {scope} (abi : ScopeABI scope) {node} (extent : DigestEnvelope node) :
-    (runM (blakeTurn p b) scope node).Covered :=
-  frontier_covered p b abi extent.1 extent.2.1 extent.2.2
+    (runM (blakeTurn p) scope node).Covered :=
+  frontier_covered p abi extent.1 extent.2.1 extent.2.2
 
 private theorem transactions_covered (rows : List MixedBlockProjection.PlannedTransaction) (ids) (i : Nat)
     (job : b.job < 2 ^ 64) (ord : i + rows.length < 2 ^ 64)
     (extent : ∀ r ∈ rows, OccurrenceEnvelope r) :
-    (projectTransactionsM (blakeTurn p b) b.job i rows ids).Covered := by
+    (projectTransactionsM (blakeTurn p) b.job i rows ids).Covered := by
   induction rows generalizing ids i with
   | nil => cases ids <;> exact Schedule.covered_pure _
   | cons r rs ih =>
@@ -168,10 +168,10 @@ private theorem transactions_covered (rows : List MixedBlockProjection.PlannedTr
       have abi6 : ScopeABI (Zcash.Transaction.Digest.V6.Staged.scope b.job i 0 none) :=
         ⟨job,thisOrd,zero,rfl,Or.inr rfl⟩
       simp only [projectTransactionsM]
-      apply Schedule.covered_bind _ _ (digest_covered p b (by first | exact abi | exact abi6) first.1)
+      apply Schedule.covered_bind _ _ (digest_covered p (by first | exact abi | exact abi6) first.1)
       split
       · exact Schedule.covered_pure _
-      · apply Schedule.covered_bind _ _ (digest_covered p b (by first | exact abi | exact abi6) first.2.1)
+      · apply Schedule.covered_bind _ _ (digest_covered p (by first | exact abi | exact abi6) first.2.1)
         split
         · exact Schedule.covered_pure _
         · apply Schedule.covered_bind _ _ (next _)
@@ -179,8 +179,8 @@ private theorem transactions_covered (rows : List MixedBlockProjection.PlannedTr
 
 private theorem sha_single (job : b.job < 2 ^ 64) (stage : Sha256.Batch.Stage)
     (level : LegacyIdentity.StageABI stage) {input : ByteArray} (size : input.size ≤ 2000000) :
-    (shaTurn p b [Sha256.Batch.request b.job stage 0 input]).Covered := by
-  apply sha_covered p b
+    (shaTurn p [Sha256.Batch.request b.job stage 0 input]).Covered := by
+  apply sha_covered p
   · intro r found
     obtain rfl := List.mem_singleton.mp found
     exact ⟨job,show 0 < 2 ^ 64 by decide, level⟩
@@ -189,7 +189,7 @@ private theorem sha_single (job : b.job < 2 ^ 64) (stage : Sha256.Batch.Stage)
 
 private theorem fingerprint_covered (plan : MixedBlockProjection.Plan)
     (size : (rawBytes plan).size ≤ maxRawBytes) (job : b.job < 2 ^ 64) :
-    (fingerprintM (shaTurn p b) b.job plan).Covered := by
+    (fingerprintM (shaTurn p) b.job plan).Covered := by
   unfold fingerprintM
   apply Schedule.covered_bind
   · unfold Sha256.Batch.runSingleDigestM
@@ -203,7 +203,7 @@ private theorem fingerprint_covered (plan : MixedBlockProjection.Plan)
 
 private theorem header_covered (plan : MixedBlockProjection.Plan)
     (size : (headerBytes plan).size ≤ 2000000) (job : b.job < 2 ^ 64) :
-    (headerM (shaTurn p b) b.job plan).Covered := by
+    (headerM (shaTurn p) b.job plan).Covered := by
   unfold headerM Sha256.Batch.runDoubleAtM
   apply Schedule.covered_bind
   · split
@@ -241,8 +241,8 @@ private theorem legacy_counts (rows : List MixedBlockProjection.PlannedTransacti
 private theorem sha_second_atoms (job : b.job < 2 ^ 64) (domain : Sha256.Batch.Domain)
     (stage : LegacyIdentity.StageABI (.second domain)) (ds : List Sha256.Digest)
     (width : ds.length ≤ 262144) :
-    (shaTurn p b (Sha256.Batch.planSecond b.job domain ds)).Covered := by
-  apply sha_covered p b
+    (shaTurn p (Sha256.Batch.planSecond b.job domain ds)).Covered := by
+  apply sha_covered p
   · intro r mem
     obtain ⟨i,inside,rfl⟩ := List.mem_mapIdx.mp mem
     exact ⟨job,by change i < 2 ^ 64; omega,stage⟩
@@ -256,7 +256,7 @@ private theorem sha_second_atoms (job : b.job < 2 ^ 64) (domain : Sha256.Batch.D
 private theorem legacy_covered (plan : MixedBlockProjection.Plan)
     (size : ((legacyInputs 0 plan.transactions).map (fun r => r.2.size)).sum ≤ 2000000)
     (count : plan.transactions.length ≤ 262144) (job : b.job < 2 ^ 64) :
-    (Sha256.Batch.runDoubleIndexedM (shaTurn p b) b.job .transactions
+    (Sha256.Batch.runDoubleIndexedM (shaTurn p) b.job .transactions
       (legacyInputs 0 plan.transactions)).Covered := by
   let inputs := legacyInputs 0 plan.transactions
   let first := Sha256.Batch.planIndexed b.job (.first .transactions) inputs
@@ -273,7 +273,7 @@ private theorem legacy_covered (plan : MixedBlockProjection.Plan)
   unfold Sha256.Batch.runDoubleIndexedM
   split
   · apply Schedule.covered_bind
-    · exact sha_covered p b first requestABI (by
+    · exact sha_covered p first requestABI (by
         have eq := congrArg (fun xs : List ByteArray => (xs.map ByteArray.size).sum)
           (Sha256.Batch.planIndexed_inputs b.job (.first .transactions) inputs)
         simp only [List.map_map, Function.comp_def] at eq
@@ -294,14 +294,14 @@ private theorem legacy_covered (plan : MixedBlockProjection.Plan)
         rw [sum_const second (·.input.size) 32 (fun x mem => (each x mem).1)]
         omega
       split
-      · apply Schedule.covered_bind _ _ (sha_covered p b second (fun r h => (each r h).2) total bound)
+      · apply Schedule.covered_bind _ _ (sha_covered p second (fun r h => (each r h).2) total bound)
         split <;> exact Schedule.covered_pure _
       · exact Schedule.covered_pure _
   · exact Schedule.covered_pure _
 
 private theorem parent_batch_covered (job : b.job < 2 ^ 64) (level : Nat) (levelBound : level < 2 ^ 64)
     (inputs : List ByteArray) (count : inputs.length ≤ 131072) (sizes : ∀ a ∈ inputs, a.size = 64) :
-    (Sha256.Batch.runDoubleM (shaTurn p b) b.job (.merkle level) inputs).Covered := by
+    (Sha256.Batch.runDoubleM (shaTurn p) b.job (.merkle level) inputs).Covered := by
   let first := Sha256.Batch.plan b.job (.first (.merkle level)) inputs
   have shape := Sha256.Batch.plan_inputs b.job (.first (.merkle level)) inputs
   have len : first.length = inputs.length := List.length_mapIdx
@@ -315,7 +315,7 @@ private theorem parent_batch_covered (job : b.job < 2 ^ 64) (level : Nat) (level
   unfold Sha256.Batch.runDoubleM
   rw [bound]
   apply Schedule.covered_bind
-  · apply sha_covered p b first
+  · apply sha_covered p first
     · intro r hit
       obtain ⟨i,inside,rfl⟩ := List.mem_mapIdx.mp hit
       exact ⟨job,by change i < 2 ^ 64; omega,levelBound⟩
@@ -333,7 +333,7 @@ private theorem parent_batch_covered (job : b.job < 2 ^ 64) (level : Nat) (level
 
 private theorem tree_covered (job : b.job < 2 ^ 64) (fuel level : Nat) (mutated : Bool)
     (nodes : List Zcash.Types.Hash32) (count : nodes.length ≤ 262144) (levelBound : level + fuel < 2 ^ 64) :
-    (TransactionMerkle.reduceBatchesM (shaTurn p b) b.job fuel level mutated nodes).Covered := by
+    (TransactionMerkle.reduceBatchesM (shaTurn p) b.job fuel level mutated nodes).Covered := by
   induction fuel generalizing level mutated nodes with
   | zero => cases nodes with
     | nil => exact Schedule.covered_pure _
@@ -351,12 +351,12 @@ private theorem tree_covered (job : b.job < 2 ^ 64) (fuel level : Nat) (mutated 
       fun input hit => TransactionMerkle.parentInputs_size _ hit
     simp only [TransactionMerkle.reduceBatchesM]
     apply Schedule.covered_bind _ _ (parent_batch_covered p b job _ (by omega) _ parents sz)
-    have pureRound : (Sha256.Batch.runDoubleM (shaTurn p b) b.job (.merkle level)
+    have pureRound : (Sha256.Batch.runDoubleM (shaTurn p) b.job (.merkle level)
         (TransactionMerkle.parentInputs nodes)).value = .ok (TransactionMerkle.round p.sha nodes) := by
       rw [(WorkerPreparation.parents p b _ _ _).1]
       exact Sha256.Batch.runDouble_truthful p.sha _ _ _ _ (fun input mem => by rw [sz input mem]; decide)
         (Sha256.Batch.ideal_truthful p.sha)
-    have round' : (Sha256.Batch.runDoubleM (shaTurn p b) b.job (.merkle level)
+    have round' : (Sha256.Batch.runDoubleM (shaTurn p) b.job (.merkle level)
         (TransactionMerkle.parentInputs (x :: y :: ys))).value = .ok (TransactionMerkle.round p.sha nodes) :=
       pureRound
     rw [round']
@@ -387,7 +387,7 @@ termination_by nodes.length
 
 private theorem padded_covered (job : b.job < 2 ^ 64) (fuel level : Nat) (nodes : List Zcash.Types.Hash32)
     (count : nodes.length ≤ 262144) (levelBound : level + fuel < 2 ^ 64) :
-    (AuthorizationMerkle.reducePaddedM (blakeTurn p b) b.job fuel level nodes).Covered := by
+    (AuthorizationMerkle.reducePaddedM (blakeTurn p) b.job fuel level nodes).Covered := by
   induction fuel generalizing level nodes with
   | zero => cases nodes with
     | nil => exact Schedule.covered_pure _
@@ -416,9 +416,9 @@ private theorem padded_covered (job : b.job < 2 ^ 64) (fuel level : Nat) (nodes 
     have bytes : InputBytes requests = 64 * requests.length :=
       sum_const requests (·.input.size) 64 (fun r mem => (shape r mem).1)
     simp only [AuthorizationMerkle.reducePaddedM]
-    apply Schedule.covered_bind _ _ (blake_covered p b requests each (by omega))
+    apply Schedule.covered_bind _ _ (blake_covered p requests each (by omega))
     have result : Blake2b256.Batch.check (AuthorizationMerkle.parentRequests b.job level 0 (x :: y :: ys))
-        (blakeTurn p b requests).value = .ok (requests.map fun r => p.blake r.personalization r.input) :=
+        (blakeTurn p requests).value = .ok (requests.map fun r => p.blake r.personalization r.input) :=
       Blake2b256.Batch.check_truthful (Blake2b256.Batch.ideal_truthful p.blake requests)
     rw [result]
     apply ih
@@ -427,7 +427,7 @@ private theorem padded_covered (job : b.job < 2 ^ 64) (fuel level : Nat) (nodes 
     · omega
 
 private theorem authorization_covered (job : b.job < 2 ^ 64) (leaves : List Zcash.Types.Hash32) :
-    (AuthorizationMerkle.reduceM (blakeTurn p b) b.job leaves MixedBlockCommitments.maxPaddedLeaves).Covered := by
+    (AuthorizationMerkle.reduceM (blakeTurn p) b.job leaves MixedBlockCommitments.maxPaddedLeaves).Covered := by
   unfold AuthorizationMerkle.reduceM
   split
   · exact Schedule.covered_pure _
@@ -464,14 +464,14 @@ private theorem scheduled_covered {x : Input} {plan : MixedBlockProjection.Plan}
     · exact Schedule.covered_pure _
     · rename_i hash _
       apply Schedule.covered_bind _ _ (legacy_covered p b plan envelope.legacyBytes ledgers job)
-      have ids : (Sha256.Batch.runDoubleIndexedM (shaTurn p b) b.job .transactions
+      have ids : (Sha256.Batch.runDoubleIndexedM (shaTurn p) b.job .transactions
           (legacyInputs 0 plan.transactions)).value = .ok (expectedLegacyIdentities p.sha 0 plan.transactions) := by
         rw [(WorkerPreparation.identities p b _ _ _).1, ← legacyInputs_hashes]
         exact Sha256.Batch.runDoubleIndexed_truthful p.sha _ _ _ _ envelope.resource.2.2.1
           (Sha256.Batch.ideal_truthful p.sha)
       rw [ids]
       apply Schedule.covered_bind _ _ (transactions_covered p b _ _ _ job (by omega) envelope.occurrence)
-      have txs : (projectTransactionsM (blakeTurn p b) b.job 0 plan.transactions
+      have txs : (projectTransactionsM (blakeTurn p) b.job 0 plan.transactions
           (expectedLegacyIdentities p.sha 0 plan.transactions)).value =
           .ok (MixedBlockProjection.projectTransactions p.sha p.blake 0 plan.transactions) := by
         rw [(WorkerPreparation.transactions p b _ _ _ _).1]
@@ -488,9 +488,9 @@ private theorem scheduled_covered {x : Input} {plan : MixedBlockProjection.Plan}
       · apply Schedule.covered_bind _ _ (authorization_covered p b job _)
         split <;> exact Schedule.covered_pure _
 
-/-- The selected preparation turns fit the actual native request allowance
-and the concrete local BLAKE input contract. Only the original block byte
-limit and the issued job's ABI width supplement the independent pure source. -/
+/-- The selected turns fit the native preparation transport allowance.
+Only the original block byte limit and the issued job's ABI width supplement
+the independent pure source. -/
 theorem demand_from_source {c : Controller} {x : Input} {scope : MixedBlockValidation.Prepared}
     (source : MixedBlockValidation.prepare p.sha p.blake c.active.state
       ⟨x.raw,0,x.raw.size⟩ x.receivedAt = .ok scope)

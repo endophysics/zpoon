@@ -243,7 +243,7 @@ def _project(name: str) -> bool:
 
 
 def _scan(source: Path, package: Path, *, client_module: str = "PublicClient",
-          runtime_bridge: str | None = None) -> dict:
+          runtime_bridges: frozenset[str] = frozenset()) -> dict:
     """Read project and vendored sources, retaining every import phase and edge."""
     package = package.resolve()
     pending = [(client_module, source.resolve())]
@@ -272,8 +272,8 @@ def _scan(source: Path, package: Path, *, client_module: str = "PublicClient",
             if namespace in RETIRED_MODULES:
                 raise ValueError(f"retired dependency in consumer closure: {dependency}")
             forbidden = ("Tests", "Zcash.Meta")
-            if not (runtime_bridge is not None and (name.startswith("Zcash.Runtime.") or
-                    (name == client_module and dependency == runtime_bridge))):
+            if not (runtime_bridges and (name.startswith("Zcash.Runtime.") or
+                    (name == client_module and dependency in runtime_bridges))):
                 forbidden += ("Zcash.Runtime",)
             if any(dependency == prefix or dependency.startswith(prefix + ".") for prefix in forbidden):
                 raise ValueError(f"non-public dependency in consumer closure: {dependency}")
@@ -476,8 +476,13 @@ _DOWNSTREAM_IMPORTS = {
     ),
 }
 _HISTORICAL_PROOFS = {
+    "ScriptAuthority": "Zcash.Chain.Historical.ScriptAuthority",
+    "DifficultyExec": "Zcash.Chain.Historical.DifficultyAuthority",
+    "SourceAuthority": "Zcash.Chain.Historical.SourceAuthority",
     "Branch": ("Zcash.Chain.Historical.BranchSourceProofs", "Zcash.Runtime.Historical.WorkerServed",
                "Zcash.Chain.Historical.Monetary"),
+    "HistoricalPhgr": ("Zcash.Runtime.Historical.SproutPublication",
+                       "Zcash.Runtime.Historical.RedJubjub.CoveredExecution"),
     "CrossPoolComposition": ("Zcash.Proofs", "Zcash.Chain.Historical.Monetary"),
     "SaplingCircuit": "Zcash.Chain.Historical.SaplingSelectedCircuit",
     "SaplingConstruction": "Zcash.Pools.Sapling.Circuit.WitnessConstruction",
@@ -556,8 +561,8 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
     proof = _HISTORICAL_PROOFS.get(target, ())
     roots = (proof,) if isinstance(proof, str) else proof
     legacy = _PUBLIC_LEGACY_PROOFS.get(target, LEGACY_PROOF_CLIENTS.get(target))
-    bridge = next((name for name in (*roots, legacy) if name and name.startswith("Zcash.Runtime.")), None)
-    nodes = _scan(source, package, client_module=module, runtime_bridge=bridge)
+    bridges = frozenset(name for name in (*roots, legacy) if name and name.startswith("Zcash.Runtime."))
+    nodes = _scan(source, package, client_module=module, runtime_bridges=bridges)
     if boundary:
         _check_focused(nodes, boundary)
     if target in _DOWNSTREAM_IMPORTS or target in _HISTORICAL_PROOFS:

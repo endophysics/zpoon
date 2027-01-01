@@ -2,6 +2,7 @@ module
 
 public import Zcash.Runtime.Historical.WorkerScriptDelivery
 public import Zcash.Runtime.Historical.WorkerResources
+public import Zcash.Runtime.Historical.WorkerHashLaws
 import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Chain.Historical.BranchExec
 import all Init.System.IO
@@ -72,6 +73,7 @@ structure LocalPlan (p : Interpreters) (providers : Providers) (equihash replay 
   scope : MixedBlockValidation.Prepared
   prepared : MixedBlockValidation.prepare p.sha p.blake parent ⟨x.source.raw,0,x.source.raw.size⟩ x.source.receivedAt = .ok scope
   rawSize : x.source.raw.size ≤ Zcash.Types.maxBlockBytes
+  era : providers.checkEra scope = .ok ()
   sprout : Option (MixedBlockValidation.SproutReady scope)
   sprouted : (if providers.localSprout then some <$> MixedBlockValidation.prepareSprout scope else .ok none) = .ok sprout
   header : (equihash && !providers.state.verdicts) = true →
@@ -80,10 +82,10 @@ structure LocalPlan (p : Interpreters) (providers : Providers) (equihash replay 
   signedRows : List Zcash.Primitives.Historical.Receipt
   capturedRows : List Zcash.Primitives.Historical.Receipt
   finishedRows : List Zcash.Primitives.Historical.Receipt
-  proofSchedule : JoinSplitPlan.Groth16Route.Source scope
+  proofSchedule : JoinSplitPlan.ProofRoute.Source scope
     (JoinSplitSignatures.wireJobs providers.joinSplitSignatures
       (externalJobs providers.state (providers.receiptMode.jobs scope)))
-    providers.sproutGroth16 (suppliedRows providers replay x.receipts) proofRows
+    providers.proofRoute (suppliedRows providers replay x.receipts) proofRows
   positive : proofRows.all (·.ok) = true
   signatureSchedule : SignatureSource providers scope proofRows signedRows
   captureSchedule : CaptureRows providers scope signedRows capturedRows
@@ -171,7 +173,7 @@ theorem AuthorizationSupply.authorizes {p providers equihash replay parent x aft
           (configured providers equihash replay b).job source.scope) (fun calls t before => by
     obtain ⟨rows, done⟩ := reached calls t before
     exact ⟨rows, source.stateSchedule.completedReceipts rows, done⟩)
-  exact configured_authorize_from_source issued source.header (proofRows_from_source source.proofSchedule)
+  exact configured_authorize_from_source issued source.era source.header (proofRows_from_source source.proofSchedule)
     source.signatureSchedule.complete turns source.positive state
 
 /-- The primitive services are entered at the selected occurrence's phase.
@@ -182,11 +184,18 @@ structure LocalServices (p : Interpreters) (providers : Providers)
     job + 1 < HistoryStaged.jobBound →
     ∃ u v trace, advanceSequence providers s = .ok (job + 1) u ∧
       IO.mkRef ([] : List Lean.Json) u = .mk trace v ∧ live (.issued x) c tail (job + 1) bytes v
-  prepare : ∀ (c : Controller) (x : Candidate) (after : State) (b : Backend Transport) tail job bytes s u,
-    LocalSource p providers equihash replay c.active.state x after →
-    backend providers s = .ok b u → b.job = job → live (.issued x) c tail job bytes u →
-      PreparationSupply providers.localHash (demand p (configured providers equihash replay b) x.source)
-        u (live (.prepared x) c tail job bytes)
+  /-- Local preparation only changes the proof's phase, not its IO world.
+  The pure interpretation names the selected hash functions. -/
+  interpretation : providers.localHash = true →
+    p.sha = Zcash.Primitives.Sha256.hash ∧ p.blake = Zcash.Primitives.Blake2b256.hash
+  enterLocalPreparation : providers.localHash = true →
+    ∀ c x tail job bytes u, live (.issued x) c tail job bytes u → live (.prepared x) c tail job bytes u
+  nativePrepare : providers.localHash = false →
+    ∀ (c : Controller) (x : Candidate) (after : State) (b : Backend Transport) tail job bytes s u,
+      LocalSource p providers equihash replay c.active.state x after →
+      backend providers s = .ok b u → b.job = job → live (.issued x) c tail job bytes u →
+        let active := configured providers equihash replay b
+        PreparationSupply p active (demand p active x.source) u (live (.prepared x) c tail job bytes)
   /-- Choose one source witness with service for its exact captured rows.
   The original preparation and successor are fixed; the host need not
   produce every otherwise legal transcript from the same source input. -/
@@ -223,18 +232,25 @@ theorem localDelivery {p providers equihash replay live quota limit}
   obtain ⟨jobABI, more⟩ := issuances.next
   obtain ⟨_,u,_,advance,audit,alive⟩ := services.issue c x tail job bytes s ready jobABI
   obtain ⟨b,host,jobEq⟩ := backend_issue_at advance audit
-  have turns := services.prepare c x after b tail (job + 1) bytes s u permitted host jobEq alive
   obtain ⟨original⟩ := permitted
-  have compatible : (configured providers equihash replay b).job < HistoryStaged.jobBound := by
-    have sameJob : (configured providers equihash replay b).job = b.job := by
-      cases equihash <;> cases replay <;> cases enabled : providers.state.enabled <;>
-        cases verdicts : providers.state.verdicts <;>
-        simp [configured, replayBackend, withState, withEquihash, enabled, verdicts]
-    rwa [sameJob, jobEq]
-  obtain ⟨v,ready,alive⟩ := prepare_at (c := c) (x := x.source) original.prepared original.rawSize
-    (turns.needs (demand_from_source p (configured providers equihash replay b) (c := c) (x := x.source)
-      original.prepared original.rawSize compatible))
   have issued : Returned (backend providers) b := ⟨s,u,host⟩
+  have compatible : (configured providers equihash replay b).job < HistoryStaged.jobBound := by
+    rwa [configured_job, jobEq]
+  obtain ⟨v,ready,alive⟩ :
+      TransportAt (prepareM (configured providers equihash replay b) c x.source) (.ok original.scope)
+        u (live (.prepared x) c tail (job + 1) bytes) := by
+    cases mode : providers.localHash with
+    | false =>
+      have turns := services.nativePrepare mode c x after b tail (job + 1) bytes s u
+        ⟨original⟩ host jobEq alive
+      exact prepare_at (c := c) (x := x.source) original.prepared original.rawSize
+        (turns.needs (demand_from_source p (configured providers equihash replay b) (c := c) (x := x.source)
+          original.prepared original.rawSize compatible))
+    | true =>
+      obtain ⟨sha, blake⟩ := services.interpretation mode
+      have laws := (issuedLocalDigests mode sha blake issued).configured providers equihash replay
+      exact ⟨u, prepare_at_local (c := c) (x := x.source) original.prepared original.rawSize laws,
+        services.enterLocalPreparation mode c x tail (job + 1) bytes u alive⟩
   obtain ⟨source,supply⟩ :=
     services.authorize c x after b tail (job + 1) bytes v ⟨original⟩ issued jobEq alive
   have sameScope := Except.ok.inj (original.prepared.symm.trans source.prepared)
