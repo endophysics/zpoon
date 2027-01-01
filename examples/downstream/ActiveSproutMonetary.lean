@@ -32,11 +32,12 @@ theorem original_equation_on_replay {p providers equihash limit book key result}
 /-- All five opened pool histories are about the actual retained worker.
 The worker's own signature and proof authorizers are used together with
 its local state decorator; no authorization meaning for a removed native
-job is supplied. Relative conservation needs no initial coverage or backing. -/
-theorem conservation_on_local_replay
-    {p providers equihash limit book key result keys base primitives notes witnesses subsequent oldEdges oldInventory
+job is supplied. The loaded circuit is used only for fresh proof knowledge;
+the incumbent assignments and cut openings stay fixed. Relative conservation
+needs no initial coverage or backing. -/
+def Conservation (c : CertifiedCircuit) : Prop :=
+  ∀ {p providers equihash limit book key result keys base primitives notes witnesses subsequent oldEdges oldInventory
       native initialSprout cutOpenings incumbentSprout mode}
-    (c : CertifiedCircuit)
     (laws : LocalIOExchanges p providers (replayBackend providers (worker providers equihash)) .fullLocal)
     (trees : providers.localSprout = true) (proofs : providers.sproutGroth16.mode ≠ .native)
     (keysSelected : providers.localSapling = some keys) (pedersen : p.pedersen = tree) (hash : p.blake = Blake2b256.hash)
@@ -57,13 +58,12 @@ theorem conservation_on_local_replay
     (modeSelected : providers.joinSplitSignatures = some mode)
     (sproutKnowledge : ReplaySproutKnowledge p c book key result)
     (sproutSecurity : ReplaySproutSecurity ctx
-      (localGroth16SproutReplayRoute ⟨laws.resources, laws.preparation, laws.completion⟩ trees
+      (sproutKnowledge.route ⟨laws.resources, laws.preparation, laws.completion⟩ trees
         (fun _ issued => replayBackend_sproutAuthorizer (worker_sproutAuthorizer proofs issued equihash))
         hash ran success (fun e mem => (security e mem).era)
         (localReplaySproutSignatureOfReturned ⟨laws.resources, laws.preparation, laws.completion⟩ modeSelected
-          (fun _ issued => worker_signatureAuthorizer modeSelected issued equihash) ran success)
-        sproutKnowledge.extract)
-      base initialSprout cutOpenings) :
+          (fun _ issued => worker_signatureAuthorizer modeSelected issued equihash) ran success))
+      base initialSprout cutOpenings),
     ∃ (origin : Path) (atOrigin liveSprout : SproutInventory) (live : Inventory) (edges : List Edge),
       ∃ (retained : SproutInventoryContext p providers.script native (selectedCircuit c.artifact) Ed25519.concreteSha512 result.book.current.active),
         SproutInventory.History ctx base initialSprout cutOpenings origin atOrigin ∧
@@ -78,7 +78,13 @@ theorem conservation_on_local_replay
           CompleteOpenedCut primitives base notes witnesses initialSprout cutOpenings ∧
           openedAssetValue result.book.current.active.state live liveSprout ≤
             scheduledTotal (sourceBlockSubsidy base.state.profile.consensus) result.book.current.active.state.height +
-              storedNsmSeedCredit base.state.profile.consensus result.book.current.active.state.height) := by
+              storedNsmSeedCredit base.state.profile.consensus result.book.current.active.state.height)
+
+theorem conservation_on_local_replay (c : CertifiedCircuit) : Conservation c := by
+  intro p providers equihash limit book key result keys base primitives notes witnesses subsequent oldEdges oldInventory
+    native initialSprout cutOpenings incumbentSprout mode laws trees proofs keysSelected pedersen hash cut incumbent
+    old before contenders withinCut ran success extract selection security ctx sprout modeSelected sproutKnowledge
+    sproutSecurity
   obtain ⟨_, origin, prior, _, fresh, _, live, held, liveSprout, _, _, _, retained,
     _, _, _, _, _, _, _, _, _, _, _, _, atOld, atNew, history, _, conserved⟩ :=
     publishFullLocalGroth16Opened laws trees proofs
@@ -91,6 +97,13 @@ theorem conservation_on_local_replay
   exact ⟨origin, held, liveSprout, live, prior ++ fresh, retained, atOld, atNew, history,
     by simpa only [history.pools.loss_zero, Int.add_zero] using conserved,
     history.absoluteBound cut⟩
+
+/-- Produce one dependent result offline. Its proof can be specialized repeatedly
+without loading files in an acceptance or publication turn. -/
+@[no_expose] def loadRetained (matrix params radix radixOne : System.FilePath)
+    (eval : Zcash.Pools.Sapling.Circuit.BellmanSetupPairing.Evaluator := .lean) :
+    IO (Except CertifiedCircuit.LoadError { c : CertifiedCircuit // Conservation c }) := do
+  return (← CertifiedCircuit.load matrix params radix radixOne eval).map fun c => ⟨c, conservation_on_local_replay c⟩
 
 /-- A refused selection leaves a checked incumbent history for the next
 attempt. In particular its inherited authority remains the same indexed

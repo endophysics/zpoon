@@ -24,4 +24,19 @@ theorem ReplaySproutKnowledge.extract {p c book key result}
   obtain ⟨extract, correspondence⟩ := call.certifiedMeaning c (h call reached)
   exact ⟨extract, correspondence⟩
 
+/-- Use the circuit of the offline result on the actual fresh local-proof
+route. This leaves the incumbent assignment family and all opening laws to
+the publication theorem; it does not rerun setup or ask for another circuit. -/
+theorem ReplaySproutKnowledge.route {p providers realize limit book key result native sha512 c}
+    (h : ReplaySproutKnowledge p c book key result)
+    (laws : StateIOExchanges p providers (replayBackend providers realize))
+    (trees : providers.localSprout = true)
+    (ownsProof : ∀ b, Returned (backend providers) b → JoinSplitProofAuthorizer providers (replayBackend providers realize b))
+    (hash : p.blake = Zcash.Primitives.Blake2b256.hash)
+    (ran : Returned (publishRetained providers limit realize book key) result) (success : result.status = .published)
+    (domain : ∀ e, ReplayScope book key result e → ActionEra e.result.prepared)
+    (signature : ReplaySproutSignature p sha512 book key result) :
+    SproutReplayRoute p providers.script native (selectedCircuit c.artifact) sha512 book key result :=
+  localGroth16SproutReplayRoute laws trees ownsProof hash ran success domain signature h.extract
+
 end Zcash.Chain.Historical.Monetary

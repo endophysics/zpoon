@@ -483,7 +483,7 @@ _HISTORICAL_PROOFS = {
     "V4SaplingLifecycle": "Zcash.Chain.Historical.SaplingLifecycle",
     "SproutJoinSplit": "Zcash.Chain.Historical.SproutLocalJoinSplit",
     "SproutCircuit": "Zcash.Pools.Sprout.Circuit.WitnessConstruction",
-    "SproutSetup": "Zcash.Pools.Sprout.Circuit.HistoricalSetupCertificate",
+    "SproutSetup": "Zcash.Validation.Historical.JoinSplitPlan.CertifiedCircuitLoader",
     "SproutAssurance": "Zcash.Chain.Historical.SproutSelectedCircuit",
     "SproutLifecycle": "Zcash.Chain.Historical.SproutLifecycle",
     "SproutInterstitial": "Zcash.Chain.Historical.SproutLifecycle",
