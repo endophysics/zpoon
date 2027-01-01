@@ -13,6 +13,17 @@
     {"id": "seed-issuance-and-branches", "depends_on": ["transition-composition"], "rules": ["rule:accounting:nu7-reserve-conservation", "rule:accounting:nu7-seed-storage-interpretation", "rule:accounting:seed-backing", "rule:header:compact-work", "rule:validation:retained-branch", "rule:validation:historical-work-selection"], "gap": "Partial: retained checked histories use source-derived exact work and first-observed leaf order to select within the explicitly represented eligible set; checked publication preserves complete state and provenance under its stated premises. Seed backing is an independent observer. No network-wide discovery, liveness, public ancestry or checkpoint authentication, unconditional public seed budget, authorization truth, global monetary cap, durable storage, crash recovery or pruning performance claim."}
   ],
   "theorem_roles": [
+    {"operation":"operation:primitives:phgr-final-reduction","claim":"claim:phgr-refinement:final-power","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Primitives.PHGR.Fq12.pow"],"executable_predicates":["Zcash.Primitives.PHGR.Fq12.finalPower"]},
+    {"operation":"operation:primitives:phgr-final-reduction","claim":"claim:phgr-refinement:pairing-product","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Primitives.PHGR.pairingProductReference"],"executable_predicates":["Zcash.Primitives.PHGR.pairingProductCheck"]},
+    {"operation":"operation:primitives:phgr-final-reduction","claim":"claim:phgr-refinement:proof-verdict","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Primitives.PHGR.checkProofReference"],"executable_predicates":["Zcash.Primitives.PHGR.checkProof"]},
+    {"operation":"operation:validation:historical-configured-local-attempt","claim":"claim:historical-worker:one-original-attempt","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.attemptWith"]},
+    {"operation":"operation:validation:historical-worker-checked-prefix","claim":"claim:historical-worker:original-checked-prefix","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed","Zcash.Runtime.Historical.BranchProbe.WorkerReplay.Itinerary"],"executable_predicates":["Zcash.Chain.Historical.Branch.switchM"]},
+    {"operation":"operation:validation:historical-worker-retained-replay","claim":"claim:historical-worker:original-retained","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed","Zcash.Runtime.Historical.BranchProbe.LocalHistory.RetainedSource"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.WorkerPublication.chooseRetained"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:validate-complete","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed","Zcash.Validator.Historical.Proofs.Pending"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.TypedSelection.runSealed"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:install-complete","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed","Zcash.Validator.Historical.Proofs.Contest"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.TypedSelection.runSealed"]},
+    {"operation":"operation:validation:historical-raw-genesis-and-prefix","claim":"claim:historical-worker:raw-startup","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.RawLocalOpening.Source","Zcash.Runtime.Historical.BranchProbe.RawLocalOpening.KeySource"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.startLocal"]},
+    {"operation":"operation:validation:historical-raw-genesis-and-prefix","claim":"claim:historical-worker:from-genesis","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.RawLocalOpening.Source","Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.startLocal","Zcash.Chain.Historical.Branch.switchM"]},
+    {"operation":"operation:validation:historical-raw-genesis-and-prefix","claim":"claim:historical-worker:sequential-from-genesis","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.RawLocalOpening.Source","Zcash.Runtime.Historical.RedJubjub.SequentialSource"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.startLocal","Zcash.Runtime.Historical.RedJubjub.historicalCoveredLocalPrefix"]},
     {"operation":"operation:header:historical-retarget","claim":"claim:header:candidate-difficulty","role":"representation_property","direction":"none","source_predicates":["Zcash.Validation.Historical.CandidateDifficulty"],"executable_predicates":["Zcash.Validation.Historical.MixedBlockValidation.PreparedSource"]},
     {"operation":"operation:header:historical-retarget","claim":"claim:header:original-sdk-domain","role":"representation_property","direction":"none","source_predicates":["Zcash.Validation.Historical.CandidateDifficulty"],"executable_predicates":["Zcash.Header.Historical.DifficultyInput.originalSdkBits"]},
     {"operation":"operation:header:historical-retarget","claim":"claim:header:zebra-model-domain","role":"representation_property","direction":"none","source_predicates":["Zcash.Validation.Historical.CandidateDifficulty"],"executable_predicates":["Zcash.Header.Historical.DifficultyInput.ZebraAgreementDomain"]},
@@ -26,6 +37,11 @@
     {"operation":"operation:transaction:nu63-v6-structure","claim":"claim:transaction:nu63-original-mixed-presence","role":"representation_property","direction":"none","source_predicates":["Zcash.Chain.Historical.Branch.EdgeModernPresence"],"executable_predicates":["Zcash.Chain.Historical.Branch.Forward"]},
     {"operation":"operation:validation:sprout-original-calls","claim":"claim:sprout-input:original-phgr-selected-equations","role":"representation_property","direction":"none","source_predicates":["Zcash.Validation.Historical.JoinSplitPlan.ProofCall.OriginalPhgr"],"executable_predicates":["Zcash.Validation.Historical.JoinSplitPlan.ProofCall.checkPhgr"]},
     {"operation":"operation:validation:sprout-original-calls","claim":"claim:sprout-input:standalone-phgr-no-wire","role":"representation_property","direction":"none","source_predicates":["Zcash.Validation.Historical.JoinSplitPlan.ProofRoute.wireJobs"],"executable_predicates":["Zcash.Validation.Historical.JoinSplitPlan.ProofRoute.external"]},
+    {"operation":"operation:validation:historical-configured-local-attempt","claim":"claim:historical-worker:configured-attempt-realized","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.WorkerAttempt.LocalSource","Zcash.Runtime.Historical.BranchProbe.WorkerAttempt.LocalDelivery.Meaning"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.attemptWith"]},
+    {"operation":"operation:validation:historical-worker-checked-prefix","claim":"claim:historical-worker:checked-prefix","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.WorkerReplay.Itinerary","Zcash.Runtime.Historical.BranchProbe.WorkerReplay.CheckedDelivery"],"executable_predicates":["Zcash.Chain.Historical.Branch.switchM"]},
+    {"operation":"operation:validation:historical-worker-checked-prefix","claim":"claim:historical-worker:staged-prefix","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.WorkerReplay.Itinerary","Zcash.Runtime.Historical.BranchProbe.WorkerAttempt.LocalSource","Zcash.Runtime.Historical.BranchProbe.WorkerAttempt.LocalServices"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.WorkerStage.commitStaged"]},
+    {"operation":"operation:validation:historical-worker-retained-replay","claim":"claim:historical-worker:checked-retained","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Runtime.Historical.BranchProbe.LocalHistory.SourceSpine","Zcash.Runtime.Historical.BranchProbe.WorkerReplay.CheckedDelivery"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.WorkerPublication.chooseRetained"]},
+    {"operation":"operation:validation:historical-worker-retained-replay","claim":"claim:historical-worker:retained-refused","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.WorkerPublication.chooseRetained"]},
     {"operation":"operation:validation:local-state-installation","claim":"claim:local-state:selected-sequential","role":"representation_property","direction":"none","source_predicates":["Zcash.Chain.Historical.Branch.LocalStateObserved"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.attemptWith"]},
     {"operation":"operation:validation:local-state-installation","claim":"claim:local-state:selected-retained","role":"representation_property","direction":"none","source_predicates":["Zcash.Chain.Historical.Branch.LocalStateObserved"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.chooseRetained"]},
     {"operation":"operation:validation:local-state-installation","claim":"claim:local-state:legacy-check-after-weave","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.LocalState.Materialized"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.withPedersenChecks","Zcash.Validation.Historical.RecoveryKeys.check"]},
@@ -33,6 +49,10 @@
     {"operation":"operation:validation:action-local-receipts","claim":"claim:action-local:residual-release","role":"executable_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Chain.Historical.Branch.pendingWithLocalActions","Zcash.Validation.Historical.Ironwood.preauthorize"]},
     {"operation":"operation:sapling:local-coinbase-recovery","claim":"claim:local-state:sapling-refusal","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.LocalSaplingRecovery.SelectedSource"],"executable_predicates":["Zcash.Validation.Historical.LocalSaplingRecovery.produce"]},
     {"operation":"operation:ironwood:local-coinbase-recovery","claim":"claim:local-state:ironwood-refusal","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.LocalIronwoodRecovery.Bound"],"executable_predicates":["Zcash.Validation.Historical.LocalIronwoodRecovery.produce"]},
+    {"operation":"operation:transaction:historical-coinbase-shielded-admission","claim":"claim:zip213:historical-component-admission","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceBlockAdmission","Zcash.Validation.Historical.SourceCoinbaseBundles"],"executable_predicates":["Zcash.Validation.Historical.prepareBlock"]},
+    {"operation":"operation:transparent:historical-coinbase-spend","claim":"claim:zip213:historical-transparent-maturity","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceMature","Zcash.Validation.Historical.SourceResolvedInputs"],"executable_predicates":["Zcash.Validation.Historical.spendInputs"]},
+    {"operation":"operation:transparent:historical-coinbase-spend","claim":"claim:zip213:historical-transparent-shielding","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceShieldedSpendPolicy","Zcash.Validation.Historical.SourceOrdinaryStep"],"executable_predicates":["Zcash.Validation.Historical.applyOrdinary"]},
+    {"operation":"operation:orchard:local-coinbase-recovery","claim":"claim:local-state:orchard-source","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validation.Historical.LocalOrchardRecovery.InputSource"],"executable_predicates":["Zcash.Validation.Historical.LocalOrchardRecovery.produce"]},
     {"operation":"operation:validation:local-state-installation","claim":"claim:local-state:residual-order","role":"schedule_selection_property","direction":"none","source_predicates":[],"executable_predicates":["Zcash.Validation.Historical.LocalState.Plan.jobs","Zcash.Validation.Historical.LocalState.Plan.residualJobs"]},
     {"operation":"operation:validation:local-state-installation","claim":"claim:local-state:genesis","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.LocalHeader.GenesisSource"],"executable_predicates":["Zcash.Validation.Historical.LocalHeader.initializeGenesis"]},
     {"operation":"operation:validation:local-state-installation","claim":"claim:local-state:genesis-source","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validation.Historical.LocalHeader.GenesisInput"],"executable_predicates":["Zcash.Validation.Historical.LocalHeader.initializeGenesis"]},
@@ -879,6 +899,11 @@
     {"operation":"operation:transaction:historical-effective-version","claim":"claim:transaction:historical-effective-version-domain","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.Historical.SourceVersionField"],"executable_predicates":["Zcash.Transaction.Historical.effectiveVersion?"]},
     {"operation":"operation:transaction:historical-effective-version","claim":"claim:transaction:historical-effective-version","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Transaction.Historical.SourceEffectiveVersion"],"executable_predicates":["Zcash.Transaction.Historical.effectiveVersion?"]},
     {"operation":"operation:transaction:historical-effective-version","claim":"claim:transaction:historical-effective-version","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Transaction.Historical.SourceEffectiveVersion"],"executable_predicates":["Zcash.Transaction.Historical.effectiveVersion?"]},
+    {"operation":"operation:transaction:public-experimental-reservation","claim":"claim:transaction:public-reservation-agreement","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.ExperimentalReservation.SourceProtocolTransactionFormat","Zcash.Validation.Historical.ExperimentalReservation.SourceExperimentalReservationAgreement"],"executable_predicates":["Zcash.Validation.Historical.validTransactionFormat"]},
+    {"operation":"operation:transaction:public-experimental-reservation","claim":"claim:transaction:public-reservation-agreement","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validation.Historical.ExperimentalReservation.SourceProtocolTransactionFormat","Zcash.Validation.Historical.ExperimentalReservation.SourceExperimentalReservationAgreement"],"executable_predicates":["Zcash.Validation.Historical.validTransactionFormat"]},
+    {"operation":"operation:transaction:public-experimental-reservation","claim":"claim:transaction:public-reservation-exact-domain","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.ExperimentalReservation.SourceExperimentalReservationAgreement","Zcash.Validation.Historical.SourceTransactionFormat","Zcash.Validation.Historical.ExperimentalReservation.SourceProtocolTransactionFormat"],"executable_predicates":[]},
+    {"operation":"operation:transaction:public-experimental-reservation","claim":"claim:transaction:public-reservation-group-exclusion","role":"source_property","direction":"none","source_predicates":["Zcash.Validation.Historical.SourceTransactionFormat"],"executable_predicates":[]},
+    {"operation":"operation:transaction:public-experimental-reservation-return","claim":"claim:transaction:public-reservation-worker-readback","role":"representation_property","direction":"none","source_predicates":["Zcash.Validation.Historical.ExperimentalReservation.OriginalVersionAssessment"],"executable_predicates":["Zcash.Runtime.Historical.BranchProbe.attemptWith"]},
     {"operation":"operation:transaction:historical-version-format","claim":"claim:transaction:historical-format-admission","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceTransactionFormat"],"executable_predicates":["Zcash.Validation.Historical.validTransactionFormat"]},
     {"operation":"operation:transaction:historical-version-format","claim":"claim:transaction:historical-format-admission","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validation.Historical.SourceTransactionFormat"],"executable_predicates":["Zcash.Validation.Historical.validTransactionFormat"]},
     {"operation":"operation:transaction:historical-branch-authorization","claim":"claim:transaction:historical-modern-authorization","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validation.Historical.SourceModernAuthorization"],"executable_predicates":["Zcash.Validation.Historical.Transaction.usesModernAuthorization"]},
@@ -1583,6 +1608,7 @@
         "zip-0207.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Funding-stream amounts, recipient kinds, direct-payment scripts, and Revision 2's NU7 address-period arithmetic are catalogued under their height-selected applicability; this does not authenticate public ancestry."},
         "zip-0209.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Turnstile accounting constrains consensus. Draft ZIP 1018's proposed amendments are not covered by historical balance claims."},
         "zip-0212.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "The Canopy shielded-coinbase plaintext rule is mapped separately from ZIP 212 wallet decryption and note-construction provisions."},
+        "zip-0213.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Historical component admission, transparent maturity and selected spend shielding, and original zero-OVK Sapling, Orchard and Ironwood recovery are mapped to separate operations. This is not a blanket claim about wallet guidance, reward recipients or shielded authorization."},
         "zip-0214.rst": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "Revision 3's NU7 stream endpoint and recipient table changes are catalogued with the inherited Revision 2 funding rules; governance remains separately excluded."},
         "zip-0218.md": {"classification": "consensus_obligation", "status": "incomplete", "rationale": "NU7 spacing, difficulty-window, scheduled-subsidy, Testnet threshold, and shielded-budget rules are separately catalogued."},
         "zip-0219.md": {"classification": "unresolved", "status": "incomplete", "rationale": "Draft ZIP 280 lists the new Sapling deposit restriction proposal, not the former Reserved stub. Consensus conditions are unimplemented; wallet migration is separate."},
@@ -1646,12 +1672,28 @@
   "rules": [
     {
       "id": "rule:validation:local-state-operations", "owner": "Zcash.Validation.Historical.LocalState", "domain": "validation",
-      "upgrades": ["Sprout","Overwinter","Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
+      "upgrades": ["Genesis","Sprout","Overwinter","Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],
       "source_refs": ["source:protocol:blockheader","source:protocol:pow","source:protocol:equihash","source:protocol:scripts","source:protocol:decryptovk","source:protocol:orchardsend","source:protocol:notecommitmenttrees","source:zip:zip-0221-rst","source:zip:zip-0213-rst","source:zip:zip-0212-rst","source:zip:zip-0258-md"],
       "depends_on": [{"rule":"rule:sapling:note-tree","kind":"composition","status":"resolved"},{"rule":"rule:sapling:coinbase-recovery","kind":"composition","status":"resolved"},{"rule":"rule:ironwood:coinbase-recovery","kind":"composition","status":"resolved"}],
       "spec": ["Zcash.Validation.Historical.SourceCompletionRules"],
       "exec": ["Zcash.Validation.Historical.LocalHeader.initializeGenesis","Zcash.Validation.Historical.LocalHeader.produce","Zcash.Validation.Historical.LocalScript.produce","Zcash.Validation.Historical.LocalCommitment.produce","Zcash.Validation.Historical.LocalOrchardRecovery.produce","Zcash.Validation.Historical.LocalState.Plan.residualJobs","Zcash.Validation.Historical.LocalState.Plan.produce","Zcash.Validation.Historical.LocalState.Plan.materialize"],
       "claims": [
+        {"id":"claim:historical-worker:one-original-attempt","declaration":"Zcash.Runtime.Historical.BranchProbe.LocalHistory.one_attempt","kind":"completeness","subject":"Original source validity reaches the actual configured local attempt","scope":"No successful preparation/provider/worker result, LocalPlan or receipt vector is supplied. Under actual selected startup, causal reference laws and room, the same indexed return yields the child, one issuance, observed original authorization and no external verdict jobs."},
+        {"id":"claim:historical-worker:original-checked-prefix","declaration":"Zcash.Runtime.Historical.BranchProbe.LocalHistory.checked_prefix","kind":"completeness","subject":"Every supported finite source prefix reaches the same installed append result","scope":"At a supplied invariant cut, actual original chronology and receipt times plus adequate quoted spool capacity, issuance room and causal host/storage laws suffice. No future attempt success or premeasured report rows are supplied; the returned world is available for continuation."},
+        {"id":"claim:historical-worker:original-retained","declaration":"Zcash.Runtime.Historical.BranchProbe.LocalHistory.choose_retained","kind":"completeness","subject":"Original retained suffix is rechecked and published from the true common ancestor","scope":"Selected actual nominated tip and certified original contender/incumbent source histories; precise host/spool and resource conditions. No successful replay/publication, supplied LocalPlan, or equality with the new incumbent is a premise. Returned greatest eligible selection includes work and tie policy."},
+        {"id":"claim:historical-typed:validate-complete","declaration":"Zcash.Validator.Historical.Proofs.validate_complete","kind":"completeness","subject":"Original source validity constructs the retained contender, not a publication","scope":"The registered original/checked parent is tied to the actual live selector. The source relation and causal references, bound and mandatory spool laws derive sealed check/retention with zero external verdict jobs. Public active controller remains unchanged."},
+        {"id":"claim:historical-typed:install-complete","declaration":"Zcash.Validator.Historical.Proofs.install_complete","kind":"completeness","subject":"The derived nominated winner publishes at the typed command seam","scope":"Eligible checked contenders and a permitted incumbent, with the original source histories, explicit nomination order, causal resources and required attempt/decision spooling. Derives the actual nomination and installed state; later sink delivery is separate."},
+        {"id":"claim:historical-worker:raw-startup","declaration":"Zcash.Runtime.Historical.BranchProbe.RawLocalOpening.startLocal_complete","kind":"completeness","subject":"Independent original genesis reaches actual local startup","scope":"Original profile-bound genesis, exact initial caches and compatible scheduled SDK, immutable selected key representation, and nine causal fresh reference allocations; opens the real in-process worker on generation zero."},
+        {"id":"claim:historical-worker:from-genesis","declaration":"Zcash.Runtime.Historical.BranchProbe.LocalHistory.from_genesis","kind":"completeness","subject":"Original genesis and arbitrary supported finite source itinerary reach installed worker state","scope":"Uses the same actual raw startup world and verified original itinerary, with capacity derived on the returned cut. Returns invariant and genesis-derived history, original order and source work on the installed path."},
+        {"id":"claim:historical-worker:sequential-from-genesis","declaration":"Zcash.Runtime.Historical.RedJubjub.historicalCoveredLocal_from_genesis","kind":"completeness","subject":"Selected staged sequential route installs the finite original source prefix","scope":"Causal local sequential host, authenticated keys, original raw genesis, identifier room and receipt chronology. The same opened state feeds the covered local sequential prefix, with one finished installation per original input; this is not retained election or external sink delivery."},
+        {"id":"claim:historical-worker:configured-attempt-realized","declaration":"Zcash.Runtime.Historical.BranchProbe.WorkerAttempt.LocalDelivery.attempt_exact","kind":"completeness","subject":"Realized local plan and causal references drive the actual configured worker to its exact returned child","scope":"The exact LocalPlan is still an internal premise. The selected deterministic backend derives primitive execution and consumes no external consensus-verdict jobs. Causal references, runtime phase and issuance room remain operating conditions; no successful worker or service transcript is required."},
+        {"id":"claim:historical-worker:checked-prefix","declaration":"Zcash.Runtime.Historical.BranchProbe.LocalHistory.checked_cut","kind":"completeness","subject":"A supplied checked-edge delivery law lifts a finite original-source itinerary through the actual append operation","scope":"The real spooled switchM append reaches the exact installed child and preserves original occurrence order. Requires CheckedDelivery for each reached source edge at its actual parent plus ordered storage and issuance conditions; not by itself a concrete one-edge source producer."},
+        {"id":"claim:historical-worker:staged-prefix","declaration":"Zcash.Runtime.Historical.BranchProbe.WorkerSelected.local_staged_from_source","kind":"completeness","subject":"Actual staged commit installs the source-indexed finite suffix","scope":"Original stage, rewind alignment, LocalSource (an internal LocalPlan), LocalServices, resources and spool behavior. This is a staged worker theorem, not the independent original-bytes caller converse or the sequential redjubjub_history theorem."},
+        {"id":"claim:historical-worker:checked-retained","declaration":"Zcash.Runtime.Historical.BranchProbe.LocalHistory.choose_retained_checked","kind":"completeness","subject":"Fresh replay from the actual checked common ancestor publishes the nominated tip","scope":"Source spines of eligible contenders, functional source transition, exact actual nomination and a checked delivery law. The returning attempt spool and adequate issuance are required. No detached winning path installation, no successful publication premise."},
+        {"id":"claim:historical-worker:retained-refused","declaration":"Zcash.Runtime.Historical.BranchProbe.LocalHistory.choose_retained_refused","kind":"property","subject":"A privately refused live replacement retains the incumbent and contenders","scope":"Actual returned chooseRetained refusal; says what remains installed, not that every refusal preserves generations, diagnostics or completed delivery.","properties":["retains-incumbent"]},
+        {"id":"claim:zip213:historical-component-admission","declaration":"Zcash.Validation.Historical.prepareBlock_success_admission","kind":"soundness","subject":"Returned preparation establishes the era-specific coinbase component constraints","scope":"The source relation for the projected first transaction is read from the admission result on the actual parent and candidate. Format/context rules, proof and binding verification, recovery and reward accounting are separate; no preparation converse."},
+        {"id":"claim:zip213:historical-transparent-maturity","declaration":"Zcash.Validation.Historical.spendInputs_success_resolved","kind":"soundness","subject":"Successful transparent input resolution establishes contextual maturity","scope":"Reads actual ordered lookup/removal using a source-indexed UTXO table. The originally resolved coinbase bit and origin height are retained; the returned flag is tied to those same entries. The height bound is 100 only for deployments selecting that threshold, not an assertion about arbitrary supplied policy."},
+        {"id":"claim:zip213:historical-transparent-shielding","declaration":"Zcash.Validation.Historical.applyOrdinary_success_source_and_invariant","kind":"soundness","subject":"A successful ordinary fold enforces the deployment-selected spend shielding rule","scope":"Reads the actual resolved transparent inputs and the same Boolean used by the guard under a checked fold invariant. Applies only when the deployment sets coinbaseMustBeShielded; this is not shielded coinbase-note maturity."},
         {"id":"claim:local-state:residual-order","declaration":"Zcash.Validation.Historical.LocalState.Plan.residual_in_original_order","kind":"property","properties":["receipt-schedule"],"subject":"Independent state selection preserves residual order.","scope":"A subsequence of the selected authorization schedule, not a renumbering of original jobs."},
         {"id":"claim:local-state:residual-meaning","declaration":"Zcash.Validation.Historical.LocalState.Installed.residualMeanings","kind":"property","properties":["residual-native-obligations"],"subject":"Locally produced state jobs are outside the residual-meaning premise.","scope":"The installed packet proves ordered residual shapes; only the state plan’s matched residual pairs need meanings. The separate wire schedule omits standalone local JoinSplit signatures, not comparison signatures."},
         {"id":"claim:local-state:legacy-check-after-weave","declaration":"Zcash.Runtime.Historical.BranchProbe.withPedersenChecks_materialized","kind":"soundness","subject":"Legacy recovery checks inspect the full materialized schedule when combined with local trees.","scope":"The actual selected decorator return is bound to the packet already produced from the source scope. Native recovery observations remain in this additional-check route; it is not independent local recovery."},
@@ -1676,8 +1718,8 @@
         {"id":"claim:local-state:ironwood-recovery","declaration":"Zcash.Validation.Historical.LocalState.Installed.ironwoodAt","kind":"soundness","subject":"Original Ironwood recovery slots supply full plaintext and the summaries used by completion.","scope":"Only admitted V6 Ironwood coinbase Actions using V3. No new Orchard recovery requirement or external recovery truth for the covered job."},
         {"id":"claim:local-state:sapling-refusal","declaration":"Zcash.Validation.Historical.LocalSaplingRecovery.produce_note_refused","kind":"soundness","subject":"A reached Sapling note refusal identifies the original output and its locally computed failing call prefix.","scope":"The producer first establishes source association. No successful native reply or completed future transcript is assumed."},
         {"id":"claim:local-state:ironwood-refusal","declaration":"Zcash.Validation.Historical.LocalIronwoodRecovery.produce_refused","kind":"soundness","subject":"A reached Ironwood note refusal identifies the first failing original Action and already completed preceding rows.","scope":"Exact source binding, earlier ordered outputs and the locally computed stopping prefix; the failing Action has no recovery result satisfying the relation."},
-        {"id":"claim:local-state:selected-sequential","declaration":"Zcash.Runtime.Historical.BranchProbe.WorkerLocalExecution.configured_attempt","kind":"property","subject":"Actual configured local historical attempt and its installed result","scope":"Selected concrete SHA/BLAKE, Sinsemilla, Pedersen, local trees/verdicts, full local Action authorization and Sprout construction; read the original proof and local-state observations of the successful returned worker.","properties":["selected-sequential"]},
-        {"id":"claim:local-state:selected-retained","declaration":"Zcash.Runtime.Historical.BranchProbe.WorkerLocalExecution.configured_retained","kind":"property","subject":"Selected local backend rechecks the published suffix","scope":"Read original fresh scoped proof and local-state observations from the actual spool-wrapped retained return, with explicit registry, winning ticket and success rather than supplied claims about discarded edges.","properties":["selected-retained"]}
+        {"id":"claim:local-state:selected-sequential","declaration":"Zcash.Runtime.Historical.BranchProbe.WorkerLocalExecution.configured_attempt","kind":"property","subject":"Actual configured local historical attempt and its installed result","scope":"Returned-success readback for the selected concrete SHA/BLAKE, Sinsemilla, Pedersen, local trees/verdicts, full local Action authorization and Sprout construction. Takes the same successful attempt equation; it does not produce that return from source validity.","properties":["selected-sequential"]},
+        {"id":"claim:local-state:selected-retained","declaration":"Zcash.Runtime.Historical.BranchProbe.WorkerLocalExecution.configured_retained","kind":"property","subject":"Selected local backend rechecks the published suffix","scope":"Returned-publication readback from the actual spool-wrapped retained return, with explicit registry, winning ticket and success. Identifies newly checked rows, not a proof of publication from independent source facts or delivery to a sink.","properties":["selected-retained"]}
       ],
       "native_premises": ["The local tree and recovery slots are generated from the original occurrence and prepared parent, not a provider verdict. Only the exact residual external slots require their provider meanings; other preparation and primitive exchange laws still apply.", "The checked local profile selects in-process SHA/BLAKE, deployment-specific standalone JoinSplit signatures, local header, Script, commitments, trees, recovery and local authorization from raw genesis. Standalone PHGR is removed from the external wire inventory; the hybrid selection retains only reached native PHGR verdicts. Native and comparison selectors still require their own exact external meanings and availability. The selected backend recomputes these facts on fresh retained attempts from the same common ancestor; materialized local receipts carry occurrence identity, not external provider invocations."],
       "scenarios": ["scenario:historical-branch","scenario:mixed-v1-v6-block-commitments","scenario:sapling-coinbase-recovery","scenario:ironwood-coinbase-recovery"],
@@ -1739,6 +1781,9 @@
         "Zcash.Validation.Historical.JoinSplitPlan.checkM"
       ],
       "claims": [
+        {"id":"claim:phgr-refinement:final-power","declaration":"Zcash.Primitives.PHGR.Fq12.finalPower_eq","kind":"soundness","subject":"Target-field final power equals the reference exponentiation","scope":"All represented target-field elements, including zero; equal mathematical output under identical fixed field and exponent."},
+        {"id":"claim:phgr-refinement:pairing-product","declaration":"Zcash.Primitives.PHGR.pairingProductCheck_eq_reference","kind":"soundness","subject":"The actual signed product check equals its reference","scope":"Exactly the same ordered pair list and identity test; both functions use the same Miller calls."},
+        {"id":"claim:phgr-refinement:proof-verdict","declaration":"Zcash.Primitives.PHGR.checkProof_eq_reference","kind":"soundness","subject":"Complete selected proof checking preserves the reference outcome","scope":"The same key, original proof bytes and public inputs yield the same success or exact refusal. This establishes only compatibility of the deterministic verifier."},
         {
           "id": "claim:sprout-local:append-overflow",
           "declaration": "Zcash.Pools.Sprout.NoteTree.append_error_iff",
@@ -3133,6 +3178,10 @@
       "spec": ["Zcash.Transaction.Historical.SourceVersionField", "Zcash.Transaction.Historical.SourceEffectiveVersion", "Zcash.Validation.Historical.SourceTransactionFormat", "Zcash.Validation.Historical.SourceModernAuthorization", "Zcash.Validation.Historical.SourceBranchAuthorization", "Zcash.Validation.Historical.SourceTransaction", "Zcash.Transaction.VersionWord.WireSpec", "Zcash.Transaction.VersionWord.Word.Split", "Zcash.Transaction.VersionWord.SourceField", "Zcash.Transaction.VersionWord.SourceEffective"],
       "exec": ["Zcash.Transaction.Historical.effectiveVersion?", "Zcash.Validation.Historical.validTransactionFormat", "Zcash.Validation.Historical.Transaction.usesModernAuthorization", "Zcash.Validation.Historical.validBranch", "Zcash.Runtime.Historical.Protocol.decodeTransactionProjection", "Zcash.Transaction.VersionWord.read", "Zcash.Transaction.VersionWord.append", "Zcash.Transaction.VersionWord.dispatchV1", "Zcash.Transaction.VersionWord.effectiveVersion"],
       "claims": [
+        {"id":"claim:transaction:public-reservation-agreement","declaration":"Zcash.Validation.Historical.ExperimentalReservation.operational_format_iff_protocol_of_agreement","kind":"equivalence","subject":"Selected operational format check agrees with the literal public note exactly within the agreement domain","scope":"Only projected historical format admission under the candidate-selected era and policy. Agreement excludes an otherwise format-admissible unflagged public Sprout transaction at raw maximum 0x7fffffff; private scope, later eras and already-format-rejected records agree. No raw parsing or whole-transaction verdict."},
+        {"id":"claim:transaction:public-reservation-exact-domain","declaration":"Zcash.Validation.Historical.ExperimentalReservation.agreement_iff_source","kind":"property","subject":"The independently stated agreement domain is exact","scope":"Both source format predicates coincide if and only if the stated contextual agreement holds; the private case only lifts this public restriction, not unsupported flagged experiment layouts.","properties":["agreement-domain"]},
+        {"id":"claim:transaction:public-reservation-group-exclusion","declaration":"Zcash.Validation.Historical.ExperimentalReservation.group_ne_reserved","kind":"property","subject":"Operational format admission excludes the reserved group in every supported era","scope":"This follows from the era-specific contextual rule on projections. A decoder refusing an unknown flagged group is a separate operation.","properties":["contextual-group-exclusion"]},
+        {"id":"claim:transaction:public-reservation-worker-readback","declaration":"Zcash.Runtime.Historical.BranchProbe.WorkerLocalExecution.configured_attempt_experimentalReservation","kind":"property","subject":"Read the version authority on the original occurrences of the returned worker edge","scope":"Selected original bytes, actual parent and its selected era, explicit deployment authority, and successful configured attempt. This readback does not impose a new rule or prove worker progress from source validity.","properties":["original-version-assessment"]},
         {"id": "claim:transaction:raw-version-word", "declaration": "Zcash.Transaction.VersionWord.read_iff", "kind": "equivalence", "subject": "exact four-byte version wire relation and reader agree", "scope": "A valid bounded cursor with four bytes. Retains the uint32 word, its lower 31 bits and its high flag without applying contextual format admission."},
         {"id": "claim:transaction:raw-version-preimage", "declaration": "Zcash.Transaction.VersionWord.append_reconstruct", "kind": "property", "subject": "the retained version word re-encodes to its exact four source bytes", "scope": "The independent bounded word relation fixes the preimage and its four-byte range.", "properties": ["original-byte-reconstruction"]},
         {"id": "claim:transaction:raw-version-effective-layout", "declaration": "Zcash.Transaction.VersionWord.read_sourceEffective", "kind": "property", "subject": "reading exposes the historical effective layout without replacing the raw version", "scope": "On a successful four-byte read, use the historical effective-version relation; raw zero and reserved values remain representable and need their separate admission rules.", "properties": ["retains-source-field", "effective-layout"]},
@@ -3154,6 +3203,7 @@
         "Bound adapter observation, not a completeness claim: both supplied zcashd adapters preserve one legacy JoinSplit and no modern fields for unflagged raw V4/V5/V6 in the unchanged fast h101 input, with the observed 2,090-byte ID preimage. This is limited to their parser/serializer path, not block acceptance, hash correctness, or transaction identity."
       ],
       "scenarios": ["scenario:historical-adversarial"],
+      "discrepancies": ["discrepancy:public-experimental-reservation"],
       "incomplete_reason": "The lossless raw word does not establish group-ID or body decoding, historical full-transaction validity, or a policy/standardness implementation. Format admission and the JSON projection remain separate."
     },
     {
@@ -5366,7 +5416,7 @@
       ],
       "rules": ["rule:sapling:note-tree"]
     },
-    {"id": "obligation:sapling:coinbase-zero-ovk", "subject": "Every original modern Sapling coinbase output recovers under the all-zero outgoing viewing key.", "scope": "Original V5/V6 coinbase occurrences through checked mixed completion; full plaintext and version 2.", "support": "partial", "unknown_gaps": ["Granular primitive correctness, SDK instrumentation and imported ancestry remain conditional; This modern V2 additional-check lane is distinct from the independent V4–V6 recovery producer. No wallet or V7 claim."], "provisions": [{"container": "source:protocol:decryptovk", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 8924, "line_end": 9060, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:8924-9060", "digest": "d0188639330dd39c0bff140367d98ae2f473cd05146bc00c8df4ebd93fd097b9"}, {"container": "source:protocol:noteptconcept", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 3903, "line_end": 3930, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:3903-3930", "digest": "d5475723dc577f978fb2028a064dad78fbbf216dd620e8582cbb56dc0d3c8091"}, {"container": "source:zip:zip-0213-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0213.rst", "line_start": 103, "line_end": 118, "locator": "atlas/source/zcash-zips-source/zips/zip-0213.rst:103-118", "digest": "71ee761827251c4fa43306fadc7921bf5421aa9a27fa4edceb96c732c1b86382"}, {"container": "source:zip:zip-0212-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0212.rst", "line_start": 261, "line_end": 266, "locator": "atlas/source/zcash-zips-source/zips/zip-0212.rst:261-266", "digest": "1077889ebba7dbd51a30843a26321dac0b374b4490c5f867f397286a3b168c4c"}, {"container": "source:protocol:concreteprfs", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 10606, "line_end": 10606, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:10606-10606", "digest": "4e818fd279f150a07a24b3c276e44338b972fbb7abb7987a3d70b84f070050f1"}, {"container": "source:protocol:concretesym", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 10725, "line_end": 10744, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:10725-10744", "digest": "b64df10d478ed2484b64e3868041a08600625ea4b8b942807cf1aaca136cfefa"}, {"container": "source:protocol:noteptencoding", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 12883, "line_end": 12915, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:12883-12915", "digest": "fd84d88b1fda35eddf144ade439b6ebf30e3f2d8273040530ed6ad7eea32e588"}, {"container": "source:protocol:outputencodingandconsensus", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14502, "line_end": 14527, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14502-14527", "digest": "931b7a43a59c4a2f463e6bd59a1c8fab40c8b5ca47ab3fee50afd5256a9cf28e"}], "rules": ["rule:sapling:coinbase-recovery"]},
+    {"id": "obligation:sapling:coinbase-zero-ovk", "subject": "Each original eligible Sapling coinbase output recovers under the all-zero outgoing viewing key.", "scope": "The local producer covers Heartwood V4 V1 and selected V4/V5/V6 V2 plaintext under the candidate policy; the modern comparison lane is narrower and separately checks attached native observations.", "support": "partial", "unknown_gaps": ["Native instrumentation or reply fidelity remains explicit for comparison; the independent local producer does not assume a native recovery verdict. No V7, wallet or imported-ancestry claim."], "provisions": [{"container": "source:protocol:decryptovk", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 8924, "line_end": 9060, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:8924-9060", "digest": "d0188639330dd39c0bff140367d98ae2f473cd05146bc00c8df4ebd93fd097b9"}, {"container": "source:protocol:noteptconcept", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 3903, "line_end": 3930, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:3903-3930", "digest": "d5475723dc577f978fb2028a064dad78fbbf216dd620e8582cbb56dc0d3c8091"}, {"container": "source:zip:zip-0213-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0213.rst", "line_start": 103, "line_end": 118, "locator": "atlas/source/zcash-zips-source/zips/zip-0213.rst:103-118", "digest": "71ee761827251c4fa43306fadc7921bf5421aa9a27fa4edceb96c732c1b86382"}, {"container": "source:zip:zip-0212-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0212.rst", "line_start": 261, "line_end": 266, "locator": "atlas/source/zcash-zips-source/zips/zip-0212.rst:261-266", "digest": "1077889ebba7dbd51a30843a26321dac0b374b4490c5f867f397286a3b168c4c"}, {"container": "source:protocol:concreteprfs", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 10606, "line_end": 10606, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:10606-10606", "digest": "4e818fd279f150a07a24b3c276e44338b972fbb7abb7987a3d70b84f070050f1"}, {"container": "source:protocol:concretesym", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 10725, "line_end": 10744, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:10725-10744", "digest": "b64df10d478ed2484b64e3868041a08600625ea4b8b942807cf1aaca136cfefa"}, {"container": "source:protocol:noteptencoding", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 12883, "line_end": 12915, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:12883-12915", "digest": "fd84d88b1fda35eddf144ade439b6ebf30e3f2d8273040530ed6ad7eea32e588"}, {"container": "source:protocol:outputencodingandconsensus", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14502, "line_end": 14527, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14502-14527", "digest": "931b7a43a59c4a2f463e6bd59a1c8fab40c8b5ca47ab3fee50afd5256a9cf28e"}], "rules": ["rule:sapling:coinbase-recovery","rule:validation:local-state-operations"]},
     {"id": "obligation:ironwood:zero-ovk", "subject": "Every original Ironwood coinbase Action recovers with the all-zero outgoing viewing key.", "scope": "Original V6 coinbase through actual mixed completion; full ciphertext authentication and selected lead byte 3.", "support": "partial", "unknown_gaps": ["Concrete primitive implementation truth, instrumentation fidelity, and authenticity of imported ancestry remain conditional. No incoming recovery, historical Orchard, Sapling, wallet, NU8 or V7 claim."], "provisions": [{"container": "source:protocol:decryptovk", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 8924, "line_end": 9060, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:8924-9060", "digest": "d0188639330dd39c0bff140367d98ae2f473cd05146bc00c8df4ebd93fd097b9"}, {"container": "source:protocol:noteptconcept", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 3903, "line_end": 3930, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:3903-3930", "digest": "d5475723dc577f978fb2028a064dad78fbbf216dd620e8582cbb56dc0d3c8091"}, {"container": "source:protocol:orchardsend", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 6731, "line_end": 6745, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:6731-6745", "digest": "9ab1510f9e7e45be2e294a9fe1bb7b996fdb4cedd23ae8814fae5e5394bf3d2f"}, {"container": "source:protocol:concreteprfs", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 10606, "line_end": 10606, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:10606-10606", "digest": "4e818fd279f150a07a24b3c276e44338b972fbb7abb7987a3d70b84f070050f1"}, {"container": "source:protocol:concreteprfs", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 10674, "line_end": 10689, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:10674-10689", "digest": "901f6b78f2927c47b15778d81770d8acf4c3b7d43eca721d53b729a689170f26"}, {"container": "source:protocol:concretesym", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 10725, "line_end": 10744, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:10725-10744", "digest": "b64df10d478ed2484b64e3868041a08600625ea4b8b942807cf1aaca136cfefa"}, {"container": "source:protocol:concretekaandkdf", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 10911, "line_end": 10945, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:10911-10945", "digest": "cd41015ec690137d2f053691fca53c3b10b3e73ae12ac8d67fe43c233a228226"}, {"container": "source:protocol:noteptencoding", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 12883, "line_end": 12915, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:12883-12915", "digest": "fd84d88b1fda35eddf144ade439b6ebf30e3f2d8273040530ed6ad7eea32e588"}, {"container": "source:protocol:orchardencodings", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 13399, "line_end": 13420, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:13399-13420", "digest": "0f7fdd899e91363b4bf21f6349c9f23a12fcb2d5a5d96bb2da456fda910034cc"}, {"container": "source:protocol:actionencodingandconsensus", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14548, "line_end": 14604, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14548-14604", "digest": "8ded4a2a0da9a51eaf959a6c011c8bcd1bc53bc7e24d50710981795a9dc81a09"}, {"container": "source:zip:zip-0213-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0213.rst", "line_start": 103, "line_end": 118, "locator": "atlas/source/zcash-zips-source/zips/zip-0213.rst:103-118", "digest": "71ee761827251c4fa43306fadc7921bf5421aa9a27fa4edceb96c732c1b86382"}, {"container": "source:zip:zip-0229-md", "path": "atlas/source/zcash-zips-source/zips/zip-0229.md", "line_start": 52, "line_end": 69, "locator": "atlas/source/zcash-zips-source/zips/zip-0229.md:52-69", "digest": "ba4be5bd9c90d8e36ef01307f6c097fbc026953bd6b1219968da2e1f99068c85"}, {"container": "source:zip:zip-0258-md", "path": "atlas/source/zcash-zips-source/zips/zip-0258.md", "line_start": 237, "line_end": 244, "locator": "atlas/source/zcash-zips-source/zips/zip-0258.md:237-244", "digest": "5a754806821140f3edc231af5586a701707897eeb09481fd1ba0eedb456129eb"}], "rules": ["rule:ironwood:coinbase-recovery"]},
     {"id":"obligation:transparent:sigops-scan","subject":"Original Script instruction framing","scope":"Operational GetOp2 interpretation: exact opcode, length and payload intervals; preserve nonminimal pushes, stop before a malformed instruction.","support":"partial","unknown_gaps":["Scanning disabled opcodes or truncated bytes does not establish interpreter validity; upstream parser correspondence is sampled."],"provisions":[{"container":"source:protocol:scripts","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":15754,"line_end":15755,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:15754-15755","digest":"90b0b9873fb92371ca70f95c3d9c27d4c42a71efa6f062ba960d151be63f1d91"},{"container":"source:inherited:ibr-transparent-script:1","path":"vendor/zebra/zebra-script/src/lib.rs","line_start":376,"line_end":396,"locator":"vendor/zebra/zebra-script/src/lib.rs:376-396","digest":"fc75d48ee61ceb53f572d115f6cb9410fa8313828bd6acaf1413b262a90c7cc2"}],"rules":["rule:transparent:script-sigops"]},
     {"id":"obligation:transparent:sigops-legacy","subject":"Legacy charge over every serialized script","scope":"Static charge in both branches, excluding push payloads. In legacy mode either multisig opcode costs twenty, including after a small integer.","support":"partial","unknown_gaps":["The pinned legacy C++ helper is compared, not verified. No signature or flag evaluation."],"provisions":[{"container":"source:inherited:ibr-transparent-script:1","path":"vendor/zebra/zebra-script/src/lib.rs","line_start":287,"line_end":312,"locator":"vendor/zebra/zebra-script/src/lib.rs:287-312","digest":"dc794413a74e8b13608da6b60ffd31b75e233d29f2afdbbac122e233d0ef8f42"}],"rules":["rule:transparent:script-sigops"]},
@@ -5983,25 +6033,75 @@
     {
       "id": "obligation:transparent:coinbase-transparent-output-maturity",
       "subject": "transparent outputs of coinbase transactions require 100 prior blocks before spending",
-      "scope": "ZIP 213 narrows the quoted maturity rule to transparent coinbase outputs; the current seeded policy has a deliberately configured variation.",
+      "scope": "ZIP 213 applies the maturity restriction to transparent UTXOs only. Historical resolution uses the configured interval over the actual indexed origin; the independent seeded fixture deliberately varies the threshold.",
       "support": "partial",
-      "unknown_gaps": ["Historical and public-network maturity semantics, reward context, and full state resolution are not represented by the selected seeded slice."],
+      "unknown_gaps": ["The source threshold is 100 on deployments selecting that interval. A supplied parent index is not authenticated ancestry; nothing here imposes shielded-note maturity."],
       "provisions": [
         {"container": "source:protocol:txnconsensus", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14204, "line_end": 14208, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14204-14208", "digest": "74da5984d924aeab1b06c111a57f52bc2571894997cfbe2ec607ded3aa2ed8e5"},
         {"container": "source:zip:zip-0213-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0213.rst", "line_start": 94, "line_end": 101, "locator": "atlas/source/zcash-zips-source/zips/zip-0213.rst:94-101", "digest": "199b8b67295f9a038d60ae46fb8465b54508ee4c2fefc3e75b3b09f4910e605f"}
       ],
-      "rules": ["rule:inherited:coinbase-maturity"]
+      "rules": ["rule:inherited:coinbase-maturity","rule:validation:local-state-operations"]
     },
     {
       "id": "obligation:zip213:coinbase-shielded-component-constraints",
-      "subject": "ZIP 213 changes which shielded components coinbase transactions may carry by upgrade",
-      "scope": "The current model records the ZIP provision and deliberately does not claim its complete pool or proof semantics.",
-      "support": "unknown",
-      "unknown_gaps": ["Heartwood, NU5, and NU6.3 shielded-component constraints remain outside the selected transparent and configured offline operations."],
-      "provisions": [
-        {"container": "source:zip:zip-0213-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0213.rst", "line_start": 71, "line_end": 85, "locator": "atlas/source/zcash-zips-source/zips/zip-0213.rst:71-85", "digest": "b63c585994f690dba430fced1430c8577be582f638e4fd340103d9e22733d28a"}
+      "subject": "Era-selected shielded component admission for historical coinbase transactions",
+      "scope": "JoinSplit/Sapling spend absence, pre-Heartwood Sapling output exclusion, and later Orchard/Ironwood component and spend flags. Other format gates still determine admission; Sapling value, Output verification and binding signatures in the same provision are separate.",
+      "support": "partial",
+      "unknown_gaps": ["The historical preparation result derives the source component relation. This does not establish a whole-block converse, output authorization, wallet behavior or public ancestry."],
+      "provisions": [{"container":"source:zip:zip-0213-rst","path":"atlas/source/zcash-zips-source/zips/zip-0213.rst","line_start":71,"line_end":85,"locator":"atlas/source/zcash-zips-source/zips/zip-0213.rst:71-85","digest":"b63c585994f690dba430fced1430c8577be582f638e4fd340103d9e22733d28a"},{"container":"source:zip:zip-0213-rst","path":"atlas/source/zcash-zips-source/zips/zip-0213.rst","line_start":108,"line_end":119,"locator":"atlas/source/zcash-zips-source/zips/zip-0213.rst:108-119","digest":"4708495b42c2378c2ff00938b5081322646fc63839b67c665ec1920c0bf495e9"}],
+      "rules": ["rule:pool:sapling","rule:validation:local-state-operations"]
+    },
+    {
+      "id": "obligation:zip213:transparent-coinbase-spend-shielding",
+      "subject": "The selected coinbase-spend shielding rule applies only to transparent coinbase outputs",
+      "scope": "When the deployment enables coinbaseMustBeShielded, an ordinary transaction spending a resolved transparent coinbase UTXO has no transparent outputs. Shielded notes are not UTXOs and do not enter this gate.",
+      "support": "partial",
+      "unknown_gaps": [
+        "The decision to enable the rule is deployment-specific (including historical Mainnet); this check neither proves parent provenance nor validates the shielded bundle."
       ],
-      "rules": ["rule:pool:sapling"]
+      "provisions": [
+        {
+          "container": "source:zip:zip-0213-rst",
+          "path": "atlas/source/zcash-zips-source/zips/zip-0213.rst",
+          "line_start": 87,
+          "line_end": 92,
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0213.rst:87-92",
+          "digest": "b2d91e646ac2beadeb85efab55b47cbc549b74596d1638b764e1c2fbc1c670e7"
+        }
+      ],
+      "rules": [
+        "rule:validation:local-state-operations"
+      ]
+    },
+    {
+      "id": "obligation:orchard:coinbase-zero-ovk",
+      "subject": "Each original V5 Orchard coinbase Action recovers with an all-zero outgoing viewing key",
+      "scope": "Admitted historical NU5 through NU6.2 Orchard coinbase; concrete local V2 recovery and original indexed consumption. NU6.3 and later disallow Orchard coinbase rather than changing the Orchard plaintext policy.",
+      "support": "partial",
+      "unknown_gaps": [
+        "Recovery does not authorize the Action bundle, select historical ancestry or certify wallet workflows."
+      ],
+      "provisions": [
+        {
+          "container": "source:zip:zip-0213-rst",
+          "path": "atlas/source/zcash-zips-source/zips/zip-0213.rst",
+          "line_start": 103,
+          "line_end": 107,
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0213.rst:103-107",
+          "digest": "7788ec0d3b0b4a77844243b0fa22872d816eaffa25cf40bd2dceafd31216771a"
+        },
+        {
+          "container": "source:zip:zip-0213-rst",
+          "path": "atlas/source/zcash-zips-source/zips/zip-0213.rst",
+          "line_start": 108,
+          "line_end": 119,
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0213.rst:108-119",
+          "digest": "4708495b42c2378c2ff00938b5081322646fc63839b67c665ec1920c0bf495e9"
+        }
+      ],
+      "rules": [
+        "rule:validation:local-state-operations"
+      ]
     },
     {
       "id": "obligation:zip203:zero-expiry-disables-height-limit",
@@ -6251,7 +6351,7 @@
       "subject": "NU5 coinbase expiry equals height in either format; no Orchard spend and recoverable shielded outputs",
       "scope": "Separate from ordinary expiry/finality. Original note recovery verifies the zero outgoing viewing key; Lean checks the recovered fields and funding.",
       "support": "partial",
-      "unknown_gaps": ["Plaintext fidelity is an explicit per-receipt native premise."],
+      "unknown_gaps": ["Expiry and no-spend admission are separate from recovery. The native receipt route assumes plaintext fidelity; selected local Sapling and Orchard recovery independently consume the original eligible outputs without a native verdict."],
       "provisions": [
         {"container":"source:protocol:txnconsensus","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":14179,"line_end":14208,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14179-14208","digest":"43be606a3ca0dd08d1e8a01f7ee7bbcf933905a102abd8b6e085f3895d2e110d"},
         {"container":"source:protocol:txnconsensus","path":"atlas/source/zcash-zips-source/protocol/protocol.tex","line_start":14211,"line_end":14237,"locator":"atlas/source/zcash-zips-source/protocol/protocol.tex:14211-14237","digest":"5e365987cf0ba8d810c859523229c8415ae7750414f356ee6a2146b303ce5700"}
@@ -6600,15 +6700,15 @@
     {
       "id": "obligation:nu63:coinbase-shape-and-ironwood-recovery",
       "subject": "NU6.3 coinbases have no Orchard Actions, may use Sapling or Ironwood outputs, disable Ironwood spends, include Ironwood in the equation, and recover Ironwood plaintexts with lead byte 0x03",
-      "scope": "Consensus coinbase layout and recovery checks. This does not implement wallet scanning, recovery UX, or migration guidance.",
+      "scope": "Coinbase layout and original V6 Ironwood zero-OVK recovery at and after NU6.3, independently of the separate Ironwood contribution in the claim equation. No wallet recovery, scanning or migration workflow.",
       "support": "partial",
-      "unknown_gaps": ["The source checks coinbase shape independently of recovery; native zero-OVK recovery is not mechanized."],
+      "unknown_gaps": ["The historical component check is independent of recovery and of the Ironwood amount. The selected local Ironwood producer computes original V3 zero-OVK results; the separately selectable native receipt path still needs its own fidelity premise."],
       "provisions": [
         {"container": "source:zip:zip-0213-rst", "path": "atlas/source/zcash-zips-source/zips/zip-0213.rst", "line_start": 108, "line_end": 119, "locator": "atlas/source/zcash-zips-source/zips/zip-0213.rst:108-119", "digest": "4708495b42c2378c2ff00938b5081322646fc63839b67c665ec1920c0bf495e9"},
         {"container": "source:zip:zip-0229-md", "path": "atlas/source/zcash-zips-source/zips/zip-0229.md", "line_start": 295, "line_end": 361, "locator": "atlas/source/zcash-zips-source/zips/zip-0229.md:295-361", "digest": "4d4c88796c5032b1dde47a1f9f42c43ea53a7e669417249a249b6ccb3070c3be"},
         {"container": "source:protocol:txnconsensus", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14151, "line_end": 14229, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14151-14229", "digest": "c6e5aced500a18fd5e4aab4be943fa09756cc8fcfabf473582620e0f92cb3b88"}
       ],
-      "rules": ["rule:pool:ironwood-historical", "rule:accounting:nu63-six-coordinate", "rule:validation:historical-nu63-composition"]
+      "rules": ["rule:pool:ironwood-historical","rule:accounting:nu63-six-coordinate","rule:validation:historical-nu63-composition","rule:validation:local-state-operations"]
     },
     {
       "id": "obligation:nu63:six-coordinate-accounting",
@@ -6812,9 +6912,9 @@
     {
       "id": "obligation:transaction:public-experimental-reservation",
       "subject": "raw version 0x7fffffff and version-group ID 0xffffffff are reserved for private experiments and must not be used on public Mainnet or Testnet",
-      "scope": "Public Mainnet and Testnet only; this is not a restriction on the lower-31-bit field, ordinary unflagged legacy layout, or private experimental networks. Relay standardness is separate from public block admission.",
-      "support": "unknown",
-      "unknown_gaps": ["Open source/native authority difference: the inspected pre-Overwinter zcashd version gates impose an unflagged lower bound, not this distinct public reservation. Both pinned adapters preserve legacy framing for the maximum raw version; the reserved group is rejected at the generic unknown flagged-format parser gate. Neither observation is a public block verdict. No public contextual rule is selected."],
+      "scope": "Public Mainnet and Testnet literal note, separate from private scope, raw header framing, and relay standardness. The selected pinned-zcashd operational check keeps the admitted unflagged legacy domain.",
+      "support": "partial",
+      "unknown_gaps": ["The selected contextual check and the literal note agree on the proved agreement domain. The exact separating case is a public, otherwise format-admitted Sprout record with raw 0x7fffffff; no public-block execution or unknown-group parser refusal demonstrates contextual agreement."],
       "provisions": [
         {"container": "source:protocol:txnconsensus", "path": "atlas/source/zcash-zips-source/protocol/protocol.tex", "line_start": 14254, "line_end": 14256, "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14254-14256", "digest": "2073380ed71f215f7c7c4e036069e4b44e5aa189321990e4edd5d9e003e594a0"}
       ],
@@ -7609,6 +7709,8 @@
     "obligation:transparent:non-null-prevout-unique-prior-utxo",
     "obligation:transparent:coinbase-transparent-output-maturity",
     "obligation:zip213:coinbase-shielded-component-constraints",
+    "obligation:zip213:transparent-coinbase-spend-shielding",
+    "obligation:orchard:coinbase-zero-ovk",
     "obligation:zip203:zero-expiry-disables-height-limit",
     "obligation:zip203:expiry-height-encoding",
     "obligation:zip208:target-spacing-by-height",
@@ -7723,15 +7825,517 @@
   ],
   "operations": [
     {
+      "id": "operation:primitives:phgr-final-reduction",
+      "rule": "rule:sprout:concrete-tree-construction",
+      "subject": "Selected historical PHGR verifier final reduction and verdict preservation",
+      "revision": "BCTV14-selected-compatibility",
+      "upgrades": [
+        "Sprout",
+        "Overwinter"
+      ],
+      "transaction_formats": [
+        2,
+        3
+      ],
+      "definition_scope": "The in-process verifier uses the refined target-field reduction and preserves the reference product, proof result and error for the same arguments. Authority, selected keys and original call wiring are unchanged.",
+      "application_conditions": "Refinement of the selected in-process historical PHGR implementation under the existing pinned authority, key and input bindings. A Darwin H101 compatibility component exercised the reference and optimized implementations on original positive and malformed inputs; no separate timing or behavioral claim is inferred merely from the branch port.",
+      "definition": {
+        "kind": "lean",
+        "declaration": "Zcash.Primitives.PHGR.Fq12.pow"
+      },
+      "executors": [
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Primitives.PHGR.Fq12.finalPower"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Primitives.PHGR.pairingProductCheck"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Primitives.PHGR.checkProof"
+        }
+      ],
+      "claims": [
+        "claim:phgr-refinement:final-power",
+        "claim:phgr-refinement:pairing-product",
+        "claim:phgr-refinement:proof-verdict"
+      ],
+      "support": "partial",
+      "unknown_gaps": [
+        "This functional refinement does not imply a knowledge, extraction, original circuit, setup, cryptographic hardness or arbitrary-runtime speed claim."
+      ]
+    },
+    {
+      "id": "operation:validation:historical-raw-genesis-and-prefix",
+      "rule": "rule:validation:local-state-operations",
+      "subject": "Original raw genesis and finite historical local execution",
+      "revision": "historical-dedicated-local",
+      "upgrades": [
+        "Genesis",
+        "Sprout",
+        "Overwinter",
+        "Sapling",
+        "Blossom",
+        "Heartwood",
+        "Canopy",
+        "NU5",
+        "NU6",
+        "NU6.1",
+        "NU6.2",
+        "NU6.3",
+        "NU7"
+      ],
+      "transaction_formats": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "definition_scope": "Open the actual raw genesis and derive the successful original-byte finite append and sequential routes. Keep installed state, scope, occurrence order and returned authorization observations at the same indices.",
+      "application_conditions": "RawLocalOpening, LocalHistoryGenesis and the sequential RedJubjub.LocalCompleteness modules. The selected pinned keys, compatible historical SDK/era, causal references, supported original candidates, identifier space and appropriate spool/host capacity remain explicit.",
+      "definition": {
+        "kind": "lean",
+        "declaration": "Zcash.Runtime.Historical.BranchProbe.RawLocalOpening.Source"
+      },
+      "executors": [
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Runtime.Historical.BranchProbe.startLocal"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Chain.Historical.Branch.switchM"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Runtime.Historical.RedJubjub.historicalCoveredLocalPrefix"
+        }
+      ],
+      "claims": [
+        "claim:historical-worker:raw-startup",
+        "claim:historical-worker:from-genesis",
+        "claim:historical-worker:sequential-from-genesis"
+      ],
+      "support": "partial",
+      "unknown_gaps": [
+        "No successful opening, preparation or future worker call is supplied; this is not arbitrary public replay, hybrid completeness, unconditional monetary backing or report-sink liveness."
+      ]
+    },
+    {
+      "id": "operation:validation:historical-configured-local-attempt",
+      "rule": "rule:validation:local-state-operations",
+      "subject": "Actual configured historical local attempt from an internally realized plan",
+      "revision": "historical-dedicated-local",
+      "upgrades": [
+        "Sprout",
+        "Overwinter",
+        "Sapling",
+        "Blossom",
+        "Heartwood",
+        "Canopy",
+        "NU5",
+        "NU6",
+        "NU6.1",
+        "NU6.2",
+        "NU6.3",
+        "NU7"
+      ],
+      "transaction_formats": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "definition_scope": "Independent source facts for the supported parent, original bytes and receipt time construct preparation, local authorization, the actual checked result and its exact successor. The dedicated local route eliminates external verdict jobs, not internally computed work.",
+      "application_conditions": "The same fixed supported deployment, era-compatible signature authority, authenticated selected keys, concrete interpretations, host references and sufficient issuance room. Internal LocalPlan is derived for one_attempt; the lower-level attempt_exact still takes the realized plan.",
+      "definition": {
+        "kind": "lean",
+        "declaration": "Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed"
+      },
+      "executors": [
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Runtime.Historical.BranchProbe.attemptWith"
+        }
+      ],
+      "claims": [
+        "claim:historical-worker:configured-attempt-realized",
+        "claim:historical-worker:one-original-attempt"
+      ],
+      "support": "partial",
+      "unknown_gaps": [
+        "This operation checks one submitted edge. It does not publish an active selection or guarantee report delivery, unconditional authorization security or public ancestry."
+      ]
+    },
+    {
+      "id": "operation:validation:historical-typed-session",
+      "rule": "rule:validation:local-state-operations",
+      "subject": "Explicit typed historical validator operations",
+      "revision": "historical-dedicated-local-api",
+      "upgrades": [
+        "Genesis",
+        "Sprout",
+        "Overwinter",
+        "Sapling",
+        "Blossom",
+        "Heartwood",
+        "Canopy",
+        "NU5",
+        "NU6",
+        "NU6.1",
+        "NU6.2",
+        "NU6.3",
+        "NU7"
+      ],
+      "transaction_formats": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "definition_scope": "Open raw genesis or a consumed checked cut, check original bytes and receipt time at the retained parent, then select and publish through the actual worker. Checking is not publication; observation distinguishes committed state and output-delivery status.",
+      "application_conditions": "Import Zcash.Validator.Historical explicitly, or Zcash.Validator.Historical.Proofs for source properties at its shared typed command seam. The dedicated local mode requires no receipt vector; the separate hybrid mode can attach only reached PHGR receipts. Native and comparison routes do not inherit these local completeness results.",
+      "definition": {
+        "kind": "lean",
+        "declaration": "Zcash.Validator.Historical.Handle"
+      },
+      "executors": [
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validator.Historical.openGenesis"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validator.Historical.checkpoint"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validator.Historical.openCut"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validator.Historical.receive"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validator.Historical.validate"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validator.Historical.validateHybrid"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validator.Historical.nominate"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validator.Historical.install"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validator.Historical.rewind"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validator.Historical.observe"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validator.Historical.close"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Runtime.Historical.BranchProbe.TypedSelection.runSealed"
+        }
+      ],
+      "claims": ["claim:historical-typed:validate-complete","claim:historical-typed:install-complete"],
+      "support": "partial",
+      "unknown_gaps": [
+        "The check and install converses are at the actual sealed command seam behind the handle, with a checked registered parent or certified finite contenders and explicit host storage. They do not prove opaque handle opening/liveness, final sink delivery, authenticated public ancestry or durable storage."
+      ]
+    },
+    {
+      "id": "operation:validation:historical-worker-checked-prefix",
+      "rule": "rule:validation:local-state-operations",
+      "subject": "Finite checked-cut append and staged local commit",
+      "revision": "historical-local-worker",
+      "upgrades": [
+        "Sprout",
+        "Overwinter",
+        "Sapling",
+        "Blossom",
+        "Heartwood",
+        "Canopy",
+        "NU5",
+        "NU6",
+        "NU6.1",
+        "NU6.2",
+        "NU6.3",
+        "NU7"
+      ],
+      "transaction_formats": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "definition_scope": "Follow the original finite itinerary over the actual successive parents. Install the same returned state, with one recorded occurrence per reached candidate and mandatory attempt spooling.",
+      "application_conditions": "Use LocalHistorySelected for the selected local checked-cut prefix. It derives each attempt from original source, using the checked-cut invariant, causal references, source-derived spool capacity and identifier space. The generic checked-edge and staged command claims remain distinct lower-level interfaces.",
+      "definition": {
+        "kind": "lean",
+        "declaration": "Zcash.Runtime.Historical.BranchProbe.WorkerReplay.Itinerary",
+        "meaning": "abstract-contract"
+      },
+      "executors": [
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Chain.Historical.Branch.switchM"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Runtime.Historical.BranchProbe.WorkerStage.commitStaged"
+        }
+      ],
+      "claims": [
+        "claim:historical-worker:checked-prefix",
+        "claim:historical-worker:staged-prefix",
+        "claim:historical-worker:original-checked-prefix"
+      ],
+      "support": "partial",
+      "unknown_gaps": [
+        "The checked cut carries its own state invariant; this statement does not authenticate imported ancestry or guarantee delivery to an external sink. The separately registered raw-genesis endpoint derives its initial state."
+      ]
+    },
+    {
+      "id": "operation:validation:historical-worker-retained-replay",
+      "rule": "rule:validation:local-state-operations",
+      "subject": "Historical nominated retained replay and publication",
+      "revision": "historical-local-worker",
+      "upgrades": [
+        "Sprout",
+        "Overwinter",
+        "Sapling",
+        "Blossom",
+        "Heartwood",
+        "Canopy",
+        "NU5",
+        "NU6",
+        "NU6.1",
+        "NU6.2",
+        "NU6.3",
+        "NU7"
+      ],
+      "transaction_formats": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "definition_scope": "Rewind to the genuine common ancestor; replay original candidates, select greatest eligible work, and return the actual published state or retain the incumbent on refusal.",
+      "application_conditions": "Use LocalHistoryRetained for original source paths at one deployment and actual nominated ticket, with a checked incumbent, eligible contenders, causal references, quoted attempt storage and adequate derived capacity and identifier space. Install completeness at the typed command seam separately derives nomination.",
+      "definition": {
+        "kind": "lean",
+        "declaration": "Zcash.Runtime.Historical.BranchProbe.LocalHistory.SourceSpine",
+        "meaning": "abstract-contract"
+      },
+      "executors": [
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Runtime.Historical.BranchProbe.WorkerPublication.chooseRetained"
+        }
+      ],
+      "claims": [
+        "claim:historical-worker:checked-retained",
+        "claim:historical-worker:retained-refused",
+        "claim:historical-worker:original-retained"
+      ],
+      "support": "partial",
+      "unknown_gaps": [
+        "Only the explicit finite eligible set is ranked. No guarantee about unseen contenders, durable storage or later transport delivery."
+      ]
+    },
+    {
+      "id": "operation:transaction:historical-coinbase-shielded-admission",
+      "rule": "rule:validation:local-state-operations",
+      "subject": "Historical era-selected shielded coinbase component admission",
+      "revision": "ZIP-213-Heartwood-NU5-NU6.3",
+      "upgrades": [
+        "Sprout",
+        "Overwinter",
+        "Sapling",
+        "Blossom",
+        "Heartwood",
+        "Canopy",
+        "NU5",
+        "NU6",
+        "NU6.1",
+        "NU6.2",
+        "NU6.3",
+        "NU7"
+      ],
+      "transaction_formats": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "definition_scope": "On the first transaction projection, reject JoinSplits and Sapling spends in all supported eras and Sapling outputs before Heartwood. When other admission rules permit a pool and format, NU5–NU6.2 V5 Orchard outputs cannot enable spends; NU6.3 and later forbid any Orchard component and allow admitted V6 Ironwood outputs only with spends disabled.",
+      "application_conditions": "Actual supported historical parent and candidate under its selected era, format and contextual policy. Includes configured NU6.2 Orchard restrictions where selected; permissive component shape does not override them.",
+      "definition": {
+        "kind": "lean",
+        "declaration": "Zcash.Validation.Historical.SourceCoinbaseBundles"
+      },
+      "executors": [
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validation.Historical.prepareBlock"
+        }
+      ],
+      "claims": [
+        "claim:zip213:historical-component-admission"
+      ],
+      "support": "partial",
+      "provisions": [{"obligation":"obligation:zip213:coinbase-shielded-component-constraints","locator":"atlas/source/zcash-zips-source/zips/zip-0213.rst:71-85"},{"obligation":"obligation:zip213:coinbase-shielded-component-constraints","locator":"atlas/source/zcash-zips-source/zips/zip-0213.rst:108-119"},{"obligation":"obligation:nu63:coinbase-shape-and-ironwood-recovery","locator":"atlas/source/zcash-zips-source/zips/zip-0213.rst:108-119"}],
+      "unknown_gaps": [
+        "Forward admission readback only. Sapling amount, Output proof and binding-signature rules, pool recovery, reward funding and later layouts remain separate."
+      ]
+    },
+    {
+      "id": "operation:transparent:historical-coinbase-spend",
+      "rule": "rule:validation:local-state-operations",
+      "subject": "Historical transparent coinbase maturity and optional spend shielding",
+      "revision": "ZIP-213-transparent-spend",
+      "upgrades": [
+        "Sprout",
+        "Overwinter",
+        "Sapling",
+        "Blossom",
+        "Heartwood",
+        "Canopy",
+        "NU5",
+        "NU6",
+        "NU6.1",
+        "NU6.2",
+        "NU6.3",
+        "NU7"
+      ],
+      "transaction_formats": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "definition_scope": "Resolve actual transparent inputs in order and apply the selected maturity interval to each coinbase origin. Ordinary admission checks empty transparent outputs for transactions spending a resolved coinbase output when the deployment enables shielding. Shielded note spends do not pass through this UTXO gate.",
+      "application_conditions": "Indexed parent UTXO table and the selected policy. The 100-block source threshold applies where the deployment selects 100; the seeded fixture and private profiles may select different thresholds.",
+      "definition": {
+        "kind": "lean",
+        "declaration": "Zcash.Validation.Historical.SourceSpentInputs"
+      },
+      "executors": [
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validation.Historical.spendInputs"
+        },
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validation.Historical.applyOrdinary"
+        }
+      ],
+      "claims": [
+        "claim:zip213:historical-transparent-maturity",
+        "claim:zip213:historical-transparent-shielding"
+      ],
+      "support": "partial",
+      "provisions": [
+        {
+          "obligation": "obligation:transparent:coinbase-transparent-output-maturity",
+          "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14204-14208"
+        },
+        {
+          "obligation": "obligation:transparent:coinbase-transparent-output-maturity",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0213.rst:94-101"
+        },
+        {
+          "obligation": "obligation:zip213:transparent-coinbase-spend-shielding",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0213.rst:87-92"
+        }
+      ],
+      "unknown_gaps": [
+        "These forward results use the actual supplied parent index. They do not authenticate the chain, establish arbitrary configuration agreement or introduce a maturity rule on shielded notes."
+      ]
+    },
+    {
+      "id": "operation:orchard:local-coinbase-recovery",
+      "rule": "rule:validation:local-state-operations",
+      "subject": "Independent original V5 Orchard coinbase recovery",
+      "revision": "ZIP-213-V5-Orchard",
+      "upgrades": [
+        "NU5",
+        "NU6",
+        "NU6.1",
+        "NU6.2"
+      ],
+      "transaction_formats": [
+        5
+      ],
+      "definition_scope": "Resolve the original V5 coinbase slot and execute zero-OVK V2 recovery on each serialized Orchard Action, including dummy outputs. This recovery computes ordered results without a native SDK verdict.",
+      "application_conditions": "An admitted V5 coinbase at an era and deployment where Orchard outputs are permitted; original binding, source shape, exact selected primitives and recovery conditions. This operation is not applicable from NU6.3.",
+      "definition": {
+        "kind": "lean",
+        "declaration": "Zcash.Validation.Historical.LocalOrchardRecovery.InputSource",
+        "meaning": "abstract-contract"
+      },
+      "executors": [
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validation.Historical.LocalOrchardRecovery.produce"
+        }
+      ],
+      "claims": [
+        "claim:local-state:orchard-source"
+      ],
+      "support": "partial",
+      "provisions": [
+        {
+          "obligation": "obligation:orchard:coinbase-zero-ovk",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0213.rst:103-107"
+        },
+        {
+          "obligation": "obligation:orchard:coinbase-zero-ovk",
+          "locator": "atlas/source/zcash-zips-source/zips/zip-0213.rst:108-119"
+        }
+      ],
+      "unknown_gaps": [
+        "This converse ends at the original recovery producer; it does not prove unrelated preparation, Action authorization, amounts, rewards or worker publication. The local-state operation separately reads back installed rows."
+      ]
+    },
+    {
       "id":"operation:validation:local-state-installation","rule":"rule:validation:local-state-operations",
-      "subject":"Source-derived historical verdicts, recovery, trees and retained installation","revision":"historical-local-state",
+      "subject":"Historical local-state construction, installation and returned worker observations","revision":"historical-local-state",
       "upgrades":["Sprout","Overwinter","Sapling","Blossom","Heartwood","Canopy","NU5","NU6","NU6.1","NU6.2","NU6.3","NU7"],"transaction_formats":[1,2,3,4,5,6],
       "definition_scope":"Selected tree mode computes full append/frontier and required trace effects for admitted Sprout, Sapling V4–V6, Orchard V5/V6, Ironwood V6 and the versioned history tree. Sapling and Ironwood recovery can be selected independently of the tree and authorization modes. Header, Script and history/auth commitment verdicts and eligible V5 Orchard V2 recovery have separate typed owners. The checked local profile selects in-process SHA/BLAKE, deployment-specific standalone JoinSplit signatures, local header, Script, commitments, trees, recovery and local authorization from raw genesis. Standalone PHGR is removed from the external wire inventory; the hybrid selection retains only reached native PHGR verdicts. Native and comparison selectors still require their own exact external meanings and availability. The selected backend recomputes these facts on fresh retained attempts from the same common ancestor; materialized local receipts carry occurrence identity, not external provider invocations.",
       "application_conditions":"Original prepared parent and candidate, supported deployment and selected full local backend. Standalone local JoinSplit signatures are omitted at the wire boundary, not from internal completion. Legacy recovery comparison keeps its own gate.",
       "definition":{"kind":"lean","declaration":"Zcash.Validation.Historical.SourceCompletionRules","meaning":"abstract-contract"},
       "executors":[{"kind":"lean","declaration":"Zcash.Validation.Historical.LocalHeader.initializeGenesis"},{"kind":"lean","declaration":"Zcash.Validation.Historical.LocalHeader.produce"},{"kind":"lean","declaration":"Zcash.Validation.Historical.LocalScript.produce"},{"kind":"lean","declaration":"Zcash.Validation.Historical.LocalCommitment.produce"},{"kind":"lean","declaration":"Zcash.Validation.Historical.LocalOrchardRecovery.produce"},{"kind":"lean","declaration":"Zcash.Validation.Historical.LocalState.Plan.materialize"},{"kind":"lean","declaration":"Zcash.Validation.Historical.LocalState.Plan.produce"},{"kind":"lean","declaration":"Zcash.Runtime.Historical.RedJubjub.historicalStep"},{"kind":"lean","declaration":"Zcash.Runtime.Historical.RedJubjub.historicalCoveredStep"},{"kind":"lean","declaration":"Zcash.Runtime.Historical.BranchProbe.publishRetained"}],
       "claims":["claim:local-state:genesis","claim:local-state:genesis-source","claim:local-state:produce","claim:local-state:header","claim:local-state:script","claim:local-state:sigops","claim:local-state:commitment","claim:local-state:orchard","claim:local-state:orchard-source","claim:local-state:residual-order","claim:local-state:residual-meaning","claim:local-state:legacy-check-after-weave","claim:local-state:trees","claim:local-state:historical","claim:local-state:covered-historical","claim:local-state:historical-native","claim:local-state:retained","claim:local-state:retained-native","claim:local-state:retained-sapling","claim:local-state:retained-refusal", "claim:local-state:selected-sequential", "claim:local-state:selected-retained"],
-      "support":"partial","unknown_gaps":["The empty covered external-job inventory is not a cryptographic security, compiler-independence or host IO guarantee; selected verifying-key/parameter identities and source/deployment premises remain. Conditional positive authorization retains separate bad-event, entropy and owner/accounting assumptions, unlike deterministic checks or a strict individual audit. Certified origins, resource limits and retained eligibility remain explicit."]
+      "support":"partial","unknown_gaps":["The empty covered external-job inventory is not a cryptographic security, compiler-independence or host IO guarantee; selected verifying-key/parameter identities and source/deployment premises remain. Conditional positive authorization retains separate bad-event, entropy and owner/accounting assumptions, unlike deterministic checks or a strict individual audit. Certified origins, resource limits and retained eligibility remain explicit.","The per-component source-to-execution results end at preparation or local producers; observing successfully returned installed or retained data is not a source-to-worker converse. Hybrid retains reached external PHGR verdicts; native and comparison routes retain their own required exchanges."]
     },
     {
       "id":"operation:sapling:local-coinbase-recovery","rule":"rule:validation:local-state-operations",
@@ -7742,6 +8346,7 @@
       "definition":{"kind":"lean","declaration":"Zcash.Validation.Historical.SourceCompletionRules","meaning":"abstract-contract"},
       "executors":[{"kind":"lean","declaration":"Zcash.Validation.Historical.LocalSaplingRecovery.produce"}],
       "claims":["claim:local-state:sapling-recovery","claim:local-state:sapling-refusal"],"support":"partial",
+      "provisions":[{"obligation":"obligation:sapling:coinbase-zero-ovk","locator":"atlas/source/zcash-zips-source/zips/zip-0213.rst:103-118"}],
       "unknown_gaps":["Not wallet recovery or a replacement for proof, amount, funding or recipient admission checks."]
     },
     {
@@ -7752,6 +8357,7 @@
       "definition":{"kind":"lean","declaration":"Zcash.Pools.Orchard.Recovery.Related"},
       "executors":[{"kind":"lean","declaration":"Zcash.Validation.Historical.LocalIronwoodRecovery.produce"}],
       "claims":["claim:local-state:ironwood-recovery","claim:local-state:ironwood-refusal"],"support":"partial",
+      "provisions":[{"obligation":"obligation:ironwood:zero-ovk","locator":"atlas/source/zcash-zips-source/zips/zip-0213.rst:103-118"},{"obligation":"obligation:nu63:coinbase-shape-and-ironwood-recovery","locator":"atlas/source/zcash-zips-source/zips/zip-0213.rst:108-119"}],
       "unknown_gaps":["Not wallet recovery, Orchard recovery, or a V7 claim. Other admission checks remain independent."]
     },
     {
@@ -11294,16 +11900,104 @@
     {
       "id": "operation:transaction:public-experimental-reservation",
       "rule": "rule:transaction:historical-version-format",
-      "subject": "public Mainnet/Testnet policy for the two reserved experimental fields",
-      "revision": "public-experimental-reservation-authority",
-      "upgrades": ["all"],
-      "definition_scope": "Public contextual admission only, not bit representation, private legacy framing, or relay standardness.",
-      "definition": null,
-      "executors": [],
-      "claims": [],
-      "support": "unknown",
-      "provisions": [{"obligation": "obligation:transaction:public-experimental-reservation", "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14254-14256"}],
-      "unknown_gaps": ["Resolve the source/native authority difference before asserting public compatibility or adding a contextual rejection. The raw-field representation and layout proofs carry no credit here."]
+      "subject": "Historical operational version admission versus the public experimental reservation",
+      "revision": "pinned-zcashd-historical-operational-version-admission",
+      "upgrades": [
+        "Sprout",
+        "Overwinter",
+        "Sapling",
+        "Blossom",
+        "Heartwood",
+        "Canopy",
+        "NU5",
+        "NU6",
+        "NU6.1",
+        "NU6.2",
+        "NU6.3",
+        "NU7"
+      ],
+      "definition_scope": "Compare the unchanged historical operational format check with the same rule conjoined with the literal public Mainnet/Testnet note. The only disagreement is a public, otherwise format-admissible Sprout transaction at raw maximum 0x7fffffff. At and after Overwinter the exact format rules exclude both reserved values.",
+      "definition": {
+        "kind": "lean",
+        "declaration": "Zcash.Validation.Historical.ExperimentalReservation.SourceProtocolTransactionFormat"
+      },
+      "executors": [
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Validation.Historical.validTransactionFormat"
+        }
+      ],
+      "claims": [
+        "claim:transaction:public-reservation-agreement",
+        "claim:transaction:public-reservation-exact-domain",
+        "claim:transaction:public-reservation-group-exclusion"
+      ],
+      "support": "partial",
+      "provisions": [
+        {
+          "obligation": "obligation:transaction:public-experimental-reservation",
+          "locator": "atlas/source/zcash-zips-source/protocol/protocol.tex:14254-14256"
+        }
+      ],
+      "unknown_gaps": [
+        "This local selection does not enforce the literal restriction in the separating public Sprout case. Codec, relay standardness, whole-block verdict and authenticated public ancestry are separate. No original public block run establishes either authority."
+      ],
+      "transaction_formats": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "application_conditions": "Zcash.Validation.Historical.ExperimentalReservation: caller specifies public Mainnet/Testnet or private authority independently of the profile name. The format equivalence has the precisely stated agreement premise; private agreement does not add a codec layout."
+    },
+    {
+      "id": "operation:transaction:public-experimental-reservation-return",
+      "rule": "rule:transaction:historical-version-format",
+      "subject": "Version authority on the original returned configured worker edge",
+      "revision": "pinned-zcashd-historical-operational-version-admission",
+      "upgrades": [
+        "Sprout",
+        "Overwinter",
+        "Sapling",
+        "Blossom",
+        "Heartwood",
+        "Canopy",
+        "NU5",
+        "NU6",
+        "NU6.1",
+        "NU6.2",
+        "NU6.3",
+        "NU7"
+      ],
+      "transaction_formats": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "definition_scope": "Read the preparation era, original occurrence projection and pointwise operational admission from the same selected worker edge. The aggregate agreement holds exactly when every member of that projection satisfies the protocol format predicate with the public note.",
+      "application_conditions": "Import Zcash.Runtime.Historical.WorkerExperimentalReservation. A successful selected configured attempt and explicit network authority are premises of this readback; codec success alone does not establish contextual agreement.",
+      "definition": {
+        "kind": "lean",
+        "declaration": "Zcash.Validation.Historical.ExperimentalReservation.OriginalVersionAssessment"
+      },
+      "executors": [
+        {
+          "kind": "lean",
+          "declaration": "Zcash.Runtime.Historical.BranchProbe.attemptWith"
+        }
+      ],
+      "claims": [
+        "claim:transaction:public-reservation-worker-readback"
+      ],
+      "support": "partial",
+      "unknown_gaps": [
+        "Returned observation, not source-to-worker acceptance or proof of the authenticity of the supplied network classification."
+      ]
     },
     {
       "id": "operation:transaction:context-timing",
@@ -13254,23 +13948,24 @@
     }
   ],
   "discrepancies": [
+    {"id":"discrepancy:public-experimental-reservation","owner":"Zcash.Validation.Historical.ExperimentalReservation","status":"locally-resolved","scope":"Selected historical block version/flag/group format component; public Mainnet/Testnet versus private authority, separately from raw codec and relay standardness.","source":"decisions/public-experimental-reservation.json","issue":"https://github.com/zcash/zips/blob/fe4349d6a619e05226c261a9b2517c86a5fe18bf/protocol/protocol.tex#L14248-L14256","rationale":"Keep the historical operational format checks of pinned zcashd 0512e9eb00f97172346e0fac854625d59771e4f7 and 6d856869e9c4cb9e6f3332db6fb04b956bb9fd3d, not a new public rejection. The literal note differs only on otherwise format-admissible public Sprout raw 0x7fffffff. Private and post-Overwinter contexts agree; the reserved group is independently excluded contextually, not inferred from parser refusal. No new public block observation. Operation: `operation:transaction:public-experimental-reservation`.","decision":{"id":"discrepancy:public-experimental-reservation","path":"decisions/public-experimental-reservation.json"}},
     {"id":"discrepancy:nu8-funding-removal-selection","owner":"Zcash.Accounting","status":"out-of-scope","scope":"Main selects no NU8 rule or schedule; its historical execution cutoff and checked-amount rules are unchanged.","source":"atlas/source/zcash-zips-source/zips/zip-1018.md","rationale":"The retained historical ZIP 1018/ZIP 280 draft wording remains at the historical pin. The separate NU8 branch selects ZIP 233 removal under decision:nu8-conformance-2026-12-21; that decision does not select NU8, a removal address, or a funding schedule here."},
     {"id":"discrepancy:p2sh-invalid-extraction","owner":"Zcash.Validation.Historical.Sigops","status":"resolved","scope":"Supplied invalid script pairs only. No disagreement in accepted blocks is inferred.","source":"tools/script_sigops_reference.py","rationale":"With an exact P2SH lock, 50 01 ac counts one in both pinned zcashd helpers but zero in Zebra. A 521-byte push of ac counts 521 versus zero. The selected operational model uses CScript parser payloads; the Zebra typed extractor rejects RESERVED and oversized pushes. Preserve both observations and require interpreter success separately for actual spends."},
-    {"id":"discrepancy:script-prohibited-message","owner":"Zcash.Validation.Historical.ScriptExecution","status":"locally-resolved","scope":"Reached pre-NU8 original V5/V6 digest demands in an admitted containing era; not V4 overlap or general Script verdict equivalence.","source":"tools/script_vm_native.py","rationale":"ZIP 244 S.2a and inherited ZIP 229 signing require terminal digest-demand refusal: undefined suffix first, then SINGLE without the corresponding original output. LocalScript.produce_prohibited_cause and InputSource.no_substitute bind the outcome to the original input and ordered resolution. The pinned Zebra callback substitutes a random message in exactly those reached cases; the four supplied CHECKSIG NOT pairs are retained component observations, not mined blocks or fresh native runs. Message availability agrees only for defined tags with the original SINGLE output when required.","decision":{"id":"script-prohibited-message","path":"decisions/script-prohibited-message.json"}},
+    {"id":"discrepancy:script-prohibited-message","owner":"Zcash.Validation.Historical.ScriptExecution","status":"locally-resolved","scope":"Reached pre-NU8 original V5/V6 digest demands in an admitted containing era; not V4 overlap or general Script verdict equivalence.","source":"tools/script_vm_native.py","rationale":"ZIP 244 S.2a and inherited ZIP 229 signing require terminal digest-demand refusal: undefined suffix first, then SINGLE without the corresponding original output. LocalScript.produce_prohibited_cause and InputSource.no_substitute bind the outcome to the original input and ordered resolution. The pinned Zebra callback substitutes a random message in exactly those reached cases; the four supplied CHECKSIG NOT pairs are retained component observations, not mined blocks or fresh native runs. Message availability agrees only for defined tags with the original SINGLE output when required. Operation: `operation:transparent:script-local-execution`.","decision":{"id":"script-prohibited-message","path":"decisions/script-prohibited-message.json"}},
     {"id":"discrepancy:zip221-activation-personalization","owner":"Zcash.Commitments.History","status":"resolved","scope":"Historical post-Heartwood activation header root versus new stored epoch, under the existing MMR hash interpretation.","source":"atlas/source/zcash-zips-source/zips/zip-0221.rst","rationale":"ZIP 221:189–195 now explicitly selects the branch ID of the blocks covered by the MMR, not the earlier literal epoch of the block containing the commitment. The existing expectedCommitment and retained-plan stage consume the prior branch root; nextPlan appends under the new candidate epoch. Neither operation nor primitive premises changed."},
     {"id":"discrepancy:history-work-overflow","owner":"Zcash.Commitments.History","status":"resolved","scope":"Typed versioned node arithmetic only, outside native nonoverflow comparison. Not an observed block-admission disagreement.","source":"atlas/source/zcash-zips-source/zips/zip-0221.rst","rationale":"ZIP 221 permits uint256 modular aggregate work. Lean encodes (2^256−1)+1 as zero; the selected zcash_history 0.6.0 U256 addition panics in that component case. Keep the protocol byte result and the exact integer theorem below 2^256; narrow the native comparison rather than add a consensus rejection."},
-    {"id":"discrepancy:protocol-nu5-branch-literal","owner":"Zcash.Upgrades","status":"locally-resolved","scope":"Validated deployment selecting the NU5 containing epoch, including ordinary original V4 inputs. Raw digest APIs still accept any explicit UInt32.","source":"atlas/source/zcash-zips-source/protocol/protocol.tex","rationale":"At ZIP pin fe4349d6a619e05226c261a9b2517c86a5fe18bf, protocol §4.10 prints 0xF919A198 while defining ZIP 252 selects 0xc2d6d0b4, as does Zebra 534549fe6b4c851b4785515fd03380cbea9e1a23. The defining upgrade declaration controls. At reached original V4 ZIP 243 signing and fresh retained readback, the containing epoch supplies 0xc2d6d0b4, not a serialized branch or a caller-provided word. No native rerun or protocol wording correction is implied.","decision":{"id":"protocol-nu5-branch-literal","path":"decisions/protocol-nu5-branch-literal.json"}},
+    {"id":"discrepancy:protocol-nu5-branch-literal","owner":"Zcash.Upgrades","status":"locally-resolved","scope":"Validated deployment selecting the NU5 containing epoch, including ordinary original V4 inputs. Raw digest APIs still accept any explicit UInt32.","source":"atlas/source/zcash-zips-source/protocol/protocol.tex","rationale":"At ZIP pin fe4349d6a619e05226c261a9b2517c86a5fe18bf, protocol §4.10 prints 0xF919A198 while defining ZIP 252 selects 0xc2d6d0b4, as does Zebra 534549fe6b4c851b4785515fd03380cbea9e1a23. The defining upgrade declaration controls. At reached original V4 ZIP 243 signing and fresh retained readback, the containing epoch supplies 0xc2d6d0b4, not a serialized branch or a caller-provided word. No native rerun or protocol wording correction is implied. Operation: `operation:validation:v4-signing-context`.","decision":{"id":"protocol-nu5-branch-literal","path":"decisions/protocol-nu5-branch-literal.json"}},
     {"id": "discrepancy:zip143-undefined-hash-type-bits", "owner": "Zcash.Transaction.SignatureDigest.V3", "status": "resolved", "scope": "Raw Overwinter V3 digest construction only; no script-encoding or later-era admission interpretation.", "source": "atlas/source/zcash-zips-source/zips/zip-0143.rst", "rationale": "protocol.tex:7162–7169 calls undefined bits ignored for earlier versions. ZIP 143:73–88 and :154–171 serialize the full LE32 word while masking component selection. Pinned zcashd 0512e9eb00f97172346e0fac854625d59771e4f7 src/script/interpreter.cpp:1175–1188 and :1234–1235 do the same, including when bit 31 is set. Ignore bits only for selection where their masks do not apply; the raw word remains in the final message. Undefined raw tags are not declared admissible script encodings."},
     {"id": "discrepancy:ironwood-coinbase-accounting", "owner": "Zcash.Accounting", "status": "resolved", "scope": "Canopy through configured NU7 selected accounting projection", "source": "decisions/ironwood-coinbase-accounting.json", "issue": "https://github.com/zcash/zips/issues/1456", "rationale": "Released v2026.9.1 source wording, ZIP 229, selected Zebra, and Lean accounting agree on the separate-Ironwood subtraction; supplied-context limits remain."},
-    {"id":"discrepancy:historical-short-history-difficulty","owner":"Zcash.Header","status":"locally-resolved","scope":"Retargeting-enabled configured historical deployments, including the original Canopy activation 10 full-PoW header component; Canopy 30 is separate complete context.","source":"decisions/historical-short-window.json","issue":"decisions/historical-short-window.json","rationale":"Select the original protocol compact powLimit at h ≤ W, with W chosen by the validated deployment and cache derived from the actual parent. At H10 the archived header has 0x200f0f0f; the Zebra model returns 0x200d82f8. The original-SDK model agrees on aligned inherited retargeting. The parameter-aligned Zebra model agrees at h > W, on fixed/strict eligible Testnet branches, or if the damped short-window result compacts to the same limit. The earlier native observation retains its exact pins; only the H10 header component is covered here, not full installed ancestry or fresh native comparison.","decision":{"id":"review:historical-short-history-difficulty","path":"decisions/historical-short-history-difficulty.json"}},
+    {"id":"discrepancy:historical-short-history-difficulty","owner":"Zcash.Header","status":"locally-resolved","scope":"Retargeting-enabled configured historical deployments, including the original Canopy activation 10 full-PoW header component; Canopy 30 is separate complete context.","source":"decisions/historical-short-window.json","issue":"decisions/historical-short-window.json","rationale":"Select the original protocol compact powLimit at h ≤ W, with W chosen by the validated deployment and cache derived from the actual parent. At H10 the archived header has 0x200f0f0f; the Zebra model returns 0x200d82f8. The original-SDK model agrees on aligned inherited retargeting. The parameter-aligned Zebra model agrees at h > W, on fixed/strict eligible Testnet branches, or if the damped short-window result compacts to the same limit. The earlier native observation retains its exact pins; only the H10 header component is covered here, not full installed ancestry or fresh native comparison. Operation: `operation:header:historical-retarget`.","decision":{"id":"review:historical-short-history-difficulty","path":"decisions/historical-short-history-difficulty.json"}},
     {"id": "discrepancy:nu6-direct-output-multiplicity", "owner": "Zcash.Validation.Historical", "status": "resolved", "scope": "NU6 Revision 1 direct funding payments in the bounded historical profile and parameter queries", "source": "vendor/zebra/zebra-chain/src/parameters/network/subsidy/check.rs", "rationale": "ZIP 207 Revision 1 requires one distinct matching output for every direct recipient while allowing additional coinbase outputs. Pinned Zebra consumes a separate match per direct receiver; the older zcashd-oriented adapter's at-most-three-stream shape is not used as an NU6 oracle."},
     {"id": "discrepancy:nu6-checked-amount-staging", "owner": "Zcash.Accounting", "status": "resolved", "scope": "NU6 exact-claim intermediates and pure amount boundaries", "source": "vendor/zebra/zebra-chain/src/amount.rs", "rationale": "Pinned Zebra already represents range, multiplication, division, and sum failures at individual arithmetic stages. The selected model mirrors staged bounds, but does not misreport ZIP 256's later deployment clauses as NU6 activation behavior."},
     {"id": "discrepancy:historical-zebra-checked-pools", "owner": "Zcash.Validation.Historical", "status": "resolved", "scope": "Zebra-compatible Canopy through NU6; excludes earlier zcashd and zcashd-only deployments", "source": "vendor/zebra/zebra-chain/src/block.rs", "rationale": "Pinned Zebra sums complete transaction balances in serialized order, including coinbase, with per-coordinate signed Amount checks. Lean now matches those checks in opposite chain signs and separately checks the installed amounts and total after applying deferred once. The earlier zcashd ConnectBlock paths in src/main.cpp (pins 0512e9eb00f9 and 6d856869e9c4) check transaction values, fees, claims and conditional ZIP-209 balances rather than these signed prefixes and five-pool total; their checkpoint exception is preserved. This is inherited implementation behavior, not ZIP 256 activation."},
     {"id": "discrepancy:nu6-no-deferred-payout", "owner": "Zcash.Accounting", "status": "resolved", "scope": "NU6 deferred accounting before NU6.1 activation", "source": "vendor/zebra/zebra-chain/src/parameters/network/subsidy/check.rs", "rationale": "ZIP 2001 defines accumulation without a withdrawal mechanism. NU6 derives contribution and balance only and admits no deferred payout; ZIP 271 applies the separate disbursement once at NU6.1 activation."},
     {"id": "discrepancy:nu62-proof-length-parser-stage", "owner": "Zcash.Pools.Orchard", "status": "resolved", "scope": "Wrong-length Orchard proofs framed with the NU6.2 wire branch", "source": "crates/offline-native/src/historical/nu5_primitives.rs", "rationale": "The pinned zcash_primitives 0.31.0 read_v5_bundle requires canonical length during NU6.2 bundle construction, before projection. The native projection endpoint and full Zebra reject the original bytes with the same length cause; the full endpoint wraps it as a commit rejection. Retain that guard without changing the parser or classifying generic parse errors as length evidence. Independently exercise contextual length checking on supplied projections and isolate the native layer with the historical lenient grammar; the wire branch never selects the Orchard verification key."},
-    {"id":"discrepancy:nu61-predecessor-debit-order","owner":"Zcash.Accounting","status":"locally-resolved","scope":"NU6.1 installed net reserve change for arbitrary configured parents; predecessor-first agreement only on its derived domain, including interpreted public activation histories.","source":"vendor/zebra/zebra-state/src/service/finalized_state.rs","issue":"https://github.com/zcash/zips/issues/1418","rationale":"Select the pinned implementation’s signed C - L and range-check D + (C - L) at installation; ZIP 271 independently requires D ≥ L before C. D=9, L=10, C=1 installs zero locally and separates the guards; D=8 rejects. The pinned behavior and its intended reserve premise are explained in the [maintainer comment](https://github.com/zcash/zips/issues/1418#issuecomment-6469247120). Within the bounded domain the guards agree if D ≥ L or the final-net check already rejects. FullSource.publicNu61InstalledWith derives D=L from the verified Mainnet/Testnet schedule and accepted-history premises at the actual installed result. This is not a public replay, arbitrary-state equivalence, or a closure of the wording issue open at the 25 November 2026 review.","decision":{"id":"discrepancy:nu61-predecessor-debit-order","path":"decisions/nu61-predecessor-debit-order.json"}},
-    {"id":"discrepancy:nu7-short-window-threshold","owner":"Zcash.Header","status":"locally-resolved","scope":"Validated configured Testnet selecting NU7 at or before H102. H480 and public activation histories are outside the separating case.","source":"vendor/zebra/zebra-state/src/service/check/difficulty.rs","rationale":"Keep the source threshold through candidate-selected W=102 with 25-second spacing, independently of native comparison. H102 accepts compact limit 0x03040000, not the retained Zebra component result 0x0303e946. At H103 both models return 0x0303ebaa with a one-record older median; the older sample reaches 11 at H113. The actual header check and fresh replay consume the candidate’s validated, correctly sized retained cache. No original byte ancestry, PoW or new native observation is inferred from these supplied components.","decision":{"id":"review:nu7-short-window-threshold","path":"decisions/nu7-short-window-threshold.json"}},
-    {"id":"discrepancy:nu63-v5-input-output-presence","owner":"Zcash.Transaction","status":"locally-resolved","scope":"Original V5 from NU5 in supported containing eras, including at and after NU6.3; separate V6 admission from NU6.3.","source":"vendor/zebra/zebra-consensus/src/transaction/check.rs","rationale":"Keep consolidated protocol’s continuing V5 presence checks and pinned Zebra’s distinct V5/V6 guards, not the conflicting ZIP 229 replacement interval. Each V5 side needs transparent, Sapling or Orchard with the corresponding flag; V6 adds only its own enabled Ironwood alternative. Edge.sourceAuthorityWith and Forward.sourceAuthority read both predicates at original indexed transactions with the actual containing era and prepared parent. Mixed controls show reciprocal missing-side refusals; they do not prove a block or a new native comparison.","decision":{"id":"discrepancy:nu63-v5-input-output-presence","path":"decisions/nu63-v5-input-output-presence.json"}},
+    {"id":"discrepancy:nu61-predecessor-debit-order","owner":"Zcash.Accounting","status":"locally-resolved","scope":"NU6.1 installed net reserve change for arbitrary configured parents; predecessor-first agreement only on its derived domain, including interpreted public activation histories.","source":"vendor/zebra/zebra-state/src/service/finalized_state.rs","issue":"https://github.com/zcash/zips/issues/1418","rationale":"Select the pinned implementation’s signed C - L and range-check D + (C - L) at installation; ZIP 271 independently requires D ≥ L before C. D=9, L=10, C=1 installs zero locally and separates the guards; D=8 rejects. The pinned behavior and its intended reserve premise are explained in the [maintainer comment](https://github.com/zcash/zips/issues/1418#issuecomment-6469247120). Within the bounded domain the guards agree if D ≥ L or the final-net check already rejects. FullSource.publicNu61InstalledWith derives D=L from the verified Mainnet/Testnet schedule and accepted-history premises at the actual installed result. This is not a public replay, arbitrary-state equivalence, or a closure of the wording issue open at the 25 November 2026 review. Operation: `operation:accounting:nu61-checked-net-deferred`.","decision":{"id":"discrepancy:nu61-predecessor-debit-order","path":"decisions/nu61-predecessor-debit-order.json"}},
+    {"id":"discrepancy:nu7-short-window-threshold","owner":"Zcash.Header","status":"locally-resolved","scope":"Validated configured Testnet selecting NU7 at or before H102. H480 and public activation histories are outside the separating case.","source":"vendor/zebra/zebra-state/src/service/check/difficulty.rs","rationale":"Keep the source threshold through candidate-selected W=102 with 25-second spacing, independently of native comparison. H102 accepts compact limit 0x03040000, not the retained Zebra component result 0x0303e946. At H103 both models return 0x0303ebaa with a one-record older median; the older sample reaches 11 at H113. The actual header check and fresh replay consume the candidate’s validated, correctly sized retained cache. No original byte ancestry, PoW or new native observation is inferred from these supplied components. Operation: `operation:header:nu7-retained-context`.","decision":{"id":"review:nu7-short-window-threshold","path":"decisions/nu7-short-window-threshold.json"}},
+    {"id":"discrepancy:nu63-v5-input-output-presence","owner":"Zcash.Transaction","status":"locally-resolved","scope":"Original V5 from NU5 in supported containing eras, including at and after NU6.3; separate V6 admission from NU6.3.","source":"vendor/zebra/zebra-consensus/src/transaction/check.rs","rationale":"Keep consolidated protocol’s continuing V5 presence checks and pinned Zebra’s distinct V5/V6 guards, not the conflicting ZIP 229 replacement interval. Each V5 side needs transparent, Sapling or Orchard with the corresponding flag; V6 adds only its own enabled Ironwood alternative. Edge.sourceAuthorityWith and Forward.sourceAuthority read both predicates at original indexed transactions with the actual containing era and prepared parent. Mixed controls show reciprocal missing-side refusals; they do not prove a block or a new native comparison. Operation: `operation:transaction:nu63-v6-structure`.","decision":{"id":"discrepancy:nu63-v5-input-output-presence","path":"decisions/nu63-v5-input-output-presence.json"}},
     {"id": "discrepancy:historical-transaction-merkle-authority", "owner": "Zcash.Commitments.TransactionMerkle", "status": "resolved", "scope": "Original supported V1/effective-V2/V3/V4 block-component observations only: transaction identities, ordered transaction tree reduction, the selected historical tail mutation event, separate duplicate-ID observation, and header-root comparison. No full block-admission, note-tree, history-tree, authorization-tree, PoW, or accepted-ancestry conclusion is selected.", "source": "crates/historical-native/eras/legacy_era_adapter.cpp", "rationale": "The selected historical zcashd authority is archive revision 0512e9eb00f97172346e0fac854625d59771e4f7, archive SHA-256 715b82587097c760fb0d491bfe3e1f4717215ceadabe7598807d44fc9081119f, and locator src/primitives/block.cpp:CBlock::BuildMerkleTree: its mutation output is the final equal real pair event. The first-party Rust locator crates/offline-native/src/historical/nu5_primitives.rs:transaction_merkle_and_mutation observes any equal real sibling. Pinned Zebra 534549fe6b4c851b4785515fd03380cbea9e1a23 uses zebra-chain/src/block/merkle.rs:reduce_merkle_root for the common root, while zebra-consensus/src/block/check.rs:merkle_root_validity compares that root before rejecting duplicate transaction IDs and performing later checks. Lean records tail mutation and duplicate IDs separately. This scoped authority selection records observable component-stage differences; it does not assert a consensus disagreement or a mutation/Nodup equivalence."}
   ]
 }

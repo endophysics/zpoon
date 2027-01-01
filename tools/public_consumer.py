@@ -272,7 +272,7 @@ def _scan(source: Path, package: Path, *, client_module: str = "PublicClient",
             if namespace in RETIRED_MODULES:
                 raise ValueError(f"retired dependency in consumer closure: {dependency}")
             forbidden = ("Tests", "Zcash.Meta")
-            if not (runtime_bridges and (name.startswith("Zcash.Runtime.") or
+            if not (runtime_bridges and (name in runtime_bridges or name.startswith("Zcash.Runtime.") or
                     (name == client_module and dependency in runtime_bridges))):
                 forbidden += ("Zcash.Runtime",)
             if any(dependency == prefix or dependency.startswith(prefix + ".") for prefix in forbidden):
@@ -561,7 +561,10 @@ def scan_target(source: Path, package: Path, target: str) -> dict:
     proof = _HISTORICAL_PROOFS.get(target, ())
     roots = (proof,) if isinstance(proof, str) else proof
     legacy = _PUBLIC_LEGACY_PROOFS.get(target, LEGACY_PROOF_CLIENTS.get(target))
-    bridges = frozenset(name for name in (*roots, legacy) if name and name.startswith("Zcash.Runtime."))
+    if legacy == "Zcash.Validator.Historical.Proofs":
+        bridges = frozenset((legacy, "Zcash.Validator.Historical", "Zcash.Validator.Historical.Types"))
+    else:
+        bridges = frozenset(name for name in (*roots, legacy) if name and name.startswith("Zcash.Runtime."))
     nodes = _scan(source, package, client_module=module, runtime_bridges=bridges)
     if boundary:
         _check_focused(nodes, boundary)

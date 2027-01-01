@@ -86,6 +86,43 @@ accelerated result depends on the native pairing calculation agreeing with
 the Lean pairing equation; the linked positive and negative controls are not
 a proof of that agreement.
 
+## Typed historical validator
+
+For the supported historical route, import `Zcash.Validator.Historical`.
+[HistoricalValidator](../examples/downstream/HistoricalValidator.lean) adds
+`.Proofs` for the execution theorems. Neither import is required by `import Zcash`.
+The executable opts into the original formal verifier. No native validator or
+parameter setup executable is needed to elaborate the example.
+
+1. Select the historical profile and `.local .legacy` or `.local .modern`
+   once. `Config.ofProfile` accepts the profile document; `openGenesis` checks
+   raw genesis, the deployment and the selected parameter artifacts. Set
+   `limits` explicitly: a missing anchor is not an unanchored research run.
+2. `receive h parent ⟨raw, receivedAt⟩` associates one original submission with
+   the retained parent. `validate` checks it with no external receipts. Only
+   the explicit hybrid route uses `residual` and `validateHybrid` for PHGR.
+   A checked side tip is not an installed tip.
+3. `nominate` chooses among eligible retained tips by work and stable rank.
+   `install` checks the live ticket and replays the suffix from the common
+   ancestor. Inspect `committed`, `installed`, refusal and delivery independently.
+   Re-nominate after an attempt. A failed private suffix may consume generation
+   and diagnostics; it cannot publish its partial state. A broken output sink
+   after installation does not undo the decision. Sinks run under the handle
+   lock and must not re-enter it.
+4. Continue with `current`, `retained`, `rewind` or `observe`. `checkpoint`
+   moves this process's session to a single-use `openCut` capability, not a
+   deserializable state. Reacquire handles after the move. Close the live
+   handle or an unused cut. There is no crash-recovery or network-wide choice
+   guarantee.
+
+`Proofs.validate_complete` produces the successful sealed check and retained
+state from an original edge, its pending occurrence and reached operating
+conditions. `validate_phgr` additionally exhibits a nonempty selected proof
+and its historical equations. `install_complete` derives the nomination and
+fresh publication with measured spool capacity. These are execution results
+for the shared commands, not success assumptions about the mutex or output
+device. See [covered historical validation](historical-validation.md#covered-historical-validation).
+
 ## Route assurance
 
 Read each row as a conditional claim about the named route, not a claim

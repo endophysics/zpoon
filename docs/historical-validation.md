@@ -413,6 +413,30 @@ corollary. Supplied headers and configured deployments are not public ancestry.
 
 ### Covered historical validation
 
+The typed [historical API](public-api.md#typed-historical-validator) and
+`workCheck`/`workPublish` share the decoded `SelectionProbe.perform` operation,
+mandatory spool seal and installation decision. `RawLocalOpening.startLocal_complete`
+uses the deployment, original genesis, pinned parameter bytes and primitive
+reference services. `LocalSource.Allowed` fixes the original parent, receipt
+time, bytes and semantic successor; it does not ask for returned receipts or
+an accepted checker call. It includes the source fold, applicable original
+proof/signature equations, recovery, tree and history rules.
+
+`RedJubjub.historicalCoveredLocal_from_genesis` and `LocalHistory.from_genesis`
+start from raw genesis. `historicalCoveredLocalPrefix_complete`, `checked_prefix`
+and `choose_retained` also work from an established cut. They require reached
+host operations, identifier room, and the applicable attempt/storage bounds.
+A covered edge has no external verdict jobs; the local proofs are not statements
+of prover knowledge, parameter ceremony security or private inventory extraction.
+
+The [experimental reservation decision](../decisions/public-experimental-reservation.json)
+keeps raw decoding and the pinned operational consensus check. On a public
+Sprout deployment the otherwise admissible unflagged word `0x7fffffff`
+differs from the literal reservation. Private applicability is separate;
+reserved group IDs do not pass contextual format admission. Use
+`Allowed.protocolTransactions` with the explicit agreement condition when
+claiming the protocol-note interpretation. No public block is inferred.
+
 `Zcash.Runtime.Historical.ExecutionConfig` fixes hash, state, authorization
 and JoinSplit signature deployment for the invocation. In
 `Zcash.Runtime.Historical.LocalStartup`, `BranchProbe.startLocal` checks the

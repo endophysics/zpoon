@@ -28,6 +28,24 @@ PALLAS_PORT = frozenset({
     'CompElliptic.Isogenies.Homomorphism', 'CompElliptic.Isogenies.VeluCertificates',
 })
 IRONWOOD_LEGACY = frozenset({
+    'Zcash.Runtime.Historical.LocalHistory',
+    'Zcash.Runtime.Historical.LocalHistoryAssurance',
+    'Zcash.Runtime.Historical.LocalHistoryGenesis',
+    'Zcash.Runtime.Historical.LocalHistoryReadback',
+    'Zcash.Runtime.Historical.LocalHistoryRetained',
+    'Zcash.Runtime.Historical.LocalHistorySelected',
+    'Zcash.Runtime.Historical.LocalOriginalGates',
+    'Zcash.Runtime.Historical.LocalOriginalGatesAction',
+    'Zcash.Runtime.Historical.LocalOriginalGatesActionCodec',
+    'Zcash.Runtime.Historical.LocalOriginalGatesActionProof',
+    'Zcash.Runtime.Historical.LocalSource',
+    'Zcash.Runtime.Historical.LocalSourceStartup',
+    'Zcash.Runtime.Historical.LocalSourceStartupOpening',
+    'Zcash.Runtime.Historical.RawLocalOpening',
+    'Zcash.Runtime.Historical.RedJubjub.LocalCompleteness',
+    'Zcash.Runtime.Historical.RedJubjub.LocalCompletenessSequence',
+    'Zcash.Runtime.Historical.WorkerExperimentalReservation',
+    'Zcash.Validator.Historical.Proofs',
     'Zcash.Primitives.Ironwood', 'Zcash.Primitives.Ironwood.Verifier',
     'Zcash.Primitives.Ironwood.Invocation', 'Zcash.Primitives.Ironwood.Wire',
     'Zcash.Primitives.Ironwood.Transport', 'Zcash.Primitives.Ironwood.PostNu63',
@@ -60,6 +78,7 @@ IRONWOOD_LEGACY_WORKERS = frozenset({
     'Zcash.Runtime.Historical.BranchMain', 'Zcash.Runtime.Historical.PedersenBranch',
     'Zcash.Runtime.Historical.RedJubjub.Main',
     'Zcash.Runtime.Historical.LocalAcceptanceIO',
+    'Zcash.Validator.Historical',
 })
 IRONWOOD_META = 'Zcash.Meta.IronwoodAudit'
 NU8_IRONWOOD_LEGACY = frozenset({
@@ -70,6 +89,7 @@ NU8_IRONWOOD_LEGACY = frozenset({
 
 
 LEGACY_PROOF_CLIENTS = {
+    'HistoricalValidator': 'Zcash.Validator.Historical.Proofs',
     'NativeScriptCapacity': 'Zcash.Runtime.Historical.ScriptTraceCapacity',
     'LocalStatePublication': 'Zcash.Runtime.Historical.StateRecoveryPublication',
     'MonetaryPublication': 'Zcash.Runtime.Historical.MonetaryPublication',
@@ -168,6 +188,7 @@ def permitted_legacy_modules(package: Path, vendor: dict[str, str]) -> set[str]:
         # The standalone probe imports the pre-module Orchard arithmetic.
         # It is not a library owner eligible for native certificate allowances.
         legacy.update({'Tests.PoseidonProbe', 'Tests.IronwoodLocalRetained', 'Tests.OrchardHistoricalAuthorization'})
+        legacy.add('Tests.HistoricalExperimentalReservation')
         if (package / 'Zcash/Experimental/NU8.lean').is_file():
             legacy.update(NU8_IRONWOOD_LEGACY)
     return legacy
