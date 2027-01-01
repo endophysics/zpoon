@@ -113,47 +113,11 @@ theorem attemptWith_nativeState_returned {providers realize limit c x} {ok : Che
     (native : providers.actionMode = .native) (sapling : providers.localSapling = none)
     (ran : Returned (attemptWith providers limit realize c x) (.ok ok)) :
     ∃ b, Returned (backend providers) b ∧ Returns (nativeStateChecker providers (realize b) c x) (.ok ok) := by
-  obtain ⟨s,t,ran⟩ := ran
-  unfold attemptWith at ran
-  by_cases blocked : c.generation ≥ limit
-  · simp only [blocked, ↓reduceIte] at ran
-    cases ran
-  · simp only [blocked, ↓reduceIte] at ran
-    obtain ⟨ret,_,ran,done⟩ := returned_bind ran
-    have eq : ret = .error (.ok ok) ∨ ret = .ok (.ok ok) := by
-      cases ret <;> cases (EST.Out.ok.inj done).1 <;> simp
-    change EST.tryCatch _ _ s = _ at ran
-    unfold EST.tryCatch at ran
-    split at ran
-    · rename_i result w entered
-      cases ran
-      obtain ⟨b,u,host,after⟩ := returned_bind entered
-      have selection : (providers.actionMode != .native || providers.localSapling.isSome) = false := by
-        rw [native, sapling]
-        rfl
-      simp only [selection, Bool.false_eq_true, ↓reduceIte] at after
-      obtain ⟨out,v,validate,done⟩ := returned_bind after
-      cases out with
-      | error => cases (EST.Out.ok.inj done).1; simp at eq
-      | ok result =>
-        cases result with
-        | error => cases (EST.Out.ok.inj done).1; simp at eq
-        | ok accepted =>
-          have same : .error (.ok accepted) = ret := by
-            dsimp only at done
-            repeat' first
-              | exact (EST.Out.ok.inj done).1
-              | (obtain ⟨⟨⟩,_,_,last⟩ := returned_bind done; exact (EST.Out.ok.inj last).1)
-              | split at done
-          rcases eq with eq | eq
-          · cases Except.ok.inj (Except.error.inj (same.trans eq))
-            exact ⟨b,⟨s,u,host⟩,⟨u,v,validate⟩⟩
-          · cases same.trans eq
-    · obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
-      obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
-      obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
-      cases (EST.Out.ok.inj ran).1
-      simp at eq
+  have selection : (providers.actionMode != .native || providers.localSapling.isSome) = false := by
+    rw [native, sapling]
+    rfl
+  simpa only [selectedChecker, selection, Bool.false_eq_true, ↓reduceIte, nativeStateChecker] using
+    attemptWith_returned ran
 
 theorem nativeStateChecker_steps {providers b c x} {ok : Checked c x}
     (checked : Returns (nativeStateChecker providers b c x) (.ok ok)) :

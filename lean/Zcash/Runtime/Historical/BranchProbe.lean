@@ -1,11 +1,12 @@
 module
 
-public import Zcash.Runtime.Historical.BranchRuntime
+public import Zcash.Runtime.Historical.WorkerPublication
+public import Zcash.Runtime.Historical.WorkerStage
 import Zcash.Runtime.Historical.BranchState
 import Zcash.Runtime.Historical.BranchDiagnostics
 import Zcash.Runtime.Historical.AuthorizationMode
 import Zcash.Runtime.Historical.BranchReplay
-import Zcash.Runtime.Historical.SelectionProbe
+public import Zcash.Runtime.Historical.SelectionProbe
 import Zcash.Runtime.Historical.WitnessProbe
 import all Zcash.Runtime.Historical.RedJubjub.Gate
 
@@ -14,8 +15,23 @@ open Lean Zcash.Types Zcash.Validation.Historical Zcash.Chain.Historical.Branch
 open Zcash.Primitives Zcash.Primitives.Historical
 
 open Zcash.Chain.Historical
+open Zcash.Runtime
+open Zcash.Runtime.Report (Document array object value text json hex)
+open WorkerStage (commitStaged)
+open WorkerPublication (AttemptContext persistAttempt persistPublication identity chooseRetained sealSelected rollback
+  installAndReport)
 
-private def hash (h : Hash32) : Json := .str h.displayHex
+private def null : Document := text "null"
+
+private def fields (rows : List (String × Json)) : List (String × Document) :=
+  rows.map fun (name, row) => (name, json row)
+
+private def uniqueFields : List (String × Document) → List (String × Document)
+  | [] => []
+  | field :: rest =>
+    if rest.any (·.1 == field.1) then uniqueFields rest else field :: uniqueFields rest
+
+private def hash (h : Hash32) : Document := value h.displayHex
 
 /-- Qualification holds at most the last private preparation. It never
 promotes it to the live slot, even if the consensus state is identical. -/
@@ -40,24 +56,39 @@ private def recording (p : Providers) (capture : IO.Ref Capture) (last : Nat) (k
       else if kind == "wrong-result" then {p with scriptChallenge := some kind} else p
     return ← attemptWith provider (if kind == "resource" then last else last + 1) realize work x
 
-private def reply (p : Providers) (initial : State) (consensus : Json) (result : Outcome) (full : Bool)
-    (plan : Option Pending := none) (starting : Bool := false) (log : Capture := {}) : IO Unit := do
+private def pendingEvidence (p : Providers) (saved : Pending) : List (String × Document) :=
+  [("owner", value saved.generation), ("sourceHex", hex saved.source.raw),
+    ("receivedAt", value saved.source.receivedAt), ("jobs", Protocol.encodeJobsDocument (p.wireJobs saved.jobs))]
+
+private def signatureObservations (mode : JoinSplitPlan.LocalSignatureMode) (accepted : MixedBlockValidation.Accepted) :
+    Document := array fun emit => do
+  let adapter := (mode.deployment.adapter accepted.prepared.era).label
+  for r in accepted.receipts do
+    if let some obs := r.sproutSignature then
+      emit <| object [("format", value obs.format), ("branchId", value obs.branchId),
+        ("txIndex", value r.job.txIndex), ("adapter", value adapter), ("revision", value obs.revision),
+        ("publicKey", hex obs.publicKey), ("signature", hex obs.signature), ("sighash", hex obs.sighash)]
+
+private def stageDocument (stage : Option WorkerStage.Stage) : Document :=
+  (stage.map fun s => object [("owner", value s.owner.wire), ("next", value s.next),
+    ("blockCount", value s.blockCount), ("undoCount", value s.undoCount)]).getD null
+
+private def observation (p : Providers) (snapshot : State → IO Document) (result : Outcome) (full : Bool)
+    (plan : Option Pending) (stage : Option WorkerStage.Stage) (status : String) (spoolFailed : Bool) (log : Capture := {}) :
+    IO (List (String × Document)) := do
   let c := result.published
   let s := c.active.state
-  let status := if starting then "initialized" else if result.failure.isSome then "refused" else "ok"
-  let state ← if full then observe initial consensus s else pure Json.null
+  let state ← if full then snapshot s else pure null
   let occurrence := match full, c.active.records with
-    | true, edge :: _ => Json.mkObj [("issued", toJson edge.issued),
-        ("sourceHex", .str (Protocol.hexOfBytes edge.source.raw)), ("receivedAt", toJson edge.source.receivedAt)]
-    | _, _ => Json.null
+    | true, edge :: _ => object [("issued", value edge.issued),
+        ("sourceHex", hex edge.source.raw), ("receivedAt", value edge.source.receivedAt)]
+    | _, _ => null
   let captured ← match log.plan with
-    | none => pure Json.null
+    | none => pure null
     | some saved => do
-      let parent ← observe initial consensus saved.parent
-      pure <| Json.mkObj [("owner", toJson saved.generation), ("sourceHex", .str (Protocol.hexOfBytes saved.source.raw)),
-        ("current", toJson (current c saved saved.generation saved.source)),
-        ("receivedAt", toJson saved.source.receivedAt), ("parent", parent),
-        ("jobs", Protocol.encodeJobs (p.wireJobs saved.jobs))]
+      let parent ← snapshot saved.parent
+      pure <| object (pendingEvidence p saved ++
+        [("current", value (current c saved saved.generation saved.source)), ("parent", parent)])
   let signatureFields := match p.joinSplitSignatures with
     | none => []
     | some mode =>
@@ -69,10 +100,10 @@ private def reply (p : Providers) (initial : State) (consensus : Json) (result :
           [("kind", toJson "complete"), ("ordinal", toJson tx),
             ("detail", JoinSplitSignatures.signatureDetail tx adapter input)]
         | _ => []
-      [("joinSplitSignatureMode", toJson (JoinSplitSignatures.name mode))] ++ detail ++
-        if starting || result.failure.isSome || result.progress == 0 then []
+      [("joinSplitSignatureMode", value (JoinSplitSignatures.name mode))] ++ fields detail ++
+        if result.failure.isSome || result.progress == 0 then []
         else c.active.records.head?.toList.map (fun edge =>
-          ("joinSplitSignatures", JoinSplitSignatures.observations mode edge.result))
+          ("joinSplitSignatures", signatureObservations mode edge.result))
   let sproutProofFields := JoinSplitProofs.fields p.sproutGroth16.mode ++
     match result.failure with
     | some (.finish (.joinSplitInputs (.localGroth16Invalid tx js reason))) =>
@@ -86,9 +117,9 @@ private def reply (p : Providers) (initial : State) (consensus : Json) (result :
      | some (.localSapling job error) => [("detail", localSaplingDetail job error)]
      | _ => [])
     else []
-  let actionFields := if p.actionMode == .native then [] else ("ironwoodProofMode", toJson p.actionMode.name) ::
+  let actionFields := if p.actionMode == .native then [] else ("ironwoodProofMode", value p.actionMode.name) ::
     (match result.failure with
-     | some (.localAction error) => [("detail", Zcash.Runtime.Historical.Ironwood.detail error)]
+     | some (.localAction error) => [("detail", json (Zcash.Runtime.Historical.Ironwood.detail error))]
      | some (.nativeActionSignature job) => [("detail", BranchDiagnostics.nativeActionSignature job)]
      | _ => [])
   let recoveryFields := match result.failure with
@@ -97,36 +128,43 @@ private def reply (p : Providers) (initial : State) (consensus : Json) (result :
        ("ordinal", toJson (BranchDiagnostics.recoveryOrdinal stop)),
        ("detail", Json.mkObj (BranchDiagnostics.recoveryFields stop))]
     | _ => []
-  let row := Json.mkObj <| stateFields p.state ++ signatureFields ++ sproutProofFields ++
-    saplingFields ++ actionFields ++ recoveryFields ++ [
-    ("status", .str status), ("generation", toJson c.generation), ("height", toJson s.height),
-    ("tip", hash s.tip), ("progress", toJson result.progress), ("head", toJson (c.active.records.head?.map Edge.issued)),
-    ("code", .str ((result.failure.map code).getD "ok")), ("state", state),
-    ("occurrence", occurrence), ("issued", toJson log.issued), ("captured", captured),
-    ("pending", toJson (plan.map Pending.generation)),
-    ("jobs", (plan.map fun saved => Protocol.encodeJobs (p.wireJobs saved.jobs)).getD .null)]
-  let out ← IO.getStdout
-  out.putStrLn row.compress
-  out.flush
+  -- Several mode diagnostics have a `detail`; keep the last selected detail,
+  -- just as the old object insertion did.
+  return uniqueFields (fields (stateFields p.state) ++ signatureFields ++
+    fields (sproutProofFields ++ saplingFields) ++ actionFields ++ fields recoveryFields) ++ [
+    ("status", value status), ("generation", value c.generation), ("height", value s.height),
+    ("tip", hash s.tip), ("progress", value result.progress), ("head", value (c.active.records.head?.map Edge.issued)),
+    ("code", value (if spoolFailed then "report" else (result.failure.map code).getD "ok")), ("state", state),
+    ("occurrence", occurrence), ("issued", array (fun emit => do for id in log.issued do emit (value id))),
+    ("captured", captured), ("pending", value (plan.map Pending.generation)), ("stage", stageDocument stage),
+    ("jobs", (plan.map fun saved => Protocol.encodeJobsDocument (p.wireJobs saved.jobs)).getD null)]
+
+/-- Default allowance grants one validation per entered candidate. Zero
+allows only commands that need no provider work. -/
+public def switchAllowance (blocks : List Candidate) (budget : Option Nat) : Nat :=
+  match budget with
+  | none => blocks.length
+  | some amount => amount
 
 private def operate (p : Providers) (c : Controller) (plan : Option Pending) (capture : IO.Ref Capture)
-    (realize : Backend Transport → Backend Transport) (frame : Json) :
+    (realize : Backend Transport → Backend Transport)
+    (check : Nat → Checker IO) (wrap : Checker IO → Checker IO)
+    (recordSubmission : Option Nat → Candidate → IO Bool) (frame : Json) :
     IO (Outcome × Option Pending) := do
   let refuse : Failure → Outcome × Option Pending := fun e => (⟨retire c, some e, 0⟩, none)
   let some op := (frame.getObjValAs? String "op").toOption | return refuse .record
   let some obj := frame.getObj?.toOption | return refuse .record
-  if op == "snapshot" && obj.size == 2 then return (⟨c, none, 0⟩, plan)
   -- No snapshot or journal import. Each write compares the session's current generation.
   unless (frame.getObjValAs? Nat "generation").toOption == some c.generation do return refuse .stale
   unless (frame.getObjValAs? Bool "observe").isOk do return refuse .record
   let some rows := (frame.getObjValAs? (List Json) "blocks").toOption | return refuse .record
-  if rows.length > 1024 then return refuse .resource
   let readCandidate := candidateWith p.joinSplitSignatures
   let .ok blocks := rows.mapM readCandidate | return refuse .record
-  let check := attemptWith p (c.generation + 1024) realize
+  let single := check (c.generation + 1)
   match op, blocks with
   | "prepare", [block] =>
     unless obj.size == 4 && plan.isNone do return refuse .stale
+    unless ← recordSubmission none block do return refuse .resource
     match ← prepare p c block.source with
     | .error e => return refuse e
     | .ok prepared => return (⟨c, none, 0⟩, some prepared)
@@ -138,14 +176,14 @@ private def operate (p : Providers) (c : Controller) (plan : Option Pending) (ca
     let .ok block := (envelope.getObjVal? "response").bind readCandidate | return refuse .record
     let selected ← if op == "deliver" then do pure (← capture.get).plan else pure plan
     let some active := selected | return refuse .stale
-    let result ← resumeM check c active ⟨owner, block⟩ p.receiptMode p.wireJobs
+    unless ← recordSubmission (some owner) block do return refuse .resource
+    let result ← resumeM single c active ⟨owner, block⟩ p.receiptMode p.wireJobs
     return (result, if result.published.generation == c.generation then plan else none)
   | "advance", [_] =>
     unless obj.size == 4 do return refuse .record
-    return (← switchM check c [] blocks, none)
+    return (← switchM single c [] blocks, none)
   | "switch", _ | "trial", _ | "detach", [] =>
     let some ids := (frame.getObjValAs? (List Nat) "undo").toOption | return refuse .record
-    if ids.length > 1024 then return refuse .resource
     let keys ← match selectHandles c.generation c.active.records ids with
       | .ok keys => pure keys
       | .error e => return refuse e
@@ -156,34 +194,35 @@ private def operate (p : Providers) (c : Controller) (plan : Option Pending) (ca
           (kind == "wrong-result" && p.script.verify.isSome)) do
         return refuse .record
       capture.set {}
-      let result ← switchM (recording p capture (c.generation + blocks.length - 1) kind realize) c keys blocks
+      let result ← switchM (wrap (recording p capture (c.generation + blocks.length - 1) kind realize)) c keys blocks
       if result.failure.isNone then capture.set {}
       return (result, none)
     let budget := (frame.getObjValAs? Nat "budget").toOption
     unless op == "switch" && obj.size == (if budget.isSome then 6 else 5) do return refuse .record
-    return (← switchM (attemptWith p (c.generation + budget.getD 1024) realize) c keys blocks, none)
+    return (← switchM (check (c.generation + switchAllowance blocks budget)) c keys blocks, none)
   | _, _ => return refuse .record
 
-private def auditEntry (edge : Edge) : Json :=
+private def auditEntry (edge : Edge) : Document :=
   let e := Seed.entry edge
   let h := e.before.height + 1
   let fees := e.prepared.feeTotal
-  Json.mkObj [("height", toJson h), ("issued", toJson edge.issued), ("parent", hash e.before.tip),
-    ("tip", hash e.after.tip), ("sourceHex", .str (Protocol.hexOfBytes e.raw)), ("receivedAt", toJson e.receivedAt),
-    ("totalSubsidy", toJson e.prepared.totalSubsidy), ("fees", toJson fees),
-    ("minerFees", toJson (sourceMinerFees e.before.profile.consensus h fees)), ("claim", toJson e.claim),
-    ("deferred", toJson e.prepared.deferredNetChange), ("loss", toJson e.loss)]
+  object [("height", value h), ("issued", value edge.issued), ("parent", hash e.before.tip),
+    ("tip", hash e.after.tip), ("sourceHex", hex e.raw), ("receivedAt", value e.receivedAt),
+    ("totalSubsidy", value e.prepared.totalSubsidy), ("fees", value fees),
+    ("minerFees", value (sourceMinerFees e.before.profile.consensus h fees)), ("claim", value e.claim),
+    ("deferred", value e.prepared.deferredNetChange), ("loss", value e.loss)]
 
-private def auditJson (c : Controller) (k : Nat) (r : Seed.Report) : Json :=
+private def auditFields (c : Controller) (k : Nat) (r : Seed.Report) : List (String × Document) :=
   let s := c.active.state
-  Json.mkObj [("generation", toJson c.generation), ("height", toJson s.height), ("tip", hash s.tip),
-    ("profileId", toJson s.profile.profileId), ("profileSha256", toJson s.profile.profileSha256),
-    ("activation", toJson (Seed.activation s.profile.consensus)), ("seed", toJson (Seed.seed s.profile.consensus)),
-    ("checkpoint", toJson k), ("checkpointTip", hash r.checkpointTip), ("checkpointLoss", toJson r.checkpointLoss),
-    ("lossTotal", toJson r.lossTotal), ("scheduled", toJson r.scheduled), ("issued", toJson r.issued),
-    ("stored", toJson r.stored), ("logical", toJson r.logical), ("credit", toJson r.credit),
-    ("backed", toJson r.backed), ("exact", toJson r.exact), ("storedBound", toJson r.storedBound),
-    ("logicalBound", toJson r.logicalBound), ("entries", .arr (c.active.records.reverse.toArray.map auditEntry))]
+  [("height", value s.height), ("tip", hash s.tip),
+    ("profileId", value s.profile.profileId), ("profileSha256", value s.profile.profileSha256),
+    ("activation", value (Seed.activation s.profile.consensus)), ("seed", value (Seed.seed s.profile.consensus)),
+    ("checkpoint", value k), ("checkpointTip", hash r.checkpointTip), ("checkpointLoss", value r.checkpointLoss),
+    ("lossTotal", value r.lossTotal), ("scheduled", value r.scheduled), ("issued", value r.issued),
+    ("stored", value r.stored), ("logical", value r.logical), ("credit", value r.credit),
+    ("backed", value r.backed), ("exact", value r.exact), ("storedBound", value r.storedBound),
+    ("logicalBound", value r.logicalBound),
+    ("entries", array (fun emit => Report.chronological c.active.records (emit ∘ auditEntry)))]
 
 private def genesis (line : String) (original : Option System.FilePath) : IO State := do
   match original with
@@ -203,10 +242,278 @@ private def genesis (line : String) (original : Option System.FilePath) : IO Sta
     | .ok state => return state
     | .error error => throw (IO.userError s!"equihash genesis: {code (equihashFailure error)}")
 
+private def stageCommand (p : Providers) (check : Nat → Checker IO) (c : Controller) (invocation : Nat)
+    (plan : Option Pending) (active : Option WorkerStage.Stage) (op : String) (frame : Json) :
+    IO (Outcome × Option WorkerStage.Stage) := do
+  let refuse := fun reason stage => (⟨c, some reason, 0⟩, stage)
+  let .ok obj := frame.getObj? | return refuse .record none
+  let generation := (frame.getObjValAs? Nat "generation").toOption
+  let observe := (frame.getObjValAs? Bool "observe").isOk
+  if op == "switchBegin" then
+    unless generation == some c.generation && active.isNone && plan.isNone do return refuse .stale active
+    let .ok undo := frame.getObjValAs? Nat "undoCount" | return refuse .record none
+    let .ok blocks := frame.getObjValAs? Nat "blockCount" | return refuse .record none
+    let budget := (frame.getObjValAs? Nat "budget").toOption
+    unless observe && obj.size == (if budget.isSome then 6 else 5) do return refuse .record none
+    return (⟨c, none, 0⟩, some (WorkerStage.Stage.begin ⟨c.generation, invocation⟩ undo blocks budget))
+  let some stage := active | return refuse .stale none
+  let .ok owner := frame.getObjValAs? (List Nat) "owner" | return refuse .stale active
+  unless generation == some c.generation && stage.bound c.generation owner do return refuse .stale active
+  unless observe do return refuse .record none
+  if op == "switchAppend" && obj.size == 6 then
+    let .ok ordinal := frame.getObjValAs? Nat "ordinal" | return refuse .record none
+    let result : Except Failure WorkerStage.Stage := if let .ok id := frame.getObjValAs? Nat "undo" then
+        stage.appendUndo c.generation owner ordinal id
+      else do
+        let .ok block := (frame.getObjVal? "block").bind (candidateWith p.joinSplitSignatures) | throw Failure.record
+        stage.appendBlock c.generation owner ordinal block
+    return match result with
+      | .ok next => (⟨c, none, 0⟩, some next)
+      | .error reason => refuse reason none
+  if op == "switchCommit" && obj.size == 4 then
+    return (← commitStaged check c owner stage, none)
+  if op == "switchAbort" && obj.size == 4 then return (⟨c, none, 0⟩, none)
+  return refuse .record none
+
+private def stageOperation (op : String) : Bool :=
+  ["switchBegin", "switchAppend", "switchCommit", "switchAbort"].contains op
+
+/-- Only defined operation names get echoed into bounded physical envelopes. -/
+private def protocolOperation (op : String) : Bool :=
+  stageOperation op || ["snapshot", "prepare", "resume", "deliver", "advance", "switch", "trial", "detach",
+    "witness", "witnessSource", "seedAudit", "reportStatus", "workOpen", "workAnnounce", "workPolicy",
+    "workReceive", "workRewind", "workPlan", "workCheck", "workPublish"].contains op
+
+private def historicalOutcome (invocation : Nat) (owner : List Nat) (op : Option String)
+    (status : String) (progress : Nat) (committed : Bool) : Report.Outcome :=
+  { invocation, owner, status, progress, committed, operation := op.filter protocolOperation,
+    protocol := "historical-report-v1" }
+
+private def outcomeFields (o : Report.Outcome) : List (String × Json) :=
+  [("invocation", toJson o.invocation), ("owner", toJson o.owner), ("status", toJson o.status),
+    ("progress", toJson o.progress), ("committed", toJson o.committed)] ++
+    o.operation.toList.map (fun op => ("operation", toJson op))
+
+private structure Delivery where
+  outcome : Report.Outcome
+  complete : Bool
+  generation : Nat
+  publication : Document
+
+private def deliveryDocument (delivery : Option Delivery) : Document :=
+  (delivery.map fun d => object (fields (outcomeFields d.outcome) ++ [
+    ("complete", value d.complete), ("generation", value d.generation), ("publication", d.publication)])).getD null
+
+private structure Actor where
+  controller : Controller
+  pending : Option Pending := none
+  stage : Option WorkerStage.Stage := none
+  selection : Option SelectionProbe.Session := none
+  witness : Option WitnessProbe.Publication := none
+  latestPublication : Document := null
+  last : Option Delivery := none
+  incomplete : Option Delivery := none
+
+private def frameError (o : Report.Outcome) : String :=
+  (Json.mkObj ([("protocol", toJson o.protocol), ("event", toJson "error"),
+    ("message", toJson "historical report incomplete; observe reportStatus before retrying")] ++
+    outcomeFields o)).compress ++ "\n"
+
+private structure Service where
+  provider : Providers
+  snapshot : State → IO Document
+  realize : Backend Transport → Backend Transport
+  capture : IO.Ref Capture
+  sink : String → IO Unit
+
+/-- The selected body's common wire fields come from the installed
+controller and outcome, not from operation-specific observations. -/
+@[no_expose] public def reportDocument (o : Report.Outcome) (generation : Nat)
+    (publication attempts diagnostics : Document) (body : IO (List (String × Document))) : Document :=
+  fun write => do
+    let extra ← body
+    object (uniqueFields (extra ++ [
+      ("status", value o.status), ("progress", value o.progress), ("generation", value generation),
+      ("publication", publication), ("attempts", attempts), ("diagnostics", diagnostics)])) write
+
+/-- Store the immutable command result before attempting output. An output
+failure leaves an observable result; it is not a checker or publication failure.
+The latest undelivered outcome is retained independently of subsequent reports. -/
+private def present (svc : Service) (ref : IO.Ref Actor) (actor : Actor) (o : Report.Outcome) (width : Nat)
+    (attempts : Report.Document := Report.emptyAttempts) (diagnostics : Report.Document := Report.emptyDiagnostics)
+    (body : IO (List (String × Document))) : IO Unit := do
+  let publication := if o.committed then identity o.invocation actor.controller else null
+  let installed := if o.committed then { actor with latestPublication := publication } else actor
+  let complete ← installAndReport ref installed fun chosen => do
+    try
+      discard <| Report.emit svc.sink o width
+        (reportDocument o chosen.controller.generation publication attempts diagnostics body)
+      pure true
+    catch _ =>
+      -- The outcome may already be visible. Never manufacture a completion
+      -- frame for a report which did not finish, or rerun the state operation.
+      try svc.sink (frameError o) catch _ => pure ()
+      pure false
+  let delivery := some ⟨o, complete, installed.controller.generation, publication⟩
+  ref.set { installed with last := delivery, incomplete := if complete then installed.incomplete else delivery }
+
+private def modeDocument (p : Providers) : Document :=
+  object (fields (stateFields p.state ++ JoinSplitProofs.fields p.sproutGroth16.mode) ++ [
+    ("hash", value (if p.localHash then "local" else "native")),
+    ("script", value p.script.name), ("action", value p.actionMode.name),
+    ("localSapling", value p.localSapling.isSome), ("localSprout", value p.localSprout),
+    ("joinSplitSignatures", value (p.joinSplitSignatures.map JoinSplitSignatures.name))])
+
+private def decisionEvidence (o : Report.Outcome) (c : Controller) (reason : String)
+    (extra : List (String × Document) := []) : Document :=
+  object (fields (outcomeFields o) ++ [("kind", value "decision"), ("reason", value reason),
+    ("selected", identity o.invocation c)] ++ extra)
+
+/-- Decide whether this exact private selection result needs a mandatory
+decision row before the actor can retain the updated book. -/
+@[no_expose] public def selectionEvidence (before : Controller) (selection : Option SelectionProbe.Session)
+    (op : Option String) (outcome : String → Nat → Bool → Report.Outcome)
+    (step : SelectionProbe.Transition) : Option Document :=
+  let proposed := (step.next.map (·.book.current)).getD before
+  let revision := (step.next.map (·.book.revision)).getD 0
+  let status := SelectionProbe.label step.status
+  let changed := proposed.generation != before.generation || (op == some "workOpen" && step.next.isSome) ||
+    revision != (selection.map (·.book.revision)).getD 0 || op == some "workPlan"
+  if changed then some (decisionEvidence (outcome status step.progress step.committed) proposed
+    ((step.failure.map code).getD status) [("revision", value revision), ("rank", value step.rank)]) else none
+
+public structure SelectedInstall where
+  controller : Controller
+  selection : Option SelectionProbe.Session
+  status : String
+  committed : Bool
+
+/-- An acknowledged decision installs the exact selected book. If the
+mandatory spool fails, retain the previous book's paths and retire the
+attempted generations and the saved ticket. -/
+@[expose] public def selectedInstall (before : Controller) (selection : Option SelectionProbe.Session)
+    (step : SelectionProbe.Transition) (saved : Bool) : SelectedInstall :=
+  let proposed := (step.next.map (·.book.current)).getD before
+  let next := if saved then step.next else
+    selection.map (fun run => ⟨{run.book with current := rollback before proposed}, none⟩)
+  ⟨(next.map (·.book.current)).getD before, next,
+    if saved then SelectionProbe.label step.status else "report", saved && step.committed⟩
+
+private def saveSubmission (persist : Document → IO Bool) (context : AttemptContext) (c : Controller)
+    (owner : Option Nat) (input : Candidate) : IO Bool := do
+  let identity := [("kind", value "submission"), ("invocation", value context.invocation),
+    ("operation", value context.operation), ("owner", value context.owner), ("pendingOwner", value owner),
+    ("mode", context.mode), ("parent", hash c.active.state.tip), ("receivedAt", value input.source.receivedAt)]
+  let saved ← persist (object (identity ++ [("sourceHex", hex input.source.raw),
+    ("supplied", Protocol.encodeReceiptsDocument input.receipts)]))
+  unless saved do
+    context.failedAttempt.set (some (object (identity ++
+      [("incomplete", value "spool"), ("sourceBytes", value input.source.raw.size)])))
+  return saved
+
+private def runCommand (svc : Service) (ref : IO.Ref Actor) (invocation width : Nat)
+    (incoming : Except Failure Json) : IO Unit := do
+  let actor ← ref.get
+  let c := actor.controller
+  let frame := incoming.toOption.getD .null
+  let op := (frame.getObjValAs? String "op").toOption
+  let full := (frame.getObjValAs? Bool "observe").toOption.getD false
+  let staging := op.any stageOperation
+  let selecting := actor.selection.isSome || (actor.pending.isNone && actor.stage.isNone &&
+    op.any (·.startsWith "work"))
+  let owner := if selecting then [c.generation, (actor.selection.map (·.book.revision)).getD 0]
+    else if op == some "switchBegin" then [c.generation, invocation]
+    else if staging then (actor.stage.map (·.owner.wire)).getD [c.generation]
+    else [c.generation]
+  let outcome := historicalOutcome invocation owner op
+  if op == some "reportStatus" then
+    let status := if frame.getObj?.toOption.any (·.size == 1) then "ok" else "refused"
+    return ← present svc ref actor (outcome status 0 false) width (body := pure [
+      ("outcome", deliveryDocument actor.last), ("incomplete", deliveryDocument actor.incomplete),
+      ("latestPublication", actor.latestPublication), ("height", value c.active.state.height),
+      ("revision", value (actor.selection.map (·.book.revision))), ("tip", hash c.active.state.tip),
+      ("pending", value (actor.pending.map Pending.generation)), ("stage", stageDocument actor.stage)])
+  if op == some "witnessSource" || op == some "witness" then
+    return ← WitnessProbe.withObservation svc.provider.note.path c actor.witness frame fun status body =>
+      present svc ref actor (outcome status 0 false) width (body := pure body)
+  if op == some "seedAudit" then
+    if let .ok k := frame.getObjValAs? Nat "checkpoint" then
+      if k ≤ c.active.state.height && frame.getObj?.toOption.any (·.size == 2) then
+        return ← present svc ref actor (outcome "ok" 0 false) width (body := pure (auditFields c k (Seed.audit c k).2))
+    return ← present svc ref actor (outcome "refused" 0 false) width (body := pure [("error", value "invalid checkpoint")])
+  let p := svc.provider
+  let unchanged : Outcome := ⟨c, none, 0⟩
+  if !selecting && op == some "snapshot" && frame.getObj?.toOption.any (·.size == 2) &&
+      (frame.getObjValAs? Bool "observe").isOk then
+    return ← present svc ref actor (outcome "ok" 0 false) width
+      (body := observation p svc.snapshot unchanged full actor.pending actor.stage "ok" false)
+  Report.withAttempts (optionalBytes := 0) fun spool => do
+    let failed ← IO.mkRef false
+    let failedAttempt ← IO.mkRef none
+    let context : AttemptContext := ⟨invocation, owner, op, modeDocument p, failedAttempt⟩
+    let observeFailure : IO (List (String × Document)) := do
+      return (← failedAttempt.get).toList.map ("spoolFailure", ·)
+    let wrap := persistAttempt context spool failed
+    let check := fun limit => wrap (attemptWith p limit svc.realize)
+    let persist := persistPublication spool failed
+    if selecting then
+      let select := match incoming with
+        | .error e => pure (SelectionProbe.Transition.mk actor.selection .blocked none 0 false (some e))
+        | .ok _ => SelectionProbe.operate (candidateWith p.joinSplitSignatures) check
+          (chooseRetained p svc.realize wrap) c actor.selection frame
+      let (step, saved) ← sealSelected spool failed select (selectionEvidence c actor.selection op outcome)
+      let installed := selectedInstall c actor.selection step saved
+      let selected := installed.controller
+      let witness := if installed.committed then some ⟨c, ⟨selected, none, step.progress⟩⟩
+        else if selected.generation != c.generation then none else actor.witness
+      let updated := {actor with controller := selected, selection := installed.selection, witness}
+      let book := (installed.selection.map (·.book)).getD (Selection.start selected ⟨.missing, 0, none⟩)
+      let (attempts, diagnostics) ← spool.snapshot
+      return ← present svc ref updated (outcome installed.status step.progress installed.committed) width attempts diagnostics
+        (do return (← SelectionProbe.observation svc.snapshot book step full (!saved)) ++ (← observeFailure))
+    let trial := op == some "trial" && actor.stage.isNone
+    if trial then svc.capture.set {}
+    let (result, pending, stage) ← match incoming with
+      | .error reason =>
+        if actor.stage.isSome then pure (⟨c, some reason, 0⟩, actor.pending, none)
+        else pure (⟨retire c, some reason, 0⟩, none, none)
+      | .ok _ =>
+        if staging then do
+          let (result, next) ← stageCommand p check c invocation actor.pending actor.stage (op.getD "") frame
+          pure (result, actor.pending, next)
+        else if actor.stage.isSome then pure (⟨c, some .stale, 0⟩, actor.pending, actor.stage)
+        else do
+          let (result, pending) ← operate p c actor.pending svc.capture svc.realize check wrap
+            (saveSubmission persist context c) frame
+          pure (result, pending, none)
+    let log ← if trial then svc.capture.get else pure {}
+    let committed := result.failure.isNone && (result.progress != 0 ||
+      result.published.active.state.height < c.active.state.height)
+    let status := if result.failure.isNone then "ok" else "refused"
+    let changed := result.published.generation != c.generation ||
+      op == some "prepare" || op == some "resume" || op == some "deliver"
+    let saved ← if changed then
+        let preparation := (pending.map fun item => object (pendingEvidence p item)).getD null
+        let captured := (log.plan.map fun item => object (pendingEvidence p item)).getD null
+        persist (decisionEvidence (outcome status result.progress committed) result.published
+          ((result.failure.map code).getD "ok") [("pending", preparation), ("captured", captured)])
+      else pure true
+    let (result, pending, status, log) ← if saved then pure (result, pending, status, log)
+      else do
+        svc.capture.set {}
+        pure ({result with published := rollback c result.published, failure := some .resource}, none, "report", {})
+    let committed := saved && committed
+    let witness := if changed then some ⟨c, result⟩ else actor.witness
+    let updated := {actor with controller := result.published, pending, stage, witness}
+    let (attempts, diagnostics) ← spool.snapshot
+    present svc ref updated (outcome status result.progress committed) width attempts diagnostics
+      (do return (← observation p svc.snapshot result full pending stage status (!saved) log) ++ (← observeFailure))
+
 private def serve (p : Providers) (path : System.FilePath) (original : Option System.FilePath)
     (extend : Backend Transport → Backend Transport)
     (checkProfile : Option (Zcash.Network.Historical.Profile → Bool))
-    (afterState : MixedBlockValidation.ReceiptMode → Backend Transport → Backend Transport) : IO Unit := do
+    (afterState : MixedBlockValidation.ReceiptMode → Backend Transport → Backend Transport)
+    (frameBytes : Nat) : IO Unit := do
   let line ← IO.FS.readFile path
   let initial ← genesis line original
   if p.localSprout && !ConcreteSprout.checkProfile initial.profile then
@@ -217,55 +524,33 @@ private def serve (p : Providers) (path : System.FilePath) (original : Option Sy
   let extended := if original.isSome then withEquihash ∘ extend else extend
   let realize := afterState p.receiptMode ∘ withState p.state p.receiptMode ∘ extended
   let consensus ← IO.ofExcept ((Json.parse line).bind (·.getObjVal? "consensus"))
-  let mut c : Controller := ⟨⟨initial, []⟩, 0⟩
-  let mut plan := none
-  let mut selection : Option SelectionProbe.Session := none
-  let mut publication : Option WitnessProbe.Publication := none
-  let capture ← IO.mkRef ({} : Capture)
-  reply p initial consensus ⟨c, none, 0⟩ true none true
-  let reader ← Frames.Reader.ofStream (← IO.getStdin) Protocol.maxFrameBytes
-  for _ in [:4096] do
-    let incoming ← reader.readFrame
-    if let .ok none := incoming then return
-    let json := incoming.bind fun line => Json.parse (line.getD "")
-    let op := (json.bind (·.getObjValAs? String "op")).toOption
-    if op == some "witnessSource" || op == some "witness" then
-      let out ← IO.getStdout
-      let observation ← WitnessProbe.observe p.note.path c publication (json.toOption.getD .null)
-      out.putStrLn observation.compress
-      out.flush
-      continue
-    if op == some "seedAudit" then
-      let out ← IO.getStdout
-      if let .ok k := json.bind (·.getObjValAs? Nat "checkpoint") then
-        if k ≤ c.active.state.height && (json.bind (·.getObj?)).toOption.any (·.size == 2) then
-          let (unchanged, report) := Seed.audit c k
-          c := unchanged
-          out.putStrLn (auditJson c k report).compress
-          out.flush
-          continue
-      out.putStrLn (Json.mkObj [("error", .str "invalid checkpoint")]).compress
-      out.flush
-      continue
-    -- Selection owns the controller once opened; direct operations cannot bypass it.
-    if selection.isSome || (op.any (·.startsWith "work") && plan.isNone) then
-      selection ← SelectionProbe.operate (candidateWith p.joinSplitSignatures)
-        (fun limit => attemptWith p limit realize) (fun limit => publishRetained p limit realize)
-        (observe initial consensus) c selection (json.toOption.getD .null)
-      if let some run := selection then c := run.book.current
-      publication := none
-      continue
-    let trial := op == some "trial"
-    if trial then capture.set {}
-    let (result, next) ← match json with
-      | .ok frame => operate p c plan capture realize frame
-      | .error _ => pure (⟨retire c, some .resource, 0⟩, none)
-    publication := some ⟨c, result⟩
-    c := result.published
-    plan := next
-    let log ← if trial then capture.get else pure {}
-    reply p initial consensus result ((json.bind (·.getObjValAs? Bool "observe")).toOption.getD true) plan false log
-  throw (IO.userError "branch session request limit")
+  let c : Controller := ⟨⟨initial, []⟩, 0⟩
+  let actor : Actor := {controller := c}
+  let ref ← IO.mkRef actor
+  let out ← IO.getStdout
+  let svc : Service := ⟨p, observeDocument initial consensus, realize, ← IO.mkRef {},
+    fun line => do out.putStr line; out.flush⟩
+  present svc ref actor (historicalOutcome 0 [0] none "initialized" 0 false) 0
+    (body := observation p svc.snapshot ⟨c, none, 0⟩ true none none "initialized" false)
+  let reader ← Frames.Reader.ofStream (← IO.getStdin) frameBytes
+  let mut invocation := 1
+  while true do
+    match ← reader.readMeasured with
+    | .eof => return
+    | .line line bytes => runCommand svc ref invocation bytes ((Json.parse line).mapError fun _ => .record)
+    | .malformed _ bytes => runCommand svc ref invocation bytes (.error .record)
+    | .oversize bytes => runCommand svc ref invocation bytes (.error .resource)
+    invocation := invocation + 1
+
+/-- A physical payload quota, excluding LF. Zero is not a default selector;
+omit the option for the shared default. The other route flags keep their
+existing relative order. -/
+public def inputFrameOptions (args : List String) : Except String (Nat × List String) := do
+  let (before, rest) := args.span (· != "--frame-bytes")
+  if rest.isEmpty then Report.frameOptions args else do
+    let (size, remaining) ← Report.frameOptions rest
+    if remaining.contains "--frame-bytes" then throw "duplicate frame byte limit"
+    return (size, before ++ remaining)
 
 public def runWith (check : Zcash.Primitives.Ironwood.Input →
       Zcash.Validation.Historical.Ironwood.LocalAuthorization.Verdict)
@@ -274,6 +559,7 @@ public def runWith (check : Zcash.Primitives.Ironwood.Input →
     (profile : ScriptLocal.Profile := {}) (localSprout : Bool := false)
     (afterState : MixedBlockValidation.ReceiptMode → Backend Transport → Backend Transport := fun _ => id) :
     IO UInt32 := do
+  let .ok (frameBytes, args) := inputFrameOptions args | return 2
   let sha :: blake :: native :: init :: mode :: extra := args | return 2
   unless mode == "local" || mode == "native" do return 2
   let (proofFlags, extra) := extra.partition JoinSplitPlan.Groth16Mode.isFlag
@@ -291,7 +577,7 @@ public def runWith (check : Zcash.Primitives.Ironwood.Input →
     localSprout || auth.state.trees,
     joinSplitSignatures, keys, auth.action, check, sproutGroth16⟩
   try
-    serve p init original (extend p.receiptMode) checkProfile afterState
+    serve p init original (extend p.receiptMode) checkProfile afterState frameBytes
     return 0
   finally
     p.note.stop

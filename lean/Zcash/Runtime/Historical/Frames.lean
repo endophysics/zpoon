@@ -36,27 +36,42 @@ theorem classifyByte_payload {ceiling used : Nat} {byte : UInt8}
     classifyByte ceiling used byte = .extend := by
   simp [classifyByte, notLF, Nat.ne_of_lt room]
 
-private partial def readBody (reader : Reader) (body : ByteArray) : IO (Except String (Option String)) := do
+inductive Read where
+  | eof
+  | line (text : String) (bytes : Nat)
+  | malformed (reason : String) (bytes : Nat)
+  | oversize (bytes : Nat)
+
+private partial def readBody (reader : Reader) (body : ByteArray) : IO Read := do
   let bytes ← reader.stream.read 1
   if bytes.isEmpty then
-    return if body.isEmpty then .ok none else .error "truncated request frame"
+    return if body.isEmpty then .eof else .malformed "truncated request frame" body.size
   let byte := bytes.get! 0
   match classifyByte reader.maxBytes body.size byte with
   | .finish =>
     match String.fromUTF8? body with
-    | none => return .error "request is not valid UTF-8"
-    | some line => return .ok (some line)
+    | none => return .malformed "request is not valid UTF-8" (body.size + 1)
+    | some line => return .line line (body.size + 1)
   | .oversize =>
     reader.discardOversize.set true
-    return .error "frame exceeds operational limit"
+    return .oversize (body.size + 1)
   | .extend => readBody reader (body.push byte)
 
 /-- `Stream.read` uses stdio: a chunk read can wait past LF for its full size.
 Read bounded frames without that deadlock or an unbounded line allocation.
-Discard an oversized suffix before reading the next record. -/
-def Reader.readFrame (reader : Reader) : IO (Except String (Option String)) := do
+The measured extent includes LF when received, or the consumed prefix on a
+refusal. Discard an oversized suffix before reading the next record. -/
+def Reader.readMeasured (reader : Reader) : IO Read := do
   if ← reader.discardOversize.get then
     let terminated ← discardOversizedFrame reader
-    if !terminated then return .ok none
+    if !terminated then return .eof
     reader.discardOversize.set false
   readBody reader ByteArray.empty
+
+/-- Legacy framed exchanges retain their string error API. -/
+def Reader.readFrame (reader : Reader) : IO (Except String (Option String)) := do
+  match ← reader.readMeasured with
+  | .eof => return .ok none
+  | .line line _ => return .ok (some line)
+  | .malformed reason _ => return .error reason
+  | .oversize _ => return .error "frame exceeds operational limit"

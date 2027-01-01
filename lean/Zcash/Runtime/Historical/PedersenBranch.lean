@@ -5,7 +5,8 @@ import Zcash.Validation.Historical.Ironwood.LocalDecision
 open Zcash.Runtime.Historical.BranchProbe Zcash.Validation.Historical
 
 def main (args : List String) : IO UInt32 := do
-  let sha :: blake :: native :: init :: mode :: options := args | return 2
+  let .ok (frameBytes, positional) := inputFrameOptions args | return 2
+  let sha :: blake :: native :: init :: mode :: options := positional | return 2
   let proofFlag := fun s => s == "--local-sapling" || Ironwood.ProofMode.isFlag s ||
     JoinSplitPlan.Groth16Mode.isFlag s || Zcash.Runtime.Historical.AuthorizationMode.stateFlag s
   let (flags, tail) := options.span fun s =>
@@ -21,5 +22,7 @@ def main (args : List String) : IO UInt32 := do
   if recovery.isSome && flags.contains "--local-coinbase-recovery" then return 2
   let proofFlags := flags.filter proofFlag
   runWith Ironwood.LocalDecision.check (fun _ => id)
-    (some ConcretePedersen.checkProfile) (sha :: blake :: native :: init :: mode :: (proofFlags ++ tail)) profile localSprout
+    (some ConcretePedersen.checkProfile)
+    ("--frame-bytes" :: toString frameBytes :: sha :: blake :: native :: init :: mode :: (proofFlags ++ tail))
+    profile localSprout
     (afterState := withPedersenChecks recovery profile localSprout)

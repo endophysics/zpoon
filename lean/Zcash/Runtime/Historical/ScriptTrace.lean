@@ -161,19 +161,33 @@ structure Capture where
   localSha : Bool
   hash160 : Array VM.Event
 
+/-- Nothing in this inventory could dispatch a Script VM operation. The
+ordinary association and replay checks still inspect the unchanged rows. -/
+def vacantPlan (projection : MixedBlockProjection.Projection) (prepared : Prepared) (rows : List Receipt) : Bool :=
+  rows.all fun row => (selected projection prepared row.job).isNone
+
+def vacantCapture (rows : List Receipt) (concrete localSha : Bool) :
+    IO { run : Capture // ReceiptOrigins rows run.receipts } := do
+  let position ← IO.mkRef 0
+  let mismatch ← IO.mkRef false
+  return ⟨⟨rows, #[], position, concrete, mismatch, localSha, #[]⟩, ReceiptOrigins.refl rows⟩
+
 def captureWithOrigins (path : String) (job : Nat) (projection : MixedBlockProjection.Projection)
     (prepared : Prepared) (receipts : List Receipt) (concrete : Bool := false)
     (localSha : Bool := false) (profile : ScriptLocal.Profile := {}) (jobs : List Job := prepared.jobs) :
-    IO { run : Capture // ReceiptOrigins receipts run.receipts } := do
-  let provider ← ScriptBackend.Backend.create path
-  try
-    let batches ← IO.mkRef #[]
-    let hash160 ← IO.mkRef #[]
-    let enriched ← attachWithOrigins provider batches job projection prepared receipts concrete localSha (some hash160) profile jobs
-    return ⟨⟨enriched.val, ← batches.get, ← IO.mkRef 0, concrete, ← IO.mkRef false,
-      localSha || profile.enabled, ← hash160.get⟩, enriched.property⟩
-  finally
-    provider.stop
+    IO { run : Capture // ReceiptOrigins receipts run.receipts } :=
+  if vacantPlan projection prepared receipts then
+    vacantCapture receipts concrete (localSha || profile.enabled)
+  else do
+    let provider ← ScriptBackend.Backend.create path
+    try
+      let batches ← IO.mkRef #[]
+      let hash160 ← IO.mkRef #[]
+      let enriched ← attachWithOrigins provider batches job projection prepared receipts concrete localSha (some hash160) profile jobs
+      return ⟨⟨enriched.val, ← batches.get, ← IO.mkRef 0, concrete, ← IO.mkRef false,
+        localSha || profile.enabled, ← hash160.get⟩, enriched.property⟩
+    finally
+      provider.stop
 
 def capture (path : String) (job : Nat) (projection : MixedBlockProjection.Projection)
     (prepared : Prepared) (receipts : List Receipt) (concrete : Bool := false)

@@ -3,12 +3,14 @@ module
 public import Zcash.Chain.Historical.SproutExec
 public import Zcash.Chain.Historical.SeedExec
 public import Zcash.Runtime.Historical.Protocol
+public import Zcash.Runtime.Historical.BranchReport
 public import Zcash.Runtime.Historical.JoinSplitSignatures
 public import Zcash.Runtime.Historical.JoinSplitProofs
 public import Zcash.Runtime.Historical.History
 public import Zcash.Runtime.Historical.ScriptTrace
 public import Zcash.Runtime.Historical.SaplingTree
 public import Zcash.Runtime.Historical.Ironwood
+public import Zcash.Runtime.Historical.BranchAttemptReport
 import Zcash.Runtime.Historical.BranchDiagnostics
 public import Zcash.Validation.Historical.LocalStateMode
 import all Zcash.Runtime.Historical.RedJubjub.Gate
@@ -77,6 +79,31 @@ private def ExchangesSignatureOrigin (p : Providers) (scope : MixedBlockValidati
         (externalJobs p.state (p.receiptMode.jobs scope)) = .ok rows ∧
       ScriptTrace.ReceiptOrigins rows calls.receipts
 
+private def captureAttempt (p : Providers) (job : Nat) (scope : MixedBlockValidation.Prepared)
+    (rows : List Receipt) (jobs : List Job) :
+    IO (Except Failure { run : ScriptTrace.Capture // ScriptTrace.ReceiptOrigins rows run.receipts }) :=
+  try
+    (Except.ok ·) <$> ScriptTrace.captureWithOrigins p.note.path job scope.commitments.projection scope.prepared
+      rows p.localHash false p.script jobs
+  catch e =>
+    if e.toString.contains "script-backend resource:" then pure (.error .resource) else throw e
+
+private def authorizeExchanges (p : Providers)
+    (blake : List Blake2b256.Batch.Request → Transport (List Blake2b256.Batch.Reply))
+    (script : ScriptTrace.Capture) (rounds : IO.Ref (Array Json)) (noteJob : Nat)
+    (receipts : List Receipt) : Exchanges Transport :=
+  let history := if p.localHash then History.concreteExchange else p.history.exchange
+  let inspect : Except MixedBlockValidation.Error MixedBlockValidation.Accepted → Transport Unit := fun result => do
+    if ← liftM script.replayMismatch then throw Failure.provider
+    match result with
+    | .ok _ | .error (.scriptExecution (.script ..)) =>
+      unless ← liftM script.exhausted do throw Failure.provider
+    | .error (.historyTransport e) => liftM (p.history.retireRejectedStream e)
+    | _ => pure ()
+  ⟨script.exchange blake, fun call req => liftM (history rounds call req),
+    fun req => liftM (p.note.exchange none req), fun req => liftM (SaplingTree.exchange p.sapling none req),
+    noteJob, receipts, inspect⟩
+
 /-- The selected signatures are verified before Script dispatch. Erased
 evidence ties the final exchanges to those exact signature-bearing rows. -/
 private def authorizeCore (p : Providers) (job : Nat)
@@ -88,13 +115,7 @@ private def authorizeCore (p : Providers) (job : Nat)
   let .ok noteJob ← liftM p.note.allocateJob | throw Failure.resource
   let .ok saplingJob ← liftM p.sapling.allocateJob | throw Failure.resource
   unless noteJob == saplingJob do throw Failure.provider
-  let captured ← ExceptT.mk do
-    try
-      return .ok (← ScriptTrace.captureWithOrigins p.note.path job scope.commitments.projection scope.prepared
-        bound.val p.localHash false p.script jobs)
-    catch e =>
-      if e.toString.contains "script-backend resource:" then return .error Failure.resource
-      throw e
+  let captured ← ExceptT.mk (captureAttempt p job scope bound.val jobs)
   let script := captured.val
   let checked : { rows : List Receipt // ScriptTrace.ReceiptOrigins script.receipts rows } ←
     match p.scriptChallenge with
@@ -108,18 +129,54 @@ private def authorizeCore (p : Providers) (job : Nat)
       pure changed
   if p.script.enabled && !script.shaBound checked.val then throw scriptAssociation
   let rounds ← liftM (IO.mkRef (#[] : Array Json))
-  let history := if p.localHash then History.concreteExchange else p.history.exchange
-  let inspect : Except MixedBlockValidation.Error MixedBlockValidation.Accepted → Transport Unit := fun result => do
-    if ← liftM script.replayMismatch then throw Failure.provider
-    match result with
-    | .ok _ | .error (.scriptExecution (.script ..)) =>
-      unless ← liftM script.exhausted do throw Failure.provider
-    | .error (.historyTransport e) => liftM (p.history.retireRejectedStream e)
-    | _ => pure ()
-  return ⟨⟨script.exchange blake, fun call req => liftM (history rounds call req),
-    fun req => liftM (p.note.exchange none req), fun req => liftM (SaplingTree.exchange p.sapling none req),
-    noteJob, checked.val, inspect⟩, fun mode selected =>
-      ⟨bound.val, bound.property mode selected, captured.property.trans checked.property⟩⟩
+  return ⟨authorizeExchanges p blake script rounds noteJob checked.val, fun mode selected =>
+    ⟨bound.val, bound.property mode selected, captured.property.trans checked.property⟩⟩
+
+/-- All frontiers of a Sapling authorization use the common binding scope,
+including the ZIP 243 components and final message. Script replay reserves
+ordinals 4 and above. -/
+@[expose] public def saplingDigestBatch (requests : List Blake2b256.Batch.Request) : Bool :=
+  requests.head?.bind (·.signingRequest) == some 3
+
+private def streamOperation (provider : ScriptBackend.Backend)
+    (requests : List Blake2b256.Batch.Request) : IO (Except Failure (List Blake2b256.Batch.Reply)) :=
+  tryCatch (Except.ok <$> provider.blake requests) fun _ =>
+    pure (.error (if requests.any (fun r => !decide (ScriptBackend.BlakeFits r)) then
+      .resource else .provider))
+
+private def streamDigest (path : String) (requests : List Blake2b256.Batch.Request) :
+    IO (Except Failure (List Blake2b256.Batch.Reply)) := do
+  let provider ← ScriptBackend.Backend.create path
+  tryFinally (streamOperation provider requests) provider.stop
+
+/-- Charge the prospective frame before constructing any hex. A large
+singleton is charged the whole frame by `blakeCost`, forcing partitioning. -/
+public def saplingPartition (requests : List Blake2b256.Batch.Request) : Bool :=
+  requests.foldl (fun size r => size + ScriptBackend.blakeCost r) 3 > ScriptBackend.maxFrame
+
+/-- Preserve the ordinary primitive and its audit. A larger Sapling frontier
+uses the existing ordered native partitioner/incremental hasher, never a
+local substitution. The explicitly selected concrete actor has no wire frame. -/
+public def blakeExchange (p : Providers) (trace : IO.Ref (List Json))
+    (requests : List Blake2b256.Batch.Request) : Transport (List Blake2b256.Batch.Reply) := ExceptT.mk do
+  if saplingDigestBatch requests then
+    if p.localHash then return .ok (ConcreteBlake.exchange requests)
+    if saplingPartition requests then
+      return ← streamDigest p.note.path requests
+  else if p.localHash then
+    if requests.isEmpty then return .ok []
+    if requests.any (fun r => r.input.size > Blake2b256.Batch.maxInputBytes) then return .error .resource
+    if let .error _ ← (SignatureDigest.envelope requests).run then return .error .resource
+    return .ok (ConcreteBlake.exchange requests)
+  match ← (SignatureDigest.exchange p.blake trace requests).run with
+  | .error .transportLimit | .error .requestLimit => return .error .resource
+  | .error _ => return .error .provider
+  | .ok replies => return .ok replies
+
+public theorem blakeExchange_sapling_concrete {p : Providers} {trace requests}
+    (mode : p.localHash = true) (site : saplingDigestBatch requests = true) :
+    (blakeExchange p trace requests).run = pure (.ok (ConcreteBlake.exchange requests)) := by
+  simp [blakeExchange, mode, site]
 
 private def backendCore (p : Providers) : IO (Backend Transport) := do
   let job ← p.sequence.modifyGet fun n => (n + 1, n + 1)
@@ -129,16 +186,7 @@ private def backendCore (p : Providers) : IO (Backend Transport) := do
     | .error .transportLimit => return .error Failure.resource
     | .error _ => return .error .provider
     | .ok replies => return .ok replies
-  let blake := fun (requests : List Blake2b256.Batch.Request) => ExceptT.mk do
-    if p.localHash then
-      if requests.isEmpty then return .ok []
-      if requests.any (fun r => r.input.size > Blake2b256.Batch.maxInputBytes) then return .error Failure.resource
-      if let .error _ ← (SignatureDigest.envelope requests).run then return .error Failure.resource
-      return .ok (ConcreteBlake.exchange requests)
-    match ← (SignatureDigest.exchange p.blake trace requests).run with
-    | .error .transportLimit | .error .requestLimit => return .error .resource
-    | .error _ => return .error .provider
-    | .ok replies => return .ok replies
+  let blake := blakeExchange p trace
   let authorize := fun scope receipts => do
     let issued ← authorizeCore p job blake scope receipts
     pure issued.val
@@ -168,6 +216,17 @@ public def backend (p : Providers) : IO (Backend Transport) := do
   let core ← backendCore p
   pure (withSproutGroth16 p core)
 
+/-- This dispatch uses one fixed receipt owner for the entire invocation. -/
+public def selectedChecker (p : Providers) (active : Backend Transport) : Checker Transport :=
+  if p.actionMode != .native || p.localSapling.isSome then
+    validateLocalProofsM p.checkAction p.actionMode p.localSapling active p.script p.localSprout
+  else if p.localSprout then validateSproutM active p.script
+  else if p.script.enabled then validateScriptsM active p.script else validateM active
+
+public def reportAttempt (p : Providers) (c : Controller) {input : Candidate}
+    (accepted : Checked c input) : IO Unit :=
+  traceAttempt p.actionMode p.sproutGroth16.mode p.joinSplitSignatures (stateFields p.state) p.wireJobs c accepted
+
 /-- Apply an opt-in checked exchange realization without replacing the live
 provider, authorizer, job allocation or historical issuance path. -/
 public def attemptWith (p : Providers) (limit : Nat)
@@ -175,31 +234,10 @@ public def attemptWith (p : Providers) (limit : Nat)
   if c.generation ≥ limit then return .error .resource
   try
     let active := realize (← backend p)
-    let check := if p.actionMode != .native || p.localSapling.isSome then
-        validateLocalProofsM p.checkAction p.actionMode p.localSapling active p.script p.localSprout
-      else if p.localSprout then validateSproutM active p.script
-      else if p.script.enabled then validateScriptsM active p.script else validateM active
-    match ← (check c input).run with
+    match ← (selectedChecker p active c input).run with
     | .error e => return .error e
     | .ok result =>
-      if let .ok accepted := result then
-        let saplingFields := match accepted.localAuthorization with
-          | none => []
-          | some ⟨_, inventory⟩ => [("saplingProofMode", toJson "local-sapling"),
-              ("localSapling", RedJubjub.localObservation inventory)]
-        let actionFields := match accepted.localAction with
-          | none => []
-          | some ⟨_, inventory⟩ => [("ironwoodProofMode", toJson p.actionMode.name),
-              ("localAction", Zcash.Runtime.Historical.Ironwood.observation p.actionMode inventory)]
-        let sproutFields := if p.sproutGroth16.mode == .native then [] else
-          JoinSplitProofs.fields p.sproutGroth16.mode ++
-            [("sproutGroth16Proofs", JoinSplitProofs.observations accepted.result)]
-        unless saplingFields.isEmpty && actionFields.isEmpty && sproutFields.isEmpty && !p.state.enabled do
-          let row := Json.mkObj <| stateFields p.state ++ saplingFields ++ actionFields ++ sproutFields ++ [
-            ("finished", toJson true), ("issued", toJson (c.generation + 1)),
-            ("height", toJson accepted.result.after.height),
-            ("receiptJobs", Protocol.encodeJobs (p.wireJobs (accepted.result.receipts.map (·.job))))]
-          IO.eprintln row.compress
+      if let .ok accepted := result then reportAttempt p c accepted
       return result
   catch _ =>
     p.history.stop
@@ -231,7 +269,7 @@ public def candidateWith (mode : Option JoinSplitPlan.LocalSignatureMode) (frame
       (← request.getObjValAs? Nat "start") == 0 && (← request.getObjValAs? Nat "limit") == raw.size &&
       (← request.getObjVal? "parentHistoryRoot") == .null && receivedAt < 2^64 && raw.size ≤ 2100000 do
     throw "expected exact original frame"
-  let .ok receipts := JoinSplitSignatures.decode mode (← frame.getObjVal? "finalize").compress
+  let .ok receipts := JoinSplitSignatures.decodeJson mode (← frame.getObjVal? "finalize")
     | throw "invalid receipt envelope"
   return ⟨⟨raw, receivedAt⟩, receipts⟩
 

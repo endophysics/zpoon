@@ -1,6 +1,8 @@
 module
 
 import all Init.System.IO
+import all Zcash.Runtime.Historical.ScriptBackendCapacity
+public import Zcash.Runtime.Historical.ScriptBackendExchange
 import all Init.System.ST
 import all Zcash.Chain.Historical.BranchExec
 import all Zcash.Runtime.Historical.BranchRuntime
@@ -25,6 +27,59 @@ theorem returned_bind {x : IO α} {f : α → IO β} {s b t} (ok : (x >>= f) s =
   cases h : x s with
   | error => simp [EST.bind, h] at ok
   | ok a w => exact ⟨a, w, rfl, by simpa only [EST.bind, h] using ok⟩
+
+
+private theorem charge_eq (requests : List Zcash.Primitives.Blake2b256.Batch.Request) (seed : Nat) :
+    requests.foldl (fun size r => size + ScriptBackend.blakeCost r) seed =
+      seed + (requests.map ScriptBackend.blakeCost).sum := by
+  induction requests generalizing seed with
+  | nil => simp
+  | cons r rs ih => simp [ih, Nat.add_assoc]
+
+/-- Crossing the primitive's per-piece limit selects the native partitioner
+before any one-shot JSON serialization. This holds anywhere in a frontier. -/
+theorem saplingPartition_of_large {requests : List Zcash.Primitives.Blake2b256.Batch.Request}
+    {r} (mem : r ∈ requests) (large : r.input.size > Zcash.Primitives.Blake2b256.Batch.maxInputBytes) :
+    saplingPartition requests = true := by
+  have charged : ScriptBackend.blakeCost r ≤ (requests.map ScriptBackend.blakeCost).sum :=
+    ScriptBackend.mem_le_sum (List.mem_map_of_mem mem)
+  simp only [ScriptBackend.blakeCost, Nat.not_le_of_lt large, ite_false] at charged
+  unfold saplingPartition
+  rw [charge_eq, decide_eq_true_eq]
+  omega
+
+/-- Allocation, retirement and truthful replies at each bounded physical
+frame suffice for the actual native fallback. No whole-frontier delivery
+or whole-message fit is a premise. -/
+theorem blakeExchange_sapling_native {p : Providers} {trace requests}
+    {w : ST.Internal.Void IO.RealWorld}
+    (mode : p.localHash = false) (site : saplingDigestBatch requests = true)
+    (wide : saplingPartition requests = true)
+    (legal : ∀ r ∈ requests, ScriptBackend.BlakeFits r)
+    {backend : ScriptBackend.Backend} {opened}
+    (start : ScriptBackend.Backend.create p.note.path w = .ok backend opened)
+    (provider : ScriptBackend.BlakeProvider backend) (ready : provider.idle opened)
+    {live : ST.Internal.Void IO.RealWorld → Prop}
+    (stop : ∀ u, provider.idle u → ∃ t, backend.stop u = .ok () t ∧ live t) :
+    ∃ t, (blakeExchange p trace requests).run w = .ok (.ok (ConcreteBlake.exchange requests)) t ∧ live t := by
+  obtain ⟨mid, ran, idle⟩ := ScriptBackend.blake_complete provider legal ready
+  obtain ⟨t, retired, ht⟩ := stop mid idle
+  have evaluated : streamOperation backend requests opened = .ok (.ok (ConcreteBlake.exchange requests)) mid := by
+    unfold streamOperation
+    change EST.tryCatch (EST.bind (backend.blake requests) _) _ opened = _
+    simp [EST.tryCatch, EST.bind, ran, EST.pure]
+  have finished : (tryFinally (streamOperation backend requests) backend.stop) opened =
+      .ok (.ok (ConcreteBlake.exchange requests)) t := by
+    change EST.bind (instMonadFinallyEIO._aux_1 (streamOperation backend requests) (fun _ => backend.stop))
+      (fun result => EST.pure result.1) opened = _
+    simp [EST.bind, instMonadFinallyEIO._aux_1, evaluated, retired, EST.pure]
+  refine ⟨t, ?_, ht⟩
+  simp only [blakeExchange, site, mode, wide, Bool.false_eq_true, ↓reduceIte]
+  change EST.bind (ScriptBackend.Backend.create p.note.path)
+    (fun actor => tryFinally (streamOperation actor requests) actor.stop) w = _
+  unfold EST.bind
+  rw [start]
+  exact finished
 
 /-- Both returned values came from one sequential IO execution. -/
 theorem returned_then {first : IO α} {next : α → IO β} {a b}
@@ -173,15 +228,12 @@ theorem withEquihash_signatureAuthorizer {deployment base} (owned : JoinSplitSig
     JoinSplitSignatureAuthorizer deployment (withEquihash base) :=
   fun scope rows calls ran => owned scope rows calls (withEquihash_authorize_returned ran)
 
-/-- The live attempt obtained its backend from the configured provider and
-ran the selected validator with the realized backend. In particular neither
-a caught IO exception nor an exhausted budget can produce a checked child. -/
-theorem attemptWith_selectedLocal_returned {p limit realize c x ok}
-    (selected : (p.actionMode != .native || p.localSapling.isSome) = true)
+/-- Read the issued backend and the named selector from the same attempt.
+Neither a caught IO exception nor an exhausted budget creates a child. -/
+theorem attemptWith_returned {p limit realize c x ok}
     (ran : Returned (attemptWith p limit realize c x) (.ok ok)) :
     ∃ original, Returned (backend p) original ∧
-      Returns (validateLocalProofsM p.checkAction p.actionMode p.localSapling
-        (realize original) p.script p.localSprout c x) (.ok ok) := by
+      Returns (selectedChecker p (realize original) c x) (.ok ok) := by
   obtain ⟨s,t,ran⟩ := ran
   unfold attemptWith at ran
   by_cases blocked : c.generation ≥ limit
@@ -197,7 +249,6 @@ theorem attemptWith_selectedLocal_returned {p limit realize c x ok}
     · rename_i result w entered
       cases ran
       obtain ⟨b,u,host,after⟩ := returned_bind entered
-      simp only [selected, ↓reduceIte] at after
       obtain ⟨out,v,validate,done⟩ := returned_bind after
       cases out with
       | error => cases (EST.Out.ok.inj done).1; simp at eq
@@ -221,6 +272,14 @@ theorem attemptWith_selectedLocal_returned {p limit realize c x ok}
       obtain ⟨⟨⟩,_,_,ran⟩ := returned_bind ran
       cases (EST.Out.ok.inj ran).1
       simp at eq
+
+theorem attemptWith_selectedLocal_returned {p limit realize c x ok}
+    (selected : (p.actionMode != .native || p.localSapling.isSome) = true)
+    (ran : Returned (attemptWith p limit realize c x) (.ok ok)) :
+    ∃ original, Returned (backend p) original ∧
+      Returns (validateLocalProofsM p.checkAction p.actionMode p.localSapling
+        (realize original) p.script p.localSprout c x) (.ok ok) := by
+  simpa only [selectedChecker, selected, ↓reduceIte] using attemptWith_returned ran
 
 theorem attemptWith_local_returned {p limit realize c x ok} (localMode : p.actionMode ≠ .native)
     (ran : Returned (attemptWith p limit realize c x) (.ok ok)) :
