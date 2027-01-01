@@ -1,18 +1,6 @@
 {
   "certificates": [
     [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt",
-      "CompElliptic.Curves.PastaOrder",
-      1875053020
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt",
-      "CompElliptic.Curves.PastaOrder",
-      1309417088
-    ],
-    [
       "Zcash.Snark.Fixture.vk_chunk_width_le._native.native_decide.ax_1_1",
       "Zcash.Snark.Fixture.vk_chunk_width_le",
       "Ironwood.Snark.Fixtures.SingleAction.Honest.StaticChecks",
@@ -40,13 +28,13 @@
       "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1",
       "Zcash.Snark.Keygen.certificate",
       "Ironwood.Snark.Keygen.Certificate",
-      483349291
+      4283432761
     ]
   ],
   "client": "c09a586ff8f62fbb3802b92be3cdfeb790e5f67ab14b72512504a46756615214",
   "dependency": {
-    "count": 1285,
-    "sha256": "b0fc920b86b5349b6295b9c841971c663834f65eea22207fa15b1b898ca3d233"
+    "count": 1289,
+    "sha256": "0dd3ae569d1835007fe8a1efbc982a9da9d6059390ed053776bfd35bddae7b3f"
   },
   "endpoints": [
     [
@@ -57,9 +45,7 @@
         "propext",
         "Classical.choice",
         "Quot.sound",
-        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
       ]
     ],
     [
@@ -69,8 +55,7 @@
       [
         "propext",
         "Classical.choice",
-        "Quot.sound",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Quot.sound"
       ]
     ],
     [
@@ -80,8 +65,7 @@
       [
         "propext",
         "Classical.choice",
-        "Quot.sound",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Quot.sound"
       ]
     ],
     [
@@ -91,8 +75,7 @@
       [
         "propext",
         "Classical.choice",
-        "Quot.sound",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Quot.sound"
       ]
     ],
     [
@@ -102,8 +85,7 @@
       [
         "propext",
         "Classical.choice",
-        "Quot.sound",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Quot.sound"
       ]
     ],
     [
@@ -124,9 +106,7 @@
         "propext",
         "Classical.choice",
         "Quot.sound",
-        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
       ]
     ],
     [
@@ -137,9 +117,7 @@
         "propext",
         "Classical.choice",
         "Quot.sound",
-        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
       ]
     ],
     [
@@ -150,9 +128,7 @@
         "propext",
         "Classical.choice",
         "Quot.sound",
-        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
       ]
     ],
     [
@@ -163,9 +139,7 @@
         "propext",
         "Classical.choice",
         "Quot.sound",
-        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
       ]
     ],
     [
@@ -175,9 +149,7 @@
       [
         "propext",
         "Classical.choice",
-        "Quot.sound",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Quot.sound"
       ]
     ],
     [
@@ -188,9 +160,7 @@
         "propext",
         "Classical.choice",
         "Quot.sound",
-        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
       ]
     ],
     [
@@ -201,9 +171,7 @@
         "propext",
         "Classical.choice",
         "Quot.sound",
-        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
       ]
     ],
     [
@@ -218,9 +186,7 @@
         "Zcash.Snark.Fixture.vk_gates_degree_le._native.native_decide.ax_1_1",
         "Zcash.Snark.Fixture.vk_lookup_input_degree_le._native.native_decide.ax_1_1",
         "Zcash.Snark.Fixture.vk_lookup_table_degree_le._native.native_decide.ax_1_1",
-        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
       ]
     ],
     [
@@ -230,9 +196,7 @@
       [
         "propext",
         "Classical.choice",
-        "Quot.sound",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Quot.sound"
       ]
     ],
     [
@@ -242,9 +206,7 @@
       [
         "propext",
         "Classical.choice",
-        "Quot.sound",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Quot.sound"
       ]
     ],
     [
@@ -254,9 +216,7 @@
       [
         "propext",
         "Classical.choice",
-        "Quot.sound",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Quot.sound"
       ]
     ],
     [
@@ -266,9 +226,7 @@
       [
         "propext",
         "Classical.choice",
-        "Quot.sound",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Quot.sound"
       ]
     ],
     [
@@ -278,9 +236,7 @@
       [
         "propext",
         "Classical.choice",
-        "Quot.sound",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Quot.sound"
       ]
     ],
     [
@@ -290,9 +246,7 @@
       [
         "propext",
         "Classical.choice",
-        "Quot.sound",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Quot.sound"
       ]
     ],
     [
@@ -303,9 +257,7 @@
         "propext",
         "Classical.choice",
         "Quot.sound",
-        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
       ]
     ],
     [
@@ -316,9 +268,7 @@
         "propext",
         "Classical.choice",
         "Quot.sound",
-        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
       ]
     ],
     [
@@ -329,9 +279,7 @@
         "propext",
         "Classical.choice",
         "Quot.sound",
-        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
       ]
     ],
     [
@@ -342,9 +290,7 @@
         "propext",
         "Classical.choice",
         "Quot.sound",
-        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-        "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1"
+        "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
       ]
     ]
   ],
@@ -354,1340 +300,10 @@
   ],
   "exporter": "de7112db5aaecac62ad45834643951bfb75cc0f337ff7e251ca802abe869a2c9",
   "loaded": {
-    "count": 6692,
-    "sha256": "c10e2ab9d06f986ab7ba4ebf870f7697be91e242190198d2a1756dfda7c7733a"
+    "count": 6696,
+    "sha256": "1bc6948d137dc83e2788215f6915d1269b7c509e59622187e3b3b6d4e256f96b"
   },
   "lowerings": [
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Bool.and",
-      "Init.Prelude",
-      null,
-      null,
-      "Bool.Internal.and",
-      [
-        "Bool.and_eq_internalAnd",
-        "Init.Prelude",
-        1617641658,
-        614955934,
-        [
-          "Quot.sound"
-        ]
-      ],
-      null,
-      false,
-      true,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Bool.not",
-      "Init.Prelude",
-      null,
-      null,
-      "Bool.Internal.not",
-      [
-        "Bool.not_eq_internalNot",
-        "Init.Prelude",
-        3754388841,
-        36575704,
-        [
-          "Quot.sound"
-        ]
-      ],
-      null,
-      false,
-      true,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Bool.rec",
-      "Init.Prelude",
-      null,
-      null,
-      "Bool.rec._@.Mathlib.Util.CompileInductive.3618634379._hygCtx._hyg.3",
-      [
-        "Bool.rec.eq._@.Mathlib.Util.CompileInductive.3618634379._hygCtx._hyg.4",
-        "Mathlib.Util.CompileInductive",
-        4114203492,
-        2759260573,
-        []
-      ],
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Fin.rec",
-      "Init.Prelude",
-      null,
-      null,
-      "Fin.rec._@.Mathlib.Util.CompileInductive.3310122970._hygCtx._hyg.227",
-      [
-        "Fin.rec.eq._@.Mathlib.Util.CompileInductive.3310122970._hygCtx._hyg.228",
-        "Mathlib.Util.CompileInductive",
-        3910710407,
-        2601574134,
-        []
-      ],
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.add",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_int_add"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.decEq",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_int_dec_eq"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.decLe",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_int_dec_le"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.decLt",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_int_dec_lt"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.decNonneg",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_int_dec_nonneg"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.mul",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_int_mul"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.natAbs",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_abs"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.neg",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_int_neg"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.negSucc",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_int_neg_succ_of_nat"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.ofNat",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_to_int"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.sub",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_int_sub"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.add",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_add"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.beq",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_dec_eq"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.ble",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_dec_le"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.brecOn",
-      "Init.Prelude",
-      null,
-      null,
-      "Nat.brecOn._@.Mathlib.Util.CompileInductive.2486050327._hygCtx._hyg.3",
-      [
-        "Nat.brecOn.eq._@.Mathlib.Util.CompileInductive.2486050327._hygCtx._hyg.4",
-        "Mathlib.Util.CompileInductive",
-        3342270333,
-        2259181654,
-        []
-      ],
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.brecOn.go",
-      "Init.Prelude",
-      null,
-      null,
-      "Nat.brecOn.go._@.Mathlib.Util.CompileInductive.1571041013._hygCtx._hyg.3",
-      [
-        "Nat.brecOn.go.eq._@.Mathlib.Util.CompileInductive.1571041013._hygCtx._hyg.4",
-        "Mathlib.Util.CompileInductive",
-        1197303038,
-        129400412,
-        []
-      ],
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.decEq",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_dec_eq"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.decLe",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_dec_le"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.decLt",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_dec_lt"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.div",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_div"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.mod",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_mod"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.modCore",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_mod"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      true,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.modCore.go",
-      "Init.Prelude",
-      null,
-      null,
-      null,
-      null,
-      null,
-      false,
-      true,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.mul",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_mul"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.pow",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_pow"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.powMod",
-      "Init.Data.Nat.PowMod",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_powmod"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.powMod._unary",
-      "Init.Data.Nat.PowMod",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_powmod"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.pred",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_pred"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.rec",
-      "Init.Prelude",
-      null,
-      null,
-      "Nat.recCompiled",
-      [
-        "Nat.rec_eq_recCompiled",
-        "Init.Data.Nat.Basic",
-        27490680,
-        1109506524,
-        [
-          "Quot.sound"
-        ]
-      ],
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.sub",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_sub"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Prod.rec",
-      "Init.Prelude",
-      null,
-      null,
-      "Prod.rec._@.Mathlib.Util.CompileInductive.3167448894._hygCtx._hyg.3",
-      [
-        "Prod.rec.eq._@.Mathlib.Util.CompileInductive.3167448894._hygCtx._hyg.4",
-        "Mathlib.Util.CompileInductive",
-        2467506425,
-        494340808,
-        []
-      ],
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Bool.and",
-      "Init.Prelude",
-      null,
-      null,
-      "Bool.Internal.and",
-      [
-        "Bool.and_eq_internalAnd",
-        "Init.Prelude",
-        1617641658,
-        614955934,
-        [
-          "Quot.sound"
-        ]
-      ],
-      null,
-      false,
-      true,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Bool.not",
-      "Init.Prelude",
-      null,
-      null,
-      "Bool.Internal.not",
-      [
-        "Bool.not_eq_internalNot",
-        "Init.Prelude",
-        3754388841,
-        36575704,
-        [
-          "Quot.sound"
-        ]
-      ],
-      null,
-      false,
-      true,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Bool.rec",
-      "Init.Prelude",
-      null,
-      null,
-      "Bool.rec._@.Mathlib.Util.CompileInductive.3618634379._hygCtx._hyg.3",
-      [
-        "Bool.rec.eq._@.Mathlib.Util.CompileInductive.3618634379._hygCtx._hyg.4",
-        "Mathlib.Util.CompileInductive",
-        4114203492,
-        2759260573,
-        []
-      ],
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Fin.rec",
-      "Init.Prelude",
-      null,
-      null,
-      "Fin.rec._@.Mathlib.Util.CompileInductive.3310122970._hygCtx._hyg.227",
-      [
-        "Fin.rec.eq._@.Mathlib.Util.CompileInductive.3310122970._hygCtx._hyg.228",
-        "Mathlib.Util.CompileInductive",
-        3910710407,
-        2601574134,
-        []
-      ],
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.add",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_int_add"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.decEq",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_int_dec_eq"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.decLe",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_int_dec_le"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.decLt",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_int_dec_lt"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.decNonneg",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_int_dec_nonneg"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.mul",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_int_mul"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.natAbs",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_abs"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.neg",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_int_neg"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.negSucc",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_int_neg_succ_of_nat"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.ofNat",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_to_int"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Int.sub",
-      "Init.Data.Int.Basic",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_int_sub"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.add",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_add"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.beq",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_dec_eq"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.ble",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_dec_le"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.brecOn",
-      "Init.Prelude",
-      null,
-      null,
-      "Nat.brecOn._@.Mathlib.Util.CompileInductive.2486050327._hygCtx._hyg.3",
-      [
-        "Nat.brecOn.eq._@.Mathlib.Util.CompileInductive.2486050327._hygCtx._hyg.4",
-        "Mathlib.Util.CompileInductive",
-        3342270333,
-        2259181654,
-        []
-      ],
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.brecOn.go",
-      "Init.Prelude",
-      null,
-      null,
-      "Nat.brecOn.go._@.Mathlib.Util.CompileInductive.1571041013._hygCtx._hyg.3",
-      [
-        "Nat.brecOn.go.eq._@.Mathlib.Util.CompileInductive.1571041013._hygCtx._hyg.4",
-        "Mathlib.Util.CompileInductive",
-        1197303038,
-        129400412,
-        []
-      ],
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.decEq",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_dec_eq"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.decLe",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_dec_le"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.decLt",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_dec_lt"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.div",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_div"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.mod",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_mod"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.modCore",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_mod"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      true,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.modCore.go",
-      "Init.Prelude",
-      null,
-      null,
-      null,
-      null,
-      null,
-      false,
-      true,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.mul",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_mul"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.pow",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_pow"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.powMod",
-      "Init.Data.Nat.PowMod",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_powmod"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.powMod._unary",
-      "Init.Data.Nat.PowMod",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_powmod"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.pred",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_pred"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.rec",
-      "Init.Prelude",
-      null,
-      null,
-      "Nat.recCompiled",
-      [
-        "Nat.rec_eq_recCompiled",
-        "Init.Data.Nat.Basic",
-        27490680,
-        1109506524,
-        [
-          "Quot.sound"
-        ]
-      ],
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Nat.sub",
-      "Init.Prelude",
-      null,
-      [
-        [
-          "all",
-          "standard",
-          "lean_nat_sub"
-        ]
-      ],
-      null,
-      null,
-      null,
-      false,
-      false,
-      false
-    ],
-    [
-      "CompElliptic.Curves.Pasta.Vesta.p_nsmul_Gpt._native.native_decide.ax_1_1",
-      "Prod.rec",
-      "Init.Prelude",
-      null,
-      null,
-      "Prod.rec._@.Mathlib.Util.CompileInductive.3167448894._hygCtx._hyg.3",
-      [
-        "Prod.rec.eq._@.Mathlib.Util.CompileInductive.3167448894._hygCtx._hyg.4",
-        "Mathlib.Util.CompileInductive",
-        2467506425,
-        494340808,
-        []
-      ],
-      null,
-      false,
-      false,
-      false
-    ],
     [
       "Zcash.Snark.Fixture.vk_chunk_width_le._native.native_decide.ax_1_1",
       "Array.getInternal",
@@ -11546,32 +10162,6 @@
       false,
       true,
       false
-    ],
-    [
-      "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1",
-      "Zcash.Snark.Expr.ctorIdx",
-      "Ironwood.Common.Expr",
-      "Zcash.Snark.Expr.ctorIdx._impl",
-      null,
-      null,
-      null,
-      null,
-      false,
-      false,
-      true
-    ],
-    [
-      "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1",
-      "Zcash.Snark.Expr.ctorIdx._impl",
-      "Ironwood.Common.Expr",
-      null,
-      null,
-      null,
-      null,
-      null,
-      true,
-      false,
-      true
     ],
     [
       "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1",
@@ -15673,16 +14263,16 @@
     "count": 189,
     "sha256": "9394bebe7da3ceaf7f287d27fa8678f8e6c2df0b953e4cac1c3590028471f209"
   },
-  "packageConfig": "eb5a5ac9fc7bf6c0a735dcacb8fedcf2efee75b2505a6542ed36440d23658781",
+  "packageConfig": "f0aac17a40119163b46c74e81b7273bc96c95d6589c73cb698aebd49da45d76a",
   "packageManifest": "c28b76ee92faea0176a3490949070faf16f1ec38a0865643152452041f9970b4",
   "runtime": {
-    "count": 21748,
-    "sha256": "e9f2a70900209542953a58397c6c20d08df5edaf5377273d6b90abb084e522b3"
+    "count": 20006,
+    "sha256": "e0c05cb94c634532e01563ea6725c12a0ea83c0e1e6f6355817f5a06d4d76132"
   },
   "schema": "zcash.ironwood.closure.v1",
   "sources": {
-    "count": 1028,
-    "sha256": "8fbcd4cb43fd3c9d26ecb42f435a1a69898ba4af42544df219ab2c805807be83"
+    "count": 1032,
+    "sha256": "4fb70d3ebe4fd6e5854f16eb13c64e595ab91c4b70e3fb6f7c4da4f2f64b8be8"
   },
   "statements": {
     "count": 24,

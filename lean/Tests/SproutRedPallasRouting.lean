@@ -30,10 +30,17 @@ private def routesAction (proofs : JoinSplitPlan.Groth16Mode) (nativeProof : Boo
   let report := Json.mkObj [("actionAuthorization", Pallas.Transport.sdkJson actionReport)]
   let empty := Json.mkObj []
   let finalize := Json.mkObj [("receipts", .arr (if nativeProof then #[empty, empty, report] else #[empty, report]))]
-  match LocalSignatures.attachments ⟨true, true⟩ true proofs finalize rows with
-  | .ok [none, none, none, none, some action] =>
-      action.balance == -5 && action.actions.length == 1 && action.actions.head?.any (·.nullifier == 2)
-  | _ => false
+  match Zcash.Primitives.Groth16.selectedSproutKey with
+  | .error _ => false
+  | .ok key =>
+    let route : JoinSplitPlan.ProofRoute := { groth16 := match proofs with
+      | .standalone => .standalone key
+      | .compare => .compare key
+      | .native => .native }
+    match LocalSignatures.attachments {trees := true, recovery := true} true route finalize rows with
+    | .ok [none, none, none, none, some action] =>
+        action.balance == -5 && action.actions.length == 1 && action.actions.head?.any (·.nullifier == 2)
+    | _ => false
 
 -- The exact Action report stays with the later external Action job even
 -- though three earlier rows are locally owned. Compare retains proof input.

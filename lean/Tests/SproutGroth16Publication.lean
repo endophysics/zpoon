@@ -24,7 +24,7 @@ example (template : Job) :
       Groth16Mode.compare.wireJobs jobs = jobs := ⟨rfl, rfl⟩
 
 example : AuthorizationMode.retained ["--local-state-trees", "--local-sapling", "--local-sprout-groth16"] =
-    some ⟨.native, .fullLocal, {trees := true}, .standalone⟩ := rfl
+    some ⟨.native, .fullLocal, {trees := true}, .standalone, .native⟩ := rfl
 
 example : AuthorizationMode.select ["--local-sprout-groth16", "--compare-sprout-groth16"] = none := rfl
 
@@ -32,7 +32,7 @@ example : AuthorizationMode.select ["--local-sprout-groth16", "--compare-sprout-
 -- separate covered validator (which the Pedersen entrypoint rejects).
 example : route "local" ["--local-state-trees", "--local-coinbase-recovery", "--local-sapling",
     "--local-action-authorization"] =
-    some (⟨.fullLocal, .fullLocal, { trees := true, recovery := true }, .native⟩, none, none) := rfl
+    some (⟨.fullLocal, .fullLocal, { trees := true, recovery := true }, .native, .native⟩, none, none) := rfl
 
 -- The ordinary worker exposes the decoded original interval and equation.
 example {p providers limit c x tx row} {ok : Checked c x}

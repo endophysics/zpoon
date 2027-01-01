@@ -61,4 +61,4 @@ public def run : IO Unit := do
 
 end Tests.Sha512
 
-public def main : IO Unit := Tests.Sha512.run
+#eval Tests.Sha512.run
