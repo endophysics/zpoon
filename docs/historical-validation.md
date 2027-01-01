@@ -382,6 +382,32 @@ supplies recovered outputs, even for an unselected pool. The generic
 `Branch.guardRecoveryKeys` only vetoes ordinary successes: a checker that
 already failed cannot supply its prepared receipts to that adapter.
 
+### Shared historical producers
+
+`LocalState.Plan.complete_from_source` and `LocalStatePublication` expose
+original header, Script, history/auth commitment and V5 Orchard recovery
+facts on the selected slots, including the exact sigops and installed
+commitment. These are shared **library** choices here, not a new switch for
+`nu8_acceptance` or `nu8_selection`. Their startup and historical replacement
+paths retain the existing header, Script, commitment and recovery providers
+where scheduled. The main branch's covered profile is not an NU8 fallback.
+
+#### Earlier Orchard and Ironwood are distinct
+
+The historical authority is the pinned protocol at
+`fe4349d6a619e05226c261a9b2517c86a5fe18bf` (`noteptconcept`, `orchardsend`,
+`decryptovk` and transaction consensus rules), not the set of inputs an SDK
+can decode. From NU5 through NU6.2 an eligible V5 Orchard coinbase uses
+zero outgoing viewing key recovery and **V2** note plaintext, including the
+original and fixed Action proof eras. Each Action, including dummy outputs,
+must authenticate at its original ordinal. The installed recovery receipt
+carries recipient, amount, version and one 564-byte plaintext per Action
+(including the memo); a failed Action does not install a prefix. Funding
+still uses the prescribed transparent and Sapling recipients. From NU6.3
+onward Orchard Actions are forbidden in coinbase, even if a V6 bundle can
+be decoded. Ironwood uses its own V3 commitment-randomness rule. Recovery
+alone proves neither Action authorization nor private-witness extraction.
+
 ### Receipt-free tree and coinbase operations
 
 The historical workers accept `--local-state-trees` and
@@ -452,7 +478,7 @@ on a claimed success is a provider contradiction, not evidence of candidate
 invalidity. A clean native negative need not supply future operations.
 
 `RecoveryLocal.profile` selects this behavior in the typed finishers and
-branch validators. The historical workers still require SDK receipts and
+branch validators. These additional-check modes still require SDK receipts and
 ordinary proof, signature, tree, accounting and history checks. No change
 to V4 recovery, no adoption for V7, and no claim about side channels or the
 security of an encryption service.

@@ -2655,8 +2655,7 @@ pools, note frontiers, anchors, nullifiers, old balances and NSM reserve do
 not restart. The parser cut retains its historical revision identifier.
 The economics schedule and comparison use the separate contemporary ZIP
 revision in the decision. There is no public activation, peer selection or
-greatest-work rule here. A later upgrade, unsupported public gross domain
-or exhausted representation budget is not evidence of an invalid signature.
+greatest-work rule here. A later upgrade or exhausted representation budget is not evidence of an invalid signature.
 
 **Capability limits.** `Deployment.select_iff` characterizes the interval.
 An absent activation is unscheduled, not an instruction to guess public
@@ -2669,7 +2668,7 @@ Unknown upgrades cannot be enabled via this interface.
 | Deployment | Inherited `validDeployment` and ZIP 219: strictly ordered prerequisites through NU7, explicit NU7 parameters, later NU8, u32 heights, nonempty identity and 64-character scope digest. No coincident or skipped upgrades. |
 | Header | Equihash (48,5) or (200,9) with canonical solution lengths, positive representable targets, inherited spacing and adjustment bounds. A full 102-header NU7 averaging window plus 11 earlier median headers and represented parent MMR are mandatory even on exception paths. Short or fabricated history is not substituted. |
 | Rewards | Inherited even slow start, positive halving intervals in the required ratio, valid funding periods, recipients, rates, disbursements, maturity and NU7 parameters. Seed once at NU7; reissuance no earlier than NU7. Redirect only the selected active stream; ends are exclusive. No new lockbox disbursement policy. Signed monetary bound below 2^63; intermediate and final ledger ranges remain checked. |
-| Formats | V5/V6/V7 under the same selected NU8 policy, including old-only blocks. No V1–V4, new PQ variants, unimplemented circuits, public gross-flow interpretation beyond the selected V7 subdomain, or automatic fallback to an older branch. |
+| Formats | V5/V6/V7 under the same selected NU8 policy, including old-only blocks. No V1–V4, new PQ variants, unimplemented circuits, or automatic fallback to an older branch. |
 | Construction | Whole original buffer, u64 job and check time, count and digest budgets at most 2,000,000. Source framing, per-message limits, padded Merkle capacity, Script traces, exact charges, note-tree capacity and bounded history encoding are additional obligations. Sequence, expiry, timestamp and signed fee/range checks still apply independently of resource availability. |
 
 `Deployment.WireRepresentable` separates the import limits from scheduling

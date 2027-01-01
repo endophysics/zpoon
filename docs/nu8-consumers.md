@@ -191,7 +191,15 @@ public ancestry or liveness.
 Use `Zcash.Experimental.NU8.Monetary` for the accounting rules and
 `Zcash.Runtime.NU8MonetaryPublication` for acceptance readback. For
 selection through the concrete historical Action checker, import
-`Zcash.Runtime.NU8MonetaryCharges` from a file without a `module` header.
+`Zcash.Runtime.NU8CapacityMoney` from a file without a `module` header.
+`Coins.AssessmentSource.complete` constructs the assessed successor from
+source economics and the resolved parent, not a supplied success or a cap
+on aggregate V7 turnover. `NU8Acceptance`, `NU8Capacity` and
+`NU8MonetaryPublication` carry this through source replies, activation and
+selected publication. Truthful available services, sufficient capacity and
+retained eligibility remain conditions. Deterministic individual/audit
+checks are distinct from conditional batching with cumulative charges and
+bad-event exclusion.
 This proof client is opt-in. Build it with
 `python3 -B tools/public_consumer.py --target NU8MonetaryPublication`.
 
