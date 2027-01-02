@@ -141,4 +141,30 @@ theorem lateCommitmentThenHealthy {memory sdk root h i s x path scope phgr groth
   exact At.pure ⟨k,l,y,r,rfl,ordinary,no,parentAt.trans sameParent,original,
     state.trans (congrArg Path.state stopped.retained.active),checked⟩
 
+/-- Start with the actual public rejection, not a supplied invalidity
+certificate or selected rule. The prepared branch returns the original
+occurrence and failed proof/RedPallas equation for an Action stop, or the
+original commitment/JoinSplit signature for the covered authorizer stops.
+Uncovered diagnostics retain their reached gate without a source claim. -/
+theorem observedRejectionReadsOriginal {memory sdk root h i s t x path era commitments failure}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
+    (fields : ActionReadbackDomain path.state x.source)
+    (parent : ParentRead path.state x.source) (host : DecisionDispatchHost memory s h i x path)
+    (healthy : ∀ child (source : LocalSource.Allowed sdk path.state x.source child),
+      CheckHost memory s sdk h i x path child source)
+    (finalize : Finalize memory s h i (checkCommand x))
+    (actual : validate h x 1 s = .ok (.error (.rejected failure)) t) :
+    (¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) ∧
+      ∃ j, LiveAt memory sdk root h j t ∧ j.state = i.state ∧ j.book.tips = i.book.tips ∧
+        j.generation = i.generation + 1 ∧ j.revision = i.revision + 1 ∧
+        ((∃ reason, failure = .prepare reason ∧ LocalSource.PreparationConsensus reason ∧
+          MixedBlockValidation.prepareFromResult path.state commitments x.source.receivedAt = .error reason) ∨
+        ∃ scope, LocalSource.Preparation path.state x.source scope ∧
+          PreparedRejectionReadback sdk i.provider scope x.source.raw failure) := by
+  obtain ⟨no,j,live,refused,_,meaning⟩ :=
+    validate_rejection_original_source current received domain fields parent host healthy finalize actual
+  exact ⟨no,j,live,congrArg Path.state refused.retained.active,refused.retained.tips,
+    refused.generation,refused.revision,meaning⟩
+
 end Zcash.Examples.HistoricalRejection

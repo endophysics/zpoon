@@ -1,11 +1,69 @@
 import Zcash.Runtime.Historical.LocalOriginalGatesAction
 import Zcash.Validation.Historical.ActionFailureOrder
+import Zcash.Validation.Historical.SproutSourceProofs
 
 namespace Zcash.Runtime.Historical.BranchProbe.LocalOriginalFailuresAction
 
 open Zcash.Primitives Zcash.Primitives.Historical Zcash.Primitives.Ironwood
 open Zcash.Validation.Historical Zcash.Validation.Historical.Ironwood
 open ActionAuthorization LocalAuthorization
+
+private theorem point_eq {raw} {a b : Zcash.Pools.Orchard.Statement.Point}
+    (x : Zcash.Pools.Orchard.Statement.Point.Decodes raw a)
+    (y : Zcash.Pools.Orchard.Statement.Point.Decodes raw b) : a = b :=
+  Option.some.inj (((Primitives.Pallas.decode_iff raw a).mpr x).symm.trans
+    ((Primitives.Pallas.decode_iff raw b).mpr y))
+
+private theorem action_eq {anchor flags restriction action sig a b}
+    (x : SourceAction anchor flags restriction action sig a)
+    (y : SourceAction anchor flags restriction action sig b) : a = b := by
+  obtain ⟨av, as, ⟨aa, ac, an, ar, am, asp, ao, ax⟩, ae⟩ := a
+  obtain ⟨bv, bs, ⟨ba, bc, bn, br, bm, bsp, bo, bx⟩, be⟩ := b
+  have cv := point_eq x.cv y.cv
+  have rk := point_eq x.rk y.rk
+  have ephemeral := point_eq x.ephemeral y.ephemeral
+  have n := Option.some.inj (x.nullifier.symm.trans y.nullifier)
+  have cmx := Option.some.inj (x.cmx.symm.trans y.cmx)
+  simp only [ActionUse.mk.injEq,
+    Zcash.Pools.Orchard.Statement.PublicInputs.mk.injEq]
+  exact ⟨x.actionAt.trans y.actionAt.symm, x.signatureAt.trans y.signatureAt.symm,
+    ⟨x.anchor.trans y.anchor.symm,cv,n,rk,cmx,x.spend.trans y.spend.symm,
+      x.output.trans y.output.symm,x.crossAddress.trans y.crossAddress.symm⟩,ephemeral⟩
+
+private theorem rows_eq {anchor flags restriction actions signatures a b}
+    (x : SourceRows anchor flags restriction actions signatures a)
+    (y : SourceRows anchor flags restriction actions signatures b) : a = b := by
+  induction actions generalizing signatures a b with
+  | nil => cases signatures <;> cases a <;> cases b <;> simp_all [SourceRows]
+  | cons hd rest ih =>
+    cases signatures <;> cases a <;> cases b <;> simp only [SourceRows] at x y
+    rw [action_eq x.1 y.1, ih x.2 y.2]
+
+private theorem message_eq {tx : TxView} {previous a b} (wire : tx.Wire)
+    (x : tx.CommonMessage Blake2b256.hash previous a)
+    (y : tx.CommonMessage Blake2b256.hash previous b) : a = b := by
+  cases tx with
+  | v5 view =>
+    have same := Except.ok.inj (((Zcash.Transaction.SignatureDigest.V5.digest_independent_iff _ _ wire _).mpr x).symm.trans
+      ((Zcash.Transaction.SignatureDigest.V5.digest_independent_iff _ _ wire _).mpr y))
+    exact congrArg (·.raw) same
+  | v6 view =>
+    have same := Except.ok.inj (((Zcash.Transaction.SignatureDigest.V6.digest_independent_iff _ _ wire _).mpr x).symm.trans
+      ((Zcash.Transaction.SignatureDigest.V6.digest_independent_iff _ _ wire _).mpr y))
+    exact congrArg (·.raw) same
+
+private theorem plan_eq {site : Occurrence} {a b : Plan} (wire : site.transaction.Wire)
+    (x : SourcePlan Primitives.Pallas.group Blake2b256.hash site a)
+    (y : SourcePlan Primitives.Pallas.group Blake2b256.hash site b) : a = b := by
+  have anchor := Option.some.inj (x.anchor.symm.trans y.anchor)
+  have rows := rows_eq (anchor ▸ x.rows) y.rows
+  have message := message_eq wire x.message y.message
+  have key := x.bindingKey.trans ((congrArg (fun actions =>
+    Primitives.Pallas.group.bindingKey (actions.map (·.inputs.cv)) site.tail.balance) rows).trans y.bindingKey.symm)
+  cases a
+  cases b
+  simp only [Plan.mk.injEq]
+  exact ⟨anchor,rows,message,key⟩
 
 /-- The selected plan's exact message, original signature bytes and represented key. -/
 def Spend (site : Occurrence) (plan : Plan) (use : ActionUse) : Prop :=
@@ -37,6 +95,11 @@ def AtSite (scope : MixedBlockValidation.Prepared) (job : Job) (error : LocalAut
 def Failure (scope : MixedBlockValidation.Prepared) (error : LocalAuthorization.Error) : Prop :=
   ∃ job, SourceFailureOrder.Reached (SiteSource LocalDecision.check true scope) (AtSite scope)
     (jobs scope true) job error
+
+/-- Only representations at original occurrences. In particular neither
+the selected proof equation nor any RedPallas equation is assumed. -/
+def Domain (scope : MixedBlockValidation.Prepared) (raw : ByteArray) : Prop :=
+  ∀ site : Occurrence, site.Original scope.prepared scope.commitments.projection raw → PlanDomain site
 
 private theorem spends_ok {site : Occurrence} {plan : Plan} {rows : List ActionUse} (i : Nat)
     (valid : ∀ a ∈ rows, Spend site plan a) :
@@ -101,8 +164,8 @@ theorem AtPlan.of_signatures {site : Occurrence} {plan : Plan} {failure}
     obtain ⟨before, use, after, ordered, ordinal, earlier, bad⟩ := spends_refused spends
     rw [ordinal, Nat.zero_add]
     exact .spend proof ordered earlier bad
-  | ok unit =>
-    cases unit
+  | ok u =>
+    cases u
     simp only [spends, bind, Except.bind, RedPallas.verifyBinding] at ran
     split at ran
     · contradiction
@@ -212,5 +275,90 @@ theorem Failure.cause {scope error} (source : Failure scope error) :
 theorem Failure.runFor {scope error} (source : Failure scope error) :
     LocalAuthorization.runFor true LocalDecision.check scope = .error error :=
   runFor_error site_error source
+
+private theorem decideSite {scope job raw} {site : Occurrence} (eq : site.job = job)
+    (original : site.Original scope.prepared scope.commitments.projection raw)
+    (domain : PlanDomain site) :
+    SiteSource LocalDecision.check true scope job ∨ ∃ e, AtSite scope job e := by
+  classical
+  obtain ⟨plan, _, normalized⟩ := buildPlan_complete Primitives.Pallas.group Blake2b256.hash
+    original.wire domain Zcash.Validation.Historical.Pallas.faithful
+  by_cases proof : Selected.Accepted (input site plan.val)
+  · cases signed : RedPallas.verifyResolvedPlan site.bundle plan.val with
+    | error e =>
+      exact .inr ⟨_,site,raw,eq,original,domain,fun alt fields =>
+        (plan_eq original.wire normalized fields) ▸ AtPlan.of_signatures proof signed⟩
+    | ok u =>
+      cases u
+      obtain ⟨spends,binding⟩ := RedPallas.verifyResolvedPlan_ok signed
+      refine .inl ⟨site,raw,eq,original,domain,?_⟩
+      intro alt fields
+      cases plan_eq original.wire normalized fields
+      exact ⟨LocalDecision.check_iff.mpr ⟨LocalOriginalGates.proofDomain original normalized,proof⟩,
+        fun _ => ⟨spends, binding⟩⟩
+  · exact .inr ⟨_,site,raw,eq,original,domain,fun alt fields =>
+      (plan_eq original.wire normalized fields) ▸ AtPlan.proof proof⟩
+
+private theorem firstFailure {α ε : Type} {positive : α → Prop} {negative : α → ε → Prop}
+    (schedule : List α) (decideSite : ∀ site ∈ schedule, positive site ∨ ∃ e, negative site e) :
+    (∀ site ∈ schedule, positive site) ∨ ∃ site e, SourceFailureOrder.Reached positive negative schedule site e := by
+  induction schedule with
+  | nil => exact .inl (by simp)
+  | cons x rest ih =>
+    rcases decideSite x List.mem_cons_self with passed | ⟨e,failed⟩
+    · rcases ih (fun site mem => decideSite site (List.mem_cons_of_mem _ mem)) with earlier | ⟨site,e,before,after,ordered,earlier,failed⟩
+      · exact .inl (fun site mem => (List.mem_cons.mp mem).elim (fun eq => eq ▸ passed) (earlier site))
+      · exact .inr ⟨site,e,x :: before,after,congrArg (x :: ·) ordered,
+          fun site mem => (List.mem_cons.mp mem).elim (fun eq => eq ▸ passed) (earlier site),failed⟩
+    · exact .inr ⟨x,e,[],rest,rfl,by simp,failed⟩
+
+/-- An actual full-local error gives the first failed original Action
+proof, SpendAuth signature or binding signature on the represented domain. -/
+theorem Failure.of_runFor {sha blake parent raw time scope error}
+    (prep : MixedBlockValidation.PreparedSource sha blake parent ⟨raw, 0, raw.size⟩ time scope)
+    (fold : SourcePreparedFold parent scope.commitments.projection.block scope.prepared)
+    (transactions : LocalOriginalGates.TransactionAdmission parent scope)
+    (domain : Domain scope raw)
+    (actual : LocalAuthorization.runFor true LocalDecision.check scope = .error error) :
+    Failure scope error := by
+  have decideJob (job : Job) (selected : job ∈ jobs scope true) :
+      SiteSource LocalDecision.check true scope job ∨ ∃ e, AtSite scope job e := by
+    obtain ⟨member, covered⟩ := List.mem_filter.mp selected
+    change MixedBlockValidation.coveredActionJob scope.prepared.era job = true at covered
+    have kind : ∃ pool : Pool, job.kind = pool.jobKind := by
+      cases k : job.kind <;> simp [MixedBlockValidation.coveredActionJob, k] at covered
+      · exact ⟨.orchard, rfl⟩
+      · exact ⟨.ironwood, rfl⟩
+    obtain ⟨pool, kind⟩ := kind
+    obtain ⟨site, eq, original⟩ := LocalOriginalGates.actionOriginal prep fold transactions member kind
+    exact decideSite eq original (domain site original)
+  rcases firstFailure (jobs scope true) decideJob with passed | ⟨job,e,source⟩
+  · obtain ⟨_,checked⟩ := Source.complete passed
+    rw [actual] at checked
+    cases checked
+  · have same := Except.error.inj ((Failure.runFor ⟨job,source⟩).symm.trans actual)
+    exact ⟨job,same ▸ source⟩
+
+/-- The failed scheduled job has a negative equation over the exact
+original byte vector, represented key and signing digest. -/
+def OriginalOccurrence (scope : MixedBlockValidation.Prepared) (raw : ByteArray)
+    (error : LocalAuthorization.Error) : Prop :=
+  ∃ (site : Occurrence) (plan : Plan), site.job ∈ jobs scope true ∧
+    site.Original scope.prepared scope.commitments.projection raw ∧
+    SourcePlan Primitives.Pallas.group Blake2b256.hash site plan ∧ AtPlan site plan error
+
+theorem Failure.originalOccurrence {sha blake cursor scope error}
+    (projection : MixedBlockProjection.Source sha blake cursor scope.commitments.projection)
+    (source : Failure scope error) : OriginalOccurrence scope cursor.bytes error := by
+  obtain ⟨job,before,after,ordered,_,site,raw,jobAt,original,domain,failed⟩ := source
+  obtain ⟨plan,_,fields⟩ := buildPlan_complete Primitives.Pallas.group Blake2b256.hash
+    original.wire domain Zcash.Validation.Historical.Pallas.faithful
+  have boundBytes := ((SproutSource.mixed_wire projection).transaction_at original.original).2.1
+  have sameBytes : site.transaction.bytes = cursor.bytes := by
+    cases tx : site.transaction <;>
+      simpa [tx,TxView.supported,TxView.bytes,Zcash.Transaction.Supported.View.cursor,
+        Zcash.Transaction.V5.View.bytes,Zcash.Transaction.V6.View.bytes] using boundBytes
+  have sameRaw := original.bytes.symm.trans sameBytes
+  exact ⟨site,plan.val,by rw [jobAt,ordered]; simp, sameRaw ▸ original,fields,failed _ fields⟩
 
 end Zcash.Runtime.Historical.BranchProbe.LocalOriginalFailuresAction

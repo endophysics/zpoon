@@ -13,6 +13,10 @@ import all Zcash.Runtime.Historical.WorkerScriptReplay
 import all Zcash.Runtime.Historical.WorkerAuthorization
 import all Zcash.Runtime.Historical.History
 import all Zcash.Runtime.Historical.NoteTree
+import Zcash.Validation.Historical.LocalCommitmentFailure
+import all Zcash.Validation.Historical.LocalStateSchedule
+import all Zcash.Validation.Historical.LocalStateExec
+import Zcash.Validation.Historical.SourceFailureOrder
 import all Init.System.ST
 
 @[expose] public section
@@ -218,6 +222,130 @@ theorem reportAttempt_returns {p c x} (ok : Checked c x) (s : World) :
   repeat' first | exact ⟨s,rfl⟩ | apply discardReturns | split
 
 namespace LocalSource
+
+open Zcash.Primitives Zcash.Primitives.Historical
+
+/-- Reaching a state-producer error, reaching the proof or signature
+normalizer, and stopping in the residual services are distinct events.
+Only the concrete state/authorization phases are inverted here. -/
+inductive AuthorizerStop (p : Providers) (scope : MixedBlockValidation.Prepared)
+    (rows : List Receipt) : Failure → Prop where
+  | state {reason} : (LocalState.Plan.mk p.state p.receiptMode scope).produce = .error reason →
+      AuthorizerStop p scope rows (produceFailure reason)
+  | proof {reason} : p.proofRoute.normalize scope
+      (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state (p.receiptMode.jobs scope))) rows =
+        .error reason →
+      AuthorizerStop p scope rows (.finish (.joinSplitInputs reason))
+  | signature {mode proved reason} : p.joinSplitSignatures = some mode →
+      MixedBlockValidation.localSignatureReceipts mode scope proved
+        (externalJobs p.state (p.receiptMode.jobs scope)) = .error (.joinSplitInputs reason) →
+      AuthorizerStop p scope rows (.finish (.joinSplitInputs reason))
+  | residual {f proved signed mode b s t} :
+      (∃ produced, (LocalState.Plan.mk p.state p.receiptMode scope).produce = .ok produced) →
+      p.proofRoute.normalize scope
+        (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state (p.receiptMode.jobs scope))) rows =
+          .ok proved →
+      p.joinSplitSignatures = some mode →
+      MixedBlockValidation.localSignatureReceipts mode scope proved
+        (externalJobs p.state (p.receiptMode.jobs scope)) = .ok signed →
+      Returned (backend p) b →
+      ((configured p false false b).authorize scope rows).run s = .ok (.error f) t →
+      AuthorizerStop p scope rows f
+
+/-- Read the deterministic prefix of the actual selected authorizer's
+return. The residual branch does not attribute its error to that prefix. -/
+theorem authorizerStop_of_return {p scope b rows s t f mode}
+    (issued : Returned (backend p) b) (enabled : p.state.enabled = true)
+    (config : p.config.isNone = false) (owner : p.proofRoute.enabled = true)
+    (era : p.checkEra scope = .ok ()) (signatureMode : p.joinSplitSignatures = some mode)
+    (actual : ((configured p false false b).authorize scope rows).run s = .ok (.error f) t) :
+    AuthorizerStop p scope rows f := by
+  cases state : (LocalState.Plan.mk p.state p.receiptMode scope).produce with
+  | error reason =>
+    have ran := configured_state_error (b := b) (world := s) (receipts := rows) (replay := false)
+      enabled era config state
+    cases Except.error.inj (EST.Out.ok.inj (ran.symm.trans actual)).1
+    exact .state state
+  | ok produced =>
+    let jobs := externalJobs p.state (p.receiptMode.jobs scope)
+    cases proved : p.proofRoute.normalize scope (JoinSplitSignatures.wireJobs p.joinSplitSignatures jobs) rows with
+    | error reason =>
+      have ran := configured_proof_error (world := s) (receipts := rows) (replay := false)
+        issued enabled era config ⟨produced,state⟩ owner proved
+      cases Except.error.inj (EST.Out.ok.inj (ran.symm.trans actual)).1
+      exact .proof proved
+    | ok proofs =>
+      cases signed : MixedBlockValidation.localSignatureReceipts mode scope proofs jobs with
+      | error error =>
+        have shape : ∃ reason, error = .joinSplitInputs reason := by
+          unfold MixedBlockValidation.localSignatureReceipts at signed
+          cases h : JoinSplitPlan.normalizeSignatures JoinSplitPlan.Ed25519Adapter.verify mode
+            scope.prepared scope.commitments.projection proofs jobs with
+          | ok result => simp [h, Except.mapError] at signed
+          | error r => exact ⟨r,by simpa [h, Except.mapError] using signed.symm⟩
+        obtain ⟨reason,rfl⟩ := shape
+        have ran := configured_signature_error (world := s) (receipts := rows) (replay := false)
+          issued enabled era config ⟨produced,state⟩ owner proved signatureMode signed
+        cases Except.error.inj (EST.Out.ok.inj (ran.symm.trans actual)).1
+        exact .signature signatureMode signed
+      | ok signedRows => exact .residual ⟨produced,state⟩ proved signatureMode signed issued actual
+
+/-- The selected state producer reaches a mismatched original commitment
+after the successful prefix of the actual producer schedule. -/
+def StateCommitmentFailure (p : LocalState.Plan) : Prop :=
+  ∃ trees before job after, p.jobs = before ++ job :: after ∧
+    (∀ earlier ∈ before, ∃ slot, LocalState.Slot.Source p trees earlier slot) ∧
+    p.mode.owner job.kind = .commitment ∧ LocalCommitment.Bound p.scope job ∧
+      ∃ parent combined, p.scope.prepared.before.history = some parent ∧
+        Zcash.Commitments.HistoryAuthorization.Spec Blake2b256.hash parent.root
+          p.scope.commitments.authorizationRoot combined ∧ p.scope.prepared.block.commitment ≠ combined
+
+private theorem commitment_of_slot {p trees job failed}
+    (ran : LocalState.produceSlot p trees job = .error (.commitment failed .mismatch)) :
+    p.mode.owner job.kind = .commitment ∧ LocalCommitment.Mismatch p.scope job := by
+  unfold LocalState.produceSlot at ran
+  cases owner : p.mode.owner job.kind
+  case native => simp [owner,bind,Except.bind,pure,Except.pure] at ran
+  case tree =>
+    cases found : trees.bind (·.receipt job) <;>
+      simp [owner, found, throw, throwThe, MonadExceptOf.throw, bind, Except.bind, pure, Except.pure] at ran
+  case saplingRecovery =>
+    cases LocalSaplingRecovery.produce p.scope.commitments.projection p.scope.prepared job <;>
+      simp [owner] at ran
+  case orchardRecovery => cases LocalOrchardRecovery.produce p.scope job <;> simp [owner] at ran
+  case ironwoodRecovery => cases LocalIronwoodRecovery.produce p.scope job <;> simp [owner] at ran
+  case header => cases LocalHeader.produce p.scope job <;> simp [owner] at ran
+  case scripts => cases LocalScript.produce p.scope job <;> simp [owner] at ran
+  case commitment =>
+    cases h : LocalCommitment.produce p.scope job with
+    | ok _ => simp [owner,h] at ran
+    | error reason =>
+      have same : job = failed ∧ reason = .mismatch := by simpa [owner,h] using ran
+      exact ⟨rfl,LocalCommitment.produce_mismatch_iff.mp (same.2 ▸ h)⟩
+
+theorem StateCommitmentFailure.of_produce {p job}
+    (actual : p.produce = .error (.commitment job .mismatch)) :
+    StateCommitmentFailure p := by
+  have reached (trees : Option (LocalTrees.Result p.scope))
+      (ran : (do let slots ← p.jobs.mapM (LocalState.produceSlot p trees); pure (LocalState.Produced.mk trees slots)) =
+        .error (.commitment job .mismatch)) : StateCommitmentFailure p := by
+    cases out : p.jobs.mapM (LocalState.produceSlot p trees) with
+    | ok slots => simp [out] at ran
+    | error reason =>
+      have eq : reason = .commitment job .mismatch := by simpa [out] using ran
+      subst reason
+      obtain ⟨site,before,after,ordered,earlier,failed⟩ := SourceFailureOrder.of_mapM_error
+        (positive := fun j => ∃ slot, LocalState.Slot.Source p trees j slot)
+        (negative := fun j (_ : LocalState.Error) => p.mode.owner j.kind = .commitment ∧ LocalCommitment.Mismatch p.scope j)
+        (fun _ slot h => ⟨slot,LocalState.produceSlot_source h⟩) (fun _ h => commitment_of_slot h) out
+      exact ⟨trees,before,site,after,ordered,earlier,failed⟩
+  unfold LocalState.Plan.produce at actual
+  cases build : p.mode.trees with
+  | false => exact reached none (by simpa [build] using actual)
+  | true =>
+    cases trees : LocalTrees.produce p.scope with
+    | error e => simp [build, trees, bind, Except.bind] at actual
+    | ok value => exact reached (some value) (by simpa [build, trees, bind, Except.bind] using actual)
 
 /-- The selected finisher returns an ordinary validation diagnostic only
 after inspection of that result. A typed inspection failure supersedes it. -/

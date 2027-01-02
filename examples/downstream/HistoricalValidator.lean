@@ -411,6 +411,56 @@ theorem deniedZeroInstall_then_observe {memory sdk root h i s ticket winner}
   rintro _ _ _ _ ⟨rfl,rfl⟩ _
   exact .done ⟨result,j,rfl,by rw [withheld.observation],withheld⟩
 
+/-- The quota attempt row was acknowledged. Losing only the later decision
+row still withholds the replacement, consumes this ticket and allows a read. -/
+theorem deniedZeroDecision_then_observe {memory sdk root h i s ticket winner}
+    (live : LiveAt memory sdk root h i s) (picked : NominatedAt h i ticket winner)
+    (nonempty : 0 < (Selection.replacement i.book winner).length)
+    (host : ∀ registry : Registry sdk root i,
+      QuotaDecisionDeniedHost memory s sdk root h i winner 0 registry picked.chosen)
+    (finish : Finalize memory s h i (quotaDecisionDeniedCommand i winner 0)) :
+    At (deniedZeroAndObserve h ticket) s (fun a t => ∃ final,
+      (∃ result j, final = Session.Owner.live root h j ∧
+        a = (.ok result,.error .stale,.ok result.installed) ∧ QuotaDecisionDeniedAt i j winner 0 result) ∧
+      Session.Owns memory sdk final t ∧
+      Session.Trace memory sdk (.live root h i) s (deniedZeroAndObserve h ticket) a final t) := by
+  refine Session.Ready.run (owner := .live root h i) ?_ live
+  unfold deniedZeroAndObserve
+  refine .step (.install_quota_decision_denied picked nonempty host finish) ?_
+  rintro _ _ _ _ ⟨result,j,rfl,rfl,withheld⟩ _
+  refine .step (.install_stale_without_nomination withheld.noTicket ticket none) ?_
+  rintro _ _ _ _ ⟨rfl,rfl⟩ _
+  refine .step .observe_complete ?_
+  rintro _ _ _ _ ⟨rfl,rfl⟩ _
+  exact .done ⟨result,j,rfl,by rw [withheld.observation],withheld⟩
+
+private def installStopAndObserve (h : Handle) (ticket : Ticket) (allowance : Nat) :
+    IO (Except Error Publication × Except Error Observation) := do
+  let attempt ← install h ticket (some allowance)
+  let after ← observe h
+  return (attempt,after)
+
+/-- The selected replacement has positive allowance at its reached tree job.
+A checker stop and a storage refusal are different public dispositions. -/
+theorem treeReplay_then_observe {memory sdk root h i s ticket winner n allowance writes}
+    (live : LiveAt memory sdk root h i s) (picked : NominatedAt h i ticket winner)
+    (short : n < (Selection.replacement i.book winner).length) (room : n < allowance)
+    (host : ∀ registry : Registry sdk root i,
+      TreeJobInterruptedHost memory s sdk root h i winner n allowance writes registry picked.chosen)
+    (finish : Finalize memory s h i (treeJobInterruptedCommand i winner allowance)) :
+    At (installStopAndObserve h ticket allowance) s (fun a t => ∃ final,
+      (∃ result j, final = Session.Owner.live root h j ∧ a = (.ok result,.ok result.installed) ∧
+        TreeJobInterruptedAt i j winner n allowance writes result) ∧
+      Session.Owns memory sdk final t ∧
+      Session.Trace memory sdk (.live root h i) s (installStopAndObserve h ticket allowance) a final t) := by
+  refine Session.Ready.run (owner := .live root h i) ?_ live
+  unfold installStopAndObserve
+  refine .step (.install_tree_job_interrupted picked short room host finish) ?_
+  rintro _ _ _ _ ⟨result,j,rfl,rfl,stopped⟩ _
+  refine .step .observe_complete ?_
+  rintro _ _ _ _ ⟨rfl,rfl⟩ _
+  exact .done ⟨result,j,rfl,by rw [stopped.observation],stopped⟩
+
 private def installAndRead (h : Handle) (ticket : Ticket) :
     IO (Except Error Publication × Except Error Observation × Except Error Retained) := do
   let posted ← install h ticket
@@ -442,6 +492,53 @@ theorem tornInstall_then_read {memory sdk root h i s ticket winner sink}
   rintro _ _ _ _ ⟨active,rfl,here,rfl⟩ _
   exact .done ⟨result,j,active,rfl,by rw [torn.installed.observation],torn,here,
     here.state.trans torn.installed.installedState.symm⟩
+
+private def installCurrentReceive (h : Handle) (ticket : Ticket) (input : Input) :
+    IO (Except Error (Publication × Retained × Submission)) := do
+  match ← install h ticket with
+  | .error e => return .error e
+  | .ok result =>
+    match ← current h with
+    | .error e => return .error e
+    | .ok parent =>
+      let registered ← receive h parent input
+      return registered.map fun x => (result,parent,x)
+
+/-- Use the value returned by `current` immediately after reissuing the
+winning suffix. The next receipt belongs to the original nominated path;
+there is no intervening `retained` operation or journal equality premise. -/
+theorem installCurrentReceive_complete {memory sdk root h i s ticket winner input}
+    (live : LiveAt memory sdk root h i s) (picked : NominatedAt h i ticket winner)
+    (host : ∀ registry : Registry sdk root i,
+      PublishHost memory s sdk root h i winner registry picked.chosen)
+    (finish : Finalize memory s h i (publicationCommand i winner))
+    (framed : Framed input) (clock : input.receivedAt < 2 ^ 64) (fresh : i.fresh winner.rank input)
+    (storage : ∀ j result t, InstalledAt i j winner result → LiveAt memory sdk root h j t →
+      DecisionStorage memory t h j (.receive ⟨winner.rank,input⟩ wireRefusal) (receiveDecision j winner.rank input) ∧
+      Finalize memory t h j (.receive ⟨winner.rank,input⟩ wireRefusal)) :
+    At (installCurrentReceive h ticket input) s (fun out t => ∃ final,
+      (∃ result parent x j k, final = Session.Owner.live root h k ∧ out = .ok (result,parent,x) ∧
+        InstalledAt i j winner result ∧ CurrentAt h j parent ∧ RetainedAt h j parent winner.path ∧
+        ReceivedAt h k x winner.path ∧ x.parent = winner.rank ∧ x.source = input ∧ k.state = j.state) ∧
+      Session.Owns memory sdk final t ∧
+      Session.Trace memory sdk (.live root h i) s (installCurrentReceive h ticket input) out final t) := by
+  refine Session.Ready.run (owner := .live root h i) ?_ live
+  unfold installCurrentReceive
+  refine .step (.install_complete picked host finish) ?_
+  rintro _ _ _ _ ⟨result,j,rfl,rfl,installed,tips,notices⟩ _
+  refine .step .current_complete ?_
+  rintro _ _ t _ ⟨parent,rfl,here,rfl⟩ owner
+  have ready : LiveAt memory sdk root h j t := owner
+  obtain ⟨path,known,_⟩ := here.atActiveRank ready (installed.activeRank live.registry tips)
+  have rank := here.rank.trans installed.indexRank
+  have member : winner ∈ j.book.tips := tips.symm ▸ installed.greatest.1
+  have same := ready.registry.unique _ (findTip_member known.hit) winner member rank
+  have parentAt : RetainedAt h j parent winner.path := (congrArg Selection.Tip.path same) ▸ known
+  have isNew : j.fresh parent.rank input := by simpa only [Index.fresh,notices,rank] using fresh
+  obtain ⟨row,cleanup⟩ := storage j result t installed ready
+  refine .step (.receive_framed parentAt framed clock isNew (rank.symm ▸ row) (rank.symm ▸ cleanup)) ?_
+  rintro _ _ _ _ ⟨x,k,rfl,source,fromParent,state,rfl,accepted,_⟩ _
+  exact .done ⟨result,parent,x,j,k,rfl,rfl,installed,here,parentAt,accepted,fromParent.trans rank,source,state⟩
 
 private def moveAndTryOld (h : Handle) (previous : Retained) : IO (Except Error (Handle × Except Error Publication)) := do
   match ← checkpoint h with
@@ -700,9 +797,21 @@ theorem reopenProbeAndObserve_checked {memory sdk root old i s inventory}
 the actual return world, even if a configured sink failed to finish. -/
 theorem replayOfCommit {memory sdk root h i s t ticket winner budget result}
     (live : LiveAt memory sdk root h i s) (chosen : NominatedAt h i ticket winner)
-    (reads : i.sink ≠ none → ActorReadAfterSet)
+    (reads : InstallActorReadback memory h i s ticket winner budget)
     (ran : install h ticket budget s = .ok (.ok result) t) (commit : result.committed = true) :
     ∃ j, CommittedReplayAt h i j winner budget result t :=
   install_committed_replay live chosen reads ran commit
+
+/-- A configured sink requires only the temporary read immediately following
+this publication's terminal write. No law for arbitrary actor values is used. -/
+theorem replayOfCommitWithSink {memory sdk root h i s t ticket winner budget result sink}
+    (live : LiveAt memory sdk root h i s) (chosen : NominatedAt h i ticket winner)
+    (mode : i.sink = some sink)
+    (reads : ∀ ⦃ref written expected read done⦄,
+      InstallActorWriteReached memory h i s ticket winner budget sink ref written expected →
+      (ref.get : IO BranchProbe.Actor) written = .ok read done → read = expected)
+    (ran : install h ticket budget s = .ok (.ok result) t) (commit : result.committed = true) :
+    ∃ j, CommittedReplayAt h i j winner budget result t :=
+  replayOfCommit live chosen (InstallActorReadback.of_some mode reads) ran commit
 
 end Downstream.HistoricalValidator

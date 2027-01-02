@@ -38,15 +38,24 @@ different continuation certificates. `install_committed_replay` reads back the
 winner, replay, installed observation, report, final write and unlock for
 the actual allowance. `install_quota_row_denied` covers a failed mandatory
 quota record, including at zero allowance. This is a storage refusal, not
-a consensus verdict. The interrupted replacement spends the ticket.
+a consensus verdict. If that record is acknowledged but the final decision
+cannot be sealed, `install_quota_decision_denied` reports mandatory storage
+failure. Neither case needs a successful replay of the unattempted suffix.
+`install_tree_job_interrupted` distinguishes a reached checker quota from
+failure of the attempt or decision row at positive remaining allowance.
+The interrupted replacement spends the ticket.
 `install_torn_sufficient_allowance` covers a committed installation followed
-by incomplete output when the sink returns with a failure. A configured sink requires immediate read-after-write
-of the temporary actor. `install_returned_at` also gives a live index
+by incomplete output when the sink returns with a failure. `InstallActorReadback`
+requires the read of the temporary actor after this specific report’s
+terminal write, not a readback law for arbitrary higher-order contents. `install_returned_at` also gives a live index
 under the reached host laws.
 
 `Session.Supply` includes positive check budgets and successful publication
 with the default, exact or surplus allowance. `RankCoordinates` tracks
-active ancestors across checks, installation and rewind. A failed read of a
+active ancestors across checks, installation and rewind. After replay,
+`CurrentAt.atActiveRank` recovers the retained parent of the actual `current`
+return from the matching original sequence, not equal issuance journals.
+The next `receive` need not perform a separate `retained` call. A failed read of a
 spent cell preserves the other owner under the stated unlock frame.
 `Session.FramedReady` threads a growing inventory of retired handles and
 cuts. A probe of the old handle can follow reopening, then `observe` can
@@ -65,7 +74,12 @@ old-header path, `validate_prepared_ordinary_no_allowed` needs the earlier
 source and authorization prefix, ordinary sigops, original component
 supply and reached services. Without an allowed successor it identifies
 a failed commitment, funding or amount rule. It does not classify an
-arbitrary provider error as a bad block. An exhausted
+arbitrary provider error as a bad block. `validate_rejection_original_source`
+reads back an actual public rejection on the original decision and Action
+representation domain. The Action branch identifies the original failing
+proof or signature. The covered authorizer cases identify the header
+commitment or original JoinSplit signature failure. Other dispatch cases
+record the reached gate, not an independent failed source rule. An exhausted
 tree job counter gives checker quota; different allocated identifiers give
 provider failure. The latter is not a reachability claim from healthy clocks.
 

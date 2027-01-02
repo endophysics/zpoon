@@ -871,22 +871,65 @@ structure CommittedReplayAt (h : Handle) (i j : Index) (winner : Selection.Tip)
     Suffix base edges j.book.current.active ∧
     edges.map Edge.source = (Selection.replacement i.book winner).map Candidate.source
 
+/-- The terminal actor write reached by this nominated `install` call. The
+prefix reads the admitted live payload and compares this ticket's actual owner;
+the written actor then comes from this invocation's allocation and presentation,
+whether or not the decision committed or the report completed. -/
+def InstallActorWriteReached (memory : Memory) (h : Handle) (i : Index) (entry : World)
+    (ticket : Ticket) (winner : Selection.Tip) (budget : Option Nat) (sink : String → IO Unit)
+    (ref : IO.Ref Actor) (written : World) (expected : Actor) : Prop :=
+  NominatedAt h i ticket winner ∧ ∃ live start,
+    SelectedAt i live ∧
+    SelectionCallEntry memory h entry (some ((historical% Ticket.key) ticket)) live start ∧
+    SelectionActorWriteReached live i.run (.publish (Selection.ticket i.book winner) budget)
+      sink start ref written expected
+
+theorem InstallActorWriteReached.sink_eq {memory h i entry ticket winner budget sink ref written expected}
+    (reached : InstallActorWriteReached memory h i entry ticket winner budget sink ref written expected) :
+    i.sink = some sink := by
+  obtain ⟨_,live,_,⟨coords,_,_⟩,_,write⟩ := reached
+  exact (congrArg Index.sink coords).trans write.sink_eq
+
+/-- Primitive readback only of the temporary actor this public call actually
+writes. This requires neither a successful read nor a successful publication. -/
+def InstallActorReadback (memory : Memory) (h : Handle) (i : Index) (entry : World)
+    (ticket : Ticket) (winner : Selection.Tip) (budget : Option Nat) : Prop :=
+  ∀ ⦃sink ref written expected read done⦄,
+    InstallActorWriteReached memory h i entry ticket winner budget sink ref written expected →
+    (ref.get : IO Actor) written = .ok read done → read = expected
+
+theorem InstallActorReadback.of_none {memory h i entry ticket winner budget}
+    (mode : i.sink = none) : InstallActorReadback memory h i entry ticket winner budget := by
+  intro _ _ _ _ _ _ reached _
+  exact (Option.some_ne_none _ (reached.sink_eq.symm.trans mode)).elim
+
+theorem InstallActorReadback.of_some {memory h i entry ticket winner budget sink}
+    (mode : i.sink = some sink)
+    (readback : ∀ ⦃ref written expected read done⦄,
+      InstallActorWriteReached memory h i entry ticket winner budget sink ref written expected →
+      (ref.get : IO Actor) written = .ok read done → read = expected) :
+    InstallActorReadback memory h i entry ticket winner budget := by
+  intro actual _ _ _ _ _ reached read
+  obtain rfl := Option.some.inj (reached.sink_eq.symm.trans mode)
+  exact readback reached read
+
 /-- Invert a real committed return for its actual allowance and final world.
-Only temporary reference readback is needed for a configured sink; no
-publisher adequacy, spool capacity or successful delivery is assumed. -/
+Only reached temporary-reference readback is needed for a configured sink;
+no publisher adequacy, spool capacity or successful delivery is assumed. -/
 theorem install_committed_replay {memory sdk root h i s t ticket winner budget result}
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
-    (reads : i.sink ≠ none → ActorReadAfterSet)
+    (reads : InstallActorReadback memory h i s ticket winner budget)
     (actual : install h ticket budget s = .ok (.ok result) t) (commit : result.committed = true) :
     ∃ j, CommittedReplayAt h i j winner budget result t := by
   obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
   let key := Selection.ticket i.book winner
   let cmd := SelectionProbe.Command.publish key budget
   unfold install at actual
-  obtain ⟨u,v,after,_,available,action,released⟩ := withLive_released_readback cell session actual
+  obtain ⟨u,v,after,locked,available,action,released⟩ := withLive_released_readback cell session actual
   obtain ⟨w,keyAt,transfer⟩ := memory.sameKey (handleKey h) available
-  have ptr : ((handleKey h).ptrEq ((historical% Ticket.key) ticket) : IO Bool) u = .ok true w := by
-    rw [nomination.owner]; exact lifted keyAt
+  have compared : (handleKey h).ptrEq (m := BaseIO) ((historical% Ticket.key) ticket) u = .mk true w := by
+    rw [nomination.owner]; exact keyAt
+  have ptr : ((handleKey h).ptrEq ((historical% Ticket.key) ticket) : IO Bool) u = .ok true w := lifted compared
   have nominated : i.nomination = (historical% Live.nomination) live := congrArg Index.nomination coordinates
   simp only [nomination.saved,bindIO,EST.bind,ptr,nomination.invocation,nominated,nomination.generation,
     nomination.revision,nomination.rank,Selection.ticket,Index.generation,Index.revision,beq_self_eq_true,
@@ -894,11 +937,13 @@ theorem install_committed_replay {memory sdk root h i s t ticket winner budget r
   let answer := fun after selected (step : SelectionProbe.Transition) saved delivery =>
     Except.ok (ε := Error) ((historical% publicationResult) cmd after selected step saved delivery)
   change (historical% perform) live i.run cmd answer w = .ok (after,.ok result) v at action
-  have sink : i.sink = RawLive.sink live := congrArg Index.sink coordinates
-  have refLaw : RawLive.sink live ≠ none → ActorReadAfterSet := sink ▸ reads
+  have callEntry := SelectionCallEntry.compared cell locked compared
+  have refLaw : ReachedActorReadback memory h s (some ((historical% Ticket.key) ticket)) live i.run cmd := by
+    intro start _ _ _ _ _ _ entered write read
+    exact reads ⟨nomination,live,start,⟨coordinates,session,controller⟩,entered,write⟩ read
   obtain ⟨spool,failed,context,step,saved,selected,output,entry,sealed,inv,op,raw,selection,afterEq,callback⟩ :=
     perform_finished_readback (command := cmd) (answer := answer)
-      (memory.available_of transfer available) controller refLaw action
+      (memory.available_of transfer available) controller session callEntry refLaw action
   have returned : (historical% publicationResult) cmd after selected step saved (outputDelivery output) = result :=
     Except.ok.inj callback
   have acknowledged : saved = true ∧ step.committed = true := by

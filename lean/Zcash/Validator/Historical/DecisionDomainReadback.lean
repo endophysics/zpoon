@@ -438,11 +438,7 @@ theorem validate_error_iff_no_allowed_dispatch {memory sdk root h i s x path era
     obtain ⟨_,t,ran,j,f,rfl,_⟩ := validate_no_allowed_dispatch current received domain parent host finalize no
     exact ⟨checkError 1 f,t,ran⟩
 
-/-- An actual public semantic rejection in the larger domain excludes
-every source successor and identifies the reached dispatch partition.
-The conclusion keeps the distinction between an independently covered
-late cause and a remaining prepared diagnostic. -/
-theorem validate_rejection_dispatch_source {memory sdk root h i s t x path era commitments error}
+private theorem validate_rejection_dispatch_mapped {memory sdk root h i s t x path era commitments error}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
     (parent : ParentRead path.state x.source)
@@ -451,7 +447,7 @@ theorem validate_rejection_dispatch_source {memory sdk root h i s t x path era c
       CheckHost memory s sdk h i x path child source)
     (finalize : Finalize memory s h i (checkCommand x))
     (actual : validate h x 1 s = .ok (.error (.rejected error)) t) :
-    (¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) ∧
+    (¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) ∧ checkError 1 error = .rejected error ∧
       ∃ j, LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 error ∧
         ReachedDecisionFailure sdk i.provider path.state x.source commitments error := by
   have no := rejected_excludes_allowed current received actual positive finalize
@@ -468,6 +464,306 @@ theorem validate_rejection_dispatch_source {memory sdk root h i s t x path era c
         cases f <;> first | rfl | exact (budget rfl).elim
       exact (rejected_site (adapter.symm.trans mapped)).1
   cases origin
-  exact ⟨no,j,live,refusal,reached⟩
+  exact ⟨no,mapped,j,live,refusal,reached⟩
+
+/-- An actual public semantic rejection in the larger domain excludes
+every source successor and identifies the reached dispatch partition. -/
+theorem validate_rejection_dispatch_source {memory sdk root h i s t x path era commitments error}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
+    (parent : ParentRead path.state x.source)
+    (host : DecisionDispatchHost memory s h i x path)
+    (positive : ∀ child (source : LocalSource.Allowed sdk path.state x.source child),
+      CheckHost memory s sdk h i x path child source)
+    (finalize : Finalize memory s h i (checkCommand x))
+    (actual : validate h x 1 s = .ok (.error (.rejected error)) t) :
+    (¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) ∧
+      ∃ j, LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 error ∧
+        ReachedDecisionFailure sdk i.provider path.state x.source commitments error := by
+  obtain ⟨no,_,reached⟩ := validate_rejection_dispatch_mapped current received domain parent host positive finalize actual
+  exact ⟨no,reached⟩
+
+private theorem originalAction_of_preauthorize {sdk p parent input scope error}
+    (selected : LocalSource.StartupSelection sdk p) (prep : LocalSource.Preparation parent input scope)
+    (domain : LocalOriginalFailuresAction.Domain scope input.raw)
+    (actual : Ironwood.preauthorize p.checkAction p.actionMode scope = .error error) :
+    LocalOriginalFailuresAction.Failure scope error := by
+  rw [selected.startup.checkAction, selected.startup.action] at actual
+  cases checked : Ironwood.LocalAuthorization.runFor true Ironwood.LocalDecision.check scope with
+  | ok inventory =>
+    obtain ⟨token,ok⟩ := selected_action_ready checked
+    rw [ok] at actual
+    cases actual
+  | error stop =>
+    rw [selected_action_error checked] at actual
+    cases Except.error.inj actual
+    exact LocalOriginalFailuresAction.Failure.of_runFor prep.original prep.fold prep.transactions domain checked
+
+open Zcash.Primitives Zcash.Primitives.Historical JoinSplitPlan LocalOriginalFailuresJoinSplit in
+attribute [local simp] MonadExceptOf.throw Except.pure in
+private theorem signature_binding {deployment prepared jobs calls receipts} :
+    match bindReceipts prepared (.standalone deployment) jobs calls receipts with
+    | .error e => ∀ tx label input, e ≠ .localSignatureInvalid tx label input
+    | .ok bound => ∀ call native rev, BoundReceipt.signature call native rev ∈ bound →
+        native = none ∧ call ∈ calls := by
+  induction jobs generalizing calls receipts with
+  | nil => cases calls <;> cases receipts <;> simp [bindReceipts]
+  | cons job jobs ih =>
+    by_cases signed : job.kind = .joinSplitSignature
+    · cases calls with
+      | nil => simp [bindReceipts, signed, throw, throwThe]
+      | cons call calls =>
+        by_cases same : call.job = job
+        · by_cases revision : call.input.revision = signatureRevision prepared.era
+          · cases tail : bindReceipts prepared (.standalone deployment) jobs calls receipts with
+            | error error =>
+              have earlier := ih (calls := calls) (receipts := receipts)
+              rw [tail] at earlier
+              simpa [bindReceipts, signed, same, revision, tail, Except.map] using earlier
+            | ok bound =>
+              have earlier := ih (calls := calls) (receipts := receipts)
+              rw [tail] at earlier
+              simp only [bindReceipts, signed, same, revision, ↓reduceDIte, ↓reduceIte, Except.map, tail, List.mem_cons]
+              intro current native rev mem
+              rcases mem with eq | mem
+              · cases eq
+                exact ⟨rfl,.inl rfl⟩
+              · obtain ⟨rfl,atCalls⟩ := earlier current native rev mem
+                exact ⟨rfl,.inr atCalls⟩
+          · simp [bindReceipts, signed, same, revision, throw, throwThe]
+        · simp [bindReceipts, signed, same, throw, throwThe, bind, Except.bind]
+    · cases receipts with
+      | nil => simp [bindReceipts, signed, throw, throwThe]
+      | cons receipt receipts =>
+        by_cases unsigned : receipt.sproutSignature = none
+        · cases yes : successfulReceiptFor prepared job receipt with
+          | false =>
+            by_cases stopped : (receipts.isEmpty && failedReceiptFor job receipt) = true <;>
+              simp [bindReceipts, signed, unsigned, yes, stopped, throw, throwThe, pure]
+          | true =>
+            have rest := ih (calls := calls) (receipts := receipts)
+            cases tail : bindReceipts prepared (.standalone deployment) jobs calls receipts <;>
+              simpa [bindReceipts, signed, unsigned, yes, tail, Except.map] using rest
+        · simp [bindReceipts, signed, unsigned, throw, throwThe]
+
+open JoinSplitPlan LocalOriginalFailuresJoinSplit in
+private def signaturePrefix (deployment : Deployment) (era : Zcash.Upgrades.Historical.Era) :
+    BoundReceipt era → Prop
+  | .other .. => True
+  | .signature auth native _ => native = none ∧ SignatureValid deployment era auth
+
+open Zcash.Primitives Zcash.Primitives.Historical JoinSplitPlan LocalOriginalFailuresJoinSplit in
+private theorem first_invalid_signature {deployment era tx label input}
+    (rows : List (BoundReceipt era))
+    (bound : ∀ call native rev, BoundReceipt.signature call native rev ∈ rows → native = none)
+    (failed : rows.findSome? (BoundReceipt.signatureError Ed25519Adapter.verify deployment era) =
+      some (.localSignatureInvalid tx label input)) :
+    ∃ before after call rev, rows = before ++ .signature call none rev :: after ∧
+      (∀ row ∈ before, signaturePrefix deployment era row) ∧
+      deployment.supports era = true ∧ ¬ SignatureValid deployment era call ∧
+      JoinSplitPlan.Error.localSignatureInvalid tx label input =
+        .localSignatureInvalid call.job.txIndex (deployment.adapter era).label call.input := by
+  induction rows with
+  | nil => cases failed
+  | cons head tail ih =>
+    have later (passed : BoundReceipt.signatureError Ed25519Adapter.verify deployment era head = none)
+        (positive : signaturePrefix deployment era head) :
+        ∃ before after call rev, head :: tail = before ++ .signature call none rev :: after ∧
+          (∀ row ∈ before, signaturePrefix deployment era row) ∧
+          deployment.supports era = true ∧ ¬ SignatureValid deployment era call ∧
+          JoinSplitPlan.Error.localSignatureInvalid tx label input =
+            .localSignatureInvalid call.job.txIndex (deployment.adapter era).label call.input := by
+      obtain ⟨before,after,call,rev,ordered,earlier,rest⟩ :=
+        ih (fun c n r h => bound c n r (List.mem_cons_of_mem _ h))
+          (by simpa only [List.findSome?,passed] using failed)
+      exact ⟨head :: before,after,call,rev,congrArg (head :: ·) ordered,
+        fun row mem => (List.mem_cons.mp mem).elim (fun eq => eq ▸ positive) (earlier row),rest⟩
+    cases head with
+    | other => exact later rfl trivial
+    | signature call native rev =>
+      have noNative := bound call native rev List.mem_cons_self
+      subst native
+      cases support : deployment.supports era with
+      | false => simp [List.findSome?, BoundReceipt.signatureError, support] at failed
+      | true =>
+        cases checked : (deployment.adapter era).verify call.input with
+        | true =>
+          simpa only [support] using later (by simp [BoundReceipt.signatureError, support, checked])
+            ⟨rfl,(Ed25519Adapter.verify_eq_true_iff _ _).mp checked⟩
+        | false =>
+          have same : JoinSplitPlan.Error.localSignatureInvalid tx label input =
+              .localSignatureInvalid call.job.txIndex (deployment.adapter era).label call.input := by
+            simpa [List.findSome?, BoundReceipt.signatureError, support, checked] using failed.symm
+          exact ⟨[],tail,call,rev,rfl,by simp,rfl,
+            fun valid => Bool.noConfusion (checked.symm.trans ((Ed25519Adapter.verify_eq_true_iff _ _).mpr valid)),same⟩
+
+open Zcash.Primitives Zcash.Primitives.Historical JoinSplitPlan LocalOriginalFailuresJoinSplit in
+/-- The selected JoinSplit signature is attached to the original indexed
+transaction, key and signature spans, and the independent signing digest. -/
+def OriginalJoinSplitSignature (sdk : Deployment) (scope : MixedBlockValidation.Prepared)
+    (raw : ByteArray) (reason : JoinSplitPlan.Error) : Prop :=
+  ∃ jobs proofs call, ∃ view : JoinSplitPlan.TransactionView, SignatureFailure sdk scope jobs proofs call ∧
+    scope.commitments.projection.view.transactions[call.job.txIndex]? = some view.supported ∧
+    view.authorization = some call.authorization ∧
+    call.input.key = call.authorization.publicKey.extract raw ∧
+    call.input.signature = call.authorization.signature.extract raw ∧
+    SigningSource Sha256.hash Blake2b256.hash scope.prepared.era view call.input.message ∧
+    reason = .localSignatureInvalid call.job.txIndex (sdk.adapter scope.prepared.era).label call.input
+
+open Zcash.Primitives Zcash.Primitives.Historical JoinSplitPlan LocalOriginalFailuresJoinSplit in
+private theorem originalJoinSplitSignature_of_error {sdk parent source scope proofs jobs tx label input}
+    (prep : LocalSource.Preparation parent source scope)
+    (actual : MixedBlockValidation.localSignatureReceipts (.standalone sdk) scope proofs jobs =
+      .error (.joinSplitInputs (.localSignatureInvalid tx label input))) :
+    OriginalJoinSplitSignature sdk scope source.raw (.localSignatureInvalid tx label input) := by
+  obtain ⟨inventory,planned⟩ := plan_completeWith Sha256.hash Blake2b256.hash scope.prepared prep.original.commitments.projection
+  have fromBinding := signature_binding (deployment := sdk) (prepared := scope.prepared)
+    (jobs := jobs) (calls := inventory.map TransactionCalls.authorization) (receipts := proofs)
+  have normalized : JoinSplitPlan.normalizeSignatures Ed25519Adapter.verify (.standalone sdk)
+      scope.prepared scope.commitments.projection proofs jobs = .error (.localSignatureInvalid tx label input) := by
+    unfold MixedBlockValidation.localSignatureReceipts at actual
+    cases checked : JoinSplitPlan.normalizeSignatures Ed25519Adapter.verify (.standalone sdk)
+        scope.prepared scope.commitments.projection proofs jobs with
+    | ok rows => simp [checked,Except.mapError] at actual
+    | error reason =>
+      have same : reason = .localSignatureInvalid tx label input := by simpa [checked,Except.mapError] using actual
+      rw [same]
+  unfold normalizeSignatures at normalized
+  rw [authorizations_of_plan planned] at normalized
+  cases associated : bindReceipts scope.prepared (.standalone sdk) jobs
+      (inventory.map TransactionCalls.authorization) proofs with
+  | error e =>
+    rw [associated] at fromBinding
+    have eq : e = .localSignatureInvalid tx label input := by simpa [associated, bind, Except.bind] using normalized
+    exact (fromBinding tx label input eq).elim
+  | ok rows =>
+    rw [associated] at fromBinding
+    let check := BoundReceipt.signatureError Ed25519Adapter.verify sdk scope.prepared.era
+    have failed : rows.findSome? check = some (.localSignatureInvalid tx label input) := by
+      cases verdict : rows.findSome? check with
+      | none => simp [associated, check, verdict, bind, Except.bind, pure, Except.pure,
+          LocalSignatureMode.deployment] at normalized
+      | some e => simpa [associated, check, verdict, bind, Except.bind, throw, throwThe,
+          MonadExceptOf.throw, LocalSignatureMode.deployment] using normalized
+    obtain ⟨before,after,call,rev,ordered,earlier,support,invalid,eq⟩ :=
+      first_invalid_signature rows (fun c n r h => (fromBinding c n r h).1) failed
+    have member := (fromBinding call none rev (by rw [ordered]; simp)).2
+    obtain ⟨transaction,listed,atCall⟩ := List.mem_map.mp member
+    subst call
+    obtain ⟨view,pos,auth,key,sig,message⟩ := authorization_source prep.original.commitments.projection planned listed
+    refine ⟨jobs,proofs,transaction.authorization,view,?_,pos,auth,key,sig,message,eq⟩
+    exact ⟨inventory,before,after,rev,planned,⟨transaction,listed,rfl⟩,support,
+      associated.trans (congrArg Except.ok ordered),fun row mem => by
+        cases row <;> exact earlier _ mem,invalid⟩
+
+/-- Independent representations for any prepared original on this input.
+No authorization gate, verifier result or negative rule is selected. -/
+def ActionReadbackDomain (parent : State) (input : Input) : Prop :=
+  ∀ scope, LocalSource.Preparation parent input scope → LocalOriginalFailuresAction.Domain scope input.raw
+
+/-- The state and JoinSplit signature families covered by the original
+authorizer source readback. The remaining authorizer diagnostics are
+not certified by this relation. -/
+inductive OriginalAuthorizerCause (sdk : Deployment) (p : Providers)
+    (scope : MixedBlockValidation.Prepared) (raw : ByteArray) : Failure → Prop where
+  | commitment : LocalSource.StateCommitmentFailure ⟨p.state,p.receiptMode,scope⟩ →
+      OriginalAuthorizerCause sdk p scope raw (.prepare .headerCommitment)
+  | joinSplitSignature {reason} : OriginalJoinSplitSignature sdk scope raw reason →
+      OriginalAuthorizerCause sdk p scope raw (.finish (.joinSplitInputs reason))
+
+/-- The actual selected gate, with independent original-source negatives
+for Action preauthorization and the covered state/JoinSplit authorizer
+families. The structural branches do not certify a failed source rule. -/
+inductive PreparedRejectionReadback (sdk : Deployment) (p : Providers)
+    (scope : MixedBlockValidation.Prepared) (raw : ByteArray) : Failure → Prop where
+  | action {error} : LocalOriginalFailuresAction.Failure scope error →
+      LocalOriginalFailuresAction.OriginalOccurrence scope raw error →
+      PreparedRejectionReadback sdk p scope raw (.localAction error)
+  | authorizer {f} : OriginalAuthorizerCause sdk p scope raw f →
+      PreparedRejectionReadback sdk p scope raw f
+  | otherAuthorizer {f} : LocalSource.AuthorizerStop p scope [] f →
+      PreparedRejectionReadback sdk p scope raw f
+  | sprout {error} : MixedBlockValidation.prepareSprout scope = .error error →
+      PreparedRejectionReadback sdk p scope raw (.finish error)
+  | script : PreparedRejectionReadback sdk p scope raw (.finish (.scriptExecution .association))
+  | finish {calls s result f} : LocalSource.FinishStop p calls s result f →
+      PreparedRejectionReadback sdk p scope raw f
+
+private theorem preparedRejection_of_dispatch {sdk p parent input scope f}
+    (selected : LocalSource.StartupSelection sdk p) (prep : LocalSource.Preparation parent input scope)
+    (era : sdk.supports scope.prepared.era = true) (fields : LocalOriginalFailuresAction.Domain scope input.raw)
+    (mapped : checkError 1 f = .rejected f) (reached : PreparedDispatchReadback p parent input scope f) :
+    PreparedRejectionReadback sdk p scope input.raw f := by
+  obtain ⟨c,s,_,dispatch⟩ := reached
+  cases dispatch with
+  | fault => cases mapped
+  | gate issued _ gate =>
+    cases gate with
+    | sprout failed => exact .sprout failed
+    | action _ failed =>
+      have source := originalAction_of_preauthorize selected prep fields failed
+      exact .action source (source.originalOccurrence prep.original.commitments.projection)
+    | script => exact .script
+    | finish _ _ _ _ _ stopped => exact .finish stopped
+    | authorize _ _ failed =>
+      have enabled : p.state.enabled = true := by rw [selected.startup.state]; rfl
+      have config : p.config.isNone = false := by simp [selected.startup.selected]
+      have owner : p.proofRoute.enabled = true := by rw [selected.proofRoute]; rfl
+      have eligible : p.checkEra scope = .ok () := by
+        simp [Providers.checkEra, selected.startup.selected, ExecutionConfig.supportsEra,
+          ExecutionConfig.deployment, era, pure, Except.pure]
+      have stopped := LocalSource.authorizerStop_of_return ⟨_,_,issued⟩ enabled config owner eligible
+        selected.startup.signatures failed
+      cases stopped with
+      | @state reason state =>
+        cases reason with
+        | commitment job reason =>
+          cases reason with
+          | mismatch => exact .authorizer (.commitment (LocalSource.StateCommitmentFailure.of_produce state))
+          | _ => exact .otherAuthorizer (.state state)
+        | _ => exact .otherAuthorizer (.state state)
+      | signature chosen signed =>
+        cases Option.some.inj (selected.startup.signatures.symm.trans chosen)
+        rename_i reason
+        cases reason with
+        | localSignatureInvalid => exact .authorizer (.joinSplitSignature (originalJoinSplitSignature_of_error prep signed))
+        | _ => exact .otherAuthorizer (.signature selected.startup.signatures signed)
+      | proof proved => exact .otherAuthorizer (.proof proved)
+      | residual produced proved signatures signed issued actual =>
+        exact .otherAuthorizer (.residual produced proved signatures signed issued actual)
+
+/-- Read the original gate of an observed public rejection without naming
+the failed rule or assuming that any rejecting gate returns an error.
+Operational errors are not inputs to this correspondence. -/
+theorem validate_rejection_original_source {memory sdk root h i s t x path era commitments error}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
+    (fields : ActionReadbackDomain path.state x.source)
+    (parent : ParentRead path.state x.source)
+    (host : DecisionDispatchHost memory s h i x path)
+    (positive : ∀ child (source : LocalSource.Allowed sdk path.state x.source child),
+      CheckHost memory s sdk h i x path child source)
+    (finalize : Finalize memory s h i (checkCommand x))
+    (actual : validate h x 1 s = .ok (.error (.rejected error)) t) :
+    (¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) ∧
+      ∃ j, LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 error ∧
+        ReachedDecisionFailure sdk i.provider path.state x.source commitments error ∧
+        ((∃ reason, error = .prepare reason ∧ LocalSource.PreparationConsensus reason ∧
+          MixedBlockValidation.prepareFromResult path.state commitments x.source.receivedAt = .error reason) ∨
+        ∃ scope, LocalSource.Preparation path.state x.source scope ∧
+          PreparedRejectionReadback sdk i.provider scope x.source.raw error) := by
+  obtain ⟨no,mapped,j,live,refusal,reached⟩ :=
+    validate_rejection_dispatch_mapped current received domain parent host positive finalize actual
+  refine ⟨no,j,live,refusal,reached,?_⟩
+  have readback {scope} (prep : LocalSource.Preparation path.state x.source scope)
+      (dispatch : PreparedDispatchReadback i.provider path.state x.source scope error) :
+      PreparedRejectionReadback sdk i.provider scope x.source.raw error := by
+    obtain ⟨selected⟩ := current.selection
+    have same := Option.some.inj (prep.original.admission.eraSelected.symm.trans domain.deployment.1)
+    exact preparedRejection_of_dispatch selected prep (same.symm ▸ domain.deployment.2.2)
+      (fields scope prep) mapped dispatch
+  cases reached with
+  | preparation semantic stopped => exact .inl ⟨_,rfl,semantic,stopped⟩
+  | late prep _ dispatch | otherPrepared prep _ dispatch => exact .inr ⟨_,prep,readback prep dispatch⟩
 
 end Zcash.Validator.Historical.Proofs

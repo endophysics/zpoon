@@ -1,3 +1,4 @@
+import Zcash.Validator.Historical.Lifecycle
 import Zcash.Validator.Historical.SelectionSteps
 
 namespace Zcash.Validator.Historical.Proofs
@@ -48,6 +49,27 @@ theorem RankCoordinates.ofRewound {sdk root i j target path result h} (before : 
 theorem RankCoordinates.ofConfigured {i j limits} (before : RankCoordinates i)
     (configured : ConfiguredAt i j limits) : RankCoordinates j :=
   ⟨configured.activeRank before.active,configured.prefixRanks before.prefixes⟩
+
+/-- `current` can be used as the next parent without a second rank lookup.
+The active replay and the registry path agree on original sources; checked
+source determinism supplies their state equality, not journal equality. -/
+theorem CurrentAt.atActiveRank {memory sdk root h i s value} (here : CurrentAt h i value)
+    (live : LiveAt memory sdk root h i s) (active : ActiveRank i) :
+    ∃ path, RetainedAt h i value path ∧ Selection.Matches i.book.current.active path := by
+  obtain ⟨path,hit,matched⟩ := active
+  obtain ⟨selected⟩ := live.selection
+  have state := live.registry.active.state_eq selected (live.registry.tips _ (findTip_member hit)) matched.1
+  exact ⟨path,here.retained hit matched.1 state,matched⟩
+
+theorem current_retained_complete {memory sdk root h i s} (live : LiveAt memory sdk root h i s)
+    (active : ActiveRank i) :
+    At (current h) s (fun out t => ∃ value path,
+      out = .ok value ∧ CurrentAt h i value ∧ RetainedAt h i value path ∧
+      Selection.Matches i.book.current.active path ∧ LiveAt memory sdk root h i t) := by
+  refine (current_complete live).weaken ?_
+  rintro _ _ ⟨value,rfl,here,after⟩
+  obtain ⟨path,known,matched⟩ := here.atActiveRank after active
+  exact ⟨value,path,rfl,here,known,matched,after⟩
 
 /-- Read the active rank's retained capability. Unlike `current`, this
 returns the retained journal when replay changed the active journal. -/

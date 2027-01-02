@@ -556,6 +556,24 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       Supply memory sdk s (.live root h i) (install h ticket (some n))
         (fun out next _ => ∃ result j,
           out = .ok result ∧ next = .live root h j ∧ QuotaRowDeniedAt i j winner n result)
+  | install_quota_decision_denied {root h i ticket winner n}
+      (nomination : NominatedAt h i ticket winner)
+      (short : n < (Selection.replacement i.book winner).length)
+      (host : ∀ registry : Registry sdk root i,
+          QuotaDecisionDeniedHost memory s sdk root h i winner n registry nomination.chosen)
+      (finalize : Finalize memory s h i (quotaDecisionDeniedCommand i winner n)) :
+      Supply memory sdk s (.live root h i) (install h ticket (some n))
+        (fun out next _ => ∃ result j,
+          out = .ok result ∧ next = .live root h j ∧ QuotaDecisionDeniedAt i j winner n result)
+  | install_tree_job_interrupted {root h i ticket winner n allowance writes}
+      (nomination : NominatedAt h i ticket winner)
+      (short : n < (Selection.replacement i.book winner).length) (room : n < allowance)
+      (host : ∀ registry : Registry sdk root i,
+          TreeJobInterruptedHost memory s sdk root h i winner n allowance writes registry nomination.chosen)
+      (finalize : Finalize memory s h i (treeJobInterruptedCommand i winner allowance)) :
+      Supply memory sdk s (.live root h i) (install h ticket (some allowance))
+        (fun out next _ => ∃ result j,
+          out = .ok result ∧ next = .live root h j ∧ TreeJobInterruptedAt i j winner n allowance writes result)
   | install_interrupted {root h i ticket winner stop}
       (nomination : NominatedAt h i ticket winner)
       (short : stop.ordinal < (Selection.replacement i.book winner).length)
@@ -965,6 +983,15 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     exact ⟨.live root h j,⟨result,j,p0,rfl,p2⟩,cert⟩
   | @install_quota_row_denied root h i ticket winner n nomination short host finalize =>
     refine (Proofs.install_quota_row_denied owned nomination short (host (LiveAt.registry owned)) finalize).weaken ?_
+    rintro _ _ ⟨result,j,ret,cert,info⟩
+    exact ⟨.live root h j,⟨result,j,ret,rfl,info⟩,cert⟩
+  | @install_quota_decision_denied root h i ticket winner n nomination short host finalize =>
+    refine (Proofs.install_quota_decision_denied owned nomination short (host (LiveAt.registry owned)) finalize).weaken ?_
+    rintro _ _ ⟨result,j,ret,cert,info⟩
+    exact ⟨.live root h j,⟨result,j,ret,rfl,info⟩,cert⟩
+  | @install_tree_job_interrupted root h i ticket winner n allowance writes nomination short room host finalize =>
+    refine (Proofs.install_tree_job_interrupted owned nomination short room
+      (host (LiveAt.registry owned)) finalize).weaken ?_
     rintro _ _ ⟨result,j,ret,cert,info⟩
     exact ⟨.live root h j,⟨result,j,ret,rfl,info⟩,cert⟩
   | @install_interrupted root h i ticket winner stop nomination short host finalize =>

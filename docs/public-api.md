@@ -238,7 +238,12 @@ consumer reopens a cut, probes the old handle, then observes the fresh one.
 A refused non-ancestor rewind preserves both the saved selection and ticket
 counter. `NominatedAt.ofUnchangedSelection` lets the same ticket install a
 winner. If saving the quota row fails, `install_quota_row_denied` reports
-mandatory storage failure and retires the ticket instead. With healthy replay
+mandatory storage failure and retires the ticket instead.
+`install_quota_decision_denied` separates a later failure to seal the
+decision after the quota row was acknowledged. `install_tree_job_interrupted`
+distinguishes checker quota during replay from either failed write.
+`current_retained_complete` lets the same handle receive against `current`
+directly after replay, even when the issuance journals differ. With healthy replay
 and storage, `install_torn_complete` derives incomplete delivery from a
 returning torn sink and keeps the committed state for `observe` and `current`.
 See [command effects](historical-validation.md#typed-local-command-effects).

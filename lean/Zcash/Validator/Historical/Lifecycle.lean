@@ -58,13 +58,15 @@ theorem current_complete {memory sdk root h i s} (liveAt : LiveAt memory sdk roo
   · rintro out t ⟨⟨value,result,capability⟩,kept⟩
     exact ⟨value,result,capability,kept⟩
 
-/-- The current capability can serve as a retained parent whenever the
-represented active rank is present in the registry. -/
-theorem CurrentAt.retained {h i value} (current : CurrentAt h i value)
-    (registered : Selection.findTip i.book i.rank = some ⟨i.rank,i.book.current.active⟩) :
-    RetainedAt h i value i.book.current.active := by
-  refine (sessionPrivate% RetainedAt.mk) current.owner ?_ current.state current.source ?_
+/-- A retained rank can carry a different issuance journal. Only the
+original inputs, state and rank on this owner determine its capability. -/
+theorem CurrentAt.retained {h i value path} (current : CurrentAt h i value)
+    (registered : Selection.findTip i.book i.rank = some ⟨i.rank,path⟩)
+    (originals : Selection.originals i.book.current.active = Selection.originals path)
+    (state : i.state = path.state) : RetainedAt h i value path := by
+  refine (sessionPrivate% RetainedAt.mk) current.owner ?_ (current.state.trans state) (current.source.trans ?_) ?_
   · simpa only [current.rank] using registered
+  · simpa [Selection.originals] using congrArg List.getLast? originals
   · simpa only [current.rank] using current.parent
 
 theorem retained_absent {memory sdk root h i s rank} (liveAt : LiveAt memory sdk root h i s)
