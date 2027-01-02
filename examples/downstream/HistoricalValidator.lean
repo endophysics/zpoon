@@ -344,10 +344,104 @@ theorem rewindNonAncestor_observed {memory sdk root h i s target path}
         result.committed = false ∧ j.book = i.book ∧ LiveAt memory sdk root h j t) := by
   unfold rewindAndObserve
   apply (rewind_refused current targetAt (.nonAncestor allowedIncumbent allowedTarget notAncestor) flag finalize).bind
-  rintro _ u ⟨result,j,rfl,ready,run,_,commit,reason,_,_,_⟩
+  rintro _ u ⟨result,j,rfl,ready,run,_,_,commit,reason,_,_,_⟩
   apply (observe_complete ready).bind
   rintro _ _ ⟨rfl,after⟩
   exact At.pure ⟨result,j,rfl,reason,commit,congrArg SelectionProbe.Session.book run,after⟩
+
+private def refuseAndInstall (h : Handle) (target : Retained) (ticket : Ticket) :
+    IO (Except Error Publication × Except Error Publication) := do
+  let refused ← rewind h target
+  let installed ← install h ticket
+  return (refused, installed)
+
+/-- The outstanding public ticket survives a denied rewind. The second
+command uses that ticket, not a reconstruction or a new nomination. -/
+theorem rewindNonAncestor_then_install {memory sdk root h i s target path ticket winner}
+    (live : LiveAt memory sdk root h i s) (targetAt : RetainedAt h i target path)
+    (picked : NominatedAt h i ticket winner)
+    (incumbent : Selection.assess i.book.limits i.book.current.active i.book.current.active = .checked)
+    (eligible : Selection.assess i.book.limits i.book.current.active path = .checked)
+    (different : Selection.cut i.book.current.active path ≠ path.records.length)
+    (flag : FlagRead memory s h i (.rewind target.rank))
+    (finalize : Finalize memory s h i (.rewind target.rank))
+    (service : ∀ j u (ready : LiveAt memory sdk root h j u) (same : NominatedAt h j ticket winner),
+      PublishHost memory u sdk root h j winner ready.registry same.chosen ∧
+      Finalize memory u h j (publicationCommand j winner)) :
+    At (refuseAndInstall h target ticket) s (fun a t => ∃ denied result j k,
+      a = (.ok denied,.ok result) ∧ denied.refusal = some (.selection .wrongContext) ∧
+      denied.committed = false ∧ NominatedAt h j ticket winner ∧ InstalledAt j k winner result ∧
+      LiveAt memory sdk root h k t) := by
+  unfold refuseAndInstall
+  apply (rewind_refused live targetAt (.nonAncestor incumbent eligible different) flag finalize).bind
+  rintro _ u ⟨denied,j,rfl,ready,run,_,issued,notCommitted,reason,_⟩
+  have same := picked.ofUnchangedSelection run issued
+  obtain ⟨host,finish⟩ := service j u ready same
+  apply (install_complete ready same host finish).bind
+  rintro _ _ ⟨result,k,rfl,installed,proof,_⟩
+  exact At.pure ⟨denied,result,j,k,rfl,reason,notCommitted,same,proof,installed⟩
+
+private def deniedZeroAndObserve (h : Handle) (ticket : Ticket) :
+    IO (Except Error Publication × Except Error Publication × Except Error Observation) := do
+  let denied ← install h ticket (some 0)
+  let stale ← install h ticket
+  let seen ← observe h
+  return (denied,stale,seen)
+
+/-- The mandatory row records even a zero-budget stop. Denying it withholds
+publication, retires the ticket and leaves an observable live incumbent. -/
+theorem deniedZeroInstall_then_observe {memory sdk root h i s ticket winner}
+    (live : LiveAt memory sdk root h i s) (picked : NominatedAt h i ticket winner)
+    (nonempty : 0 < (Selection.replacement i.book winner).length)
+    (host : ∀ registry : Registry sdk root i,
+      QuotaRowDeniedHost memory s sdk root h i winner 0 registry picked.chosen)
+    (finish : Finalize memory s h i (quotaRowDeniedCommand i winner 0)) :
+    At (deniedZeroAndObserve h ticket) s (fun a t => ∃ final,
+      (∃ result j, final = Session.Owner.live root h j ∧
+        a = (.ok result,.error .stale,.ok result.installed) ∧ QuotaRowDeniedAt i j winner 0 result) ∧
+      Session.Owns memory sdk final t ∧
+      Session.Trace memory sdk (.live root h i) s (deniedZeroAndObserve h ticket) a final t) := by
+  refine Session.Ready.run (owner := .live root h i) ?_ live
+  unfold deniedZeroAndObserve
+  refine .step (.install_quota_row_denied picked nonempty host finish) ?_
+  rintro _ _ _ _ ⟨result,j,rfl,rfl,withheld⟩ _
+  refine .step (.install_stale_without_nomination withheld.noTicket ticket none) ?_
+  rintro _ _ _ _ ⟨rfl,rfl⟩ _
+  refine .step .observe_complete ?_
+  rintro _ _ _ _ ⟨rfl,rfl⟩ _
+  exact .done ⟨result,j,rfl,by rw [withheld.observation],withheld⟩
+
+private def installAndRead (h : Handle) (ticket : Ticket) :
+    IO (Except Error Publication × Except Error Observation × Except Error Retained) := do
+  let posted ← install h ticket
+  let seen ← observe h
+  let active ← current h
+  return (posted,seen,active)
+
+/-- The modeled torn sink fixes the delivery flag and both diagnostics.
+Neither read needs a fresh install or an assumed publication result. -/
+theorem tornInstall_then_read {memory sdk root h i s ticket winner sink}
+    (live : LiveAt memory sdk root h i s) (picked : NominatedAt h i ticket winner)
+    (host : ∀ registry : Registry sdk root i,
+      PublishHost memory s sdk root h i winner registry picked.chosen)
+    (configured : i.sink = some sink)
+    (output : TornOutputHost memory s h i (publicationCommand i winner) sink) :
+    At (installAndRead h ticket) s (fun a t => ∃ final,
+      (∃ result j active, final = Session.Owner.live root h j ∧
+        a = (.ok result,.ok result.installed,.ok active) ∧ TornInstalledAt i j winner result ∧
+        CurrentAt h j active ∧ active.state = result.installed.state) ∧
+      Session.Owns memory sdk final t ∧
+      Session.Trace memory sdk (.live root h i) s (installAndRead h ticket) a final t) := by
+  refine Session.Ready.run (owner := .live root h i) ?_ live
+  unfold installAndRead
+  refine .step (.install_torn picked host configured output) ?_
+  rintro _ _ _ _ ⟨result,j,rfl,rfl,torn,_⟩ _
+  refine .step .observe_complete ?_
+  rintro _ _ _ _ ⟨rfl,rfl⟩ _
+  refine .step .current_complete ?_
+  rintro _ _ _ _ ⟨active,rfl,here,rfl⟩ _
+  exact .done ⟨result,j,active,rfl,by rw [torn.installed.observation],torn,here,
+    here.state.trans torn.installed.installedState.symm⟩
 
 private def moveAndTryOld (h : Handle) (previous : Retained) : IO (Except Error (Handle × Except Error Publication)) := do
   match ← checkpoint h with

@@ -171,7 +171,13 @@ For the wider original decision frame, `DecisionDomainReadback` gives
 Under parent readback and reached execution and capacity conditions, no
 allowed successor forces an actual error, including for a prepared block
 within the sigops limit. Only the classified cases imply a particular
-semantic reason. [HistoricalRejection](../examples/downstream/HistoricalRejection.lean)
+semantic reason. `validate_prepared_no_allowed_dispatch` recovers the reached
+checker gate or caught IO exception. With the earlier source and authorization
+prefix, ordinary sigops, old-header finalization supply and reached services,
+`validate_prepared_ordinary_no_allowed` instead derives a commitment, funding
+or amount rejection. `validate_ordinary_finalization_rejection_source` reads
+back the cause and excludes an allowed successor under additional positive
+service. [HistoricalRejection](../examples/downstream/HistoricalRejection.lean)
 checks the old-history commitment failure followed by a healthy check
 at the same retained parent.
 
@@ -229,6 +235,12 @@ checks a quota retry, a denied write and retry, and stale use after a new
 notice. `Session.FramedReady` additionally keeps previously spent handles
 and cuts across subsequent commands, subject to primitive frame laws. The
 consumer reopens a cut, probes the old handle, then observes the fresh one.
+A refused non-ancestor rewind preserves both the saved selection and ticket
+counter. `NominatedAt.ofUnchangedSelection` lets the same ticket install a
+winner. If saving the quota row fails, `install_quota_row_denied` reports
+mandatory storage failure and retires the ticket instead. With healthy replay
+and storage, `install_torn_complete` derives incomplete delivery from a
+returning torn sink and keeps the committed state for `observe` and `current`.
 See [command effects](historical-validation.md#typed-local-command-effects).
 
 `Zcash.Validator.Historical.MonetaryPublication` provides
@@ -244,7 +256,11 @@ and concrete tree and nullifier operations. `ReplaySproutReturns` designates a
 raw assignment by published path and original call. Its knowledge law binds
 that same assignment to the certified R1CS and public ports when the local
 equation holds. `ReplaySproutKnowledge` alone establishes existence, not
-identity with a designated extractor output. Sapling extraction and binding
+identity with a designated extractor output. The
+[active and streamed client](../examples/downstream/ActiveSproutMonetary.lean)
+uses the same `certifiedSproutExtract` adapter. The monetary client checks
+that nonempty common-prefix openings survive a divergent winner and that
+the replacement uses its own designated returns. Sapling extraction and binding
 are required only at indexed sites of the successful local inventory.
 Knowledge, producer correspondence, event exclusions and private origin
 laws remain hypotheses.

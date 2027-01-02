@@ -166,6 +166,22 @@ def main (args : List String) : IO Unit := do
   require (!failed.committed && failed.progress == 1 && failed.installed.state.tip == root.state.tip &&
     failed.installed.generation > before.generation && failed.delivery == .complete) "private suffix escaped"
   let .error .stale ← install old key | throw (IO.userError "spent ticket")
+  if sessionOnly then
+    let zero ← expect "nominate before denied quota" (nominate old)
+    let pre ← expect "observe before denied quota" (observe old)
+    IO.FS.rename spool unavailable
+    let stop ←
+      try expect "deny mandatory quota row" (install old zero (some 0))
+      finally IO.FS.rename unavailable spool
+    let some (.operational .spool _) := stop.refusal | throw (IO.userError "quota masked denied installation row")
+    let .error .stale ← install old zero | throw (IO.userError "quota-row failure retained ticket")
+    let seen ← expect "observe withheld quota" (observe old)
+    require (!stop.committed && stop.progress == 0 && stop.installed.state.tip == root.state.tip &&
+      seen.generation == pre.generation + 1 && seen.generation == stop.installed.generation &&
+      seen.revision == pre.revision && seen.rank == pre.rank && seen.state.tip == pre.state.tip &&
+      seen.last.any fun d => !d.committed && d.generation == seen.generation && d.progress == 0)
+      "denied installation quota changed selection or reported wrong progress"
+    IO.println "denied zero-budget install row withheld; ticket spent and incumbent retained"
   let denied ← expect "nominate before mandatory spool failure" (nominate old)
   IO.FS.rename spool unavailable
   let notSaved ←
@@ -180,6 +196,12 @@ def main (args : List String) : IO Unit := do
     still.last.any (fun d => !d.committed && d.generation == still.generation)) "spool refusal lost or installed state"
   let .error .stale ← install old denied | throw (IO.userError "spool-refused ticket reused")
   let next ← expect "renominate" (nominate old)
+  if sessionOnly then
+    let refused ← expect "rewind to checked non-ancestor" (rewind old b)
+    let some (.selection .wrongContext) := refused.refusal | throw (IO.userError "wrong non-ancestor result")
+    require (!refused.committed && refused.progress == 0 && refused.installed.generation == still.generation &&
+      refused.installed.revision == still.revision && refused.installed.state.tip == root.state.tip)
+      "refused non-ancestor rewind changed the book"
   if let some file ← capture.get then file.flush
   capture.set none
   fail.set true
@@ -192,6 +214,10 @@ def main (args : List String) : IO Unit := do
     published.last.any (fun d => d.committed && d.operation == some "workPublish" &&
       d.progress == out.progress && d.delivery == .incomplete &&
       published.incomplete.any (fun missing => missing.invocation == d.invocation))) "torn delivery changed observation"
+  if sessionOnly then
+    let active ← expect "current after torn delivery" (current old)
+    require (active.rank == b.rank && active.state.tip == b.state.tip) "torn report lost current rank"
+    IO.println "non-ancestor refused; same ticket committed despite torn output; observe and current agree"
   let .error .stale ← install old next | throw (IO.userError "torn delivery allowed stale replay")
   fail.set false
   let cut ← expect "checkpoint" (checkpoint old)

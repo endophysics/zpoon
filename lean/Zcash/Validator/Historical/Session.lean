@@ -529,6 +529,16 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
           next = .live root h j ∧ InstalledAt i j winner result ∧
           j.book.tips = i.book.tips ∧
           j.book.notices = i.book.notices)
+  | install_torn {root h i ticket winner sink}
+      (nomination : NominatedAt h i ticket winner)
+      (host : ∀ registry : Registry sdk root i,
+          PublishHost memory s sdk root h i winner registry nomination.chosen)
+      (configured : i.sink = some sink)
+      (output : TornOutputHost memory s h i (publicationCommand i winner) sink) :
+      Supply memory sdk s (.live root h i) (install h ticket)
+        (fun out next _ => ∃ result j,
+          out = .ok result ∧ next = .live root h j ∧ TornInstalledAt i j winner result ∧
+          j.book.tips = i.book.tips ∧ j.book.notices = i.book.notices)
   | install_spool_denied {root h i ticket winner}
       (nomination : NominatedAt h i ticket winner)
       (host : ∀ registry : Registry sdk root i,
@@ -537,6 +547,15 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       Supply memory sdk s (.live root h i) (install h ticket)
         (fun out next _ => ∃ result j,
           out = .ok result ∧ next = .live root h j ∧ WithheldAt i j winner result)
+  | install_quota_row_denied {root h i ticket winner n}
+      (nomination : NominatedAt h i ticket winner)
+      (short : n < (Selection.replacement i.book winner).length)
+      (host : ∀ registry : Registry sdk root i,
+          QuotaRowDeniedHost memory s sdk root h i winner n registry nomination.chosen)
+      (finalize : Finalize memory s h i (quotaRowDeniedCommand i winner n)) :
+      Supply memory sdk s (.live root h i) (install h ticket (some n))
+        (fun out next _ => ∃ result j,
+          out = .ok result ∧ next = .live root h j ∧ QuotaRowDeniedAt i j winner n result)
   | install_interrupted {root h i ticket winner stop}
       (nomination : NominatedAt h i ticket winner)
       (short : stop.ordinal < (Selection.replacement i.book winner).length)
@@ -581,7 +600,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
         (fun out next _ => ∃ result j,
           out = .ok result ∧
           next = .live root h j ∧ j.run = i.run ∧
-          j.rank = i.rank ∧ result.committed = false ∧ result.refusal = some (refusal status) ∧ result.progress = 0 ∧
+          j.rank = i.rank ∧ j.nomination = i.nomination ∧ result.committed = false ∧
+          result.refusal = some (refusal status) ∧ result.progress = 0 ∧
           result.installed = j.observation ∧
           ReportedAt i j (.rewind target.rank) false 0 result.delivery)
   | rewind_spool_denied {root h i target path}
@@ -935,10 +955,18 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     refine (Proofs.install_complete owned nomination (host (LiveAt.registry owned)) finalize).weaken ?_
     rintro _ _ ⟨result,j,p0,cert,p2,p3,p4⟩
     exact ⟨.live root h j,⟨result,j,p0,rfl,p2,p3,p4⟩,cert⟩
+  | @install_torn root h i ticket winner sink nomination host configured output =>
+    refine (Proofs.install_torn_complete owned nomination (host (LiveAt.registry owned)) configured output).weaken ?_
+    rintro _ _ ⟨result,j,ret,cert,info⟩
+    exact ⟨.live root h j,⟨result,j,ret,rfl,info⟩,cert⟩
   | @install_spool_denied root h i ticket winner nomination host finalize =>
     refine (Proofs.install_spool_denied owned nomination (host (LiveAt.registry owned)) finalize).weaken ?_
     rintro _ _ ⟨result,j,p0,cert,p2⟩
     exact ⟨.live root h j,⟨result,j,p0,rfl,p2⟩,cert⟩
+  | @install_quota_row_denied root h i ticket winner n nomination short host finalize =>
+    refine (Proofs.install_quota_row_denied owned nomination short (host (LiveAt.registry owned)) finalize).weaken ?_
+    rintro _ _ ⟨result,j,ret,cert,info⟩
+    exact ⟨.live root h j,⟨result,j,ret,rfl,info⟩,cert⟩
   | @install_interrupted root h i ticket winner stop nomination short host finalize =>
     refine (Proofs.install_interrupted owned nomination short (host (LiveAt.registry owned)) finalize).weaken ?_
     rintro _ _ ⟨result,j,p0,cert,p2⟩
@@ -961,8 +989,8 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     exact ⟨.live root h j,⟨j,result,rfl,p1,p2⟩,cert⟩
   | @rewind_refused root h i target path status targetAt denial flag finalize =>
     refine (Proofs.rewind_refused owned targetAt denial flag finalize).weaken ?_
-    rintro _ _ ⟨result,j,p0,cert,p2,p3,p4,p5,p6,p7,p8⟩
-    exact ⟨.live root h j,⟨result,j,p0,rfl,p2,p3,p4,p5,p6,p7,p8⟩,cert⟩
+    rintro _ _ ⟨result,j,ret,cert,info⟩
+    exact ⟨.live root h j,⟨result,j,ret,rfl,info⟩,cert⟩
   | @rewind_spool_denied root h i target path targetAt ready host finalize =>
     refine (Proofs.rewind_spool_denied owned targetAt ready host finalize).weaken ?_
     rintro _ _ ⟨j,result,cert,p1,p2,p3,p4,p5,p6,p7⟩

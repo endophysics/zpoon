@@ -1,6 +1,11 @@
 module
 
 public import Zcash.Runtime.Historical.LocalRefusalDispatch
+public import Zcash.Runtime.Historical.LocalCompletionSigops
+import all Zcash.Runtime.Historical.LocalCompletionSigops
+import all Zcash.Runtime.Historical.LocalCompletionAligned
+import all Zcash.Runtime.Historical.BranchAttemptReport
+import all Zcash.Validation.Historical.MixedBlockValidationExec
 import all Zcash.Chain.Historical.BranchExec
 import all Zcash.Validation.Historical.Ironwood.LocalFinish
 import all Zcash.Runtime.Historical.BranchRuntime
@@ -94,7 +99,277 @@ theorem completion_inspected {p fallback capture rounds noteJob rows live s reas
   · simp only [Bool.false_eq_true, ite_false]
     rfl
 
+namespace WorkerCompletion
+
+open Zcash.Primitives Zcash.Primitives.Historical
+
+set_option maxHeartbeats 1500000 in
+/-- Both final installer results, with the input history coordinate fixed
+by the source plans. This is not a second completion evaluator. -/
+theorem BeforeHistory.boundModel_install {p mode job noteJob scope rows sprout completed}
+    (prior : BeforeHistory p mode job noteJob scope rows sprout completed)
+    (source : HistoryBeforeInstall p scope prior.notes.selected prior.header.combined completed)
+    (abi : job < HistoryStaged.jobBound) :
+    boundModel p mode job noteJob scope rows (some sprout) =
+      ((acceptPrepared scope.prepared completed).mapError MixedBlockValidation.Error.completion).map
+        (fun after => ⟨⟨⟨scope,prior.header.combined⟩,rows,completed,after⟩,rfl⟩) := by
+  let finish (retained : Zcash.Commitments.History.Frontier) :=
+    (CheckedHistory.nextPlan (scope.prepared.before.height + 1) retained source.candidate).bind
+      (fun built => .done (CheckedHistory.install scope.prepared completed built))
+  let parent := source.retainedPlan.bind (fun retained => .done (finish retained))
+  let next := finish source.retained
+  have planned : CheckedHistory.planCompleted scope.prepared prior.notes.selected completed prior.header.combined =
+      .ok parent := by
+    simp [CheckedHistory.planCompleted, source.agreement, source.commitment, source.shape, source.old, source.leaf,
+      parent, finish, require, bind, Except.bind, pure, Except.pure, Except.mapError]
+  have first : Zcash.Commitments.History.Plan.eval p.blake parent = .ok next := by
+    change Zcash.Commitments.History.Plan.eval p.blake
+      (source.retainedPlan >>= fun retained => .done (finish retained)) = _
+    rw [Zcash.Commitments.History.Plan.eval_bind, source.oldEval]
+    rfl
+  have last : Zcash.Commitments.History.Plan.eval p.blake next =
+      .ok ((acceptPrepared scope.prepared completed).mapError CheckedHistory.Error.rejected) := by
+    change Zcash.Commitments.History.Plan.eval p.blake
+      (CheckedHistory.nextPlan (scope.prepared.before.height + 1) source.retained source.candidate >>=
+        fun built => .done (CheckedHistory.install scope.prepared completed built)) = _
+    rw [Zcash.Commitments.History.Plan.eval_bind, source.newEval]
+    change Except.ok (CheckedHistory.install _ _ _) = _
+    simp [CheckedHistory.install, source.shape, bind, Except.bind, Except.mapError]
+  have parentRun := HistoryStaged.run_ideal abi (source.parentGeometry parent planned)
+  have nextRun := HistoryStaged.run_ideal abi (source.nextGeometry parent next planned first)
+  rw [first] at parentRun
+  rw [last] at nextRun
+  have scheduled : MixedBlockValidation.planHistory prior.header prior.notes completed = .ok parent := by
+    simp [MixedBlockValidation.planHistory, prior.scopeBound, planned, Except.mapError]
+  have notePlan := prior.notesPlan
+  change MixedBlockValidation.planNotesFor mode scope rows = .ok prior.notes at notePlan
+  cases h : acceptPrepared scope.prepared completed <;>
+    simp [boundModel, MixedBlockValidation.finishBoundM, MixedBlockValidation.withHistoryPlanM,
+      MixedBlockValidation.checkModernForM, MixedBlockValidation.checkV4ForM, MixedBlockValidation.checkNoAttachment,
+      prior.modernAbsent, bind, ExceptT.bind, ExceptT.mk, ExceptT.run, ExceptT.bindCont, ExceptT.pure, pure,
+      prior.headerChecked, prior.saplingRun, notePlan, prior.modernRows, prior.script, prior.legacyRows,
+      prior.joins, prior.noteRun, prior.compare, prior.sproutSelected, scheduled, parentRun, nextRun, h,
+      Except.mapError, Except.map, MixedBlockValidation.historyFailure, mapId]
+
+/-- At the finalization seam the same primitive alignment also carries
+the successful installer result, without asking the host for it. -/
+theorem Turns.finishPreauthorizedAligned {live p calls job scope} {providers : Providers}
+    {token : Ironwood.Preauthorized providers.checkAction providers.actionMode scope}
+    {keys} (turns : Turns live live p calls providers.receiptMode job scope)
+    {ready : MixedBlockValidation.SproutReady scope}
+    (full : providers.actionMode = .fullLocal) (selected : providers.localSapling = some keys)
+    (mode : providers.actionMode.receiptMode providers.localSapling.isSome = providers.receiptMode)
+    (scriptOk : ScriptExecution.checkM (m := Id) (Blake2b256.Batch.ideal p.blake) job scope.commitments.projection
+      scope.prepared calls.receipts = .ok ())
+    (noRefusal : MixedBlockValidation.checkSproutRefusalFor providers.receiptMode scope calls.receipts = .ok ())
+    (accepted : ∃ checked, SaplingGroth16.checkLocal keys scope = .ok checked) :
+    ∃ (finish : Except Ironwood.FinishError (Ironwood.Finished providers.checkAction)),
+      Aligned live (Ironwood.finishPreauthorizedM providers.checkAction providers.actionMode providers.localSapling
+        calls.blake calls.history calls.note calls.sapling job calls.noteJob scope token calls.receipts (some ready)) finish ∧
+      (∀ error, boundModel p providers.receiptMode job calls.noteJob scope calls.receipts (some ready) = .error error →
+        finish = .error (.validation error)) ∧
+      (∀ bound, boundModel p providers.receiptMode job calls.noteJob scope calls.receipts (some ready) = .ok bound →
+        ∃ out, finish = .ok out) := by
+  obtain ⟨inventory, sapling⟩ := accepted
+  unfold Ironwood.finishPreauthorizedM Ironwood.finishWithActionM
+  have authorized {m : Ironwood.ProofMode} (tk : Ironwood.Preauthorized providers.checkAction m scope)
+      (isFull : m = .fullLocal) : ∃ action, tk.action = .ok action := by
+    subst m
+    cases tk with
+    | full inventory _ => exact ⟨some inventory,rfl⟩
+    | deferred notFull => exact (notFull rfl).elim
+  obtain ⟨action, actionAt⟩ := authorized token full
+  have checked : Ironwood.checkSapling providers.localSapling scope = .ok (some ⟨keys,inventory⟩) := by
+    simp [Ironwood.checkSapling, selected, sapling, Except.mapError, Except.map]
+  have guard : Ironwood.sproutGuard providers.receiptMode scope calls.receipts (some ready) = .ok () := by
+    simp [Ironwood.sproutGuard, noRefusal, Except.mapError]
+  rw [checked, actionAt]
+  simp only [mode, guard]
+  refine ⟨_, (turns.finishBoundAligned scriptOk (some ready)).map
+    (Ironwood.complete providers.actionMode (some ⟨keys,inventory⟩) action), ?_, ?_⟩
+  · intro error failed
+    change (Ironwood.complete _ _ _ (boundModel _ _ _ _ _ _ _)) = _
+    rw [failed]
+    rfl
+  · intro bound passed
+    change ∃ _, (Ironwood.complete _ _ _ (boundModel _ _ _ _ _ _ _)) = _
+    rw [passed]
+    simp [Ironwood.complete, full, Except.mapError, bind, Except.bind, pure, Except.pure]
+
+end WorkerCompletion
+
+/-- The legacy per-attempt stderr trace intentionally swallows write faults. -/
+theorem reportAttempt_returns {p c x} (ok : Checked c x) (s : World) :
+    ∃ t, reportAttempt p c ok s = .ok () t := by
+  have discardReturns (write : IO Unit) :
+      ∃ t, (discard (liftM write.toBaseIO) : IO Unit) s = .ok () t := by
+    have lifted (t val) (ran : write.toBaseIO s = .mk val t) :
+        (liftM write.toBaseIO : IO _) s = .ok val t := by
+      change BaseIO.toEIO write.toBaseIO s = _
+      simp [BaseIO.toEIO, ran]
+    cases ran : write.toBaseIO s with
+    | mk val t =>
+      refine ⟨t,?_⟩
+      change (Functor.mapConst () (liftM write.toBaseIO : IO _)) s = _
+      simp only [Functor.mapConst, instMonadEIO._aux_3, Function.comp_apply, Function.const,
+        EST.bind, lifted t val ran, EST.pure]
+  unfold reportAttempt traceAttempt
+  dsimp only
+  repeat' first | exact ⟨s,rfl⟩ | apply discardReturns | split
+
 namespace LocalSource
+
+/-- The selected finisher returns an ordinary validation diagnostic only
+after inspection of that result. A typed inspection failure supersedes it. -/
+inductive FinishStop (p : Providers) (calls : Exchanges Transport) (s : World) :
+    Except Failure (Except Ironwood.FinishError (Ironwood.Finished p.checkAction)) → Failure → Prop where
+  | transport {f} : FinishStop p calls s (.error f) f
+  | sapling {e} : FinishStop p calls s (.ok (.error (.sapling e))) (localSaplingFailure (.authorization e))
+  | action {e} : FinishStop p calls s (.ok (.error (.action e))) (.localAction e)
+  | validation {e t} : (calls.inspect (.error e)).run s = .ok (.ok ()) t →
+      FinishStop p calls s (.ok (.error (.validation e))) (.finish e)
+  | inspectValidation {e f t} : (calls.inspect (.error e)).run s = .ok (.error f) t →
+      FinishStop p calls s (.ok (.error (.validation e))) f
+  | inspectSuccess {a f t} : (calls.inspect (.ok a.result)).run s = .ok (.error f) t →
+      FinishStop p calls s (.ok (.ok a)) f
+
+/-- After a successful preparation, the next refusal comes from a reached
+selected gate. The transport result of an exchange is distinct from a
+negative answer by the local checker. -/
+inductive PreparedGate (p : Providers) (b : Backend Transport) (x : Candidate)
+    (scope : MixedBlockValidation.Prepared) (s : World) : Failure → Prop where
+  | sprout {e} : MixedBlockValidation.prepareSprout scope = .error e →
+      PreparedGate p b x scope s (.finish e)
+  | action {ready e} : MixedBlockValidation.prepareSprout scope = .ok ready →
+      Ironwood.preauthorize p.checkAction p.actionMode scope = .error e →
+      PreparedGate p b x scope s (.localAction e)
+  | authorize {ready token f t} : MixedBlockValidation.prepareSprout scope = .ok ready →
+      Ironwood.preauthorize p.checkAction p.actionMode scope = .ok token →
+      (b.authorize scope x.receipts).run s = .ok (.error f) t →
+      PreparedGate p b x scope s f
+  | script {ready token calls t} : MixedBlockValidation.prepareSprout scope = .ok ready →
+      Ironwood.preauthorize p.checkAction p.actionMode scope = .ok token →
+      (b.authorize scope x.receipts).run s = .ok (.ok calls) t →
+      p.script.check calls.receipts = false →
+      PreparedGate p b x scope s (.finish (.scriptExecution .association))
+  | finish {ready token calls t u result f} :
+      MixedBlockValidation.prepareSprout scope = .ok ready →
+      Ironwood.preauthorize p.checkAction p.actionMode scope = .ok token →
+      (b.authorize scope x.receipts).run s = .ok (.ok calls) t →
+      p.script.check calls.receipts = true →
+      (Ironwood.finishPreauthorizedM p.checkAction p.actionMode p.localSapling
+        calls.blake calls.history calls.note calls.sapling b.job calls.noteJob scope token calls.receipts
+        (some ready)).run t = .ok result u →
+      FinishStop p calls u result f →
+      PreparedGate p b x scope s f
+
+set_option maxHeartbeats 1200000 in
+/-- Invert a typed return, including the actual prefix and inspection, of
+the original full-local checker on the already prepared scope. -/
+theorem preparedGate_of_return {p b c x scope s t u f}
+    (full : p.actionMode = .fullLocal) (sprout : p.localSprout = true)
+    (prepared : (prepareM b c x.source).run s = .ok (.ok (.ok scope)) t)
+    (stopped : (selectedChecker p b c x).run s = .ok (.error f) u ∨
+      (selectedChecker p b c x).run s = .ok (.ok (.error f)) u) :
+    PreparedGate p b x scope t f := by
+  have dispatch : (p.actionMode != .native || p.localSapling.isSome) = true := by rw [full]; rfl
+  change prepareM b c x.source s = _ at prepared
+  simp only [selectedChecker, dispatch, ↓reduceIte, validateLocalProofsM] at stopped
+  change EST.bind _ _ s = _ ∨ EST.bind _ _ s = _ at stopped
+  simp only [EST.bind, prepared, ExceptT.bindCont, sprout, ↓reduceIte] at stopped
+  cases hs : MixedBlockValidation.prepareSprout scope with
+  | error e =>
+    rcases stopped with h | h <;> simp only [Functor.map, Except.map, hs] at h
+    · cases h
+    · cases h
+      exact .sprout hs
+  | ok ready =>
+    simp only [Functor.map, Except.map, hs] at stopped
+    cases ha : Ironwood.preauthorize p.checkAction p.actionMode scope with
+    | error e =>
+      rcases stopped with h | h <;> simp only [ha] at h
+      · cases h
+      · cases h
+        exact .action hs ha
+    | ok token =>
+      cases hc : b.authorize scope x.receipts t with
+      | error e w =>
+        rcases stopped with h | h <;> simp only [ha, transportBind, ExceptT.run, EST.bind, hc] at h <;> cases h
+      | ok result w =>
+        cases result with
+        | error f' =>
+          rcases stopped with h | h <;> simp only [ha, transportBind, ExceptT.run, EST.bind, hc,
+            ExceptT.bindCont] at h
+          · cases h
+            exact .authorize hs ha hc
+          · cases h
+        | ok calls =>
+          cases script : p.script.check calls.receipts with
+          | false =>
+            rcases stopped with h | h <;> simp only [ha, transportBind, ExceptT.run, EST.bind, hc,
+              ExceptT.bindCont, script] at h
+            · cases h
+            · cases h
+              exact .script hs ha hc script
+          | true =>
+            simp only [ha, transportBind, ExceptT.run, EST.bind, hc, ExceptT.bindCont, script, ↓reduceIte] at stopped
+            cases hf : Ironwood.finishPreauthorizedM p.checkAction p.actionMode p.localSapling
+                calls.blake calls.history calls.note calls.sapling b.job calls.noteJob scope token calls.receipts
+                (some ready) w with
+            | error e v =>
+              rcases stopped with h | h <;> simp only [hf] at h <;> cases h
+            | ok result v =>
+              simp only [hf] at stopped
+              cases result with
+              | error f' =>
+                rcases stopped with h | h <;> cases h
+                exact .finish hs ha hc script hf .transport
+              | ok result =>
+                cases result with
+                | error f' =>
+                  cases f' with
+                  | sapling e =>
+                    rcases stopped with h | h <;> cases h
+                    exact .finish hs ha hc script hf .sapling
+                  | action e =>
+                    rcases stopped with h | h <;> cases h
+                    exact .finish hs ha hc script hf .action
+                  | validation e =>
+                    have mapped : actionFinishFailure p.actionMode p.localSapling.isSome scope calls.receipts e = .finish e := by
+                      rw [full]
+                      cases e <;> rfl
+                    cases hi : calls.inspect (.error e) v with
+                    | error e w =>
+                      rcases stopped with h | h <;> simp only [transportBind, ExceptT.run, EST.bind, hi] at h <;> cases h
+                    | ok inspected w =>
+                      cases inspected with
+                      | error f' =>
+                        rcases stopped with h | h <;> simp only [transportBind, ExceptT.run, EST.bind, hi,
+                          ExceptT.bindCont] at h
+                        · cases h
+                          exact .finish hs ha hc script hf (.inspectValidation hi)
+                        · cases h
+                      | ok _ =>
+                        rcases stopped with h | h <;> simp only [transportBind, ExceptT.run, EST.bind, hi,
+                          ExceptT.bindCont, mapped] at h
+                        · cases h
+                        · cases h
+                          exact .finish hs ha hc script hf (.validation hi)
+                | ok a =>
+                  cases hi : calls.inspect (.ok a.result) v with
+                  | error e w =>
+                    rcases stopped with h | h <;> simp only [transportBind, ExceptT.run, EST.bind, hi] at h <;> cases h
+                  | ok inspected w =>
+                    cases inspected with
+                    | error f' =>
+                      rcases stopped with h | h <;> simp only [transportBind, ExceptT.run, EST.bind, hi,
+                        ExceptT.bindCont] at h
+                      · cases h
+                        exact .finish hs ha hc script hf (.inspectSuccess hi)
+                      · cases h
+                    | ok _ =>
+                      rcases stopped with h | h <;> simp only [transportBind, ExceptT.run, EST.bind, hi,
+                        ExceptT.bindCont] at h <;> cases h
 
 /-- The exception-handler entry is determined by the actual dispatch.
 In particular, a modeled refusal is a successful IO return, not a fault
@@ -140,17 +415,30 @@ private theorem treeRetires (p : NoteTree.Backend) (s : World) :
   | error _ t => exact ⟨t, by simp only [tryCatch, tryCatchThe, MonadExceptOf.tryCatch,
       instMonadExceptOfEIO._aux_3, EST.tryCatch, h]; rfl⟩
 
+/-- The gate reached by the real dispatch, including operational stops.
+Provider recovery is indexed by a witnessed IO exception and does not
+classify an arbitrary failure as a checker refusal. -/
+inductive DispatchReturn (p : Providers) (limit : Nat) (realize : Backend Transport → Backend Transport)
+    (c : Controller) (x : Candidate) (s : World) : Except Failure (Checked c x) → Prop where
+  | budget : limit ≤ c.generation → DispatchReturn p limit realize c x s (.error .attemptBudget)
+  | era : p.rejectsNextEra c.active.state = true →
+      DispatchReturn p limit realize c x s (.error .signatureDeployment)
+  | refused {b t u f} : backend p s = .ok b t →
+      ((selectedChecker p (realize b) c x).run t = .ok (.error f) u ∨
+        (selectedChecker p (realize b) c x).run t = .ok (.ok (.error f)) u) →
+      DispatchReturn p limit realize c x s (.error f)
+  | fault {u} : DispatchFault p realize c x s u → DispatchReturn p limit realize c x s (.error .provider)
+  | checked {ok} : DispatchReturn p limit realize c x s (.ok ok)
+
 set_option maxHeartbeats 600000 in
-/-- Totality of the actual worker dispatch, including typed operational
-returns, with only reached exception cleanup as a host premise. The proof
-eliminates the returns of the existing worker stages; it runs no substitute
-validator and does not assume that any particular stage succeeds. -/
-theorem attempt_returns {p limit realize c x s}
+/-- Totality and the actual reached dispatch gate, with only cleanup
+of reached IO exceptions as a host premise. -/
+theorem attempt_returns_reached {p limit realize c x s}
     (cleanup : DispatchCleanup p realize c x s) :
-    ∃ out t, attemptWith p limit realize c x s = .ok out t := by
+    ∃ out t, attemptWith p limit realize c x s = .ok out t ∧ DispatchReturn p limit realize c x s out := by
   by_cases room : c.generation < limit
   · cases era : p.rejectsNextEra c.active.state with
-    | true => exact ⟨_, s, by simp only [attemptWith_unsupportedEra room era]; rfl⟩
+    | true => exact ⟨_, s, by simp only [attemptWith_unsupportedEra room era]; rfl, .era era⟩
     | false =>
       have recovered (u : World) (fault : DispatchFault p realize c x s u) :
           ∃ v w z, p.history.stop u = .ok () v ∧ p.note.retire v = .ok () w ∧
@@ -166,7 +454,7 @@ theorem attempt_returns {p limit realize c x s}
           simp only [attemptWith, Nat.not_le_of_lt room, era, Bool.false_eq_true, ↓reduceIte,
             bind, instMonadEIO._aux_13, EST.bind, tryCatch, tryCatchThe, MonadExceptOf.tryCatch,
             instMonadExceptOfEIO._aux_3, EST.tryCatch, issued, a,b,d, EarlyReturn.runK, EarlyReturnT.return]
-          rfl⟩
+          rfl, .fault (.issue issued)⟩
       | ok backend u =>
         cases checked : (selectedChecker p (realize backend) c x).run u with
         | error e v =>
@@ -176,18 +464,18 @@ theorem attempt_returns {p limit realize c x s}
               bind, instMonadEIO._aux_13, EST.bind, tryCatch, tryCatchThe, MonadExceptOf.tryCatch,
               instMonadExceptOfEIO._aux_3, EST.tryCatch, issued, checked, a,b,d,
               EarlyReturn.runK, EarlyReturnT.return]
-            rfl⟩
+            rfl, .fault (.check issued checked)⟩
         | ok result v =>
           cases result with
           | error f =>
-            exact ⟨.error f,v,local_refusal_at room era issued (.inl checked)⟩
+            exact ⟨.error f,v,local_refusal_at room era issued (.inl checked),.refused issued (.inl checked)⟩
           | ok result =>
             cases result with
             | error f =>
-              exact ⟨.error f,v,local_refusal_at room era issued (.inr checked)⟩
+              exact ⟨.error f,v,local_refusal_at room era issued (.inr checked),.refused issued (.inr checked)⟩
             | ok result =>
               cases reported : reportAttempt p c result v with
-              | ok _ w => exact ⟨.ok result,w,attempt_at room era issued checked reported⟩
+              | ok _ w => exact ⟨.ok result,w,attempt_at room era issued checked reported,.checked⟩
               | error e w =>
                 obtain ⟨y,z,last,a,b,d⟩ := recovered w (.report issued checked reported)
                 exact ⟨.error .provider,last,by
@@ -195,8 +483,51 @@ theorem attempt_returns {p limit realize c x s}
                     bind, instMonadEIO._aux_13, EST.bind, tryCatch, tryCatchThe, MonadExceptOf.tryCatch,
                     instMonadExceptOfEIO._aux_3, EST.tryCatch, issued, checked, reported, a,b,d,
                     EarlyReturn.runK, EarlyReturnT.return]
-                  rfl⟩
-  · exact ⟨.error .attemptBudget,s,by simp only [attemptWith, Nat.le_of_not_gt room, ↓reduceIte]; rfl⟩
+                  rfl,.fault (.report issued checked reported)⟩
+  · exact ⟨.error .attemptBudget,s,by simp only [attemptWith, Nat.le_of_not_gt room, ↓reduceIte]; rfl,
+      .budget (Nat.le_of_not_gt room)⟩
+
+/-- A stop on a supported, issued, and prepared dispatch: either a named
+gate of the selected checker or an actual IO exception. -/
+inductive PreparedDispatchFailure (p : Providers) (realize : Backend Transport → Backend Transport)
+    (c : Controller) (x : Candidate) (scope : MixedBlockValidation.Prepared) (s : World) : Failure → Prop where
+  | gate {b t u f} : backend p s = .ok b t →
+      (prepareM (realize b) c x.source).run t = .ok (.ok (.ok scope)) u →
+      PreparedGate p (realize b) x scope u f → PreparedDispatchFailure p realize c x scope s f
+  | fault {b t u error} : backend p s = .ok b t →
+      (prepareM (realize b) c x.source).run t = .ok (.ok (.ok scope)) t →
+      (selectedChecker p (realize b) c x).run t = .error error u →
+      PreparedDispatchFailure p realize c x scope s .provider
+
+theorem DispatchReturn.preparedFailure {p limit realize c x s b t f scope}
+    (reached : DispatchReturn p limit realize c x s (.error f))
+    (room : c.generation < limit) (era : p.rejectsNextEra c.active.state = false)
+    (full : p.actionMode = .fullLocal) (sprout : p.localSprout = true)
+    (issued : backend p s = .ok b t)
+    (prepared : (prepareM (realize b) c x.source).run t = .ok (.ok (.ok scope)) t) :
+    PreparedDispatchFailure p realize c x scope s f := by
+  cases reached with
+  | budget bound => exact (Nat.not_lt_of_ge bound room).elim
+  | era failed => rw [era] at failed; cases failed
+  | refused opened stopped =>
+    obtain ⟨rfl,rfl⟩ := EST.Out.ok.inj (issued.symm.trans opened)
+    exact .gate issued prepared (preparedGate_of_return full sprout prepared stopped)
+  | fault fault =>
+    cases fault with
+    | issue failed => rw [issued] at failed; cases failed
+    | check opened failed =>
+      obtain ⟨rfl,rfl⟩ := EST.Out.ok.inj (issued.symm.trans opened)
+      exact .fault issued prepared failed
+    | report _ _ failed =>
+      obtain ⟨_,reported⟩ := reportAttempt_returns (p := p) _ _
+      rw [reported] at failed
+      cases failed
+
+theorem attempt_returns {p limit realize c x s}
+    (cleanup : DispatchCleanup p realize c x s) :
+    ∃ out t, attemptWith p limit realize c x s = .ok out t := by
+  obtain ⟨out,t,run,_⟩ := attempt_returns_reached cleanup
+  exact ⟨out,t,run⟩
 
 end LocalSource
 

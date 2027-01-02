@@ -22,7 +22,7 @@ Diagnostic text in an exact return is not a classification rule.
 | Fresh receipt, then successful validation | Register a notice; retain the exact child of its parent without installing it. A checked side tip can compete later. | Each fresh notice advances revision and invocation once, not generation. It makes older submissions stale. Validation reports no publication and zero replacement progress. |
 | Reached semantic refusal, time deferral, context failure, incompatible next-era deployment, tree job exhaustion or mismatch, or zero attempt quota | Keep incumbent, ranks, notices and limits. Record the reached cause at the submitted ordinal. Only the applicable semantic cases exclude an allowed successor. | `RefusedAt`: generation and revision each advance once; the saved slot may remain but old coordinates are stale. Zero progress. If mandatory recording fails, the storage result below takes precedence, including at zero quota. |
 | Mandatory receipt, election, configuration, rewind or validation storage refusal | Keep incumbent, tips, notices, limits and prior refusal history. No pending candidate becomes checked. A denied attempt and a denied final decision are distinct. | Generation advances once; revision unchanged. Clear the saved ticket. Report no commit and zero progress. |
-| Election or policy refusal | Compare only eligible retained paths. Election returns the greatest-work ticket; refusal leaves the book and clears the slot. A denied rewind does not install. | A new nomination replaces the old token even for the same winner. Policy refusal is not invalidity. |
+| Election or policy refusal | Compare only eligible retained paths. Election returns the greatest-work ticket; refusal leaves the book and clears the slot. A denied rewind does not install and preserves a saved nomination, including its ticket counter. | A new nomination replaces the old token even for the same winner. Policy refusal is not invalidity. |
 | Private replacement stopped after `k` successful blocks | Retain the old incumbent, tips and notices, including on failure of the next mandatory append. No suffix of the private replacement becomes active. | `InterruptedAt`: progress `k`, generation advances by `k + 1`, same revision, saved ticket cleared. |
 | Final publication decision not sealed | Entire replacement withheld even after every private check. | `WithheldAt`: progress is the full suffix length. Retire the generation past the old one and by at least the private progress, same revision, no ticket. |
 | Committed publication, including optional sink failure | Install the nominated winner at its actual cut, with the original ordered suffix. Retained comparison data survives. `current` and `observe` read this state. | New generation and exact installed rank/revision. Full progress. Incomplete delivery records the report without rollback. |
@@ -36,7 +36,11 @@ incomplete marker unless this delivery is itself incomplete. A checked
 prefix, a returned error and a committed state with missing output have
 different continuation certificates. `install_committed_replay` reads back the
 winner, replay, installed observation, report, final write and unlock for
-the actual allowance. A configured sink requires immediate read-after-write
+the actual allowance. `install_quota_row_denied` covers a failed mandatory
+quota record, including at zero allowance. This is a storage refusal, not
+a consensus verdict. The interrupted replacement spends the ticket.
+`install_torn_sufficient_allowance` covers a committed installation followed
+by incomplete output when the sink returns with a failure. A configured sink requires immediate read-after-write
 of the temporary actor. `install_returned_at` also gives a live index
 under the reached host laws.
 
@@ -56,7 +60,12 @@ an assumed positive or negative verdict. On the prepared path it reads back
 a successful check or retains the actual typed stop. A public error is not
 in general a semantic rejection: the latter requires a source reason. The
 preparation/sigops equivalence still needs its other gates, and the original
-history commitment mismatch needs only the earlier prefix. An exhausted
+history commitment mismatch needs only the earlier prefix. On the supported
+old-header path, `validate_prepared_ordinary_no_allowed` needs the earlier
+source and authorization prefix, ordinary sigops, original component
+supply and reached services. Without an allowed successor it identifies
+a failed commitment, funding or amount rule. It does not classify an
+arbitrary provider error as a bad block. An exhausted
 tree job counter gives checker quota; different allocated identifiers give
 provider failure. The latter is not a reachability claim from healthy clocks.
 

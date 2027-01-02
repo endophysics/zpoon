@@ -61,6 +61,21 @@ private theorem RewindDenial.reached {book path status rank}
   | mismatch incumbent target ancestor reached failed =>
     simp [Selection.rewindKnown,known,incumbent,target,ancestor,reached,failed]; rfl
 
+/-- A reported refusal advances the command invocation without issuing a
+new nomination. Both the saved selection and the issue counter are needed
+for the same opaque ticket to authorize the next install. -/
+theorem NominatedAt.ofUnchangedSelection {h i ticket winner} {j : Index}
+    (nomination : NominatedAt h i ticket winner) (run : j.run = i.run)
+    (issued : j.nomination = i.nomination) : NominatedAt h j ticket winner := by
+  have book : j.book = i.book := congrArg SelectionProbe.Session.book run
+  refine (sessionPrivate% NominatedAt.mk) (by rw [book]; exact nomination.chosen) ?_
+    nomination.owner (nomination.invocation.trans issued.symm) ?_ ?_ nomination.rank ?_ ?_
+  · simp only [Index.book, run]; exact nomination.saved
+  · simp only [Index.generation, book]; exact nomination.generation
+  · simp only [Index.revision, book]; exact nomination.revision
+  · rw [book]; exact nomination.cut
+  · rw [book]; exact nomination.suffix
+
 /-- A rejected same-owner rewind is a normal returned publication value,
 with no commit and no generation or revision retirement. It still reports
 this invocation, and a returning sink can mark the report incomplete. -/
@@ -71,15 +86,16 @@ theorem rewind_refused {memory sdk root h i s target path status}
     (finalize : Finalize memory s h i (.rewind target.rank)) :
     At (rewind h target) s (fun out t => ∃ result j,
       out = .ok result ∧ LiveAt memory sdk root h j t ∧ j.run = i.run ∧ j.rank = i.rank ∧
-      result.committed = false ∧ result.refusal = some (refusal status) ∧ result.progress = 0 ∧
+      j.nomination = i.nomination ∧ result.committed = false ∧
+      result.refusal = some (refusal status) ∧ result.progress = 0 ∧
       result.installed = j.observation ∧ ReportedAt i j (.rewind target.rank) false 0 result.delivery) := by
   obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
   have old : SelectedAt i live := ⟨coordinates,session,controller⟩
   let cmd : SelectionProbe.Command := .rewind target.rank
   let step : SelectionProbe.Transition := ⟨some i.run,status,none,0,false,none⟩
   let facts := fun (result : Publication) (j : Index) =>
-    j.run = i.run ∧ j.rank = i.rank ∧ result.committed = false ∧
-      result.refusal = some (refusal status) ∧ result.progress = 0 ∧
+    j.run = i.run ∧ j.rank = i.rank ∧ j.nomination = i.nomination ∧
+      result.committed = false ∧ result.refusal = some (refusal status) ∧ result.progress = 0 ∧
       result.installed = j.observation ∧ ReportedAt i j cmd false 0 result.delivery
   let post := fun (out : Except Error Publication) (t : World) => ∃ result j,
     out = .ok result ∧ LiveAt memory sdk root h j t ∧ facts result j
@@ -129,7 +145,7 @@ theorem rewind_refused {memory sdk root h i s target path status}
     let result : Publication := ⟨false,some (refusal status),0,j.observation,outputDelivery output⟩
     have report := finishReported old coords op (congrArg AttemptContext.invocation contextEq)
     refine ⟨(step,true),w,?_,output,service,i.run,rfl,result,j,?_,coords,kept,
-      rfl,kept.rank,rfl,rfl,rfl,rfl,report⟩
+      rfl,kept.rank,(congrArg Index.nomination coordinates).symm,rfl,rfl,rfl,rfl,report⟩
     · simpa only [provider] using sealed
     · have notChecked : status ≠ .checked := by
         cases denial with

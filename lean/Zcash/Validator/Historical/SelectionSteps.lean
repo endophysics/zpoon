@@ -985,4 +985,147 @@ theorem install_returned_at {memory sdk root h i s t ticket winner result}
   obtain rfl := Except.ok.inj eq
   exact ⟨j,live,installed,tips,notices⟩
 
+/-- The configured sink tears at the reached report, but reporting and
+cleanup return. This provides primitive services, not an install outcome. -/
+def TornOutputHost (memory : Memory) (entry : World) (h : Handle) (i : Index)
+    (command : SelectionProbe.Command) (sink : String → IO Unit) : Prop :=
+  ∀ live, SelectedAt i live →
+    ∀ s spool failed context t, CommandLock memory h entry s →
+    Started s i.provider i.invocation [i.generation,i.revision] command spool failed context t →
+    ∀ result u, TypedSelection.runSealed i.provider context spool failed i.run command t = .ok result u →
+      ∃ (ref : IO.Ref Actor) (a b v : World), IO.mkRef live.actor u = .mk ref a ∧
+        OutputPrimitives sink publicSnapshot ref live.actor context spool result.1 result.2 false a b ∧
+        (ref.get : IO Actor) b = .ok (finishActor live.actor context result.1 result.2 (some false)) v ∧
+        SpoolClose memory spool v ∧ memory.held (handleCell h).mutex v
+
+theorem TornOutputHost.finalize {memory entry h i command sink}
+    (host : TornOutputHost memory entry h i command sink) (configured : i.sink = some sink) :
+    Finalize memory entry h i command :=
+  Finalize.withSink configured false host
+
+/-- Read the delivery of the actual public command against the primitive
+trace at its reached report. The adequate allowance is normalized exactly
+as in `install_sufficient_allowance`; it does not change the report world. -/
+private theorem install_torn_delivery_of_return {memory sdk root h i s t ticket winner budget result sink}
+    (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
+    (sized : ticket.required ≤ budget.getD ticket.required)
+    (configured : i.sink = some sink)
+    (output : TornOutputHost memory s h i (publicationCommand i winner) sink)
+    (actual : install h ticket budget s = .ok (.ok result) t) :
+    result.delivery = .incomplete := by
+  obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
+  let key := Selection.ticket i.book winner
+  let cmd := SelectionProbe.Command.publish key budget
+  unfold install at actual
+  obtain ⟨u,v,after,locked,available,action,_⟩ := withLive_released_readback cell session actual
+  obtain ⟨w,keyAt,transfer⟩ := memory.sameKey (handleKey h) available
+  have ptr : ((handleKey h).ptrEq ((historical% Ticket.key) ticket) : IO Bool) u = .ok true w := by
+    rw [nomination.owner]; exact lifted keyAt
+  have nominated : i.nomination = RawLive.nomination live := congrArg Index.nomination coordinates
+  simp only [nomination.saved,bindIO,EST.bind,ptr,nomination.invocation,nominated,nomination.generation,
+    nomination.revision,nomination.rank,Selection.ticket,Index.generation,Index.revision,beq_self_eq_true,
+    Bool.and_self,↓reduceIte] at action
+  let answer := fun after selected (step : SelectionProbe.Transition) saved delivery =>
+    Except.ok (ε := Error) ((historical% publicationResult) cmd after selected step saved delivery)
+  change (historical% perform) live i.run cmd answer w = .ok (after,.ok result) v at action
+  unfoldHistoricalAt perform at action
+  obtain ⟨spool,start,_,allocated,ready,body⟩ :=
+    withAttempts_readback (memory.available_of transfer available) action
+  obtain ⟨failed,x,failedAt,first⟩ := memory.allocate ready false .failed
+  obtain ⟨diag,y,diagAt,_⟩ := memory.allocate (memory.available_of first ready) (none : Option Document) .diagnostic
+  let ctx : AttemptContext := ⟨live.invocation,[i.generation,i.revision],some cmd.name,modeSeries live.provider,diag⟩
+  have provider : live.provider = i.provider := (congrArg Index.provider coordinates).symm
+  have invocation : live.invocation = i.invocation := (congrArg Index.invocation coordinates).symm
+  have started : Started w i.provider i.invocation [i.generation,i.revision]
+      (publicationCommand i winner) spool failed ctx y := by
+    refine ⟨start,x,diag,allocated,failedAt,diagAt,?_⟩
+    simp only [ctx,invocation,provider]
+    rfl
+  simp only [controller,bindIO,EST.bind,lifted failedAt,lifted diagAt] at body
+  change (TypedSelection.runSealed live.provider ctx spool failed i.run cmd >>= _) y = _ at body
+  obtain ⟨⟨step,saved⟩,z,sealed,remains⟩ := returned_bind body
+  have unique : ∀ a ∈ i.book.tips, a.rank = winner.rank → a = winner :=
+    fun a ha rank => current.registry.unique a ha winner (nomination.identity current.registry).2.2.1 rank
+  have execution : TypedSelection.execute i.provider ctx spool failed i.run cmd =
+      TypedSelection.execute i.provider ctx spool failed i.run (publicationCommand i winner) := by
+    change TypedSelection.execute i.provider ctx spool failed i.run (.publish key budget) =
+      TypedSelection.execute i.provider ctx spool failed i.run (.publish key none)
+    rw [TypedSelection.execute_publish, TypedSelection.execute_publish,
+      publishAllowance_default (book := i.book) unique nomination.chosen]
+    cases budget with
+    | none => rw [publishAllowance_default (book := i.book) unique nomination.chosen]
+    | some budget =>
+      rw [SelectionProbe.publishAllowance, chooseRetained_budget_eq nomination.chosen (nomination.suffix ▸ sized)]
+  have standard : TypedSelection.runSealed i.provider ctx spool failed i.run
+      (publicationCommand i winner) y = .ok (step,saved) z := by
+    unfold TypedSelection.runSealed at sealed ⊢
+    rw [provider,execution] at sealed
+    exact sealed
+  obtain ⟨ref,a,b,done,allocate,report,read,_,_⟩ :=
+    output live ⟨coordinates,session,controller⟩ w spool failed ctx y
+      (locked.compared keyAt transfer) started (step,saved) z standard
+  let actor := finishActor live.actor ctx step saved (some false)
+  have torn : (historical% deliverSelection) live ctx spool step saved
+      (selectedInstall live.actor.controller live.actor.selection step saved) z =
+        .ok (actor,.incomplete) done := by
+    have mode : live.sink = some sink := (congrArg Index.sink coordinates).symm.trans configured
+    simp only [RawLive.sink] at mode
+    unfoldHistorical deliverSelection
+    rw [mode]
+    simp only [bindIO,EST.bind,lifted allocate,report.ran,read,finishActor_has_delivery,pureIO]
+    rfl
+  change ((historical% deliverSelection) live ctx spool step saved
+    (selectedInstall i.run.book.current live.actor.selection step saved) >>= _) z = _ at remains
+  rw [← controller] at remains
+  simp only [bindIO,EST.bind,torn] at remains
+  cases selected : actor.selection with
+  | none =>
+    simp only [selected,pureIO] at remains
+    cases (Prod.mk.inj (EST.Out.ok.inj remains).1).2
+  | some run =>
+    simp only [selected,pureIO] at remains
+    exact congrArg Publication.delivery (Except.ok.inj (Prod.mk.inj (EST.Out.ok.inj remains).1).2).symm
+
+/-- A torn report and successful installation refer to the same committed
+invocation. The incomplete record is also the latest delivery record. -/
+structure TornInstalledAt (i j : Index) (winner : Selection.Tip) (result : Publication) : Prop where
+  installed : InstalledAt i j winner result
+  delivery : result.delivery = .incomplete
+  incomplete : result.installed.incomplete = some
+    ⟨i.invocation,some (publicationCommand i winner).name,j.generation,true,result.progress,.incomplete⟩
+  last : result.installed.last = result.installed.incomplete
+
+/-- Healthy replay and mandatory storage commit even when the configured
+sink tears. The returned live index is the installed index, including its
+delivery diagnostics, and can be used for subsequent `observe` and `current`. -/
+theorem install_torn_sufficient_allowance {memory sdk root h i s ticket winner sink} {budget : Option Nat}
+    (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
+    (sized : ticket.required ≤ budget.getD ticket.required)
+    (host : PublishHost memory s sdk root h i winner current.registry nomination.chosen)
+    (configured : i.sink = some sink)
+    (output : TornOutputHost memory s h i (publicationCommand i winner) sink) :
+    At (install h ticket budget) s (fun out t => ∃ result j,
+      out = .ok result ∧ LiveAt memory sdk root h j t ∧ TornInstalledAt i j winner result ∧
+      j.book.tips = i.book.tips ∧ j.book.notices = i.book.notices) := by
+  obtain ⟨out,t,actual,result,j,rfl,live,installed,tips,notices⟩ :=
+    install_sufficient_allowance current nomination sized host (output.finalize configured)
+  have torn := install_torn_delivery_of_return current nomination sized configured output actual
+  have same : result.installed.last = result.installed.incomplete := by
+    rw [installed.observation]
+    change j.last = j.incomplete
+    rw [installed.report.incomplete]
+    simp only [torn,↓reduceIte]
+  exact ⟨.ok result,t,actual,result,j,rfl,live,⟨installed,torn,installed.tornObservation torn,same⟩,tips,notices⟩
+
+/-- The default measured allowance needs no explicit budget premise. -/
+theorem install_torn_complete {memory sdk root h i s ticket winner sink}
+    (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
+    (host : PublishHost memory s sdk root h i winner current.registry nomination.chosen)
+    (configured : i.sink = some sink)
+    (output : TornOutputHost memory s h i (publicationCommand i winner) sink) :
+    At (install h ticket) s (fun out t => ∃ result j,
+      out = .ok result ∧ LiveAt memory sdk root h j t ∧ TornInstalledAt i j winner result ∧
+      j.book.tips = i.book.tips ∧ j.book.notices = i.book.notices) :=
+  install_torn_sufficient_allowance current nomination (Nat.le_refl _) host configured output
+
 end Zcash.Validator.Historical.Proofs

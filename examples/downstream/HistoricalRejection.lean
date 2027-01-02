@@ -66,25 +66,30 @@ theorem deferredReceipt {memory sdk root h i s x path era commitments}
   rintro _ _ ⟨j,result,stillLive,refused⟩
   exact ⟨j,result,stillLive,congrArg Path.state refused.retained.active⟩
 
-/-- The broader negative theorem applies to a prepared candidate within
-the exact original sigops limit, without any positive semantic tail or
-a selected failure family in the hypotheses. -/
-theorem preparedOrdinaryNoSuccessor {memory sdk root h i s x path era commitments scope}
+/-- On the supported finalization domain, a prepared candidate within the
+original sigops limit is semantically rejected without naming the failing
+rule or assuming the other finalization rules passed. The returned live
+world still owns the original registry and has retired this invocation. -/
+theorem preparedOrdinaryNoSuccessor {memory sdk root h i s x path scope phgr groth keys}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
-    (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
-    (prepared : LocalSource.Preparation path.state x.source scope)
+    (earlier : LocalSource.LatePrefix sdk i.provider path.state x.source scope phgr groth)
+    (keysAt : i.provider.localSapling = some keys) (sapling : SaplingGroth16.Source keys scope)
     (ordinary : (LocalSource.sigopsPlan scope).total ≤ Zcash.Types.maxBlockSigops)
+    (support : OrdinaryFinalizationSupply i.provider scope)
     (parentRead : ParentRead path.state x.source)
-    (host : DecisionDispatchHost memory s h i x path)
+    (host : OrdinaryFinalizationHost memory s h i x path)
     (finalize : Finalize memory s h i (checkCommand x))
     (noSuccessor : ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) :
-    At (validate h x) s (fun out t => ∃ j f,
+    At (validate h x) s (fun out t => ∃ j r,
+      out = .error (.rejected (.finish (.completion r))) ∧ OrdinaryFinalizationFailure i.provider scope r ∧
       (LocalSource.sigopsPlan scope).total ≤ Zcash.Types.maxBlockSigops ∧
-      LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 f ∧
-      ((out = .error (.rejected f) ∧ LocalSource.LateInvalid sdk i.provider path.state x.source f) ∨
-        (out = .error (checkError 1 f) ∧ ¬ LocalSource.LateInvalid sdk i.provider path.state x.source f))) :=
-  (validate_prepared_no_allowed_dispatch current received domain prepared parentRead host finalize noSuccessor).weaken
-    (by rintro _ _ ⟨j,f,live,stopped,result⟩; exact ⟨j,f,ordinary,live,stopped,result⟩)
+      LiveAt memory sdk root h j t ∧ j.state = i.state ∧ j.book.tips = i.book.tips ∧
+      j.generation = i.generation + 1 ∧ j.revision = i.revision + 1) :=
+  (validate_prepared_ordinary_no_allowed current received earlier keysAt sapling ordinary support parentRead
+    host finalize noSuccessor).weaken (by
+      rintro _ _ ⟨j,r,out,source,count,live,refused⟩
+      exact ⟨j,r,out,source,count,live,congrArg Path.state refused.retained.active,
+        refused.retained.tips,refused.generation,refused.revision⟩)
 
 /-- An ordinary-sigops candidate reaches the original old-history
 commitment rule. On the returned live handle the same retained parent

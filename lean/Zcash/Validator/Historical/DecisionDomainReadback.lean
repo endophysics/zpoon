@@ -5,9 +5,8 @@ import Zcash.Runtime.Historical.LocalLateDispatch
 namespace Zcash.Validator.Historical.Proofs
 
 open Zcash.Chain.Historical Zcash.Chain.Historical.Branch
-open Zcash.Runtime.Historical.BranchProbe
-open Zcash.Validation.Historical
-open WorkerReplay WorkerAuthorization
+open Zcash.Runtime.Historical Zcash.Runtime.Historical.BranchProbe Zcash.Validation.Historical
+open WorkerReplay WorkerAuthorization WorkerPreparation
 
 /-- For any fresh dedicated-local check on the independent readback domain,
 absence of an allowed successor excludes a checked return. Unlike
@@ -41,11 +40,16 @@ def DecisionDispatchHost (memory : Memory) (entry : World) (h : Handle) (i : Ind
         .ok (.error f) u →
       RefusalRows i x path f context spool failed u
 
-/-- The modeled negative partition. A late certificate includes the exact
-original scope and strictly earlier successful components. The final
-constructor deliberately does not equate lack of a late certificate to an
-operational failure: it includes other consensus gates as well as typed
-operational and deployment failures. -/
+/-- The selected worker's reached checker gate (or actual IO exception)
+after successful preparation of this input on the retained parent. -/
+def PreparedDispatchReadback (p : Providers) (parent : State) (input : Input)
+    (scope : MixedBlockValidation.Prepared) (f : Failure) : Prop :=
+  ∃ (c : Controller) (s : World), c.active.state = parent ∧
+    LocalSource.PreparedDispatchFailure p (configured p false false) c (LocalSource.candidate input) scope s f
+
+/-- The reached partition for the open host contract. A late certificate
+identifies the original source obligation; the remaining alternative names
+a reached checker gate or IO exception without asserting source invalidity. -/
 inductive ReachedDecisionFailure (sdk : Deployment) (providers : Providers) (parent : State)
     (input : Input) (commitments : MixedBlockCommitments.Result) : Failure → Prop where
   | preparation {reason} : LocalSource.PreparationConsensus reason →
@@ -53,9 +57,11 @@ inductive ReachedDecisionFailure (sdk : Deployment) (providers : Providers) (par
       ReachedDecisionFailure sdk providers parent input commitments (.prepare reason)
   | late {scope f} : LocalSource.Preparation parent input scope →
       LocalSource.LateInvalid sdk providers parent input f →
+      PreparedDispatchReadback providers parent input scope f →
       ReachedDecisionFailure sdk providers parent input commitments f
   | otherPrepared {scope f} : LocalSource.Preparation parent input scope →
       ¬ LocalSource.LateInvalid sdk providers parent input f →
+      PreparedDispatchReadback providers parent input scope f →
       ReachedDecisionFailure sdk providers parent input commitments f
 
 private theorem stops (f : Failure) :
@@ -88,24 +94,36 @@ theorem validate_no_allowed_dispatch {memory sdk root h i s x path era commitmen
   intro u spool failed ctx t lock started
   obtain ⟨⟨job,issue⟩,cleanup,rows⟩ := host u spool failed ctx t lock started
   rcases domain.prepare_cases invariant with ⟨scope,prep⟩ | ⟨reason,semantic,stopped⟩
-  · obtain ⟨result,v,ran⟩ := LocalSource.attempt_returns (limit := i.generation + 1) cleanup
+  · obtain ⟨result,v,ran,gate⟩ := LocalSource.attempt_returns_reached (limit := i.generation + 1) cleanup
     cases result with
     | ok checked =>
       exact (no ⟨(recorded checked).after,LocalSource.allowed_of_checked_authorized selected ⟨t,v,ran⟩
         parent.sprout parent.note parent.history invariant LocalSource.actionReaderSound⟩).elim
     | error f =>
       refine ⟨f,v,ran,rows f v ran,?_,(stops f).1,(stops f).2⟩
+      let c := parentController i path
+      obtain ⟨_,u,_,advance,audit⟩ := issue.issue
+      obtain ⟨b,issued,_⟩ := WorkerAttempt.backend_issue_at advance audit
+      have digests := (issuedLocalDigests (p := WorkerLocalExecution.interpretations)
+        selected.startup.localHash rfl rfl ⟨t,u,issued⟩).configured i.provider false false
+      have prepared := domain.toDecisionFrame.prepareAt (c := c) (x := x.source) invariant digests rfl rfl u
+      rw [(domain.toDecisionFrame.preparation_iff invariant).mp prep] at prepared
+      obtain ⟨_,next,_⟩ := LocalSource.header_policy_of_source invariant.profile domain.deployment.1 domain.deployment.2.1.1
+      have eligible : i.provider.rejectsNextEra c.active.state = false := by
+        simp [c, Providers.rejectsNextEra, selected.startup.selected, next, ExecutionConfig.supportsEra,
+          ExecutionConfig.deployment, domain.deployment.2.2]
+      have reached : PreparedDispatchReadback i.provider path.state x.source scope f := ⟨c,t,rfl,
+        gate.preparedFailure (Nat.lt_succ_self _) eligible selected.startup.action selected.startup.sprout issued prepared⟩
       by_cases source : LocalSource.LateInvalid sdk i.provider path.state x.source f
-      · exact .late prep source
-      · exact .otherPrepared prep source
+      · exact .late prep source reached
+      · exact .otherPrepared prep source reached
   · obtain ⟨_,v,ran,rfl⟩ := domain.toDecisionFrame.stoppedAttempt
       (c := parentController i path) selected invariant stopped (Nat.lt_succ_self _) issue
     exact ⟨_,v,ran,rows _ v ran,.preparation semantic stopped,(stops _).1,(stops _).2⟩
 
-/-- Once an independently prepared scope is known, the public negative
-partition has no preparation branch. In particular it applies unchanged
-when the scope's exact count is at or below the sigops limit. The bounded
-case does not require the other authorization or completion rules to pass. -/
+/-- Once an independent prepared scope is known, a public stop on the
+open host contract identifies its reached post-preparation gate. This is
+structural readback, not a claim that the error is a semantic rejection. -/
 theorem validate_prepared_no_allowed_dispatch {memory sdk root h i s x path era commitments scope}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
@@ -115,9 +133,8 @@ theorem validate_prepared_no_allowed_dispatch {memory sdk root h i s x path era 
     (finalize : Finalize memory s h i (checkCommand x))
     (no : ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) :
     At (validate h x) s (fun out t => ∃ j f,
-      LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 f ∧
-      ((out = .error (.rejected f) ∧ LocalSource.LateInvalid sdk i.provider path.state x.source f) ∨
-        (out = .error (checkError 1 f) ∧ ¬ LocalSource.LateInvalid sdk i.provider path.state x.source f))) := by
+      out = .error (checkError 1 f) ∧ LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 f ∧
+      PreparedDispatchReadback i.provider path.state x.source scope f) := by
   refine (validate_no_allowed_dispatch current received domain parent host finalize no).weaken ?_
   rintro _ _ ⟨j,f,out,live,refusal,reached⟩
   cases reached with
@@ -126,9 +143,254 @@ theorem validate_prepared_no_allowed_dispatch {memory sdk root h i s x path era 
     have ran := (domain.toDecisionFrame.preparation_iff invariant).mp prepared
     rw [failed] at ran
     cases ran
-  | late _ cause =>
-    exact ⟨j,f,live,refusal,.inl ⟨out.trans (congrArg Except.error (late_decision_public_error cause)),cause⟩⟩
-  | otherPrepared _ residual => exact ⟨j,f,live,refusal,.inr ⟨out,residual⟩⟩
+  | late prep _ reached | otherPrepared prep _ reached =>
+    cases prepared.eq prep
+    exact ⟨j,f,out,live,refusal,reached⟩
+
+open WorkerAttempt WorkerCompletion WorkerScriptReplay
+
+private abbrev Concrete := WorkerLocalExecution.interpretations
+
+/-- Domain of the old commitment, funding and balance decision. Neither
+agreement with the claimed commitment, funding, nor any balance rule is
+assumed. History and the installer input need to be supplied only if the
+commitment agrees. The original component schedules bind counts and trees
+before any of these decisions. -/
+structure OrdinaryFinalizationSupply (p : Providers) (scope : MixedBlockValidation.Prepared) : Prop where
+  historical : scope.prepared.effective.headerRoot ≠ .historyAndAuthorization
+  retained : scope.prepared.effective.headerRoot = .parentHistory →
+    scope.prepared.before.history.isSome = true
+  stages : ∀ (rows : LocalOriginalRows.Realization p scope) (ready : MixedBlockValidation.SproutReady scope)
+    (job noteJob : Nat), MixedBlockValidation.prepareSprout scope = .ok ready →
+    job < HistoryStaged.jobBound → noteJob < NoteTree.Wire.jobBound →
+    ∃ (completed : Completion) (prior : BeforeHistory Concrete p.receiptMode job noteJob
+        scope rows.finishedRows ready completed),
+      completed.sigops = (LocalSource.sigopsPlan scope).total ∧
+      prior.header.combined.all (fun value => completed.blockCommitment == some value) = true ∧
+      (expectedCommitment scope.prepared completed.sapling.root completed.blockCommitment = true →
+        Nonempty (HistoryBeforeInstall Concrete scope prior.notes.selected prior.header.combined completed) ∧
+        ∃ coinbase, BeforeFunding scope.prepared completed coinbase)
+
+/-- Original, positively reached refusal on the ordinary-sigops
+finalization domain. The certificate identifies the selected complete
+prefix and the original failed rule, not just its error category. -/
+structure OrdinaryFinalizationFailure (p : Providers) (scope : MixedBlockValidation.Prepared)
+    (reason : RejectReason) : Prop where
+  rule : reason = .commitment ∨ reason = .funding ∨ reason = .amount
+  reached : ∃ (rows : LocalOriginalRows.Realization p scope) (ready : MixedBlockValidation.SproutReady scope)
+    (job noteJob : Nat) (completed : Completion)
+    (prior : BeforeHistory Concrete p.receiptMode job noteJob scope rows.finishedRows ready completed),
+      completed.sigops = (LocalSource.sigopsPlan scope).total ∧ FinalizationRefusal prior reason
+
+private theorem OrdinaryFinalizationSupply.decide {p scope} (supply : OrdinaryFinalizationSupply p scope)
+    {rows : LocalOriginalRows.Realization p scope} {ready : MixedBlockValidation.SproutReady scope} {job noteJob}
+    (sprouted : MixedBlockValidation.prepareSprout scope = .ok ready)
+    (historyABI : job < HistoryStaged.jobBound) (treeABI : noteJob < NoteTree.Wire.jobBound) :
+    ScriptExecution.checkM (m := Id) (Zcash.Primitives.Blake2b256.Batch.ideal Concrete.blake) job
+      scope.commitments.projection scope.prepared rows.finishedRows = .ok () ∧
+    ((∃ bound, boundModel Concrete p.receiptMode job noteJob scope rows.finishedRows (some ready) = .ok bound) ∨
+      ∃ reason, boundModel Concrete p.receiptMode job noteJob scope rows.finishedRows (some ready) =
+        .error (.completion reason) ∧ OrdinaryFinalizationFailure p scope reason) := by
+  obtain ⟨completed,prior,count,agreement,remaining⟩ := supply.stages rows ready job noteJob sprouted historyABI treeABI
+  refine ⟨prior.script,?_⟩
+  cases hc : expectedCommitment scope.prepared completed.sapling.root completed.blockCommitment with
+  | false =>
+    have bad : FinalizationRefusal prior .commitment :=
+      .commitment agreement (OriginalCommitmentMismatch.of_check supply.historical supply.retained hc)
+    exact .inr ⟨_,bad.run historyABI,⟨.inl rfl,rows,ready,job,noteJob,completed,prior,count,bad⟩⟩
+  | true =>
+    obtain ⟨⟨history⟩,coinbase,funding⟩ := remaining hc
+    cases checked : acceptPrepared scope.prepared completed with
+    | ok child =>
+      exact .inl ⟨_,by rw [prior.boundModel_install history historyABI, checked]; rfl⟩
+    | error reason =>
+      have economics := EconomicRefusal.of_error funding checked
+      have rule : reason = .funding ∨ reason = .amount := by
+        cases economics
+        · exact .inl rfl
+        · exact .inr rfl
+      have bad : FinalizationRefusal prior reason := .install history (.economic economics)
+      exact .inr ⟨_,bad.run historyABI,⟨.inr rule,rows,ready,job,noteJob,completed,prior,count,bad⟩⟩
+
+set_option maxHeartbeats 3500000 in
+set_option backward.isDefEq.respectTransparency false in
+private theorem ordinary_finalization_attempt {sdk p c input scope phgr groth keys s job limit}
+    (selected : LocalSource.StartupSelection sdk p)
+    (earlier : LocalSource.LatePrefix sdk p c.active.state input scope phgr groth)
+    (keysAt : p.localSapling = some keys) (sapling : SaplingGroth16.Source keys scope)
+    (supply : OrdinaryFinalizationSupply p scope)
+    (room : c.generation < limit) (host : LocalSource.FinishIssueAt p job s) :
+    At (attemptWith p limit (configured p false false) c (LocalSource.candidate input)) s
+      (fun out _ => (∃ ok, out = .ok ok) ∨ ∃ reason,
+        out = .error (.finish (.completion reason)) ∧ OrdinaryFinalizationFailure p scope reason) := by
+  obtain ⟨issuedHost⟩ := host
+  obtain ⟨b, issued, issuedJob⟩ := backend_issue_at issuedHost.advance issuedHost.auditRef
+  let x := LocalSource.candidate input
+  let live := configured p false false b
+  let physical := issuedHost.capture
+  have opened : Returned (backend p) b := ⟨s,issuedHost.issuedWorld,issued⟩
+  have digests := (issuedLocalDigests (p := Concrete) selected.startup.localHash rfl rfl opened).configured p false false
+  have prepared := prepare_at_local (p := Concrete) (b := live) (s := issuedHost.issuedWorld) (c := c) (x := input)
+    earlier.prior.preparation.prepare earlier.prior.preparation.rawSize digests
+  have era := earlier.prior.eraCheck selected
+  have eligible := selected_era_from_preparation earlier.prior.preparation.prepare era
+  obtain ⟨ready,sprouted⟩ := earlier.prior.sproutCheck
+  obtain ⟨token,authorized⟩ := LocalSource.action_at selected earlier.prior earlier.action
+  have formats : ∀ tx ∈ scope.prepared.block.transactions,
+      SourceTransactionFormat scope.prepared.era tx ∧ SourceBranchAuthorization scope.prepared.era tx := by
+    intro tx ht
+    have facts := earlier.prior.preparation.transactions tx (earlier.prior.preparation.original.binding.2.1 ▸ ht)
+    exact ⟨facts.2.1,facts.2.2.1⟩
+  obtain ⟨rows⟩ := LocalOriginalRows.realize selected.startup selected.script earlier.prior.preparation.original
+    earlier.prior.era formats earlier.trees earlier.rows
+  have verdicts : p.state.verdicts = true := by rw [selected.startup.state]; rfl
+  have trees : p.state.trees = true := by rw [selected.startup.state]; rfl
+  obtain ⟨base, route, authorizedRows, receipts, noteJob⟩ :=
+    physical.authorize (rows := rows) (original := x.receipts) (replay := false) issued verdicts selected.challenge era rfl
+  let capture := physical.capture rows.signedRows
+  let calls := completedCalls p.state (callsFor p base.blake capture physical.rounds physical.identifier rows.signedRows)
+    rows.finishedRows
+  have receiptEq : calls.receipts = rows.finishedRows := receipts
+  have idEq : calls.noteJob = physical.identifier := noteJob
+  have jobEq : live.job = job + 1 := (configured_job p false false b).trans issuedJob
+  have captureSource := WorkerScriptDelivery.Captured.ofLocalState (job := job+1)
+    (scope := scope) (fallback := base.blake) (rounds := physical.rounds) (noteJob := physical.identifier)
+    verdicts rows.scriptCheck physical.cells capture rfl (fun _ h => h)
+  have aligned := LocalDelivery.InProcess.ofIssuedLocal (p := Concrete) (capture := capture)
+    (rounds := physical.rounds) (noteJob := physical.identifier) (rows := rows.signedRows) (finished := rows.finishedRows)
+    opened route selected.startup.localHash rfl rfl rfl rfl trees verdicts
+  have scriptTurn : PositiveAt (Indexed physical.cells capture 0) (Indexed physical.cells capture 0)
+      (ScriptExecution.checkM calls.blake (job+1) scope.commitments.projection scope.prepared calls.receipts)
+      (ScriptExecution.checkM (m := Id) (Zcash.Primitives.Blake2b256.Batch.ideal Concrete.blake) (job+1)
+        scope.commitments.projection scope.prepared calls.receipts) := by
+    rw [receiptEq]
+    exact captureSource.turn.2.1
+  have turns := (aligned.primitiveTurns (Indexed physical.cells capture 0) (Indexed physical.cells capture 0)
+    (job+1) scope).toTurns scriptTurn
+  rw [← selected.startup.receiptMode] at turns
+  have mode : p.actionMode.receiptMode p.localSapling.isSome = p.receiptMode := rfl
+  have noRefusal : MixedBlockValidation.checkSproutRefusalFor p.receiptMode scope calls.receipts = .ok () :=
+    (congrArg (MixedBlockValidation.checkSproutRefusalFor p.receiptMode scope) receiptEq).trans
+      (LocalSource.realizedNoSproutRefusal rows)
+  obtain ⟨script,decision⟩ := supply.decide (rows := rows) sprouted issuedHost.historyABI physical.note.abi
+  have scriptOk : ScriptExecution.checkM (m := Id) (Zcash.Primitives.Blake2b256.Batch.ideal Concrete.blake) (job+1)
+      scope.commitments.projection scope.prepared calls.receipts = .ok () := by rwa [receiptEq]
+  obtain ⟨finish,finishes,negative,positive⟩ := turns.finishPreauthorizedAligned (token := token)
+    selected.startup.action keysAt mode scriptOk noRefusal sapling.complete
+  have entry : Indexed physical.cells capture 0 physical.finalWorld := physical.ready
+  obtain ⟨w,finished,after⟩ := finishes physical.finalWorld entry
+  have gate := (congrArg p.script.check receiptEq).trans rows.scriptCheck
+  rcases decision with ⟨bound,ok⟩ | ⟨reason,bad,cause⟩
+  · obtain ⟨out,outEq⟩ := positive bound (by rwa [receiptEq,idEq])
+    rw [outEq] at finished
+    have inspected : TransportAt (calls.inspect (.ok out.result)) () w physical.live :=
+      captureSource.turn.2.2 out.result w after
+    obtain ⟨z,inspection,_⟩ := inspected
+    have sprout : (if p.localSprout then some <$> MixedBlockValidation.prepareSprout scope else .ok none) =
+        .ok (some ready) := by simp [selected.startup.sprout,sprouted]
+    have finishEq : (Ironwood.finishLocalProofsM p.checkAction p.actionMode p.localSapling
+        calls.blake calls.history calls.note calls.sapling live.job calls.noteJob scope calls.receipts (some ready)).run
+        physical.finalWorld = .ok (.ok (.ok out)) w := by
+      rw [jobEq, ← Ironwood.finishPreauthorizedM_eq token]
+      exact finished
+    have supplied : (live.authorize scope x.receipts).run issuedHost.issuedWorld =
+        .ok (.ok calls) physical.finalWorld := authorizedRows
+    obtain ⟨ok,checked,_⟩ := local_at (providers := p) (b := live) (c := c) (x := x)
+      (scope := scope) (calls := calls) (token := token) (out := out)
+      (s := issuedHost.issuedWorld) (u := issuedHost.issuedWorld) (v := physical.finalWorld) (w := w) (z := z)
+      prepared sprout authorized supplied gate finishEq inspection
+    have dispatch : (p.actionMode != .native || p.localSapling.isSome) = true := by
+      rw [selected.startup.action]
+      rfl
+    have chosen : (selectedChecker p live c x).run issuedHost.issuedWorld = .ok (.ok (.ok ok)) z := by
+      simpa only [selectedChecker, dispatch, ↓reduceIte] using checked
+    obtain ⟨last,reported⟩ := reportAttempt_returns (p := p) ok z
+    exact ⟨_,last,attempt_at room eligible issued chosen reported,.inl ⟨ok,rfl⟩⟩
+  · have outEq := negative (.completion reason) (by rwa [receiptEq,idEq])
+    rw [outEq] at finished
+    have inspected : TransportAt (calls.inspect (.error (.completion reason))) () w physical.live :=
+      physical.inspectCompletion trees verdicts after
+    obtain ⟨z,inspection,_⟩ := inspected
+    have supplied : (live.authorize scope x.receipts).run issuedHost.issuedWorld =
+        .ok (.ok calls) physical.finalWorld := authorizedRows
+    have checked := selected_completion_error_at (p := p) (b := live) (c := c) (x := x) (calls := calls)
+      (scope := scope) (ready := ready) (token := token) selected.startup.action selected.startup.sprout
+      prepared sprouted authorized supplied gate (by simpa only [jobEq] using finished) inspection
+    exact ⟨_,z,local_refusal_at room eligible issued (.inr checked),.inr ⟨reason,rfl,cause⟩⟩
+
+/-- Independent availability of the issued primitive capture and mandatory
+refusal rows, on the reached original check. No validator or finalizer return
+is part of this contract. -/
+def OrdinaryFinalizationHost (memory : Memory) (entry : WorkerReplay.World) (h : Handle) (i : Index)
+    (x : Submission) (path : Path) : Prop :=
+  ∀ s spool failed context t, CommandLock memory h entry s →
+    Started s i.provider i.invocation [i.generation,i.revision] (checkCommand x) spool failed context t →
+    (∃ job, LocalSource.FinishIssueAt i.provider job t) ∧
+    ∀ reason u, attemptWith i.provider (i.generation + 1) (configured i.provider false false)
+        (parentController i path) (LocalSource.candidate x.source) t =
+          .ok (.error (.finish (.completion reason))) u →
+      RefusalRows i x path (.finish (.completion reason)) context spool failed u
+
+/-- With adequate reached service, a prepared ordinary-sigops candidate
+with no allowed successor semantically rejects at a reached old commitment,
+funding, or balance rule. Nothing assumes a particular failing rule or that
+the other finalization rules hold. Earlier scope/authorization and original
+component support are explicit: this is not a theorem for every error
+represented by the historical facade. -/
+theorem validate_prepared_ordinary_no_allowed {memory sdk root h i s x path scope phgr groth keys}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (earlier : LocalSource.LatePrefix sdk i.provider path.state x.source scope phgr groth)
+    (keysAt : i.provider.localSapling = some keys) (sapling : SaplingGroth16.Source keys scope)
+    (ordinary : (LocalSource.sigopsPlan scope).total ≤ Zcash.Types.maxBlockSigops)
+    (support : OrdinaryFinalizationSupply i.provider scope)
+    (parent : ParentRead path.state x.source)
+    (host : OrdinaryFinalizationHost memory s h i x path)
+    (finalize : Finalize memory s h i (checkCommand x))
+    (no : ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) :
+    At (validate h x) s (fun out t => ∃ j r,
+      out = .error (.rejected (.finish (.completion r))) ∧ OrdinaryFinalizationFailure i.provider scope r ∧
+      (LocalSource.sigopsPlan scope).total ≤ Zcash.Types.maxBlockSigops ∧
+      LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 (.finish (.completion r))) := by
+  obtain ⟨selected⟩ := current.selection
+  have invariant := (current.registry.tips _ (findTip_member received.parent)).invariant current.registry.invariant
+  refine (validatedStop (reason := fun f => ∃ r, f = .finish (.completion r) ∧
+     OrdinaryFinalizationFailure i.provider scope r) current received ?_ finalize).weaken ?_
+  · intro u spool failed ctx t lock started
+    obtain ⟨⟨job,issue⟩,rows⟩ := host u spool failed ctx t lock started
+    obtain ⟨out,v,ran,reached⟩ := ordinary_finalization_attempt (c := parentController i path)
+      selected earlier keysAt sapling support (Nat.lt_succ_self _) issue
+    rcases reached with ⟨ok,rfl⟩ | ⟨r,rfl,source⟩
+    · exact (no ⟨(recorded ok).after,LocalSource.allowed_of_checked_authorized selected ⟨t,v,ran⟩
+        parent.sprout parent.note parent.history invariant LocalSource.actionReaderSound⟩).elim
+    · exact ⟨_,v,ran,rows r v ran,⟨r,rfl,source⟩,(stops _).1,(stops _).2⟩
+  · rintro _ _ ⟨j,f,out,live,refused,r,rfl,source⟩
+    rcases source.rule with rfl | rfl | rfl <;> exact ⟨j,_,out,source,ordinary,live,refused⟩
+
+/-- An observed public semantic rejection in the ordinary finalization
+domain has the same reached original rule. This direction uses independently
+adequate positive service to exclude an allowed source successor. -/
+theorem validate_ordinary_finalization_rejection_source {memory sdk root h i s t x path scope phgr groth keys f}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (earlier : LocalSource.LatePrefix sdk i.provider path.state x.source scope phgr groth)
+    (keysAt : i.provider.localSapling = some keys) (sapling : SaplingGroth16.Source keys scope)
+    (ordinary : (LocalSource.sigopsPlan scope).total ≤ Zcash.Types.maxBlockSigops)
+    (support : OrdinaryFinalizationSupply i.provider scope)
+    (parent : ParentRead path.state x.source)
+    (host : OrdinaryFinalizationHost memory s h i x path)
+    (positive : ∀ child (source : LocalSource.Allowed sdk path.state x.source child),
+      CheckHost memory s sdk h i x path child source)
+    (finalize : Finalize memory s h i (checkCommand x))
+    (actual : validate h x 1 s = .ok (.error (.rejected f)) t) :
+    (¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) ∧ ∃ j r,
+      f = .finish (.completion r) ∧ OrdinaryFinalizationFailure i.provider scope r ∧
+      LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 f := by
+  have no := rejected_excludes_allowed current received actual positive finalize
+  obtain ⟨_,u,ran,j,r,rfl,source,_,live,refused⟩ := validate_prepared_ordinary_no_allowed current received
+    earlier keysAt sapling ordinary support parent host finalize no
+  obtain ⟨returned,world⟩ := EST.Out.ok.inj (actual.symm.trans ran)
+  cases world
+  have same := Error.rejected.inj (Except.error.inj returned)
+  exact ⟨no,j,r,same,source,live,same.symm ▸ refused⟩
 
 /-- Healthy completion and every no-successor dispatch use the same parent,
 original bytes, and public command. Adequacy on the source-valid path is
