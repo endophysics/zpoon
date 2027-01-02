@@ -38,7 +38,7 @@ theorem BadProofAt.refuseRows {keys raw kind inputs spans index} (bad : BadProof
     | nil =>
       unfold checkRows
       cases checked : Groth16.checkSaplingProof (keys.get kind) input (proof.extract raw) with
-      | ok unit => cases unit; exact (invalid (Groth16.checkSaplingProof_iff.mp checked)).elim
+      | ok result => cases result; exact (invalid (Groth16.checkSaplingProof_iff.mp checked)).elim
       | error reason =>
         have refused : keys.verify kind input (proof.extract raw) = .error reason := by
           unfold Keys.verify
@@ -121,7 +121,7 @@ theorem legacy_binding_refusal {keys site fields digest}
   · rename_i h; rw [message] at h; cases h
   · rename_i actual found
     cases Except.ok.inj (found.symm.trans message)
-    simp [passed, refused, bind, Except.bind, Except.mapError, throw, throwThe, MonadExceptOf.throw]
+    simp [passed, refused, throw, throwThe, MonadExceptOf.throw]
 
 /-- The selected primitive's exact negative encoding or mathematical
 equation. No key, allocation or inventory error belongs to this relation. -/
@@ -382,7 +382,7 @@ theorem LegacyRefusal.run {keys site e} (source : LegacyRefusal keys site e) :
     · rename_i digest found
       cases Except.ok.inj (found.symm.trans message)
       have failed := bad.run 0
-      simp [failed, bind, Except.bind, Except.mapError]
+      simp [failed]
   | binding built message earlier invalid => exact legacy_binding_refusal built message earlier invalid
   | spendProof built message earlier binding bad =>
     obtain ⟨_, signed⟩ := checkedLegacySpends earlier 0
@@ -392,7 +392,7 @@ theorem LegacyRefusal.run {keys site e} (source : LegacyRefusal keys site e) :
     · rename_i h; rw [message] at h; cases h
     · rename_i digest found
       cases Except.ok.inj (found.symm.trans message)
-      simp [signed, bindOk, bad.run 0, bind, Except.bind, Except.mapError]
+      simp [signed, bindOk, bad.run 0]
   | outputProof built message earlier binding spent bad =>
     obtain ⟨_, signed⟩ := checkedLegacySpends earlier 0
     have bindOk := (SaplingV4.verifyPoint_iff _ _ _ _ _).mpr binding
@@ -401,6 +401,6 @@ theorem LegacyRefusal.run {keys site e} (source : LegacyRefusal keys site e) :
     · rename_i h; rw [message] at h; cases h
     · rename_i digest found
       cases Except.ok.inj (found.symm.trans message)
-      simp [signed, bindOk, spent, bad.run 0, bind, Except.bind, Except.mapError]
+      simp [signed, bindOk, spent, bad.run 0]
 
 end Zcash.Validation.Historical.SaplingGroth16

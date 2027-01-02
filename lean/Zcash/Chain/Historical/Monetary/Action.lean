@@ -122,7 +122,8 @@ theorem ActionOpened.values (opened : ActionOpened g p hash edge pool ordinal tx
   rw [opened.balance, PoolValues.net, PoolValues.spendValue, PoolValues.outputValue, actionValues]
   dsimp only
   rw [exactZip_values oldSize, exactZip_values newSize, action_net]
-  simp only [List.map_map, Function.comp_def] <;> rfl
+  simp only [List.map_map, Function.comp_def]
+  rfl
 
 /-- The native adapter derives a normalized opening from the original
 installed job and its finite extraction, keeping the checked plan and

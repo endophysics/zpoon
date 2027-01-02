@@ -218,9 +218,9 @@ private theorem v4_stages {site : SaplingV4.Occurrence} {plan}
     Bool.and_true, Bool.true_and, Bool.and_eq_true]
   refine ⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩
   · by_cases active : V4.outputsActive site.transaction site.context = true
-    · rw [if_pos active]
+    · rw [ite_eq_left active]
       cases V4.selectedOutputMessage site.transaction site.context <;> rfl
-    · rw [if_neg active]
+    · rw [ite_eq_right active]
       rfl
   all_goals split <;> rfl
 

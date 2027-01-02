@@ -100,8 +100,7 @@ theorem Itinerary.rebuild {source ready observed checker c blocks final s job by
       simpa only [List.nil_append, List.singleton_append, recorded] using join (Suffix.next (issued := c.generation + 1)
         (source := x.source) (result := ok.result) (Suffix.here (base := c.active))) suffix
     · simp [recorded, originals]
-    · change next.generation = c.generation + (x :: xs).length
-      change next.generation = c.generation + 1 + xs.length at generation
+    · change next.generation = c.generation + 1 + xs.length at generation
       simp only [List.length_cons]
       omega
     · intro edge mem
@@ -122,7 +121,8 @@ theorem suffix_originals {base fresh tip} (h : Suffix base fresh tip) :
     rw [List.reverse_cons, List.map_append]
     change originals parent ++ [block] = _
     rw [ih, List.map_append]
-    simp only [List.map_singleton, List.append_assoc] <;> rfl
+    simp only [List.map_singleton, List.append_assoc]
+    rfl
 
 /-- Completion of the actual switch after the independent retained rewind.
 The zero-block retirement is still the executable `settle` decision. -/

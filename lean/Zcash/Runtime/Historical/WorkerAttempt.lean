@@ -15,6 +15,12 @@ namespace Zcash.Runtime.Historical.BranchProbe.WorkerAttempt
 open WorkerPreparation WorkerReplay WorkerAuthorization WorkerResources
 open Zcash.Chain.Historical.Branch Zcash.Validation.Historical
 
+private theorem attempt_bind_io (act : IO α) (next : α → IO β) (s : World) :
+    (act >>= next) s = EST.bind act next s := rfl
+
+private theorem attempt_try_io (act : IO α) (handle : IO.Error → IO α) (s : World) :
+    (tryCatch act handle) s = EST.tryCatch act handle s := rfl
+
 private theorem transport_bind_raw (act : Transport α) (next : α → Transport β) (s : WorkerReplay.World) :
     (act >>= next) s = EST.bind act.run (ExceptT.bindCont next) s := rfl
 
@@ -37,13 +43,15 @@ theorem attemptWith_canopy_unknownAnchor {p limit realize c x b s t scope tx joi
   constructor
   · apply attemptWith_unsupportedEra room
     simp [Providers.rejectsNextEra, selected, next, canopy, ExecutionConfig.supportsEra, legacy,
-      JoinSplitPlan.Ed25519Deployment.supports, JoinSplitPlan.signatureRevision] <;> rfl
+      JoinSplitPlan.Ed25519Deployment.supports, JoinSplitPlan.signatureRevision]
+    rfl
   · simp only [selectedChecker, localProofs, ↓reduceIte]
     change prepareM (realize b) c x.source s = _ at prepared
     unfold validateLocalProofsM
     change EST.bind _ _ s = _
     simp only [EST.bind, prepared, ExceptT.bindCont, localSprout, ↓reduceIte,
-      anchor, Functor.map, Except.map] <;> rfl
+      anchor, Functor.map, Except.map]
+    rfl
 
 private theorem nextEra_of_preparation {p : Providers} {sha blake parent cursor receivedAt scope}
     (prepared : MixedBlockValidation.prepare sha blake parent cursor receivedAt = .ok scope)
@@ -70,8 +78,8 @@ theorem attempt_at {p realize c x limit b s u v w} {ok : Checked c x}
     (diagnostic : reportAttempt p c ok v = .ok () w) :
     attemptWith p limit realize c x s = .ok (.ok ok) w := by
   simp only [attemptWith, Nat.not_le_of_lt room, era, Bool.false_eq_true, ↓reduceIte]
-  simp only [bind, instMonadEIO._aux_13, EST.bind, tryCatch, tryCatchThe, MonadExceptOf.tryCatch,
-    instMonadExceptOfEIO._aux_3, EST.tryCatch, issued, checked, diagnostic, EarlyReturn.runK, EarlyReturnT.return, EST.pure]
+  simp only [attempt_bind_io, EST.bind, attempt_try_io, EST.tryCatch, issued, checked, diagnostic,
+    EarlyReturn.runK, EarlyReturnT.return]
   rfl
 
 /-- Full-local, partial local and comparison dispatch use the original
@@ -104,8 +112,8 @@ theorem local_at {providers : Providers} {b : Backend Transport} {c : Controller
   change calls.inspect (.ok out.result) w = _ at inspection
   unfold validateLocalProofsM
   change EST.bind _ _ s = _
-  simp only [transport_bind_raw, ExceptT.run, EST.bind, prepared, ExceptT.bindCont, sprouted, authorized, supplied, script,
-    Bool.not_true, Bool.false_eq_true, ↓reduceIte, Ironwood.finishPreauthorizedM_eq token, finished, inspection]
+  simp only [transport_bind_raw, ExceptT.run, EST.bind, prepared, ExceptT.bindCont, sprouted, authorized, supplied,
+    script, ↓reduceIte, Ironwood.finishPreauthorizedM_eq token, finished, inspection]
   rfl
 
 /-- One source witness fixes the original plan, all normalization slots and
@@ -172,11 +180,9 @@ theorem backend_issue_at {providers s u v job trace}
     change BaseIO.toEIO (IO.mkRef ([] : List Lean.Json)) u = _
     unfold BaseIO.toEIO
     rw [audit]
-  have bindIO {α β : Type} (a : IO α) (f : α → IO β) (w : World) :
-      (a >>= f) w = EST.bind a f w := rfl
   have pureIO {α : Type} (a : α) (w : World) : (pure a : IO α) w = .ok a w := rfl
   unfold advanceSequence at advance
-  simp only [backend, backendCore, bindIO, EST.bind, advance, allocated, pureIO]
+  simp only [backend, backendCore, attempt_bind_io, EST.bind, advance, allocated, pureIO]
   refine ⟨_, rfl, ?_⟩
   unfold withSproutGroth16
   split <;> rfl

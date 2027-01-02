@@ -134,27 +134,27 @@ def Conservation {p : Interpreters} (c : CertifiedCircuit) (experiment : SproutE
       native initialSprout cutOpenings incumbentSprout mode}
     (localMode : WorkerLocalExecution.LocalSelection p providers)
     (trees : providers.localSprout = true) (proofs : providers.sproutGroth16.mode ≠ .native)
-    (keysSelected : providers.localSapling = some keys)
+    (_ : providers.localSapling = some keys)
     (cut : CertifiedCut p primitives base notes witnesses)
     (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
       base (Inventory.initial notes) book.current.active oldEdges oldInventory)
-    (old : ∀ block ∈ incumbent.trace, ReplaySelected block.selected)
-    (contenders : ∀ tip ∈ eligible book, SourceTotal tip.path (score tip))
-    (withinCut : book.current.active.records.length - key.ancestor ≤ oldEdges.length)
+    (_ : ∀ block ∈ incumbent.trace, ReplaySelected block.selected)
+    (_ : ∀ tip ∈ eligible book, SourceTotal tip.path (score tip))
+    (_ : book.current.active.records.length - key.ancestor ≤ oldEdges.length)
     (ran : Returned (publishRetained providers limit (worker providers equihash) book key) result)
     (success : result.status = .published)
     (extract : ∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e)
     (security : ∀ e, ReplayScope book key result e →
       ReplayEdgeSecurity cut incumbent key result (FullLocalReplay.extractionChoice extract) e)
     {ctx : SproutInventoryContext p providers.script native (selectedCircuit c.artifact) Ed25519.concreteSha512 book.current.active}
-    (sprout : SproutInventory.History ctx base initialSprout cutOpenings book.current.active incumbentSprout)
+    (_ : SproutInventory.History ctx base initialSprout cutOpenings book.current.active incumbentSprout)
     (modeSelected : providers.joinSplitSignatures = some mode)
     (sproutReturns : ReplaySproutReturns p c book key result experiment),
     let laws := configuredLocalIO localMode equihash true
     let route := certifiedReturns localMode trees proofs ran success (fun e mem => (security e mem).era)
       (localReplaySproutSignatureOfReturned ⟨laws.resources, laws.preparation, laws.completion⟩ modeSelected
         (fun _ issued => workerSignature equihash modeSelected issued) ran success) sproutReturns
-    ∀ (_sproutSecurity : ReturnedSproutSecurity ctx route base initialSprout cutOpenings),
+    ReturnedSproutSecurity ctx route base initialSprout cutOpenings →
     ∃ (origin : Path) (atOrigin liveSprout : SproutInventory) (live : Inventory) (prior discarded fresh : List Edge),
       ∃ replay : SproutReplayCut book key result origin discarded fresh,
         let retained := replay.returnedLifecycle ctx route
@@ -192,7 +192,7 @@ theorem conservation_on_local_replay {p : Interpreters} (c : CertifiedCircuit)
 
 /-- Produce one dependent result offline using the Lean reference loader, not
 an accelerated execution receipt. Reuse it without reopening setup files. -/
-@[no_expose] def loadRetained (files : Zcash.Pools.SetupInputFiles) :
+def loadRetained (files : Zcash.Pools.SetupInputFiles) :
     IO (Except CertifiedCircuit.LoadError { c : CertifiedCircuit //
       ∀ {p} (experiment : SproutExtractionExperiment p c), Conservation c experiment }) := do
   return (← CertifiedCircuit.loadReference files).map fun c => ⟨c, conservation_on_local_replay c⟩
@@ -607,20 +607,20 @@ theorem conservation_on_streamed_replay {p providers equihash live} {context : A
             cutOpenings incumbentSprout mode}
             (localMode : WorkerLocalExecution.LocalSelection p providers)
             (trees : providers.localSprout = true) (proofs : providers.sproutGroth16.mode ≠ .native)
-            (keysSelected : providers.localSapling = some keys)
+            (_ : providers.localSapling = some keys)
             (cut : CertifiedCut p primitives base notes witnesses)
             (incumbent : ExtractedSuffix p primitives (cutAuthority notes witnesses subsequent)
               base (Inventory.initial notes) book.current.active oldEdges oldInventory)
-            (old : ∀ block ∈ incumbent.trace, ReplaySelected block.selected)
-            (withinCut : book.current.active.records.length - key.ancestor ≤ oldEdges.length)
+            (_ : ∀ block ∈ incumbent.trace, ReplaySelected block.selected)
+            (_ : book.current.active.records.length - key.ancestor ≤ oldEdges.length)
             (extract : ∀ e, ReplayScope book key result e → FullLocalOpeningSecurity keys primitives e)
             (security : ∀ e, ReplayScope book key result e →
               ReplayEdgeSecurity cut incumbent key result (FullLocalReplay.extractionChoice extract) e)
             {ctx : SproutInventoryContext p providers.script native (selectedCircuit c.artifact) Ed25519.concreteSha512 book.current.active}
-            (sprout : SproutInventory.History ctx base initialSprout cutOpenings book.current.active incumbentSprout)
+            (_ : SproutInventory.History ctx base initialSprout cutOpenings book.current.active incumbentSprout)
             (modeSelected : providers.joinSplitSignatures = some mode)
             (sproutReturns : ReplaySproutReturns p c book key result experiment)
-            (sproutSecurity : ReturnedSproutSecurity ctx
+            (_ : ReturnedSproutSecurity ctx
               (certifiedStreamedReturns localMode trees proofs modeSelected ran published
                 (fun e mem => (security e mem).era) sproutReturns) base initialSprout cutOpenings),
             ∃ route : ReturnedSproutReplay p providers.script

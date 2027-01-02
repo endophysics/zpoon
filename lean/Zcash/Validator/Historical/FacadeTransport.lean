@@ -166,7 +166,7 @@ theorem perform_at {memory : Memory} {m : Std.BaseMutex} {live : RawLive} {run s
     {answer : RawLive → SelectionProbe.Session → SelectionProbe.Transition → Bool → Historical.Delivery → Except Error α}
     {post : (RawLive × Except Error α) → Prop}
     (ready : memory.available s)
-    (session : live.actor.selection = some run) (controller : live.actor.controller = run.book.current)
+    (controller : live.actor.controller = run.book.current)
     (body : ∀ spool failed context t, Started s live.provider live.invocation
         [run.book.current.generation,run.book.revision] command spool failed context t →
       At (TypedSelection.runSealed live.provider context spool failed run command) t (fun sealed u =>

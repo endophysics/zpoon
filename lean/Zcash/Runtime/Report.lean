@@ -54,7 +54,7 @@ mutual
   subtrees decrease structurally; neither branch copies its container. -/
   def json (j : Json) : Document :=
     match j with
-    | .arr rows => array fun emit => do for h : row in rows do emit (json row)
+    | .arr rows => array fun emit => do for _mem : row in rows do emit (json row)
     | .obj ⟨⟨tree⟩⟩ => fun write => do
       text "{" write
       discard <| jsonFields tree true write
@@ -63,7 +63,7 @@ mutual
     | atom => text atom.compress
   termination_by sizeOf j
   decreasing_by
-    · have lt := Array.sizeOf_lt_of_mem h
+    · have lt := Array.sizeOf_lt_of_mem _mem
       simp; omega
     · simp; omega
 

@@ -66,7 +66,9 @@ private theorem phgr_reason {key : PHGR.SelectedKey} {inputs original error}
         · by_cases d : PHGR.pairingProductCheck (PHGR.divisibilityPairs key.key proof aPlus) = true
           · by_cases e : PHGR.pairingProductCheck (PHGR.consistencyPairs key.key proof aPlus) = true
             all_goals simp [PHGR.checkEquations, PHGR.checkEquationsWith, PHGR.checkPairWith,
-              EthLib.Base.ensure, bind, Except.bind, proof, aPlus, a, b, c, d, e] at failed <;> (cases failed; rfl)
+              EthLib.Base.ensure, bind, Except.bind, proof, aPlus, a, b, c, d, e] at failed
+            cases failed
+            rfl
           · simp [PHGR.checkEquations, PHGR.checkEquationsWith, PHGR.checkPairWith, EthLib.Base.ensure,
               bind, Except.bind, proof, aPlus, a, b, c, d] at failed
             cases failed
@@ -204,7 +206,7 @@ theorem SignatureFailure.normalize {deployment scope jobs proofs call}
         | .signature auth native _ => native = none ∧ SignatureValid deployment scope.prepared.era auth) :
       (rows ++ .signature call none revision :: after).findSome? check = some reason := by
     induction rows with
-    | nil => simp [List.findSome?, refuse]
+    | nil => simp [refuse]
     | cons row rest ih =>
       have valid := positive row List.mem_cons_self
       have step : check row = none := by
@@ -214,7 +216,7 @@ theorem SignatureFailure.normalize {deployment scope jobs proofs call}
           obtain ⟨rfl, equation⟩ := valid
           have ok := (Ed25519Adapter.verify_eq_true_iff _ _).mpr equation
           simp [check, BoundReceipt.signatureError, support, ok]
-      simp [List.findSome?, step, ih (fun row mem => positive row (List.mem_cons_of_mem _ mem))]
+      simp [step, ih (fun row mem => positive row (List.mem_cons_of_mem _ mem))]
   have reached := first before earlier
   dsimp only [check, reason] at reached
   simp only [MixedBlockValidation.localSignatureReceipts, normalizeSignatures, authorizations_of_plan planned, bound,

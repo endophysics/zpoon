@@ -86,7 +86,7 @@ private theorem treeFold {scope : MixedBlockValidation.Prepared} {tree : LocalTr
             rw [← only] at rootEq bytesEq
             cases Option.some.inj rootEq
             cases Option.some.inj bytesEq
-            simp [seen, jobKindBEq, fileTree, LocalTrees.baseRow, s, t, p, o, i, h]
+            simp [seen, jobKindBEq, fileTree, s, t, p, o, i, h]
           | obtain ⟨history, historyEq, rfl⟩ := update
             cases treeHistory : tree.history with
             | none => simp [treeHistory] at only
@@ -95,10 +95,10 @@ private theorem treeFold {scope : MixedBlockValidation.Prepared} {tree : LocalTr
               rw [← only] at historyEq
               have same : h = history := Option.some.inj historyEq
               subst history
-              simp [seen, jobKindBEq, s, t, p, o, i, treeHistory]
+              simp [seen, jobKindBEq, s, t, p, o, i]
           | subst fold
             rw [← only]
-            simp [seen, jobKindBEq, LocalTrees.baseRow, s, p, o, i, h]
+            simp [seen, jobKindBEq, s, p, o, i, h]
         | subst fold
           simp [seen, jobKindBEq, s, t, p, o, i, h]
 
@@ -199,8 +199,7 @@ private theorem seen_by_policy {p : Plan} (canonical : CanonicalPlan p.scope.pre
           p.scope.prepared.scriptContexts) := seenSource p canonical slot
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rw [all _ rfl] <;>
     simp [CanonicalNativePlan, seen_cons, seen_append, seen_if, seen_unless, no_tx_slot,
-      jobKindBEq, isStateSlot, LocalTrees.owns, semanticBaseJob, Prepared.effective, List.isEmpty_eq_false_iff,
-      show ∀ k, seen k [] = false from fun _ => rfl]
+      jobKindBEq, isStateSlot, LocalTrees.owns, semanticBaseJob, Prepared.effective]
   all_goals first | rfl | exact nilDecide _ | cases p.scope.prepared.era <;> rfl
 
 private theorem sproutWriterCount {scope} {tree : LocalTrees.Result scope} :
@@ -278,7 +277,7 @@ theorem treeFoldExact {p : Plan} {tree : LocalTrees.Result p.scope} {rows fold}
     · obtain ⟨_, _, _, count, _⟩ := trees.orchard.cache h
       have count' : tree.orchard.leafCount = p.scope.prepared.before.orchard.current.leafCount +
           p.scope.prepared.orchardCommitments := count
-      rw [if_pos h, fileTree_eq count'] at oEq
+      rw [ite_eq_left h, fileTree_eq count'] at oEq
       exact oEq
   · cases h : p.scope.prepared.era.hasIronwood
     · have kept : tree.ironwood = p.scope.prepared.before.ironwood.current := by
@@ -287,7 +286,7 @@ theorem treeFoldExact {p : Plan} {tree : LocalTrees.Result p.scope} {rows fold}
     · obtain ⟨_, _, _, count, _⟩ := trees.ironwood.cache h
       have count' : tree.ironwood.leafCount = p.scope.prepared.before.ironwood.current.leafCount +
           p.scope.prepared.ironwoodCommitments := count
-      rw [if_pos h, fileTree_eq count'] at iEq
+      rw [ite_eq_left h, fileTree_eq count'] at iEq
       exact iEq
   · rw [← trees.history.presence] at hEq
     cases h : tree.history <;> simpa [h] using hEq
@@ -314,7 +313,6 @@ private theorem noCommitment {prepared jobs rows initial fold}
         | exact Bool.noConfusion (show true = false from off.1)
         | rw [update]; exact value
         | obtain ⟨_, _, _, _, rfl⟩ := update; exact value
-        | obtain ⟨_, _, rfl⟩ := update; exact value
 
 theorem foldNoCommitment {p : Plan} {rows fold}
     (canonical : CanonicalPlan p.scope.prepared)

@@ -130,7 +130,10 @@ private theorem spoolFragments_extent (rows : List (List ByteArray)) (initial : 
   | cons row rest ih =>
     rw [List.foldl_cons, ← ih]
     have comma : fragmentBytes (if initial = 0 then [] else [",".toUTF8]) = separatorBytes initial := by
-      by_cases h : initial = 0 <;> simp [h, fragmentBytes, separatorBytes] <;> decide
+      by_cases h : initial = 0
+      · simp [h, fragmentBytes, separatorBytes]
+      · simpa only [h, ite_false, separatorBytes] using
+          (show fragmentBytes [",".toUTF8] = 1 by decide)
     simp only [CommandRows.spoolFragments,fragmentBytes_append,comma,rowCharge,charge,Nat.add_assoc]
 
 theorem CommandRows.fragments_extent (rows : CommandRows) : fragmentBytes rows.fragments = rows.quota 0 := by
@@ -378,7 +381,7 @@ theorem sealSelected_readback {spool failed} {choose : IO α} {evidence : α →
   obtain ⟨result,u,entry,tail⟩ := returned_bind ran
   cases row : evidence result with
   | none =>
-    simp only [row, pure_bind] at tail
+    simp only [row] at tail
     obtain ⟨bad,v,read,done⟩ := returned_bind tail
     obtain ⟨rfl,rfl⟩ := Prod.mk.inj (EST.Out.ok.inj done).1
     exact ⟨⟨s,u,entry⟩,by simpa only [row, Bool.not_not] using show Returned failed.get bad from ⟨u,v,read⟩⟩
@@ -433,7 +436,7 @@ private theorem findTip_of_unique {book : Book} {tip : Tip}
     simp only [List.find?_cons]
     by_cases rank : head.rank = tip.rank
     · have eq := unique head (by simp) rank
-      simp [rank, eq]
+      simp [eq]
     · rw [show (head.rank == tip.rank) = false from beq_eq_false_iff_ne.mpr rank]
       apply ih
       · rcases List.mem_cons.mp known with equal | rest

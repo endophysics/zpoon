@@ -112,8 +112,7 @@ theorem completeM_returned {check : Checker IO} {s rank x result}
       | some n =>
         by_cases bound : AttemptFor n x.source
         · cases parent : findTip s n.parent <;>
-            simp [checkedAt, duplicate, notice, bound, parent, throwThe, throw, pure, Except.pure] at checked <;>
-            cases checked
+            (simp only [checkedAt, duplicate, notice, bound, parent, ↓reduceIte] at checked; cases checked)
         · simp [checkedAt, duplicate, notice, bound, throwThe, throw, bind, Except.bind] at checked
           cases checked
   | ok pair =>

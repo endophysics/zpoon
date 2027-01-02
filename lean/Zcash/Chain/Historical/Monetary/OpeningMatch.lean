@@ -193,7 +193,7 @@ theorem SourceOpenedConsumption.saplingOfCreator {e earlier : Branch.Edge} {p : 
   have opened := older.valid atTx
   simp only [chosen, present] at opened
   obtain ⟨_, _, _, _, _, _, _, _, _, relation, _, _, _⟩ := selected.selected
-  have agrees := (SaplingMatch.creator opened before rfl rfl origin atOpening relation unambiguous binding).1
+  have agrees := (SaplingMatch.creator opened origin atOpening relation unambiguous binding).1
   exact .sapling parent_eq (.ofOutput o.value.toNat registered decoded origin) selected rowOrigin rfl owner certified
     (same.agrees agrees) key
 

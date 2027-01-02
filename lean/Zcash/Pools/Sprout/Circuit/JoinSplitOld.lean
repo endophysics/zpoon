@@ -203,7 +203,8 @@ private theorem slotSpec (s : Build) (hw : s.system.WellFormed) (source : Source
     have pos := funext (sourcePosition source slot)
     unfold oldProgram
     rw [sibs, pos]
-    simp only [Program.run_bind, Program.run_pure] <;> rfl
+    simp only [Program.run_bind, Program.run_pure]
+    rfl
   have vv := valueProgram_verified s valSrc
   have vs := allocBits_verified sV (secretWord secSrc)
   have vr := allocBits_verified sS (hashWord rhoSrc)

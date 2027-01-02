@@ -86,7 +86,7 @@ theorem acceptPrepared_sigops_iff {prepared completion} :
   intro no
   have within := Nat.le_of_not_gt no
   have first : (require (decide (completion.sigops ≤ Zcash.Types.maxBlockSigops)) .sigops :
-      Except RejectReason Unit) ≠ .error .sigops := by simp [require, within, pure, Except.pure]
+      Except RejectReason Unit) ≠ .error .sigops := by simp [require, within]
   have final : acceptPrepared prepared completion ≠ .error .sigops := by
     unfold acceptPrepared
     dsimp only

@@ -100,7 +100,7 @@ theorem ReceiptMode.mem_jobs_actionFull {localSapling : Bool} {scope : Prepared}
         coveredActionJob scope.prepared.era job = false := by
   have other : (job.kind != .sapling) = true ↔ job.kind ≠ .sapling := by
     cases job.kind <;> decide
-  cases localSapling <;> simp [ReceiptMode.jobs_actionFull, other, and_assoc]
+  cases localSapling <;> simp [ReceiptMode.jobs_actionFull, other]
 
 /-- Dispatch preserves the order of the surviving original occurrences. It
 does not deduplicate repeated jobs or alter the ranks of later jobs when
@@ -112,7 +112,7 @@ theorem ReceiptMode.jobs_actionLocal (localSapling : Bool) (scope : Prepared) :
   cases localSapling
   · rfl
   · by_cases supported : scope.prepared.era.hasIronwood = true
-    · simp only [ReceiptMode.jobs, supported, if_true, residualJobs,
+    · simp only [ReceiptMode.jobs, supported, ite_true, residualJobs,
         Zcash.Validation.Historical.Prepared.residualSaplingJobs]
       induction scope.prepared.jobs with
       | nil => rfl

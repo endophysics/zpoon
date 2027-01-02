@@ -24,9 +24,6 @@ open Zcash.Primitives Zcash.Primitives.Historical
 private theorem io_bind (act : IO α) (next : α → IO β) (s : World) :
     (act >>= next) s = EST.bind act next s := rfl
 
-private theorem transport_bind_at (act : Transport α) (next : α → Transport β) (s : World) :
-    (act >>= next).run s = EST.bind act.run (ExceptT.bindCont next) s := rfl
-
 private theorem transport_bind_raw (act : Transport α) (next : α → Transport β) (s : World) :
     (act >>= next) s = EST.bind act.run (ExceptT.bindCont next) s := rfl
 
@@ -351,9 +348,9 @@ private theorem authorizeCore_at {p job blake scope proof signed s post}
   · intro mode selected
     exact ⟨bound.val,bound.property mode selected,run.property⟩
   · unfold authorizeCore
-    simp only [transport_bind_at, transport_bind_raw, ExceptT.bindCont, ExceptT.run, ExceptT.mk, io_bind, EST.bind,
-      io_pure, transport_pure_raw, rows, issuedNote, issuedSapling, BEq.rfl, Bool.not_true, Bool.false_eq_true,
-      ↓reduceIte, captured, turns.challenge, check, made]
+    simp only [transport_bind_raw, ExceptT.bindCont, ExceptT.run, ExceptT.mk, EST.bind, io_pure,
+      transport_pure_raw, rows, issuedNote, issuedSapling, BEq.rfl, Bool.false_eq_true, ↓reduceIte,
+      captured, turns.challenge, check, made]
     rfl
 
 private theorem backend_core {p b} (issued : Returned (backend p) b) :
@@ -390,7 +387,7 @@ theorem backend_authorize_from_source {p b scope supplied proof signed s post}
     rw [core]
     change EST.bind _ _ s = _
     change authorizeCore p base.job base.blake scope proof s = _ at ran
-    simp only [EST.bind, ran, ExceptT.bindCont]
+    simp only [EST.bind, ran]
     rfl
   refine ⟨calls.val,t,?_,abi,known⟩
   rw [same]
@@ -401,9 +398,9 @@ theorem backend_authorize_from_source {p b scope supplied proof signed s post}
   · have normal := proofs
     simp only [proofRows,native,Bool.not_true,Bool.false_eq_true,↓reduceIte] at normal
     change base.authorize scope proof s = _ at opened
-    simp only [withSproutGroth16,native,Bool.not_true,Bool.false_eq_true,↓reduceIte,transport_bind_at,
-      transport_bind_raw,EST.bind,ExceptT.bindCont, ExceptT.run, ExceptT.mk, io_pure, transport_pure_raw,
-      normal,opened,sealSproutProofSchedule,positive]
+    simp only [withSproutGroth16, native, Bool.not_true, Bool.false_eq_true, ↓reduceIte, transport_bind_raw,
+      EST.bind, ExceptT.bindCont, ExceptT.run, ExceptT.mk, io_pure, transport_pure_raw,
+      normal, opened, sealSproutProofSchedule, positive]
 
 /-- Applying the independent signature and proof owners is still a stable
 subsequence of the original state residual; no later owner can restore a
@@ -415,7 +412,7 @@ theorem wireJobs_state_sublist (p : Providers) (scope : MixedBlockValidation.Pre
   have signed : (JoinSplitSignatures.wireJobs p.joinSplitSignatures jobs).Sublist jobs := by
     cases selected : p.joinSplitSignatures with
     | none => simpa only [JoinSplitSignatures.wireJobs, selected] using List.Sublist.refl jobs
-    | some mode => cases mode <;> simp [JoinSplitSignatures.wireJobs, selected, List.filter_sublist]
+    | some mode => cases mode <;> simp [JoinSplitSignatures.wireJobs, List.filter_sublist]
   have projected := (p.proofRoute.wireJobs_sublist _).trans signed
   simpa only [Providers.wireJobs, jobs, externalJobs, enabled, ↓reduceIte, LocalState.Plan.residualJobs,
     LocalState.Plan.jobs] using projected
@@ -484,8 +481,7 @@ private theorem selectedStateAt {p base scope rows calls s t}
   cases selected : p.config.isNone with
   | true => simpa only [withSelectedState, selected, ↓reduceIte] using run
   | false =>
-    simp only [withSelectedState, selected, Bool.false_eq_true, ↓reduceIte,
-      transport_bind_at, ExceptT.run, ExceptT.mk, EST.bind, io_pure, era, ExceptT.bindCont]
+    simp only [withSelectedState, selected, Bool.false_eq_true, ↓reduceIte, ExceptT.run, ExceptT.mk, era]
     exact run
 
 private theorem gatedFromSource {base : Backend Transport} {equihash : Bool}
@@ -505,9 +501,9 @@ private theorem stateAt {state : LocalState.Mode} {mode base scope rows produced
     (woven : LocalState.Plan.materialize ⟨state,mode,scope⟩ produced calls.receipts = .ok packet) :
     ((withState state mode base).authorize scope rows).run s = .ok (.ok (stateExchanges state calls packet.receipts)) t := by
   change base.authorize scope rows s = _ at issued
-  simp only [withState, enabled, Bool.not_true, Bool.false_eq_true, ↓reduceIte, made,
-    Except.mapError, transport_bind_at, transport_bind_raw, io_bind, EST.bind, ExceptT.bindCont, ExceptT.run,
-    ExceptT.mk, io_pure, transport_pure_raw, issued, woven]
+  simp only [withState, enabled, Bool.not_true, Bool.false_eq_true, ↓reduceIte, made, Except.mapError,
+    transport_bind_raw, EST.bind, ExceptT.bindCont, ExceptT.run, ExceptT.mk, io_pure,
+    transport_pure_raw, issued, woven]
 
 /-- State production and weaving are independently checked on the actual
 scope. If disabled, the exact base bundle remains in force. -/

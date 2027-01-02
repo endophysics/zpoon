@@ -231,7 +231,7 @@ private theorem validateSpoolDeniedAt {memory sdk root h i s x path stage}
   let meaning := fun (pair : RawLive × Except Error Retained) => ∃ j,
     pair.2 = error ∧ SelectedAt j pair.1 ∧ CheckWithheldAt i j x stage
   have ran := perform_at (m := (handleCell h).mutex) (post := meaning) (memory.available_of transfer ready)
-    session controller (command := cmd)
+    controller (command := cmd)
     (answer := fun _ selected step saved _ => if saved then (historical% checkResult) h x 1 selected step else error)
     (fun spool failed ctx t started => ?_)
   · refine ran.weaken ?_

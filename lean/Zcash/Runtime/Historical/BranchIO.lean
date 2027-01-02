@@ -29,6 +29,11 @@ theorem returned_bind {x : IO α} {f : α → IO β} {s b t} (ok : (x >>= f) s =
   | error => simp [EST.bind, h] at ok
   | ok a w => exact ⟨a, w, rfl, by simpa only [EST.bind, h] using ok⟩
 
+private theorem io_tryFinally_at {act : IO α} {cleanup : IO β} {s a u b t}
+    (ran : act s = .ok a u) (retired : cleanup u = .ok b t) :
+    (tryFinally act cleanup) s = .ok a t := by
+  change (EST.bind (MonadFinally.tryFinally' act (fun _ => cleanup)) _) s = _
+  simp [EST.bind, MonadFinally.tryFinally', ran, retired, EST.pure]
 
 private theorem charge_eq (requests : List Zcash.Primitives.Blake2b256.Batch.Request) (seed : Nat) :
     requests.foldl (fun size r => size + ScriptBackend.blakeCost r) seed =
@@ -69,11 +74,7 @@ theorem blakeExchange_sapling_native {p : Providers} {trace requests}
     unfold streamOperation
     change EST.tryCatch (EST.bind (backend.blake requests) _) _ opened = _
     simp [EST.tryCatch, EST.bind, ran, EST.pure]
-  have finished : (tryFinally (streamOperation backend requests) backend.stop) opened =
-      .ok (.ok (ConcreteBlake.exchange requests)) t := by
-    change EST.bind (instMonadFinallyEIO._aux_1 (streamOperation backend requests) (fun _ => backend.stop))
-      (fun result => EST.pure result.1) opened = _
-    simp [EST.bind, instMonadFinallyEIO._aux_1, evaluated, retired, EST.pure]
+  have finished := io_tryFinally_at evaluated retired
   refine ⟨t, ?_, ht⟩
   simp only [blakeExchange, site, mode, wide, Bool.false_eq_true, ↓reduceIte]
   change EST.bind (ScriptBackend.Backend.create p.note.path)
@@ -266,7 +267,7 @@ private theorem withProofSchedule_inspected {p base scope receipts e result}
   refine ⟨rows, checked, ?_⟩
   by_cases valid : rows.all (·.ok) = true
   · exact valid
-  · simp only [same, sealSproutProofSchedule, valid, ↓reduceIte] at inspected
+  · simp only [same, sealSproutProofSchedule, valid] at inspected
     obtain ⟨_, _, impossible⟩ := inspected
     cases impossible
 
@@ -306,8 +307,8 @@ theorem withEquihash_authorize_returned {base scope rows calls}
     simp only [withEquihash, gate] at ran
     obtain ⟨_,_,bad⟩ := ran
     cases bad
-  | ok unit =>
-    cases unit
+  | ok passed =>
+    cases passed
     simpa only [withEquihash, gate] using ran
 
 theorem withEquihash_sproutAuthorizer {p base} (owned : JoinSplitProofAuthorizer p base) :
@@ -418,10 +419,8 @@ theorem attemptWith_returned {p limit realize c x ok}
         | ok accepted =>
           have same : .error (.ok accepted) = ret := by
             dsimp only at done
-            repeat' first
-              | exact (EST.Out.ok.inj done).1
-              | (obtain ⟨⟨⟩,_,_,last⟩ := returned_bind done; exact (EST.Out.ok.inj last).1)
-              | split at done
+            obtain ⟨⟨⟩,_,_,last⟩ := returned_bind done
+            exact (EST.Out.ok.inj last).1
           rcases eq with eq | eq
           · have owned := Except.ok.inj (Except.error.inj (same.trans eq))
             cases owned

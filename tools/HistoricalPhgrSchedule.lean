@@ -57,7 +57,7 @@ def main : List String → IO Unit
       comparison.wireJobs [scripts, call.job] = [scripts, call.job])) "proof owner changed the wrong slot"
     check "original H101 standalone, ordered internal list" (.ok [scriptsOk, call.localReceipt])
       (standalone.normalizeCalls prepared [scripts, call.job] [call] [scriptsOk])
-    let invalid := Error.localPhgrInvalid 1 0 (reprStr (LocalPhgrError.verifier .commitmentA))
+    let invalid := Error.localPhgrInvalid 1 0 (.verifier .commitmentA)
     check "archived PHGR refusal" (.error invalid)
       (standalone.normalizeCalls alteredPrepared [altered.job] [altered] [])
     match ({call with input.keySha256 := "wrong"} : ProofCall).checkPhgr key with

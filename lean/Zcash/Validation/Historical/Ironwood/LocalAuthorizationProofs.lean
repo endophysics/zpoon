@@ -207,7 +207,7 @@ theorem jobs_canonical {scope : MixedBlockValidation.Prepared} (canonical : Cano
   apply List.filter_congr
   intro job _
   cases full <;> cases kind : job.kind <;>
-    simp [jobs, covered, MixedBlockValidation.coveredActionJob, MixedBlockValidation.coveredActionProof,
+    simp [covered, MixedBlockValidation.coveredActionJob, MixedBlockValidation.coveredActionProof,
       isActionVerify, kind]
 
 theorem Site.postNu63_of_active {check scope} (site : Site check scope)
@@ -303,7 +303,7 @@ theorem Site.residualJob_mem {check scope} (site : Site check scope) (localSapli
     rw [site.kind]
     cases site.source.pool <;> decide
   rw [MixedBlockValidation.ReceiptMode.jobs_actionLocal]
-  simp only [active, if_true]
+  simp only [active, ite_true]
   apply List.mem_map_of_mem
   cases localSapling
   · exact site.scheduled

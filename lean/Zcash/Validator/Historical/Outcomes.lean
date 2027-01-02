@@ -146,7 +146,7 @@ theorem validatedStop {memory sdk root h i s x path budget} {reason : Failure �
       ∃ j f, pair.2 = .error (checkError budget f) ∧ SelectedAt j pair.1 ∧
         RefusedAt i j x budget f ∧ reason f
     have ran := perform_at (m := (handleCell h).mutex) (post := meaning) (memory.available_of transfer ready)
-      session controller (command := cmd)
+      controller (command := cmd)
       (answer := fun _ selected step saved _ =>
         if saved then (historical% checkResult) h x budget selected step
         else .error (.operational .spool "mandatory spool"))

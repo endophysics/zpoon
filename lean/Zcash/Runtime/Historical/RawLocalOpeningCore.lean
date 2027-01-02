@@ -126,8 +126,7 @@ theorem CapabilityFor.checkEra_iff {check host keys deployment p t scope}
     p.checkEra scope = .ok () ↔ SupportsEra deployment scope.prepared.era := by
   rw [← supportsEra_iff]
   cases supported : (ExecutionConfig.local deployment).supportsEra scope.prepared.era <;>
-    simp [Providers.checkEra, cap.selection.selected, supported, pure, Except.pure, throw,
-      MonadExceptOf.throw]
+    simp [Providers.checkEra, cap.selection.selected, supported, pure, Except.pure, throw]
 
 theorem CapabilityFor.allowsNext {check host keys deployment p t parent policy}
     (cap : CapabilityFor check host keys deployment p t)

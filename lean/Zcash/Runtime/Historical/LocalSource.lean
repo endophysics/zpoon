@@ -192,7 +192,7 @@ theorem Transition.localPlanFor {sdk parent} {x : Candidate} {scope sprout compl
     · simp only [HeaderSource, modern] at checkedHeader
       obtain ⟨_, digest, _, exact, _, claim⟩ := checkedHeader
       simpa [modern, claim, exact] using headerGuard
-    · rw [if_neg modern]
+    · rw [ite_eq_right modern]
       exact foldNoCommitment (p := plan) canon (original.effectivePolicy.symm ▸ modern) rows.folded
   let chosen : Option (MixedBlockValidation.SproutReady scope) := some tree.sproutReady
   have treeAgree := treeSproutAgreement tree rows.fold sproutFold traceFold

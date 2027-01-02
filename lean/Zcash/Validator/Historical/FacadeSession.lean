@@ -575,7 +575,7 @@ theorem receive_framed_coordinates {memory sdk root h i s parent path input}
         j.book.tips = i.book.tips ∧ j.book.current = i.book.current ∧ j.rank = i.rank ∧
         RegisteredAt i j parent.rank input submitted
     have did := perform_at (m := (handleCell h).mutex) (post := meaning) (memory.available_of transfer ready)
-      session controller (command := cmd)
+      controller (command := cmd)
       (answer := fun _ selected step saved _ =>
         if saved then (historical% receiveResult) h parent input selected step
         else .error (.operational .spool "mandatory spool"))
@@ -701,7 +701,7 @@ theorem receive_again_coordinates {memory sdk root h i s parent path input origi
       Registry sdk root j ∧ ReceivedAt h j submitted path ∧ j.rank = i.rank ∧
       ∃ delivery, ReportedAt i j cmd false 0 delivery
   have did := perform_at (m := (handleCell h).mutex) (post := meaning) (memory.available_of transfer ready)
-    session controller (command := cmd)
+    controller (command := cmd)
     (answer := fun _ selected step saved _ =>
       if saved then (historical% receiveResult) h parent input selected step
       else .error (.operational .spool "mandatory spool"))
@@ -1131,7 +1131,7 @@ theorem nominate_complete_coordinates {memory sdk root h i s}
         ∃ j, pair.2 = .ok ticket ∧ j.provider = i.provider ∧ SelectedAt j pair.1 ∧
         j.book = i.book ∧ Registry sdk root j ∧ NominatedAt h j ticket winner ∧
         j.rank = i.rank ∧ j.nomination = i.invocation ∧ ∃ delivery, ReportedAt i j .plan false 0 delivery
-    have ran := perform_at (m := (handleCell h).mutex) (post := meaning) ready session controller (command := .plan)
+    have ran := perform_at (m := (handleCell h).mutex) (post := meaning) ready controller (command := .plan)
       (answer := fun _ selected step saved _ =>
         if saved then do
           let some issued := selected.saved | throw (refusal step.status)
@@ -1217,7 +1217,7 @@ theorem nominate_refused_coordinates {memory sdk root h i s status}
     let meaning := fun (pair : RawLive × Except Error Ticket) => ∃ j,
       pair.2 = .error (refusal status) ∧ SelectedAt j pair.1 ∧ Retains i j ∧
         j.book = i.book ∧ j.run.saved = none ∧ ∃ delivery, ReportedAt i j .plan false 0 delivery
-    have ran := perform_at (m := (handleCell h).mutex) (post := meaning) ready session controller
+    have ran := perform_at (m := (handleCell h).mutex) (post := meaning) ready controller
       (command := .plan)
       (answer := fun _ selected step saved _ =>
         if saved then do

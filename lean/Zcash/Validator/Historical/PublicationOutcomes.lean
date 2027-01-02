@@ -116,7 +116,7 @@ private theorem rewind_refused_output {memory sdk root h i s target path status}
   let meaning := fun (pair : RawLive × Except Error Publication) => ∃ result j,
     pair.2 = .ok result ∧ SelectedAt j pair.1 ∧ Retains i j ∧ facts result j
   have ran := perform_at (m := (handleCell h).mutex) (post := meaning) (memory.available_of transfer ready)
-    session controller (command := cmd)
+    controller (command := cmd)
     (answer := fun after next step saved delivery =>
       .ok ((historical% publicationResult) cmd after next step saved delivery))
     (fun spool failed ctx t started => ?_)
@@ -266,7 +266,7 @@ theorem install_spool_denied {memory sdk root h i s ticket winner}
     let meaning := fun (pair : RawLive × Except Error Publication) =>
       ∃ j result, pair.2 = .ok result ∧ SelectedAt j pair.1 ∧ WithheldAt i j winner result
     have ran := perform_at (m := (handleCell h).mutex) (post := meaning) (memory.available_of transfer ready)
-      session controller (command := cmd)
+      controller (command := cmd)
       (answer := fun after next step saved delivery =>
         .ok ((historical% publicationResult) cmd after next step saved delivery))
       (fun spool failed ctx t started => ?_)

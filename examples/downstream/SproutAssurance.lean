@@ -14,12 +14,12 @@ open Zcash.Pools.Sapling.Circuit.R1CS
 certificate already contains structural recognition for its own artifact;
 no substitute setup, circuit or native proof job is supplied here. -/
 def Installed (c : CertifiedCircuit) : Prop :=
-  ∀ {p script path i j native deployment}
-    (history : SproutHistory p script path) (call : SproutProofAt p.blake path i j)
-    (verified : LocalSproutGroth16 p call.edge) (hash : p.blake = Blake2b256.hash)
-    (revision : call.row.input.revision = .groth16)
-    (signed : LocalJoinSplitAuthorization deployment p.blake call.edge.result)
-    (knowledge : call.row.Knowledge c.key c.artifact),
+  ∀ {p script path i j native deployment}, SproutHistory p script path →
+    ∀ (call : SproutProofAt p.blake path i j),
+    LocalSproutGroth16 p call.edge → p.blake = Blake2b256.hash →
+    call.row.input.revision = .groth16 →
+    LocalJoinSplitAuthorization deployment p.blake call.edge.result →
+    call.row.Knowledge c.key c.artifact →
     call.row.OriginalGroth16 call.tx.authorization call.edge.source.raw ∧
     Groth16.SproutProofEquation c.key (primary call.row.input.inputs).tail
       (call.row.proofSpan.extract call.edge.source.raw) ∧

@@ -17,9 +17,6 @@ open WorkerReplay WorkerPreparation WorkerAuthorization WorkerAttempt
 open Zcash.Chain.Historical.Branch Zcash.Validation.Historical
 open Zcash.Primitives.Historical (Receipt)
 
-private theorem bindIO (act : IO α) (next : α → IO β) (s : World) :
-    (act >>= next) s = EST.bind act next s := rfl
-
 private theorem pureIO (a : α) (s : World) : (pure a : IO α) s = .ok a s := rfl
 
 private theorem transportBind (act : Transport α) (next : α → Transport β) (s : World) :
@@ -36,9 +33,8 @@ theorem local_refusal_at {p limit realize c x b s u v f}
     attemptWith p limit realize c x s = .ok (.error f) v := by
   rcases checked with checked | checked <;>
     simp only [attemptWith, Nat.not_le_of_lt room, era, Bool.false_eq_true, ↓reduceIte,
-      bind, instMonadEIO._aux_13, EST.bind, tryCatch, tryCatchThe, MonadExceptOf.tryCatch,
-      instMonadExceptOfEIO._aux_3, EST.tryCatch, issued, checked, EarlyReturn.runK, EarlyReturnT.return,
-      EST.pure] <;> rfl
+      attempt_bind_io, EST.bind, attempt_try_io, EST.tryCatch, issued, checked,
+      EarlyReturn.runK, EarlyReturnT.return] <;> rfl
 
 /-- Local-only dispatch up to the exact selected preauthorization gate. -/
 theorem selected_action_refusal_at {p b c x scope ready s t error}
@@ -52,7 +48,7 @@ theorem selected_action_refusal_at {p b c x scope ready s t error}
   change prepareM b c x.source s = _ at prepared
   unfold validateLocalProofsM
   change EST.bind _ _ s = _
-  simp only [transportBind, ExceptT.run, EST.bind, prepared, ExceptT.bindCont, sprout, ↓reduceIte,
+  simp only [EST.bind, prepared, ExceptT.bindCont, sprout, ↓reduceIte,
     sprouted, Functor.map, Except.map, failed]
   rfl
 
@@ -107,7 +103,7 @@ theorem configured_state_error {p b scope receipts reason world replay}
   rw [configuredCall]
   change (withSelectedState p b).authorize scope (suppliedRows p replay receipts) world = _
   simp only [withSelectedState, hasConfig, ↓reduceIte, withState, enabled, Bool.not_true, Bool.false_eq_true,
-    transportBind, ExceptT.run, ExceptT.mk, EST.bind, EST.pure, ExceptT.bindCont, checked, failed, Except.mapError]
+    transportBind, ExceptT.run, ExceptT.mk, EST.bind, ExceptT.bindCont, checked, failed, Except.mapError]
   rfl
 
 /-- The state packet is produced before normalizing the exact proof slots.
@@ -128,7 +124,7 @@ theorem configured_proof_error {p b scope receipts reason world replay}
   rw [configuredCall]
   change (withSelectedState p (withSproutGroth16 p base)).authorize scope (suppliedRows p replay receipts) world = _
   simp only [withSelectedState, hasConfig, ↓reduceIte, withState, enabled, Bool.not_true, Bool.false_eq_true,
-    withSproutGroth16, proofOwner, transportBind, ExceptT.run, ExceptT.mk, EST.bind, EST.pure, ExceptT.bindCont,
+    withSproutGroth16, proofOwner, transportBind, ExceptT.run, ExceptT.mk, EST.bind, ExceptT.bindCont,
     checkEra, built, failed, Except.mapError, Function.comp_apply]
   rfl
 
@@ -162,13 +158,12 @@ theorem configured_signature_error {p b scope receipts reason world replay mode 
       · rename_i ran; rw [failed] at ran; cases ran
   have stopped : base.authorize scope proof world = .ok (.error (.finish (.joinSplitInputs reason))) world := by
     rw [core]
-    simp only [authorizeCore, Functor.map, transportBind, ExceptT.mk, EST.bind, EST.pure, ExceptT.run,
-      ExceptT.bindCont, wrong]
+    simp only [authorizeCore, Functor.map, ExceptT.mk, wrong]
     rfl
   rw [configuredCall]
   change (withSelectedState p (withSproutGroth16 p base)).authorize scope (suppliedRows p replay receipts) world = _
   simp only [withSelectedState, hasConfig, ↓reduceIte, withState, enabled, Bool.not_true, Bool.false_eq_true,
-    withSproutGroth16, proofOwner, transportBind, ExceptT.run, ExceptT.mk, EST.bind, EST.pure, ExceptT.bindCont,
+    withSproutGroth16, proofOwner, transportBind, ExceptT.run, ExceptT.mk, EST.bind, ExceptT.bindCont,
     checkEra, built, proved, Except.mapError, Function.comp_apply, pureIO, stopped]
   rfl
 
@@ -181,7 +176,7 @@ theorem TreeExhausted.allocate {tree s} (full : TreeExhausted tree s) :
     ∃ t, tree.allocateJob s = .ok (.error .requestLimit) t := by
   obtain ⟨job,u,bound,read⟩ := full
   unfold NoteTree.Backend.allocateJob
-  simp only [bindIO, EST.bind, read, bound, ↓reduceIte]
+  simp only [attempt_bind_io, EST.bind, read, bound, ↓reduceIte]
   let refused : Except NoteTreeStaged.Error Nat := .error .requestLimit
   change ∃ t, EST.bind (EST.tryCatch tree.stop (fun _ => pure ()))
     (fun _ => pure refused) u = .ok refused t
@@ -302,7 +297,7 @@ theorem TypedSelection.execute_check_stopped {p context spool failed run rank x 
   have rejected : (classify f != .checked) = true := by cases h : classify f <;> first | rfl | exact (notChecked h).elim
   have increment : (run.book.revision + 1 != run.book.revision) = true :=
     bne_iff_ne.mpr (by omega)
-  simp only [execute, SelectionProbe.perform, completeM, registered, bindIO, EST.bind, actual, pureIO,
+  simp only [execute, SelectionProbe.perform, completeM, registered, attempt_bind_io, EST.bind, actual, pureIO,
     fresh, rejected, increment, Bool.true_and, Bool.false_eq_true, ↓reduceIte, List.head?_cons, Option.map_some, refused]
 
 open Zcash.Chain.Historical.Selection WorkerPublication in

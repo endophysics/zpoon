@@ -189,7 +189,7 @@ theorem install_reached_interruption {memory sdk root h i s ticket winner} {mode
     let meaning := fun (pair : RawLive × Except Error Publication) =>
       ∃ j result, pair.2 = .ok result ∧ SelectedAt j pair.1 ∧ ReachedInterruptionAt i j winner mode result
     have ran := perform_at (m := (handleCell h).mutex) (post := meaning) (memory.available_of transfer ready)
-      session controller (command := cmd)
+      controller (command := cmd)
       (answer := fun after next step saved delivery =>
         .ok ((historical% publicationResult) cmd after next step saved delivery))
       (fun spool failed ctx t started => ?_)
@@ -551,7 +551,7 @@ theorem install_decision_denied_with_allowance {memory sdk root h i s ticket win
   let meaning := fun (pair : RawLive × Except Error Publication) =>
     ∃ j result, pair.2 = .ok result ∧ SelectedAt j pair.1 ∧ PublicationDecisionDeniedAt i j winner budget result
   have ran := perform_at (m := (handleCell h).mutex) (post := meaning) (memory.available_of transfer ready)
-    session controller (command := cmd)
+    controller (command := cmd)
     (answer := fun after next step saved delivery =>
       .ok ((historical% publicationResult) cmd after next step saved delivery))
     (fun spool failed ctx t started => ?_)

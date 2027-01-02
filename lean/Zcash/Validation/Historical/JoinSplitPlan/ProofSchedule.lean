@@ -106,7 +106,7 @@ theorem ProofRoute.wireReceipts_exact (route : ProofRoute) (rows : List Receipt)
     intro row _
     have projected := route.wireJobs_exact [row.job]
     unfold wireJobs at projected
-    rw [if_neg unfiltered] at projected
+    rw [ite_eq_right unfiltered] at projected
     by_contra h
     simp [show route.external row.job = false by simpa using h] at projected
 
@@ -379,7 +379,7 @@ private theorem BoundFacts.consLocal {route calls supplied steps call native}
   · intro r member refused
     have later : ProofStep.external r ∈ steps := by simpa using member
     obtain ⟨original, final⟩ := last.terminal r later refused
-    cases w : (ProofStep.local call native).wire <;> simp [w, original, List.getLast?_cons, final]
+    cases (ProofStep.local call native).wire <;> simp [original, List.getLast?_cons, final]
 
 private theorem BoundFacts.consExternal {route calls supplied steps row}
     (last : BoundFacts route calls supplied steps) (ok : row.ok = true)
@@ -449,10 +449,10 @@ private theorem bindFacts {prepared route jobs calls supplied steps}
         · by_cases compare : route.owner job.kind = .compare
           · have keep : route.external call.job = true := by simp [ProofRoute.external, same, compare]
             cases supplied with
-            | nil => simp [bindProofs, native, same, compare] at bound
+            | nil => simp [bindProofs, same, compare] at bound
             | cons row rest =>
               simp only [bindProofs] at bound
-              rw [if_neg native, if_neg (not_not_intro same), if_pos compare] at bound
+              rw [ite_eq_right native, ite_eq_right (not_not_intro same), ite_eq_left compare] at bound
               split at bound
               · rename_i attached
                 obtain ⟨tail, done, rfl⟩ := mapped_cons bound
@@ -549,7 +549,7 @@ private theorem checkWire {route : ProofRoute} {steps : List ProofStep} {rows : 
         cases step with
         | external got =>
           cases Except.ok.inj head
-          exact by simp [ProofStep.wire, ProofStep.keepsWire] at keeps
+          exact by simp [ProofStep.keepsWire] at keeps
                    simp [ProofStep.wire, later, keeps]
         | «local» call native =>
           obtain ⟨positive, rfl, _⟩ := route.check_success head
@@ -559,7 +559,7 @@ private theorem checkWire {route : ProofRoute} {steps : List ProofStep} {rows : 
             cases native
             · exact False.elim (positive rfl)
             · have keep : route.external call.job = true := keeps
-              simpa [ProofStep.wire, later, keep, ProofCall.localReceipt]
+              simp [ProofStep.wire, later, keep, ProofCall.localReceipt]
 
 theorem ProofRoute.normalizeCalls_wire {route : ProofRoute} {prepared jobs calls supplied rows}
     (done : route.normalizeCalls prepared jobs calls supplied = .ok rows) :
@@ -746,7 +746,7 @@ private theorem ProofRoute.Rows.check {route : ProofRoute} {prepared jobs calls 
         simp [wireReceipts_exact route (row :: rest), ← wireReceipts_exact route rest, atJob, keep,
           bindProofs, native, shape.successful, bound, Except.map]
       · cases calls with
-        | nil => simp [List.filter_cons, atJob, native] at slots
+        | nil => simp [atJob, native] at slots
         | cons call calls =>
           have aligned :
               row :: rest.filter (fun r => decide (route.owner r.job.kind ≠ .native)) =
@@ -761,17 +761,17 @@ private theorem ProofRoute.Rows.check {route : ProofRoute} {prepared jobs calls 
           by_cases compare : route.owner job.kind = .compare
           · have keep : route.external job = true := (route.external_iff job).2 (by rw [compare]; decide)
             refine ⟨.local call (some true) :: steps, ?_, ?_⟩
-            · rw [wireReceipts_exact route (row :: rest), List.filter_cons, atJob, if_pos keep,
+            · rw [wireReceipts_exact route (row :: rest), List.filter_cons, atJob, ite_eq_left keep,
                 ← wireReceipts_exact route rest]
-              simp [bindProofs, native, localJob, compare, selected.1, bound, Except.map]
+              simp [bindProofs, localJob, compare, selected.1, bound, Except.map]
             · simp [List.mapM_cons, ProofStep.check, route.check_complete active localOk (by simp : some true ≠ some false),
                 checks, bind, Except.bind, pure, Except.pure, selected.1]
           · have off : route.external job = false := by
               unfold ProofRoute.external
               cases h : route.owner job.kind <;> simp_all
             refine ⟨.local call none :: steps, ?_, ?_⟩
-            · rw [wireReceipts_exact route (row :: rest), List.filter_cons, atJob, off, if_neg Bool.false_ne_true,
-                ← wireReceipts_exact route rest]
+            · rw [wireReceipts_exact route (row :: rest), List.filter_cons, atJob, off,
+                ite_eq_right Bool.false_ne_true, ← wireReceipts_exact route rest]
               simp [bindProofs, native, localJob, compare, bound, Except.map]
             · simp [List.mapM_cons, ProofStep.check, route.check_complete active localOk (by simp : (none : Option Bool) ≠ some false),
                 checks, bind, Except.bind, pure, Except.pure, selected.1]

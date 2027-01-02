@@ -187,7 +187,7 @@ theorem validate_complete_coordinates {memory sdk root h i s x path child}
       j.book.current.active = i.book.current.active ∧ j.book.tips = ⟨x.rank,nextPath⟩ :: i.book.tips ∧
       j.book.notices = i.book.notices ∧ j.rank = i.rank ∧ ∃ delivery, ReportedAt i j (checkCommand x) false 0 delivery
     have ran := perform_at (m := (handleCell h).mutex) (post := meaning) (memory.available_of transfer ready)
-      session controller (command := cmd)
+      controller (command := cmd)
       (answer := fun _ selected step saved _ =>
         if saved then (historical% checkResult) h x 1 selected step
         else .error (.operational .spool "mandatory spool"))
@@ -480,7 +480,7 @@ theorem install_sufficient_allowance {memory sdk root h i s ticket winner} {budg
       Nonempty (BranchProbe.LocalSource.StartupSelection sdk j.provider) ∧ Registry sdk root j ∧
       InstalledAt i j winner result ∧ j.book.tips = i.book.tips ∧ j.book.notices = i.book.notices
     have ran := perform_at (m := (handleCell h).mutex) (post := meaning) (memory.available_of transfer ready)
-      session controller (command := cmd)
+      controller (command := cmd)
       (answer := fun after selected step saved delivery =>
         .ok ((historical% publicationResult) cmd after selected step saved delivery))
       (fun spool failed ctx t started => ?_)

@@ -50,7 +50,8 @@ theorem SaplingOpened.values (opened : SaplingOpened e ordinal tx ws) :
   rw [opened.balance, PoolValues.net, PoolValues.spendValue, PoolValues.outputValue, saplingValues]
   dsimp only
   rw [exactZip_values spends, exactZip_values outputs]
-  simp only [Witnesses.net, totalNet, spendValues, outputValues, List.map_map, Function.comp_def] <;> rfl
+  simp only [Witnesses.net, totalNet, spendValues, outputValues, List.map_map, Function.comp_def]
+  rfl
 
 private theorem spendKey {i : SpendInputs} {w : SpendWitness} {spend : SaplingSpend}
     (meaning : SpendMeaning Coordinates.group Concrete.primitives i w) (key : i.nullifier = spend.nullifier) :

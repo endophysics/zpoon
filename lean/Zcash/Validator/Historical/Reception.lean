@@ -77,7 +77,7 @@ private theorem reportOnly_at {entry} {memory : Memory} {h : Handle} {i : Index}
   unfoldHistorical checked
   let meaning := fun (pair : RawLive × Except Error α) =>
     ∃ j, SelectedAt j pair.1 ∧ ReportOnly i j cmd ∧ pair.2 = result i.run step
-  refine perform_at (m := (handleCell h).mutex) (post := meaning) ready old.2.1 old.2.2
+  refine perform_at (m := (handleCell h).mutex) (post := meaning) ready old.2.2
     (command := cmd) (answer := fun _ selected answer saved _ => if saved then result selected answer
       else .error (.operational .spool "mandatory spool")) ?_
   intro spool failed ctx t started

@@ -342,7 +342,7 @@ theorem performDecision_at {entry} {memory h i live s command step next saved}
     ∃ j delivery, j.run = decisionSession i next saved ∧
       DecisionFinished i j pair.1 command step saved delivery ∧
       pair.2 = answer pair.1 j.run step saved delivery
-  refine perform_at (post := certified) available old.2.1 old.2.2 (fun spool failed ctx t started => ?_)
+  refine perform_at (post := certified) available old.2.2 (fun spool failed ctx t started => ?_)
   have provider : i.provider = live.provider := congrArg Index.provider old.1
   have invocation : i.invocation = live.invocation := congrArg Index.invocation old.1
   have physical : Started s i.provider i.invocation [i.generation,i.revision] command spool failed ctx t := by

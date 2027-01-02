@@ -38,8 +38,7 @@ theorem Stage.Source.appendUndo {s owner u b n undo issued}
     ∃ next, s.appendUndo owner.generation owner.wire undo.length issued = .ok next ∧
       next.Source owner u b n (undo ++ [issued]) [] := by
   refine ⟨{ s with next := undo.length + 1, undo := issued :: s.undo }, ?_, ?_⟩
-  · simp [Stage.appendUndo, h.bound, h.position, h.undoDeclared, room, bind, Except.bind,
-      pure, Except.pure]
+  · simp [Stage.appendUndo, h.bound, h.position, h.undoDeclared, room, pure, Except.pure]
   · exact ⟨h.ownership, h.undoDeclared, h.blockDeclared, h.allowance, by simp,
       by simp [h.undoInput], h.blockInput⟩
 
@@ -51,8 +50,7 @@ theorem Stage.Source.appendBlock {s owner u b n undo blocks block}
       next.Source owner u b n undo (blocks ++ [block]) := by
   refine ⟨{ s with next := u + blocks.length + 1, blocks := block :: s.blocks }, ?_, ?_⟩
   · have upper : u + blocks.length < u + b := Nat.add_lt_add_left room u
-    simp [Stage.appendBlock, h.bound, h.position, h.undoDeclared, h.blockDeclared, undone, upper,
-      Nat.le_add_right, bind, Except.bind, pure, Except.pure]
+    simp [Stage.appendBlock, h.bound, h.position, h.undoDeclared, h.blockDeclared, undone, upper, pure, Except.pure]
   · exact ⟨h.ownership, h.undoDeclared, h.blockDeclared, h.allowance,
       by simp [undone, Nat.add_assoc], h.undoInput, by simp [h.blockInput]⟩
 

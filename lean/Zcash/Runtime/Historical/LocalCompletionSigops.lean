@@ -132,7 +132,7 @@ theorem BeforeHistory.install_refuses {p mode job noteJob scope rows sprout comp
   have notePlan := reached.notesPlan
   unfold NotesBeforeInstall at notePlan
   simp [boundModel, MixedBlockValidation.finishBoundM, withHistoryPlanM, checkModernForM, checkV4ForM, checkNoAttachment,
-    reached.modernAbsent, bind, ExceptT.bind, ExceptT.mk, ExceptT.run, ExceptT.bindCont, ExceptT.pure, pure,
+    reached.modernAbsent, bind, ExceptT.bind, ExceptT.mk, ExceptT.run, ExceptT.bindCont, pure,
     reached.headerChecked, reached.saplingRun, notePlan, reached.modernRows, reached.script, reached.legacyRows,
     reached.joins, reached.noteRun, reached.compare, reached.sproutSelected, scheduled, parentRun, nextRun,
     Except.mapError, historyFailure, mapId]

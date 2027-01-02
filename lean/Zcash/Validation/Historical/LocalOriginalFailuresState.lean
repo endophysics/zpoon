@@ -67,10 +67,10 @@ theorem Failure.atSlot {p error} (failure : Failure p error) : ∃ job, AtSlot p
   have reachedAt : ∃ trees, if p.mode.trees then ∃ value, LocalTrees.produce p.scope = .ok value ∧ trees = some value
       else trees = none := by
     cases selected : p.mode.trees with
-    | false => exact ⟨none, by simp [selected]⟩
+    | false => exact ⟨none, by simp⟩
     | true =>
       obtain ⟨tree, made⟩ := LocalTrees.produce_complete (source selected)
-      exact ⟨some tree, by simp only [selected, ↓reduceIte]; exact ⟨tree, made, rfl⟩⟩
+      exact ⟨some tree, by simp only [↓reduceIte]; exact ⟨tree, made, rfl⟩⟩
   obtain ⟨trees, built⟩ := reachedAt
   obtain ⟨_, _, _, _, bad⟩ := reached trees built
   exact ⟨job, bad⟩
@@ -80,7 +80,7 @@ theorem Failure.classify {p error} (failure : Failure p error) : classify error 
   cases bad with
   | script | commitment => rfl
   | sapling _ _ no | orchard _ _ no | ironwood _ _ no =>
-    simpa only [Zcash.Chain.Historical.Selection.classify, no, Bool.false_eq_true, ↓reduceIte]
+    simp only [Zcash.Chain.Historical.Selection.classify, no, Bool.false_eq_true, ↓reduceIte]
 
 theorem Failure.produce {p error} (failure : Failure p error) :
     ∃ reason, p.produce = .error reason ∧ produceFailure reason = error := by

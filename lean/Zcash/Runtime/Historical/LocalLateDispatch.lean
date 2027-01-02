@@ -11,6 +11,7 @@ import all Zcash.Validation.Historical.Ironwood.LocalFinish
 import all Zcash.Runtime.Historical.BranchRuntime
 import all Zcash.Runtime.Historical.WorkerScriptReplay
 import all Zcash.Runtime.Historical.WorkerAuthorization
+import all Zcash.Runtime.Historical.WorkerAttempt
 import all Zcash.Runtime.Historical.History
 import all Zcash.Runtime.Historical.NoteTree
 import Zcash.Validation.Historical.LocalCommitmentFailure
@@ -74,7 +75,7 @@ theorem selected_sapling_error_at {p b c x scope ready token calls s t v keys er
   unfold validateLocalProofsM
   change EST.bind _ _ s = _
   simp only [transportBind, ExceptT.run, EST.bind, prepared, ExceptT.bindCont, sprout, ↓reduceIte,
-    sprouted, Functor.map, Except.map, authorized, supplied, script, Bool.not_true, Bool.false_eq_true, finisher]
+    sprouted, Functor.map, Except.map, authorized, supplied, script, finisher]
   rfl
 
 /-- A reached final state refusal still inspects the exact captured
@@ -103,7 +104,7 @@ theorem selected_completion_error_at {p b c x scope ready token calls s t v w z 
   unfold validateLocalProofsM
   change EST.bind _ _ s = _
   simp only [transportBind, ExceptT.run, EST.bind, prepared, ExceptT.bindCont, sprout, ↓reduceIte,
-    sprouted, Functor.map, Except.map, authorized, supplied, script, Bool.not_true, Bool.false_eq_true,
+    sprouted, Functor.map, Except.map, authorized, supplied, script,
     finished, inspected, mapped]
   rfl
 
@@ -233,9 +234,8 @@ theorem reportAttempt_returns {p c x} (ok : Checked c x) (s : World) :
     cases ran : write.toBaseIO s with
     | mk val t =>
       refine ⟨t,?_⟩
-      change (Functor.mapConst () (liftM write.toBaseIO : IO _)) s = _
-      simp only [Functor.mapConst, instMonadEIO._aux_3, Function.comp_apply, Function.const,
-        EST.bind, lifted t val ran, EST.pure]
+      change EST.bind (liftM write.toBaseIO : IO _) (fun _ => EST.pure ()) s = _
+      simp only [EST.bind, lifted t val ran, EST.pure]
   unfold reportAttempt traceAttempt
   dsimp only
   repeat' first | exact ⟨s,rfl⟩ | apply discardReturns | split
@@ -1025,17 +1025,15 @@ theorem DispatchCleanup.ofEmptyHistory {p realize c x s}
     unfold BaseIO.toEIO
     rw [swapped]
   refine ⟨v, ?_⟩
-  simp only [History.Backend.stop, bind, instMonadEIO._aux_13, EST.bind, lifted]
+  simp only [History.Backend.stop, attempt_bind_io, EST.bind, lifted]
   rfl
 
 private theorem treeRetires (p : NoteTree.Backend) (s : World) :
     ∃ t, p.retire s = .ok () t := by
   unfold NoteTree.Backend.retire
   cases h : p.stop s with
-  | ok _ t => exact ⟨t, by simp only [tryCatch, tryCatchThe, MonadExceptOf.tryCatch,
-      instMonadExceptOfEIO._aux_3, EST.tryCatch, h]⟩
-  | error _ t => exact ⟨t, by simp only [tryCatch, tryCatchThe, MonadExceptOf.tryCatch,
-      instMonadExceptOfEIO._aux_3, EST.tryCatch, h]; rfl⟩
+  | ok _ t => exact ⟨t, by simp only [attempt_try_io, EST.tryCatch, h]⟩
+  | error _ t => exact ⟨t, by simp only [attempt_try_io, EST.tryCatch, h]; rfl⟩
 
 /-- The gate reached by the real dispatch, including operational stops.
 Provider recovery is indexed by a witnessed IO exception and does not
@@ -1074,8 +1072,8 @@ theorem attempt_returns_reached {p limit realize c x s}
         obtain ⟨v,w,z,a,b,d⟩ := recovered u (.issue issued)
         exact ⟨.error .provider,z,by
           simp only [attemptWith, Nat.not_le_of_lt room, era, Bool.false_eq_true, ↓reduceIte,
-            bind, instMonadEIO._aux_13, EST.bind, tryCatch, tryCatchThe, MonadExceptOf.tryCatch,
-            instMonadExceptOfEIO._aux_3, EST.tryCatch, issued, a,b,d, EarlyReturn.runK, EarlyReturnT.return]
+            attempt_bind_io, EST.bind, attempt_try_io, EST.tryCatch, issued, a,b,d,
+            EarlyReturn.runK, EarlyReturnT.return]
           rfl, .fault (.issue issued)⟩
       | ok backend u =>
         cases checked : (selectedChecker p (realize backend) c x).run u with
@@ -1083,8 +1081,7 @@ theorem attempt_returns_reached {p limit realize c x s}
           obtain ⟨w,y,z,a,b,d⟩ := recovered v (.check issued checked)
           exact ⟨.error .provider,z,by
             simp only [attemptWith, Nat.not_le_of_lt room, era, Bool.false_eq_true, ↓reduceIte,
-              bind, instMonadEIO._aux_13, EST.bind, tryCatch, tryCatchThe, MonadExceptOf.tryCatch,
-              instMonadExceptOfEIO._aux_3, EST.tryCatch, issued, checked, a,b,d,
+              attempt_bind_io, EST.bind, attempt_try_io, EST.tryCatch, issued, checked, a,b,d,
               EarlyReturn.runK, EarlyReturnT.return]
             rfl, .fault (.check issued checked)⟩
         | ok result v =>
@@ -1102,8 +1099,7 @@ theorem attempt_returns_reached {p limit realize c x s}
                 obtain ⟨y,z,last,a,b,d⟩ := recovered w (.report issued checked reported)
                 exact ⟨.error .provider,last,by
                   simp only [attemptWith, Nat.not_le_of_lt room, era, Bool.false_eq_true, ↓reduceIte,
-                    bind, instMonadEIO._aux_13, EST.bind, tryCatch, tryCatchThe, MonadExceptOf.tryCatch,
-                    instMonadExceptOfEIO._aux_3, EST.tryCatch, issued, checked, reported, a,b,d,
+                    attempt_bind_io, EST.bind, attempt_try_io, EST.tryCatch, issued, checked, reported, a,b,d,
                     EarlyReturn.runK, EarlyReturnT.return]
                   rfl,.fault (.report issued checked reported)⟩
   · exact ⟨.error .attemptBudget,s,by simp only [attemptWith, Nat.le_of_not_gt room, ↓reduceIte]; rfl,

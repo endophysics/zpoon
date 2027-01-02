@@ -50,7 +50,7 @@ example (scope : MixedBlockValidation.Prepared) (era : scope.prepared.era = .nu6
     (ProofMode.fullLocal.receiptMode false).jobs scope = scope.prepared.jobs.filter (fun job =>
       job.kind != .orchardVerify && job.kind != .ironwoodVerify) := by
   refine ⟨?_, rfl, ?_⟩
-  · simp [ProofMode.receiptMode, ReceiptMode.jobs, era, Era.hasIronwood, actionSignatureJob]
+  · simp [ProofMode.receiptMode, ReceiptMode.jobs, era, Era.hasIronwood]
   · rw [show (ProofMode.fullLocal.receiptMode false) = ReceiptMode.actionFull false from rfl,
       ReceiptMode.jobs_actionFull]
     apply List.filter_congr

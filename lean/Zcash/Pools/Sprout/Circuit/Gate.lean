@@ -508,8 +508,9 @@ theorem equalityRow_iff (a b : Bit) (get : Lookup) (h1 : get one = 1) {r : Optio
   cases a <;> cases b <;> bit_cases <;> simp [equalityRow] at hr <;> subst r
   all_goals
     simp [Constraint.Holds, eval_append, eval_lc _ _ h1, eval_scale _ _ _ h1,
-      h1, bit, eq_comm, ← sub_eq_add_neg, sub_eq_zero] <;> constructor <;> intro he <;>
-      first | linear_combination he | linear_combination -he
+      h1, bit, eq_comm, ← sub_eq_add_neg, sub_eq_zero]
+  all_goals
+    constructor <;> intro he <;> first | linear_combination he | linear_combination -he
 
 theorem enforceEqual_sound (s : Build) (a b : Bit) {p : Program Unit}
     (hp : a.enforceEqual b = .ok p) (get : Lookup) (h1 : get one = 1)

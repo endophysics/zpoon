@@ -141,7 +141,7 @@ theorem produceSaplingSingle {scope job view out note}
       .ok ⟨job, saplingOccurrence scope view, [⟨0, out, note, calls⟩]⟩ := by
   obtain ⟨calls, recovered⟩ := Recovery.Local.recover_complete related
   refine ⟨calls, ?_⟩
-  simp only [LocalSaplingRecovery.produce, saplingSelect selected, bind, Except.bind, Functor.map]
+  simp only [LocalSaplingRecovery.produce, saplingSelect selected, bind, Except.bind]
   change (LocalSaplingRecovery.runRows (saplingOccurrence scope view) 0 view.outputs).map _ = _
   rw [singleton]
   simp [LocalSaplingRecovery.runRows, interval, recovered, Except.map]

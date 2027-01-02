@@ -77,7 +77,7 @@ private theorem validateAt {memory sdk root h i s x path budget}
   let meaning := fun (pair : RawLive × Except Error Retained) => ∃ j,
     SelectedAt j pair.1 ∧ j.provider = i.provider ∧ Registry sdk root j ∧ post pair.2 j
   refine (perform_at (m := (handleCell h).mutex) (post := meaning) (memory.available_of transfer ready)
-    session controller (command := checkWith x budget)
+    controller (command := checkWith x budget)
     (answer := fun _ next step saved _ => checkAnswer h x budget next step saved) ?_).weaken ?_
   · intro spool failed ctx t started
     have physical : CheckStart i x budget v spool failed ctx t := by

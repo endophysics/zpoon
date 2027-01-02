@@ -18,19 +18,16 @@ open Zcash.Pools.Sapling.Statement
 /-- Compare the selected creator from the same transaction witness family that
 contributes to the inventory. Neither the old note value nor `cmu` alone
 licenses replacing its original Output witness. -/
-theorem creator {sha hash blocks e ordinal tx ws} {site : SaplingOutputCoordinate}
+theorem creator {sha hash blocks e ws} {site : SaplingOutputCoordinate}
     {o : OutputWitness} {s : SpendWitness} {i : SpendInputs}
-    (opened : SaplingOpened e ordinal tx ws)
-    (edge : Branch.occurrence e = site.block)
-    (owner : ordinal = site.ordinal) (transaction : tx = site.tx)
+    (opened : SaplingOpened e site.ordinal site.tx ws)
     (origin : SaplingOutputAt sha hash blocks s.path.position.toNat s.oldCommitment.u site)
     (chosen : ws.outputs[site.index]? = some o)
     (spend : SpendMeaning Coordinates.group Concrete.primitives i s)
     (unambiguous : ¬ SaplingOpening.ExtractionAmbiguity o s)
     (binding : ¬ SaplingOpening.BindingFailure o s) :
     SaplingOpening.Agrees o s ∧ o.value = s.value := by
-  have actual : tx.saplingCommitments[site.index]? = some site.cmu := transaction.symm ▸ origin.atOutput
-  obtain ⟨_, returned, hit, relation, decoded⟩ := opened.outputAt actual
+  obtain ⟨_, returned, hit, relation, decoded⟩ := opened.outputAt origin.atOutput
   cases Option.some.inj (hit.symm.trans chosen)
   have same := SaplingOpening.agreeOfExclusions relation spend decoded origin.encoded unambiguous binding
   exact ⟨same, congrArg SaplingOpening.Message.value same.message⟩

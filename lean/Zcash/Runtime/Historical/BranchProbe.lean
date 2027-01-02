@@ -311,7 +311,7 @@ private def protocolOperation (op : String) : Bool :=
     "witness", "witnessSource", "seedAudit", "reportStatus", "workOpen", "workAnnounce", "workPolicy",
     "workReceive", "workRewind", "workPlan", "workCheck", "workPublish"].contains op
 
-@[no_expose] public def historicalOutcome (invocation : Nat) (owner : List Nat) (op : Option String)
+public def historicalOutcome (invocation : Nat) (owner : List Nat) (op : Option String)
     (status : String) (progress : Nat) (committed : Bool) : Report.Outcome :=
   { invocation, owner, status, progress, committed, operation := op.filter protocolOperation,
     protocol := "historical-report-v1" }
@@ -355,7 +355,7 @@ private structure Service where
 
 /-- The selected body's common wire fields come from the installed
 controller and outcome, not from operation-specific observations. -/
-@[no_expose] public def reportDocument (o : Report.Outcome) (generation : Nat)
+public def reportDocument (o : Report.Outcome) (generation : Nat)
     (publication attempts diagnostics : Document) (body : IO (List (String × Document))) : Document :=
   fun write => do
     let extra ← body
@@ -381,7 +381,7 @@ that will be passed to the report callback. -/
 /-- Store the immutable command result before attempting output. An output
 failure leaves an observable result; it is not a checker or publication failure.
 The latest undelivered outcome is retained independently of subsequent reports. -/
-@[no_expose] public def present (sink : String → IO Unit) (ref : IO.Ref Actor) (actor : Actor)
+public def present (sink : String → IO Unit) (ref : IO.Ref Actor) (actor : Actor)
     (o : Report.Outcome) (width : Nat) (attempts : Document := Report.emptyAttempts)
     (diagnostics : Document := Report.emptyDiagnostics)
     (body : IO (List (String × Document))) : IO Unit := do
@@ -414,7 +414,7 @@ private def decisionEvidence (o : Report.Outcome) (c : Controller) (reason : Str
 
 /-- Decide whether this exact private selection result needs a mandatory
 decision row before the actor can retain the updated book. -/
-@[no_expose] public def selectionEvidence (before : Controller) (selection : Option SelectionProbe.Session)
+public def selectionEvidence (before : Controller) (selection : Option SelectionProbe.Session)
     (op : Option String) (outcome : String → Nat → Bool → Report.Outcome)
     (step : SelectionProbe.Transition) : Option Document :=
   let proposed := (step.next.map (·.book.current)).getD before
@@ -456,7 +456,7 @@ one sealed step. The actor keeps the witness only for that published state. -/
     (step : SelectionProbe.Transition) (installed : SelectedInstall) : Report.Outcome :=
   historicalOutcome context.invocation context.owner context.operation installed.status step.progress installed.committed
 
-@[no_expose] public def selectedBody (snapshot : State → IO Document) (actor : Actor)
+public def selectedBody (snapshot : State → IO Document) (actor : Actor)
     (context : AttemptContext) (full : Bool) (step : SelectionProbe.Transition) (saved : Bool) :
     IO (List (String × Document)) := do
   let book := (actor.selection.map (·.book)).getD (Selection.start actor.controller ⟨.missing, 0, none⟩)
@@ -465,7 +465,7 @@ one sealed step. The actor keeps the witness only for that published state. -/
 
 /-- The worker's selected command continuation. The spool is frozen only
 after the mandatory decision; both the body and store use its chosen actor. -/
-@[no_expose] public def presentSelected (sink : String → IO Unit) (snapshot : State → IO Document)
+public def presentSelected (sink : String → IO Unit) (snapshot : State → IO Document)
     (ref : IO.Ref Actor) (actor : Actor) (context : AttemptContext) (spool : Report.Attempts)
     (width : Nat) (full : Bool) (sealed : SelectionProbe.Transition × Bool) : IO Unit := do
   let (step,saved) := sealed
@@ -477,7 +477,7 @@ after the mandatory decision; both the body and store use its chosen actor. -/
 
 /-- Run once. A missing final acknowledgement installs the rollback, never
 an unchecked prefix. The observer cannot supply a different chosen book. -/
-@[no_expose] public def selectedCommand (sink : String → IO Unit) (snapshot : State → IO Document)
+public def selectedCommand (sink : String → IO Unit) (snapshot : State → IO Document)
     (ref : IO.Ref Actor) (actor : Actor) (context : AttemptContext) (spool : Report.Attempts)
     (failed : IO.Ref Bool) (width : Nat) (full : Bool) (select : IO SelectionProbe.Transition) : IO Unit :=
   sealSelected spool failed select (selectionEvidence actor.controller actor.selection context.operation
@@ -490,7 +490,7 @@ keep the old path. An observer can never install the unpublished result. -/
 @[expose] public def afterDecision (before : Controller) (result : Outcome) (saved : Bool) : Outcome :=
   if saved then result else {result with published := rollback before result.published, failure := some .resource}
 
-@[no_expose] public def sealDecision (persist : Document → IO Bool) (before : Controller)
+public def sealDecision (persist : Document → IO Bool) (before : Controller)
     (result : Outcome) (changed : Bool) (evidence : Unit → Document) : IO (Outcome × Bool) := do
   let saved ← if changed then persist (evidence ()) else pure true
   return (afterDecision before result saved, saved)

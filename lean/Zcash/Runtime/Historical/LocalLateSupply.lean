@@ -88,8 +88,8 @@ theorem FinishCapture.authorize {p b scope original s entry replay} {rows : Loca
   have receipts := rows.stateSchedule.completedReceipts (calls := bundle base) (callsFor_receipts ..)
   have identifier : (completedCalls p.state (bundle base) rows.finishedRows).noteJob = physical.identifier := by
     unfold completedCalls
-    cases enabled : p.state.enabled <;> cases trees : p.state.trees <;>
-      simp [enabled, stateExchanges, trees, bundle, callsFor, authorizeExchanges]
+    cases p.state.enabled <;> cases trees : p.state.trees <;>
+      simp [stateExchanges, trees, bundle, callsFor, authorizeExchanges]
   exact ⟨base,route,supplied,receipts,identifier⟩
 
 theorem FinishCapture.inspectCompletion {p s base w reason} {rows : List Receipt} {finished : List Receipt}

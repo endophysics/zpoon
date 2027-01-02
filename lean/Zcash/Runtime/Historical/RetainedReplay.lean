@@ -52,12 +52,12 @@ theorem replayReceipts_jobs (p : Providers) (rows : List Zcash.Primitives.Histor
     (replayReceipts p rows).map (·.job) = p.wireJobs (rows.map (·.job)) := by
   unfold replayReceipts Providers.wireJobs
   rw [JoinSplitPlan.ProofRoute.wireReceipts_jobs]
-  cases state : p.state.enabled <;> cases signatures : p.joinSplitSignatures with
+  cases state : p.state.enabled <;> cases p.joinSplitSignatures with
     | none =>
-      simp [state, signatures, externalJobs, JoinSplitSignatures.wireJobs, List.filter_map, Function.comp_def]
+      simp [state, externalJobs, JoinSplitSignatures.wireJobs, List.filter_map, Function.comp_def]
     | some mode =>
       cases mode <;>
-        simp [state, signatures, externalJobs, JoinSplitSignatures.wireJobs, JoinSplitSignatures.replayReceipts,
+        simp [state, externalJobs, JoinSplitSignatures.wireJobs, JoinSplitSignatures.replayReceipts,
           List.filter_map, Function.comp_def]
 
 /-- A stopped replay leaves both the incumbent and comparison set intact. -/

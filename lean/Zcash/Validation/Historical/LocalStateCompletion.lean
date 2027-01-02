@@ -43,7 +43,7 @@ private theorem completeReceipts_of_shapes {prepared jobs rows}
       cases kind : job.kind <;>
         simp only [SourceReceiptShape, kind] at head <;>
         simp only [completeReceipts, good, Bool.not_true, Bool.false_eq_true, ↓reduceIte, kind,
-          bind, Except.bind, done, Except.map] <;> try exact ⟨_, rfl⟩
+          done, Except.map] <;> try exact ⟨_, rfl⟩
       · obtain ⟨root, hr⟩ := present row.sproutRoot head.2.2.2.2.1
         obtain ⟨frontier, hf⟩ := present row.sproutFrontier head.2.2.2.2.2.1
         rw [hr, hf]

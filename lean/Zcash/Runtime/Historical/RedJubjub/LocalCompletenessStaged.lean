@@ -64,10 +64,10 @@ private theorem scriptMessage (job tx view coins input index trial) :
     ScriptDigest.messageM (m := m) (pure ∘ send) job tx view coins input index trial =
       pure (ScriptDigest.messageM (m := Id) send job tx view coins input index trial) := by
   unfold ScriptDigest.messageM
-  cases h : ScriptDigest.plan view coins input trial with
+  cases ScriptDigest.plan view coins input trial with
   | error => rfl
   | ok result =>
-    cases result <;> simp only [h, zipDigest, Zcash.Transaction.Digest.V5.Staged.runSelectedM_eq,
+    cases result <;> simp only [zipDigest, Zcash.Transaction.Digest.V5.Staged.runSelectedM_eq,
       Zcash.Transaction.Digest.V5.Staged.runM, digestWork, pure_bind, idBind, idPure]
 
 private theorem scriptFrom (job tx view coins input index events signing) :
@@ -80,7 +80,7 @@ private theorem scriptFrom (job tx view coins input index events signing) :
     simp only [idBind, idPure] at *
     split
     · rfl
-    · split <;> first | rfl | exact ih _ _
+    · split <;> rfl
 
 private theorem scriptMessages (job work) :
     ScriptExecution.messagesM (m := m) (pure ∘ send) job work =
@@ -90,7 +90,7 @@ private theorem scriptMessages (job work) :
   | cons w rest ih =>
     simp only [ScriptExecution.messagesM, ScriptDigest.checkM, scriptFrom, pure_bind, ih]
     simp only [idBind, idPure] at *
-    split <;> first | exact ih | rfl
+    split <;> rfl
 
 private theorem scriptCheck (job projection prepared rows) :
     ScriptExecution.checkM (m := m) (pure ∘ send) job projection prepared rows =
@@ -99,19 +99,23 @@ private theorem scriptCheck (job projection prepared rows) :
   cases ScriptExecution.collect projection prepared rows with
   | ok work => exact scriptMessages send job work
   | error err =>
-    cases err <;> first | rfl | simp only [scriptMessages, pure_bind, idBind, idPure] <;> split <;> rfl
+    cases err <;> first
+      | rfl
+      | simp only [scriptMessages, pure_bind, idBind, idPure]
+        split <;> rfl
 
 open JoinSplitPlan in
 private theorem joinSigning (job era target) :
     signingMessageM (m := m) (pure ∘ MixedBlockValidation.joinSplitSha) (pure ∘ send) job era target =
       pure (signingMessageM (m := Id) MixedBlockValidation.joinSplitSha send job era target) := by
   unfold signingMessageM
-  rcases h : signingSchedule era target with _ | (_ | _)
+  rcases signingSchedule era target with _ | (_ | _)
   · rfl
-  · simp only [h, signingShaM, Zcash.Primitives.Sha256.Batch.runSingleDigestM, idBind, idPure]
-    repeat' first | rfl | simp only [Function.comp_apply, pure_bind, idBind, idPure] |
-      (split <;> try simp_all only [idBind, idPure])
-  · simp only [h, stagedPlan, pure_bind, idBind, idPure]
+  · simp only [signingShaM, Zcash.Primitives.Sha256.Batch.runSingleDigestM, idBind, idPure]
+    repeat' first
+      | simp only [Function.comp_apply, pure_bind]
+      | split <;> try simp_all only
+  · simp only [stagedPlan, pure_bind, idBind, idPure]
     split <;> rfl
 
 open JoinSplitPlan in
@@ -132,8 +136,7 @@ private theorem collectPure (f : α → Except JoinSplitPlan.Error β) (rows : L
   | cons row rest ih =>
     simp only [collectM, Function.comp_apply, pure_bind, ih]
     simp only [idBind, idPure] at *
-    split <;> simp only [ih, pure_bind]
-    all_goals rfl
+    split <;> simp only
 
 open JoinSplitPlan in
 private theorem joinTx (job prep target) :
@@ -155,10 +158,10 @@ private theorem joinTx (job prep target) :
   unfold buildTransactionM
   rw [joinSigning, pure_bind]
   simp only [idBind, idPure]
-  cases h : signingMessageM (m := Id) MixedBlockValidation.joinSplitSha send job prep.era target with
+  cases signingMessageM (m := Id) MixedBlockValidation.joinSplitSha send job prep.era target with
   | error => rfl
   | ok =>
-    simp only [h]
+    simp only
     rw [show (fun (row : SproutSource.Description × Nat) => _) = (pure ∘ fun row => _) from
       funext item, collectPure, pure_bind]
 
@@ -168,8 +171,8 @@ private theorem joinCheck (job prepared projection rows) :
       (pure ∘ send) job prepared projection rows =
       pure (checkM (m := Id) MixedBlockValidation.joinSplitSha send job prepared projection rows) := by
   unfold checkM planM buildM
-  cases h : targets projection with
-  | error => simp [h, idBind, idPure]
+  cases targets projection with
+  | error => simp [idBind, idPure]
   | ok targets =>
     let finish := buildTransactionM (m := Id) prepared
       (signingMessageM MixedBlockValidation.joinSplitSha send job prepared.era) (hSigM send job)
@@ -239,13 +242,14 @@ private theorem historyLoop (send : Zcash.Commitments.History.HashCall → Reque
       · simp only [pure_bind]
         split <;> first | rfl | exact ih _
 
+omit [LawfulMonad m] in
 private theorem exceptPure (value : α) :
     (pure value : ExceptT ε m α) = ExceptT.mk (pure (.ok value)) := rfl
 
 private theorem exceptBind (first : Except ε α) (next : α → Except ε β) :
     (ExceptT.mk (pure first) >>= fun a => ExceptT.mk (pure (next a)) : ExceptT ε m β) =
       ExceptT.mk (pure (first.bind next)) := by
-  cases first <;> simp only [bind, ExceptT.bind, ExceptT.bindCont, ExceptT.run, ExceptT.mk, pure_bind] <;> rfl
+  cases first <;> simp only [bind, ExceptT.bind, ExceptT.bindCont, ExceptT.mk, pure_bind] <;> rfl
 
 private theorem idExceptBind (first : Except ε α) (next : α → Except ε β) :
     (ExceptT.mk (m := Id) first >>= fun a => ExceptT.mk (next a) : ExceptT ε Id β) =
@@ -264,7 +268,8 @@ private theorem finishBoundPure (mode : ReceiptMode) (localSapling : mode.localS
   simp only [headerCheck, saplingRun, scriptCheck, joinCheck, noteRun, HistoryStaged.run, historyLoop,
     checkModernForM, checkV4ForM, localSapling, ↓reduceIte, map_pure, exceptPure, exceptBind,
     idMap, idPure, idExceptBind]
-  first | rfl | rw [exceptBind] <;> rfl
+  rw [exceptBind]
+  rfl
 
 /-- The selected covered completion has no IO turns before authorization
 readback. Its staged result is the same when interpreted in a lawful monad
@@ -279,11 +284,11 @@ theorem stagedLocalPure (check keys history note sapling job noteJob scope rows 
     cases Ironwood.checkAction check .fullLocal scope <;> try rfl
   have mode : Ironwood.ProofMode.receiptMode .fullLocal (some keys).isSome = .actionFull true := rfl
   simp only [mode]
-  cases g : Ironwood.sproutGuard (.actionFull true) scope rows sprout with
-  | error => simp only [g, idPure]
+  cases Ironwood.sproutGuard (.actionFull true) scope rows sprout with
+  | error => simp only [idPure]
   | ok done =>
     cases done
-    simp only [g, finishBoundPure send (.actionFull true) rfl, map_pure, idMap]
+    simp only [finishBoundPure send (.actionFull true) rfl, map_pure, idMap]
 
 end Pure
 

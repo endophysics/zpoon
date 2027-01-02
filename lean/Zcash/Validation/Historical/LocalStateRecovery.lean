@@ -48,7 +48,7 @@ theorem Plan.filterState (p : Plan) (select : JobKind → Bool)
         (j :: js).filter (select ∘ Job.kind)
       have join {α : Type} (f : α → Bool) (x : α) (xs : List α) :
           (x :: xs).filter f = (if f x then [x] else []) ++ xs.filter f := by
-        cases h : f x <;> simp [List.filter_cons, h]
+        cases h : f x <;> simp [h]
       rw [join, join, ih]
       exact congrArg (· ++ js.filter (select ∘ Job.kind)) (unchanged j)
   cases mode : p.authorization with
@@ -103,10 +103,6 @@ private theorem fold_recovery {prepared jobs receipts sigops completion}
         first
         | subst completion; rfl
         | obtain ⟨_, _, _, _, rfl⟩ := effect
-          simpa [RecoveryPool.outputs, RecoveryPool.kind, recoveries] using ih later
-        | obtain ⟨_, _, rfl⟩ := effect
-          simpa [RecoveryPool.outputs, RecoveryPool.kind, recoveries] using ih later
-        | subst completion
           simpa [RecoveryPool.outputs, RecoveryPool.kind, recoveries] using ih later
 
 private theorem unique_recovery {pool jobs receipts job row} {i : Nat}
