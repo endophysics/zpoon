@@ -11,6 +11,21 @@ open Zcash.Runtime Zcash.Runtime.Historical Zcash.Runtime.Historical.BranchProbe
 open Zcash.Validation.Historical
 open WorkerReplay WorkerPublication WorkerAttempt WorkerDocument WorkerAuthorization
 open Zcash.Runtime.Report Zcash.Primitives
+open Zcash.Runtime.ReportRefinement (fragmentBytes)
+
+local macro "capacity%" n:ident : term =>
+  return Lean.mkIdent ((Lean.Name.num `_private.Zcash.Validator.Historical.Capacity 0) ++
+    `Zcash.Validator.Historical.Proofs ++ n.getId)
+local macro "historicalSession%" n:ident : term =>
+  return Lean.mkIdent ((Lean.Name.num `_private.Zcash.Validator.Historical 0) ++
+    `Zcash.Validator.Historical ++ n.getId)
+local macro "unfoldSessionHistorical " n:ident : tactic => do
+  let id := Lean.mkIdent ((Lean.Name.num `_private.Zcash.Validator.Historical 0) ++
+    `Zcash.Validator.Historical ++ n.getId)
+  `(tactic| unfold $id:ident)
+local macro "facadeSession%" n:ident : term =>
+  return Lean.mkIdent ((Lean.Name.num `_private.Zcash.Validator.Historical.FacadeSession 0) ++
+    `Zcash.Validator.Historical.Proofs ++ n.getId)
 
 /-- Ghost resource threaded through one sequential public session. No
 constructor exports a cell, writes a book or manufactures a checked cut. -/
@@ -48,6 +63,276 @@ def ZeroStorage (memory : Memory) (entry : World) (h : Handle) (i : Index) (x : 
   ∀ s spool failed context t, CommandLock memory h entry s →
     Started s i.provider i.invocation [i.generation,i.revision] (checkWith x 0) spool failed context t →
     RefusalRows i x path .attemptBudget context spool failed t
+
+/-- The cleanup service for an attempted local check, only at the reached
+backend/check/report IO exceptions. No checker result is presumed. -/
+def CheckCleanup (memory : Memory) (entry : World) (h : Handle) (i : Index)
+    (x : Submission) (path : Path) (budget : Nat) : Prop :=
+  ∀ start spool failed ctx t, CommandLock memory h entry start →
+    Started start i.provider i.invocation [i.generation,i.revision] (checkWith x budget) spool failed ctx t →
+    LocalSource.DispatchCleanup i.provider (configured i.provider false false) (parentController i path)
+      (LocalSource.candidate x.source) t
+
+abbrev AttemptAnswer (i : Index) (x : Submission) (path : Path) :=
+  Except Failure (Checked (parentController i path) (LocalSource.candidate x.source))
+
+/-- The attempt and decision rows for the actual worker return. The write
+mode describes the physical storage service; it never chooses a worker
+answer. A worker returning a resource/provider error still has rows. -/
+def AttemptRows (i : Index) (x : Submission) (path : Path) (stage : Option CheckSpoolStage)
+    (ctx : AttemptContext) (spool : Attempts) (failed : IO.Ref Bool) (u : World)
+    (answer : AttemptAnswer i x path) : Prop :=
+  match stage with
+  | some site => CheckDeniedRows site i x path answer ctx spool failed u
+  | none => match answer with
+    | .error f => RefusalRows i x path f ctx spool failed u
+    | .ok ok => ∃ capacity, TypedSelection.CheckStorage ctx spool failed i.run x.rank ok u capacity
+
+/-- Request row services only at the actual locked attempt and its reached
+return world, without a successful-execution, source-verdict or quota premise. -/
+def CheckRows (memory : Memory) (entry : World) (h : Handle) (i : Index)
+    (x : Submission) (path : Path) (budget : Nat) (stage : Option CheckSpoolStage) : Prop :=
+  ∀ start spool failed ctx t, CommandLock memory h entry start →
+    Started start i.provider i.invocation [i.generation,i.revision] (checkWith x budget) spool failed ctx t →
+    ∀ answer u, attemptWith i.provider (i.generation + budget) (configured i.provider false false)
+        (parentController i path) (LocalSource.candidate x.source) t = .ok answer u →
+      AttemptRows i x path stage ctx spool failed u answer
+
+private theorem classifiedStop (f : Failure) :
+    Selection.classify f ≠ .stale ∧ Selection.classify f ≠ .checked := by
+  unfold Selection.classify
+  split <;> (try (constructor <;> decide)) <;> split <;> (constructor <;> decide)
+
+/-- Positive readback of a physically observed check: its actual
+retained original and source successor, complete operation footprint,
+and physical attempt witnessed independently of public IO. -/
+structure DispatchedCheck (sdk : Deployment) (h : Handle) (i j : Index)
+    (x : Submission) (path : Path) (budget : Nat) (r : Retained) : Prop where
+  active : j.book.current.active = i.book.current.active
+  rank : j.rank = i.rank
+  provider : j.provider = i.provider
+  notices : j.book.notices = i.book.notices
+  limits : j.book.limits = i.book.limits
+  refusals : j.book.refusals = i.book.refusals
+  generation : j.generation = i.generation + 1
+  revision : j.revision = i.revision + 1
+  nomination : j.nomination = i.nomination
+  saved : j.run.saved = i.run.saved
+  delivery : ∃ delivery, ReportedAt i j (checkWith x budget) false 0 delivery
+  original : ∃ (nextPath : Path) (ok : Checked (parentController i path) (LocalSource.candidate x.source)),
+    RetainedAt h j r nextPath ∧ RetainedSuccessor x (recorded ok).after r ∧
+    nextPath.records = recorded ok :: path.records ∧ j.book.tips = ⟨x.rank,nextPath⟩ :: i.book.tips ∧
+    Valid sdk path.state x.source (recorded ok).after ∧ Evidence j.provider (recorded ok) ∧
+    j.provider.wireJobs ((recorded ok).result.receipts.map (·.job)) = [] ∧
+    Returned (attemptWith i.provider (i.generation + budget) (configured i.provider false false)
+      (parentController i path) (LocalSource.candidate x.source)) (.ok ok)
+
+/-- A stored refusal preserves the worker's actual category. In particular
+a quota guard, unsupported route, allocator stop or provider exception is
+not characterized as lack of a consensus successor. -/
+def DispatchedRefusal (i j : Index) (x : Submission) (path : Path) (budget : Nat)
+    (f : Failure) : Prop :=
+  RefusedAt i j x budget f ∧ ∃ t u,
+    attemptWith i.provider (i.generation + budget) (configured i.provider false false)
+      (parentController i path) (LocalSource.candidate x.source) t = .ok (.error f) u ∧
+    LocalSource.DispatchReturn i.provider (i.generation + budget) (configured i.provider false false)
+      (parentController i path) (LocalSource.candidate x.source) t (.error f)
+
+/-- A check reached its represented parent. Both possible worker replies
+are considered when rows are stored. Otherwise the exact private answer
+and the failed append site remain diagnostic, with no change to the registry. -/
+def CheckDispatchOutcome (sdk : Deployment) (h : Handle) (i j : Index) (x : Submission)
+    (path : Path) (budget : Nat) (stage : Option CheckSpoolStage) (out : Except Error Retained) : Prop :=
+  match stage with
+  | none =>
+    (∃ r, out = .ok r ∧ DispatchedCheck sdk h i j x path budget r) ∨
+    (∃ f, out = .error (checkError budget f) ∧ DispatchedRefusal i j x path budget f)
+  | some site => ∃ answer, out = .error (.operational .spool "mandatory spool") ∧
+      BudgetWithheldAt i j x path budget site answer
+
+private theorem stoppedSeal {i h x path budget ctx spool failed t u f}
+    (received : ReceivedAt h i x path)
+    (actual : attemptWith i.provider (i.generation + budget) (configured i.provider false false)
+        (parentController i path) (LocalSource.candidate x.source) t = .ok (.error f) u)
+    (rows : RefusalRows i x path f ctx spool failed u) :
+    ∃ w, TypedSelection.runSealed i.provider ctx spool failed i.run (checkWith x budget) t =
+      .ok (TypedSelection.refused i.run x.rank f,true) w := by
+  let attempt := AttemptTrace.canonical ctx (parentController i path) (LocalSource.candidate x.source) (.error f)
+  obtain ⟨⟨cursor,first⟩,second⟩ := rows
+  obtain ⟨v,stored⟩ := (show RowPrimitives spool failed _ u 0 (attemptDocumentBytes attempt) cursor from
+    ⟨le_rfl,first⟩).record (fun z _ => attemptDocument_append (trace := attempt) z)
+  have executed := TypedSelection.execute_check_stopped (budget := some budget) (checkedContext received)
+    (classifiedStop f).1 (classifiedStop f).2 (persistAttempt_at actual stored)
+  let step := TypedSelection.refused i.run x.rank f
+  let outcome := historicalOutcome ctx.invocation ctx.owner ctx.operation
+  let trace := SelectionDecisionTrace.canonical i.book.current outcome step
+  have required : ∃ row, selectionEvidence i.book.current (some i.run) ctx.operation outcome step = some row := by
+    simp [selectionEvidence,step,TypedSelection.refused,Branch.retire,bne]
+  obtain ⟨row,decision⟩ := required
+  obtain ⟨cursor,second⟩ := second v stored
+  obtain ⟨w,sealed⟩ := (show RowPrimitives spool failed _ v (attemptDocumentBytes attempt)
+      (fragmentBytes trace.fragments) cursor from ⟨le_rfl,second⟩).record
+      (fun z _ => selectionEvidence_append (trace := trace) decision z)
+  exact ⟨w,sealSelected_at executed decision sealed⟩
+
+set_option maxHeartbeats 800000 in
+private theorem dispatch_at {memory sdk root h i s x path budget stage}
+    (live : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (meaning : ParentRead path.state x.source)
+    (cleanup : CheckCleanup memory s h i x path budget)
+    (rows : CheckRows memory s h i x path budget stage)
+    (finish : Finalize memory s h i (checkWith x budget)) :
+    At (validate h x budget) s (fun out t => ∃ j, LiveAt memory sdk root h j t ∧
+      CheckDispatchOutcome sdk h i j x path budget stage out) := by
+  obtain ⟨selected⟩ := live.selection
+  have inv := (live.registry.tips _ (findTip_member received.parent)).invariant live.registry.invariant
+  apply (capacity% validateAt) live received finish
+  intro payload old start spool failed ctx t held started
+  obtain ⟨answer,u,ran,gate⟩ :=
+    LocalSource.attempt_returns_reached (limit := i.generation + budget) (cleanup start spool failed ctx t held started)
+  have service := rows start spool failed ctx t held started answer u ran
+  cases stage with
+  | some site =>
+    obtain ⟨step,w,sealed,progress,proposed,trace⟩ := (capacity% deniedSeal) received ran
+      (fun _ _ => classifiedStop _) service
+    let next : SelectionProbe.Session := ⟨{i.book with current := Branch.retire i.book.current},none⟩
+    have side : (selectedInstall i.book.current (some i.run) step false).selection = some next := by
+      simp only [selectedInstall,Bool.false_eq_true,↓reduceIte]
+      rw [proposed]
+      simp [next,rollback,Branch.retire]
+    refine ⟨(step,false),w,sealed,next,side,?_⟩
+    intro output
+    let j := indexOf (finishCommand payload (checkWith x budget) ctx step false output) next
+    have kept : Retains i j := ⟨(congrArg Index.provider old.1).symm,rfl,rfl,rfl,rfl,(congrArg Index.rank old.1).symm⟩
+    have sideLive : (selectedInstall (RawLive.actor payload).controller (RawLive.actor payload).selection step false).selection =
+        some next := by simpa only [old.2.1,old.2.2] using side
+    have chosen := finishCoordinates (command := checkWith x budget) (context := ctx) (output := output) sideLive
+    obtain ⟨_,_,_,_,_,_,ctxEq⟩ := started.allocated
+    have report := finishReported old chosen (congrArg AttemptContext.operation ctxEq) (congrArg AttemptContext.invocation ctxEq)
+    rw [progress] at report
+    exact ⟨live.registry.ofRetains kept,answer,rfl,⟨kept,rfl,rfl,rfl,(congrArg Index.nomination old.1).symm,rfl,
+      received.parent,received.pending,⟨start,spool,failed,ctx,t,u,w,step,started,ran,trace,sealed⟩,
+      outputDelivery output,report⟩⟩
+  | none =>
+    cases answer with
+    | error f =>
+      obtain ⟨w,sealed⟩ := stoppedSeal received ran service
+      let step := TypedSelection.refused i.run x.rank f
+      let next : SelectionProbe.Session := {i.run with book := {i.book with
+        current := Branch.retire i.book.current, revision := i.revision + 1, refusals := (x.rank,f) :: i.book.refusals}}
+      refine ⟨(step,true),w,sealed,next,rfl,?_⟩
+      intro output
+      let j := indexOf (finishCommand payload (checkWith x budget) ctx step true output) next
+      have kept : Retains i j :=
+        ⟨(congrArg Index.provider old.1).symm,rfl,rfl,rfl,rfl,(congrArg Index.rank old.1).symm⟩
+      have chosen := finishCoordinates (command := checkWith x budget) (context := ctx) (output := output)
+        (acknowledgedSelection (live := payload) (show step.next = some next from rfl))
+      obtain ⟨_,_,_,_,_,_,ctxEq⟩ := started.allocated
+      have report := finishReported old chosen (congrArg AttemptContext.operation ctxEq) (congrArg AttemptContext.invocation ctxEq)
+      refine ⟨live.registry.ofRetains kept,.inr ⟨f,?_,⟨kept,rfl,rfl,rfl,(congrArg Index.nomination old.1).symm,
+        rfl,outputDelivery output,report⟩,t,u,ran,gate⟩⟩
+      have noChecked : (Selection.classify f == .checked) = false := by
+        generalize eq : Selection.classify f = status
+        cases status <;> first | rfl | exact ((classifiedStop f).2 eq).elim
+      change (historicalSession% checkResult) h x budget next step = .error (checkError budget f)
+      unfold checkError
+      unfoldSessionHistorical checkResult
+      dsimp only [step,TypedSelection.refused, ↓reduceIte]
+      cases f <;> first | rfl | (simp only [noChecked, Bool.false_eq_true, ↓reduceIte]; rfl)
+    | ok ok =>
+      obtain ⟨capacity,storage⟩ := service
+      obtain ⟨w,sealed⟩ := TypedSelection.checked_at (budget := some budget) (checkedContext received) ran storage
+      let step := TypedSelection.retained i.run x.rank ok
+      let nextPath := (Branch.install ok).active
+      let next : SelectionProbe.Session := {i.run with book := {i.book with
+        current := Branch.retire i.book.current, revision := i.revision + 1,
+        tips := ⟨x.rank,nextPath⟩ :: i.book.tips}}
+      refine ⟨(step,true),w,sealed,next,rfl,?_⟩
+      intro output
+      let j := indexOf (finishCommand payload (checkWith x budget) ctx step true output) next
+      have returned : Returned (attemptWith i.provider (i.generation + budget) (configured i.provider false false)
+          (parentController i path) (LocalSource.candidate x.source)) (.ok ok) := ⟨t,u,ran⟩
+      have source := LocalSource.allowed_of_checked_authorized selected returned
+        meaning.sprout meaning.note meaning.history inv LocalSource.actionReaderSound
+      have observed : Evidence i.provider (recorded ok) :=
+        WorkerLocalExecution.configured_attempt (.ofStartup selected.startup) selected.startup.sprout returned
+      have noWire := LocalHistory.replay_receipts_empty selected.startup observed.1
+      have wire : i.provider.wireJobs ((recorded ok).result.receipts.map (·.job)) = [] := by
+        rw [← replayReceipts_jobs,noWire]; rfl
+      have same : j.provider = i.provider := (congrArg Index.provider old.1).symm
+      have hit : Selection.findTip j.book x.rank = some ⟨x.rank,nextPath⟩ := by
+        simp [j,indexOf,next,Selection.findTip]
+      have parentEq : (j.book.notices.lookup x.rank).map (·.parent) = some x.parent := by
+        change (i.book.notices.lookup x.rank).map (·.parent) = _
+        obtain ⟨_,registered,_⟩ := received.registered
+        rw [registered]; rfl
+      let r : Retained := (historicalSession% Retained.mk) ((historicalSession% Handle.key) h)
+        x.rank nextPath.state (some x.source) (some x.parent)
+      have readBack : (historicalSession% atRank) h j.book x.rank = .ok r := by
+        unfoldSessionHistorical atRank
+        simp [hit,parentEq,r,pure,Except.pure,nextPath,Branch.install,LocalSource.candidate]
+      have registry := (capacity% prependChecked) live.registry received.parent received.pending received.position
+        same (show j.book.current.active = i.book.current.active from rfl)
+        (show j.book.tips = ⟨x.rank,nextPath⟩ :: i.book.tips from rfl) rfl source
+        (show nextPath.state = (recorded ok).after from rfl) observed
+      have chosen := finishCoordinates (command := checkWith x budget) (context := ctx) (output := output)
+        (acknowledgedSelection (live := payload) (show step.next = some next from rfl))
+      obtain ⟨_,_,_,_,_,_,ctxEq⟩ := started.allocated
+      have report := finishReported old chosen (congrArg AttemptContext.operation ctxEq) (congrArg AttemptContext.invocation ctxEq)
+      refine ⟨registry,.inl ⟨r,?_,rfl,(congrArg Index.rank old.1).symm,same,rfl,rfl,rfl,rfl,rfl,
+        (congrArg Index.nomination old.1).symm,rfl,⟨outputDelivery output,report⟩,?_⟩⟩
+      · change (historicalSession% checkResult) h x budget next step = .ok r
+        unfoldSessionHistorical checkResult
+        exact readBack
+      · exact ⟨nextPath,ok,(facadeSession% RetainedAt.mk) rfl hit rfl rfl parentEq.symm,
+          ⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,source,same.symm ▸ observed,same.symm ▸ wire,returned⟩
+
+/-- The facade's entry test for an install. Unlike `NominatedAt`, this
+does not say that the saved election is still the policy's winner. -/
+def InstallCoordinates (h : Handle) (i : Index) (ticket : Ticket) : Prop :=
+  ∃ key, i.run.saved = some key ∧
+    (historicalSession% Ticket.key) ticket = (historicalSession% Handle.key) h ∧
+    (historicalSession% Ticket.nomination) ticket = i.nomination ∧
+    (historicalSession% Ticket.generation) ticket = key.generation ∧
+    (historicalSession% Ticket.revision) ticket = key.revision ∧
+    ticket.rank = key.rank ∧ key.generation = i.generation ∧ key.revision = i.revision
+
+private theorem install_guard_at {memory sdk root h i s ticket budget}
+    (live : LiveAt memory sdk root h i s) (stale : ¬ InstallCoordinates h i ticket) :
+    At (install h ticket budget) s (fun out t => out = .error .stale ∧ LiveAt memory sdk root h i t) := by
+  obtain ⟨payload,cell,coordinates,session,controller⟩ := live.storage
+  unfold install
+  refine (withLive_at cell session ?_).weaken (by rintro _ _ ⟨_,_,cert⟩; exact cert)
+  intro u locked ready
+  have preserve : ∀ w, memory.cell (handleCell h) (some payload) w → LiveAt memory sdk root h i w :=
+    fun _ stored => (facadeSession% LiveAt.mk) ⟨payload,stored,coordinates,session,controller⟩ live.selection live.registry
+  cases saved : i.run.saved with
+  | none => exact At.pure ⟨⟨locked,.keep⟩,fun w stored _ => ⟨rfl,preserve w stored⟩⟩
+  | some key =>
+    by_cases owner : (historicalSession% Ticket.key) ticket = (historicalSession% Handle.key) h
+    · obtain ⟨v,keyAt,transfer⟩ := memory.sameKey ((historicalSession% Handle.key) h) ready
+      have ptr : (((historicalSession% Handle.key) h).ptrEq ((historicalSession% Ticket.key) ticket) : IO Bool) u = .ok true v := by
+        rw [owner]; exact lifted keyAt
+      apply bind_at ptr
+      have latest : (historicalSession% Live.nomination) payload = i.nomination :=
+        (congrArg Index.nomination coordinates).symm
+      simp only [latest,Bool.true_and]
+      have refused : (((historicalSession% Ticket.nomination) ticket == i.nomination) &&
+          ((historicalSession% Ticket.generation) ticket == key.generation) &&
+          ((historicalSession% Ticket.revision) ticket == key.revision) && (ticket.rank == key.rank) &&
+          (key.generation == i.generation) && (key.revision == i.revision)) = false := by
+        apply Bool.eq_false_iff.mpr
+        intro valid
+        simp only [Bool.and_eq_true,beq_iff_eq] at valid
+        obtain ⟨⟨⟨⟨⟨nom,gen₁⟩,rev₁⟩,rank⟩,gen₂⟩,rev₂⟩ := valid
+        exact stale ⟨key,saved,owner,nom,gen₁,rev₁,rank,gen₂,rev₂⟩
+      simp only [Index.generation,Index.revision] at refused
+      simp only [refused,Bool.false_eq_true,↓reduceIte]
+      exact At.pure ⟨⟨memory.held_of transfer locked,.keep⟩,fun w stored _ => ⟨rfl,preserve w stored⟩⟩
+    · obtain ⟨v,keyAt,transfer⟩ := memory.differentKey (Ne.symm owner) ready
+      apply bind_at (lifted keyAt)
+      simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte]
+      exact At.pure ⟨⟨memory.held_of transfer locked,.keep⟩,fun w stored _ => ⟨rfl,preserve w stored⟩⟩
 
 abbrev Effect (α : Type) := Except Error α → Owner → World → Prop
 
@@ -132,7 +417,7 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
           LocalHeader.GenesisSource cfg.profile raw root ∧ GenesisDerived cfg.profile root ∧
           Selection.findTip i.book 0 = some ⟨0,⟨root,[]⟩⟩ ∧
           (∀ input, i.fresh 0 input) ∧ i.sink = cfg.sink ∧ i.book.limits = cfg.limits ∧
-          next = .live root h i ∧ RankCoordinates i)
+          next = .live root h i ∧ RankCoordinates i ∧ i.run.saved = none)
   | observe_complete {root h i} :
       Supply memory sdk s (.live root h i) (observe h)
         (fun out next _ => out = .ok i.observation ∧ next = .live root h i)
@@ -194,7 +479,7 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
           j.book = i.book ∧
           next = .live root h j ∧
           ReceivedAt h j submitted path ∧
-          j.provider = i.provider ∧ j.rank = i.rank ∧
+          j.provider = i.provider ∧ j.rank = i.rank ∧ j.run.saved = i.run.saved ∧
           ∃ delivery, ReportedAt i j (.receive ⟨parent.rank,input⟩ wireRefusal) false 0 delivery)
   | receive_existing {root h i parent path status rank cause input}
       (retained : RetainedAt h i parent path)
@@ -391,7 +676,7 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       (no : ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) :
       Supply memory sdk s (.live root h i) (validate h x)
         (fun out next _ => ∃ j f stage, out = .error (.rejected f) ∧
-          next = .live root h j ∧ RefusedAt i j x 1 f ∧
+          next = .live root h j ∧ RefusedAt i j x 1 f ∧ PreparedSourceDiagnostic f ∧
           PreparedRejectionReadback sdk i.provider path.state x.source scope stage f)
   | validate_decision_partition {root h i x path era commitments}
       (received : ReceivedAt h i x path)
@@ -408,6 +693,13 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
            (¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) ∧
              ∃ f, out = .error (checkError 1 f) ∧ RefusedAt i j x 1 f ∧
                ReachedDecisionFailure sdk i.provider path.state x.source commitments f))
+  | validate_reached {root h i x path budget stage}
+      (received : ReceivedAt h i x path) (meaning : ParentRead path.state x.source)
+      (cleanup : CheckCleanup memory s h i x path budget)
+      (rows : CheckRows memory s h i x path budget stage)
+      (finish : Finalize memory s h i (checkWith x budget)) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => ∃ j, next = .live root h j ∧ CheckDispatchOutcome sdk h i j x path budget stage out)
   | validate_complete {root h i x path child}
       (received : ReceivedAt h i x path)
       (source : Valid sdk path.state x.source child)
@@ -642,6 +934,10 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       Supply memory sdk s (.live root h i) (install h ticket stop.budget)
         (fun out next _ => ∃ result j,
           out = .ok result ∧ next = .live root h j ∧ InterruptedAt i j winner stop result)
+  | install_guard {root h i ticket budget}
+      (stale : ¬ InstallCoordinates h i ticket) :
+      Supply memory sdk s (.live root h i) (install h ticket budget)
+        (fun out next _ => out = .error .stale ∧ next = .live root h i)
   | install_stale_without_nomination {root h i}
       (empty : i.run.saved = none)
       (ticket : Ticket)
@@ -717,7 +1013,7 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
           j.rank = i.rank ∧
           j.provider = i.provider ∧
           next = .cut root cut j ∧ HandleSpent memory h t ∧ j.observation = i.observation ∧
-          j.sink = i.sink ∧ j.invocation = i.invocation)
+          j.sink = i.sink ∧ j.invocation = i.invocation ∧ j.run.saved = none)
   | openCut_complete {root cut i} :
       Supply memory sdk s (.cut root cut i) (openCut cut)
         (fun out next t => ∃ h,
@@ -852,9 +1148,9 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     exact ⟨_,⟨ret,rfl,memory.cell_of same spent⟩,Owns.frame owned same⟩
   | @openGenesis_complete cfg raw source execution keys refs physical allocation =>
     refine (Proofs.openGenesis_complete_coordinates source execution keys refs physical allocation).weaken ?_
-    rintro _ _ ⟨h,i,root,out,state,rank,generation,source,derived,hit,fresh,sink,limits,cert,tips⟩
+    rintro _ _ ⟨h,i,root,out,state,rank,generation,source,derived,hit,fresh,sink,limits,cert,tips,empty⟩
     exact ⟨.live root h i,⟨h,i,root,out,state,rank,generation,source,derived,hit,fresh,sink,limits,
-      rfl,RankCoordinates.genesis cert rank state tips⟩,cert⟩
+      rfl,RankCoordinates.genesis cert rank state tips,empty⟩,cert⟩
   | @observe_complete root h i =>
     refine (Proofs.observe_complete owned).weaken ?_
     rintro _ _ ⟨p0,cert⟩
@@ -881,8 +1177,8 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     exact ⟨.live root h j,⟨j,rfl,p1,p2,p3⟩,cert⟩
   | @receive_again root h i parent path input original rank parentAt framed attempt seen registered pending position flag finalize =>
     refine (Proofs.receive_again_coordinates owned parentAt framed attempt seen registered pending position flag finalize).weaken ?_
-    rintro _ _ ⟨submitted,j,p0,p1,p2,p3,p4,cert,p6,p7,p8⟩
-    exact ⟨.live root h j,⟨submitted,j,p0,p1,p2,p3,p4,rfl,p6,p7,p8⟩,cert⟩
+    rintro _ _ ⟨submitted,j,p0,p1,p2,p3,p4,cert,p6,p7,saved,p8⟩
+    exact ⟨.live root h j,⟨submitted,j,p0,p1,p2,p3,p4,rfl,p6,p7,saved,p8⟩,cert⟩
   | @receive_existing root h i parent path status rank cause input retained size clock existing flag finish =>
     refine (Proofs.receive_existing owned retained size clock existing flag finish).weaken ?_
     rintro _ _ ⟨j,cert,p1,p2⟩
@@ -987,6 +1283,9 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     · have ⟨_,_,_,_,_,_,_,cert,_⟩ := checked
       exact ⟨.live root h j,⟨j,rfl,.inl ⟨child,r,ret,checked,budget⟩⟩,cert⟩
     · exact ⟨.live root h j,⟨j,rfl,.inr ⟨no,f,ret,refusal,reached⟩⟩,live⟩
+  | validate_reached received meaning cleanup rows finish =>
+    exact (dispatch_at owned received meaning cleanup rows finish).weaken
+      (by rintro _ _ ⟨j,live,result⟩; exact ⟨_,⟨j,rfl,result⟩,live⟩)
   | @validate_complete root h i x path child received source host finalize =>
     refine (Proofs.validate_complete_coordinates owned received source host finalize).weaken ?_
     rintro _ _ ⟨retained,j,p0,validated,rank⟩
@@ -1084,6 +1383,8 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     refine (Proofs.install_interrupted owned nomination short (host (LiveAt.registry owned)) finalize).weaken ?_
     rintro _ _ ⟨result,j,p0,cert,p2⟩
     exact ⟨.live root h j,⟨result,j,p0,rfl,p2⟩,cert⟩
+  | install_guard stale =>
+    exact (install_guard_at owned stale).weaken fun _ _ h => ⟨_,⟨h.1,rfl⟩,h.2⟩
   | @install_stale_without_nomination root h i empty ticket budget =>
     refine (Proofs.install_stale_without_nomination owned empty ticket budget).weaken ?_
     rintro _ _ ⟨p0,cert⟩
@@ -1123,7 +1424,7 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
   | @checkpoint_complete root h i =>
     refine (Proofs.checkpoint_complete owned).weaken ?_
     rintro _ _ ⟨cut,j,p0,p1,p2,p3,cert,p5,p6,p7,invocation⟩
-    exact ⟨.cut root cut j,⟨cut,j,p0,p1,p2,p3,rfl,p5,p6,p7,invocation⟩,cert⟩
+    exact ⟨.cut root cut j,⟨cut,j,p0,p1,p2,p3,rfl,p5,p6,p7,invocation,cert.noTicket⟩,cert⟩
   | @openCut_complete root cut i =>
     refine (Proofs.openCut_complete owned).weaken ?_
     rintro _ _ ⟨h,p0,cert,p2,p3⟩

@@ -273,7 +273,10 @@ theorem validate_invalid {memory sdk root h i s x path f budget}
     refine ⟨j,called.trans (congrArg Except.error ?_),live,stopped⟩
     cases source with
     | action _ bad =>
-      rcases bad.cause with ⟨_,rfl⟩ | ⟨_,_,rfl⟩ <;> rfl
+      rcases bad.cause with ⟨_,rfl⟩ | ⟨_,_,rfl⟩ | ⟨_,_,rfl,invalid⟩
+      · rfl
+      · rfl
+      · simp [checkError,branchError,invalid]
     | state _ _ bad =>
       obtain ⟨_,slot⟩ := bad.atSlot
       cases slot with

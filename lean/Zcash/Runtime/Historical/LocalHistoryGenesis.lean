@@ -24,7 +24,9 @@ theorem from_genesis {deployment profile raw world final context spool failed} {
       ∃ (live : LocalPhase → ReplayState) (_ : LocalDelivery.Host providers live),
         TreeFunded providers live .ready c (inputs.map LocalSource.candidate) 0 0 s ∧
         (prefixNeed (c := c) context false 0 selected (route initial opened.genesis)).Covers capacity ∧
-        QuotedStorage providers live context spool failed capacity.spool)
+        QuotedStorage providers live context spool failed capacity.spool
+          (attemptWith providers (c.generation + (inputs.map LocalSource.candidate).length)
+            (configured providers false false)))
     (issuances : inputs.length ≤ WorkerResources.availableJobs HistoryStaged.jobBound 0) :
     let blocks := inputs.map LocalSource.candidate
     At (do

@@ -48,7 +48,7 @@ def run_checked(argv: list[str], cwd: Path = ROOT) -> None:
 
 
 def ironwood_axiom_candidate() -> dict:
-    """Inspect already-built bridge declarations before choosing exact native allowances."""
+    """Report unexpected axioms on the built bridges; the expected result is empty."""
     package = ROOT / "lean"
     module_audits.check(ROOT)
     modules = IRONWOOD_LEGACY - {IRONWOOD_COMPARE}
@@ -103,24 +103,6 @@ def _check_linked_comparator(audit: Path) -> None:
     if identity(checker, executable=True)["sha256"] != expected:
         raise ValueError("linked comparator changed during the runtime check")
     print("linked Ironwood comparator: unsupported job recognized; Boolean count rejected at decoding")
-
-
-def _certificate_claims(rules: list[dict], certificates: dict) -> dict:
-    # A declaration lock alone must not grant a claim permission to depend
-    # on native evaluation. Select both the claim and its exact endpoint.
-    bridges = {
-        "claim:action-local:producer-alternatives": "Zcash.Validation.Historical.Ironwood.Finished.Source.producerAlternativesAt",
-        "claim:action-local:producer-witness": "Zcash.Validation.Historical.Ironwood.Finished.Source.producerExtractAt",
-        "claim:historical-inventory:certified-bound": "Zcash.Validator.Historical.Proofs.install_certified_monetary_bound",
-        "claim:historical-inventory:typed-observation": "Zcash.Validator.Historical.Proofs.install_monetary_observe",
-        "claim:orchard:accepted-concrete-nullifier": "Zcash.Validation.Historical.Ironwood.FormalUse.poseidonAlternatives",
-        "claim:orchard:installed-concrete-nullifier": "Zcash.Chain.Historical.Lifecycle.composePoseidon",
-        "claim:historical-inventory:publication": "Zcash.Chain.Historical.Monetary.publishFullLocalState_of_authorizer",
-        "claim:accounting:published-local": "Zcash.Chain.Historical.Monetary.publishFullLocal",
-    }
-    return {claim["id"]: certificates[claim["declaration"]]
-            for rule in rules for claim in rule["claims"]
-            if bridges.get(claim["id"]) == claim["declaration"] and claim["declaration"] in certificates}
 
 
 def current_model(plain: dict, *, closure=None, closure_checkpoint: bool = False,
@@ -199,8 +181,7 @@ def _contract_policy_inputs(plain: dict, vendor: dict, lean: dict) -> dict:
     bindings.update(extern_policy)
     certificate_axioms = offline_config.strict_json((ROOT / IRONWOOD_AXIOMS).read_text(encoding="utf-8"), IRONWOOD_AXIOMS)
     return {**plain, "configuration_inputs": bindings,
-            "allowed_axioms": {"global": lean["checking"]["permitted_axioms"],
-                               "claims": _certificate_claims(plain["rules"], certificate_axioms)},
+            "allowed_axioms": {"global": lean["checking"]["permitted_axioms"], "claims": {}},
             "ironwood_certificate_axioms": certificate_axioms,
             "runtime_partial_loops": lean["checking"]["runtime_partial_loops"]}
 
@@ -354,9 +335,10 @@ def _discrepancy_line(entry: dict) -> str:
 
 def _coverage_observations(model: dict, report: Path, contract: str) -> tuple[dict, list[dict]]:
     from execution import (
-        CONTROL_GATES, HISTORICAL_IDENTITY_FILES, HISTORY_BACKEND_ENV, check_historical_workers,
-        check_offline_workers, historical_counts, invocation_executable, load_json, native_counts,
-        observed_families, profiles, require, runner_workers, scenario_receipts,
+        CONTROL_GATES, HISTORICAL_IDENTITY_FILES, HISTORY_BACKEND_ENV, bound_unit_counts,
+        check_historical_workers, check_offline_workers, historical_counts, invocation_executable,
+        load_json, native_counts, observed_families, profiles, require, runner_workers, scenario_receipts,
+        unit_families, unit_specifications,
     )
 
     rows = {}
@@ -471,22 +453,31 @@ def _coverage_observations(model: dict, report: Path, contract: str) -> tuple[di
         elif mode == "seeded":
             require(receipt["metadata"]["profile_digest"] == profile_hash,
                     "native receipt selected a different seeded profile")
+        programs = {item["path"]: item for item in row["executables"]}
         if mode != "offline":
-            runner_workers(receipt, {item["path"]: item for item in row["executables"]})
+            executables.update(runner_workers(receipt, programs))
         families = observed_families(mode, receipt)
-        for item in evidence.values():
-            tested = Path(item["path"])
-            if tested.parent != runtime.parent or not tested.name.endswith(".tested.json"):
+        for args, target, tests in unit_specifications(ROOT, mode, selector):
+            # Unit evidence is optional for projection, but the native runner and
+            # unrelated receipts can never supply or overwrite these families.
+            owned = unit_families(target, dict.fromkeys(tests.values()))
+            tested = runtime.parent / (target + ".tested.json")
+            matches = [item for item in row["evidence"] if item["path"] == str(tested)]
+            if not matches and families.keys().isdisjoint(owned):
                 continue
-            unit = load_json(tested)
-            results, tests, counts = unit["results"], unit["executedTests"], unit["executionsByFamily"]
-            require(unit["executable"] in row["executables"] and [result["test"] for result in results] == tests
-                    and all(result["exitCode"] == 0 for result in results)
-                    and all(type(count) is int and count > 0 for count in counts.values())
-                    and sum(counts.values()) == len(tests),
-                    "unit family receipt is incomplete or uses a different executable")
-            supporting.append(item)
-            families.update(counts)
+            try:
+                require(len(matches) == 1 and families.keys().isdisjoint(owned),
+                        f"duplicate or conflicting unit evidence for {target}")
+                unit = load_json(tested)
+                require(unit["executable"]["path"] not in executables,
+                        "unit executable is a profile runner or worker")
+                counts = bound_unit_counts(unit, args, target, tests, programs)
+            except (KeyError, TypeError, ValueError, OSError, IndexError, AttributeError):
+                # Explicit contradiction is stale for this target, not for independent native results.
+                families.update(dict.fromkeys(owned))
+            else:
+                supporting.append(matches[0])
+                families.update(counts)
         return families, None
 
     scenarios = {}

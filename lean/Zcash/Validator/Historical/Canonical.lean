@@ -80,7 +80,7 @@ theorem Supply.openGenesis_canonical {memory : Memory} {sdk cfg raw s}
         LocalHeader.GenesisSource cfg.profile raw root ∧ GenesisDerived cfg.profile root ∧
         Selection.findTip i.book 0 = some ⟨0,⟨root,[]⟩⟩ ∧
         (∀ input, i.fresh 0 input) ∧ i.sink = cfg.sink ∧ i.book.limits = cfg.limits ∧
-        next = .live root h i ∧ RankCoordinates i) :=
+        next = .live root h i ∧ RankCoordinates i ∧ i.run.saved = none) :=
   .openGenesis_complete source execution RawLocalOpening.canonicalKeys refs physical allocation
 
 end Session

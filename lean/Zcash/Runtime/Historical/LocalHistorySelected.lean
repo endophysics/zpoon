@@ -159,7 +159,9 @@ theorem checked_prefix {sdk providers live equihash final s job bytes context sp
     (initial : TreeFunded providers live .ready c (inputs.map LocalSource.candidate) job bytes s)
     (issuances : inputs.length ≤ WorkerResources.availableJobs HistoryStaged.jobBound job)
     (funded : (prefixNeed context equihash bytes selected route).Covers capacity)
-    (storage : QuotedStorage providers live context spool failed capacity.spool) :
+    (storage : QuotedStorage providers live context spool failed capacity.spool
+      (attemptWith providers (c.generation + (inputs.map LocalSource.candidate).length)
+        (configured providers equihash false))) :
     let blocks := inputs.map LocalSource.candidate
     let checker := attemptWith providers (c.generation + blocks.length) (configured providers equihash false)
     At (switchM (persistAttempt context spool failed checker) c [] blocks) s (fun out t =>

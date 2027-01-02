@@ -378,7 +378,8 @@ MANDATORY_CASES = {
         'ElaboratedIntegrityContractRegression.test_rule_and_its_scenario_cannot_disappear_from_selected_contract',
         'ElaboratedIntegrityContractRegression.test_real_forbidden_import_path_is_rejected',
         'ElaboratedIntegrityContractRegression.test_recovery_proofs_must_enter_through_the_local_validation_api',
-        'ElaboratedIntegrityContractRegression.test_ironwood_certificate_trust_is_exact_and_owned',
+        'ElaboratedIntegrityContractRegression.test_ironwood_keygen_native_root_cannot_be_reselected',
+        'ElaboratedIntegrityContractRegression.test_bridge_claims_cannot_reuse_native_keygen_trust',
         'ElaboratedIntegrityContractRegression.test_registered_owner_is_checked_even_without_a_spec_suffix',
         'ElaboratedIntegrityContractRegression.test_module_public_reachability_does_not_hide_private_meta_dependencies',
         'ElaboratedIntegrityContractRegression.test_module_labels_and_public_metadata_cannot_be_omitted',
@@ -579,7 +580,10 @@ MANDATORY_CASES = {
         'CatalogRequirements.test_primitive_job_cannot_disappear_from_its_routes',
         'CatalogRequirements.test_reviewed_zip221_locator_cannot_revert', 'CatalogRequirements.test_future_zip_dispositions_do_not_imply_deployment',
     },
-    "catalog_views.py": {'CatalogViews.test_semantics_view_does_not_infer_full_header_or_native_completeness'},
+    "catalog_views.py": {
+        'CatalogViews.test_semantics_view_does_not_infer_full_header_or_native_completeness',
+        'CatalogViews.test_coverage_unit_families_require_selected_passing_tests',
+    },
     "source_package_regressions.py": {
         'SourcePackageRegressions.test_empty_export_publishes_only_the_verified_tree',
         'ZipSourcePackageRegressions.test_zip_source_deterministic_staging_and_failed_publish',

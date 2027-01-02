@@ -527,7 +527,8 @@ theorem validate_decision_partition {memory sdk root h i s x path era commitment
     obtain ⟨edge,next,kept,spine,before,bytes,after,seen,wire,tips,_⟩ := checked.retained
     exact .inl ⟨child,r,j,out,
       ⟨edge,next,checked.rank,checked.parent,checked.bytes,checked.state,congrArg Path.state checked.active,
-        live,kept,spine,before,bytes,after,seen,wire,checked.active,tips,checked.notices,source,checked.delivery⟩,
+        live,kept,spine,before,bytes,after,seen,wire,checked.active,tips,checked.notices,source,
+        checked.saved,checked.generation,checked.revision,checked.delivery⟩,
       checked⟩
   · exact (validate_no_allowed_dispatch current received domain parent host finalize allowed).weaken
       (fun _ _ result => .inr ⟨allowed,result⟩)
@@ -1095,6 +1096,8 @@ inductive PreparedSourceDiagnostic : Failure → Prop where
   | recovery {r : RecoveryFailure} : r.contractFailure = false → PreparedSourceDiagnostic (.localRecovery r)
   | actionProof {job} : PreparedSourceDiagnostic (.localAction (.invalid job))
   | actionSignature {job error} : PreparedSourceDiagnostic (.localAction (.invalidSignature job error))
+  | actionField {job} {cause : ActionAuthorization.PlanError} : cause.invalidField = true →
+      PreparedSourceDiagnostic (.localAction (.plan job cause))
   | joinSplitSignature {tx label input} :
       PreparedSourceDiagnostic (.finish (.joinSplitInputs (.localSignatureInvalid tx label input)))
   | phgr {tx js : Nat} {error : JoinSplitPlan.LocalPhgrError} : error.isInvalidProof = true →
@@ -1116,6 +1119,7 @@ theorem PreparedSourceDiagnostic.publicError {f} (source : PreparedSourceDiagnos
   | recovery h => simp [checkError, branchError, Selection.classify, h, show
       (Selection.Status.rejected == Selection.Status.rejected) = true from rfl]
   | phgr h | groth16 h => simp [checkError, branchError, h]
+  | actionField h => simp [checkError, branchError, h]
   | @completion r receipt native profile parent =>
     cases r <;> first | rfl | exact (receipt rfl).elim | exact (native rfl).elim |
       exact (profile rfl).elim | exact (parent rfl).elim
@@ -1221,9 +1225,11 @@ private theorem prepared_semantic_attempt {sdk p c input scope s job limit}
       have ran := selected_action_refusal_at (x := x) selected.startup.action selected.startup.sprout
         prepared sprouted authorized
       refine ⟨_,u,local_refusal_at room next issued (.inr ran),.inr ⟨_,rfl,?_⟩⟩
-      rcases (originalAction_of_preauthorize selected prep fields authorized).cause with ⟨_,rfl⟩ | ⟨_,_,rfl⟩
+      rcases (originalAction_of_preauthorize selected prep fields authorized).cause with
+        ⟨_,rfl⟩ | ⟨_,_,rfl⟩ | ⟨_,_,rfl,invalid⟩
       · exact .actionProof
       · exact .actionSignature
+      · exact .actionField invalid
     | ok token =>
       have entered : PreparedAuthorizationPrefix p scope := ⟨⟨ready,sprouted⟩,⟨token,authorized⟩⟩
       have enabled : p.state.enabled = true := by rw [selected.startup.state]; rfl
@@ -1297,13 +1303,13 @@ theorem validate_prepared_no_allowed_semantic {memory sdk root h i s x path era 
     (finalize : Finalize memory s h i (checkCommand x))
     (no : ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) :
     At (validate h x) s (fun out t => ∃ j f stage, out = .error (.rejected f) ∧
-      LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 f ∧
+      LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 f ∧ PreparedSourceDiagnostic f ∧
       PreparedRejectionReadback sdk i.provider path.state x.source scope stage f) := by
   obtain ⟨selected⟩ := current.selection
   have invariant := (current.registry.tips _ (findTip_member received.parent)).invariant current.registry.invariant
   have same := Option.some.inj (prep.original.admission.eraSelected.symm.trans domain.deployment.1)
   have eraAt : sdk.supports scope.prepared.era = true := same.symm ▸ domain.deployment.2.2
-  refine (validatedStop (reason := fun f => checkError 1 f = .rejected f ∧
+  refine (validatedStop (reason := fun f => PreparedSourceDiagnostic f ∧
       ∃ stage, PreparedRejectionReadback sdk i.provider path.state x.source scope stage f)
     current received ?_ finalize).weaken ?_
   · intro u spool failed ctx t lock started
@@ -1331,11 +1337,11 @@ theorem validate_prepared_no_allowed_semantic {memory sdk root h i s x path era 
       have reached : PreparedDispatchReadback i.provider path.state x.source scope f := ⟨c,t,v,rfl,ran,
         gate.preparedFailure (Nat.lt_succ_self _) (selected_era_from_preparation prep.prepare eligible)
           selected.startup.action selected.startup.sprout issued prepared⟩
-      exact ⟨f,v,ran,rows f v ran,⟨cause.publicError,
+      exact ⟨f,v,ran,rows f v ran,⟨cause,
         preparedRejection_of_dispatch selected prep eraAt (fields scope prep) cause.publicError reached⟩,
         (stops f).1,(stops f).2⟩
-  · rintro _ _ ⟨j,f,out,live,refusal,mapped,stage,reached⟩
-    exact ⟨j,f,stage,out.trans (congrArg Except.error mapped),live,refusal,reached⟩
+  · rintro _ _ ⟨j,f,out,live,refusal,cause,stage,reached⟩
+    exact ⟨j,f,stage,out.trans (congrArg Except.error cause.publicError),live,refusal,cause,reached⟩
 
 /-- The prepared semantic converse above, paired with the existing
 source-valid completion contract. -/

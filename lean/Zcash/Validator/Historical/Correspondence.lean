@@ -1,5 +1,7 @@
 import Zcash.Validator.Historical.CorrespondenceReadback
 import Zcash.Validator.Historical.Capacity
+import Zcash.Validator.Historical.ReachableHistory
+import Zcash.Validator.Historical.ReachableTrees
 import Zcash.Runtime.Historical.LocalAuthorizedRead
 import Zcash.Runtime.Historical.LocalRepresentedRead
 
@@ -17,6 +19,46 @@ structure ParentRead (parent : State) (input : Input) : Prop where
   note : NoteParent parent
   history : HistoryReadDomain parent input
 
+/-- Immutable evidence from the original opening. No condition on a later
+parent, candidate block, or result of applying that block is required. -/
+def Founded (root : State) : Prop :=
+  ∃ profile raw, LocalHeader.GenesisSource profile raw root ∧ RawLocalOpening.EmptyCaches profile
+
+theorem founded_of_opening {sdk profile raw root} (source : Opening sdk profile raw)
+    (genesis : LocalHeader.GenesisSource profile raw root) : Founded root :=
+  ⟨profile, raw, genesis, source.caches⟩
+
+/-- The active controller and *every* retained contender can be read for
+any proposed next input, not just for the one used to construct the path. -/
+structure RegistryRead (i : Index) : Prop where
+  active : ∀ input, ParentRead i.state input
+  retained : ∀ tip ∈ i.book.tips, ∀ input, ParentRead tip.path.state input
+
+theorem CheckedPath.parentRead {sdk p root path input} (checked : CheckedPath sdk p root path)
+    (selected : StartupSelection sdk p) (founded : Founded root) : ParentRead path.state input := by
+  obtain ⟨profile,raw,genesis,caches⟩ := founded
+  obtain ⟨sprout,note⟩ := checked.parentTrees selected genesis caches
+  exact ⟨sprout,note,checked.historyReadDomain genesis⟩
+
+theorem Registry.read {sdk root i} (registry : Registry sdk root i)
+    (selected : Nonempty (StartupSelection sdk i.provider)) (founded : Founded root) :
+    RegistryRead i := by
+  obtain ⟨startup⟩ := selected
+  exact ⟨fun _ => registry.active.parentRead startup founded,
+    fun tip mem _ => (registry.tips tip mem).parentRead startup founded⟩
+
+theorem LiveAt.registryRead {memory sdk root h i s} (live : LiveAt memory sdk root h i s)
+    (founded : Founded root) : RegistryRead i :=
+  live.registry.read live.selection founded
+
+theorem CutAt.registryRead {memory sdk root cut i s} (saved : CutAt memory sdk root cut i s)
+    (founded : Founded root) : RegistryRead i :=
+  saved.registry.read saved.selection founded
+
+theorem LiveAt.parentRead {memory sdk root h i s x path} (live : LiveAt memory sdk root h i s)
+    (founded : Founded root) (received : ReceivedAt h i x path) : ParentRead path.state x.source :=
+  (live.registryRead founded).retained _ (findTip_member received.parent) x.source
+
 /-- A validation output corresponds to an original source successor only
 when the actual returned token identifies this rank, parent, and input. -/
 def ValidationSuccess (x : Submission) (child : State) (out : Except Error Retained) : Prop :=
@@ -28,11 +70,12 @@ rank in the live registry; no successful source condition or `CheckHost`
 is needed to invert the operation. -/
 theorem validate_success_sound {memory sdk root h i s t x path r budget}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
-    (semantic : ParentRead path.state x.source)
+    (founded : Founded root)
     (finish : Finalize memory s h i (checkWith x budget))
     (actual : validate h x budget s = .ok (.ok r) t) :
     RetainedSuccessor x r.state r ∧ Valid sdk path.state x.source r.state := by
   obtain ⟨selected⟩ := current.selection
+  have semantic := current.parentRead founded received
   obtain ⟨checked,ran,retained⟩ := validate_retained_readback current received finish actual
   have prior := (current.registry.tips _ (findTip_member received.parent)).invariant current.registry.invariant
   have source := allowed_of_checked_authorized selected ran semantic.sprout semantic.note semantic.history prior actionReaderSound
@@ -59,14 +102,14 @@ and describes primitive service at the reached sites under source validity.
 Neither supportedness nor success is a disjunction of source verdicts. -/
 theorem validate_correspondence {memory sdk root h i s t x path out child budget}
     (positive : 0 < budget) (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
-    (semantic : ParentRead path.state x.source)
+    (founded : Founded root)
     (host : ∀ source : Valid sdk path.state x.source child, BudgetCheckHost memory s sdk h i x path child source budget)
     (finish : Finalize memory s h i (checkWith x budget))
     (actual : validate h x budget s = .ok out t) :
     ValidationSuccess x child out ↔ Valid sdk path.state x.source child := by
   constructor
   · rintro ⟨r,rfl,observed⟩
-    exact observed.state ▸ (validate_success_sound current received semantic finish actual).2
+    exact observed.state ▸ (validate_success_sound current received founded finish actual).2
   · intro source
     obtain ⟨_,u,ran,r,j,rfl,_,token⟩ := validate_positive_budget current received positive source (host source) finish
     exact ⟨r,(EST.Out.ok.inj (actual.symm.trans ran)).1,token.rank,token.parent,token.bytes,token.state⟩

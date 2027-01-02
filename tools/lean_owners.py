@@ -38,12 +38,14 @@ IRONWOOD_LEGACY = frozenset({
     'Zcash.Runtime.Historical.LocalSourceRead',
     'Zcash.Runtime.Historical.LocalSourceReadSprout',
     'Zcash.Runtime.Historical.LocalSourceReadTrees',
+    'Zcash.Runtime.Historical.LocalReachableTrees',
     'Zcash.Runtime.Historical.ReturnedOpeningFamily',
     'Zcash.Validation.Historical.Ironwood.Producer',
     'Zcash.Validator.Historical.AttemptStorage',
     'Zcash.Validator.Historical.Canonical',
     'Zcash.Validator.Historical.Capacity',
     'Zcash.Validator.Historical.CertifiedMonetary',
+    'Zcash.Validator.Historical.CompletionDecisionDomain',
     'Zcash.Validator.Historical.Coordinates',
     'Zcash.Validator.Historical.Correspondence',
     'Zcash.Validator.Historical.CorrespondenceReadback',
@@ -54,11 +56,30 @@ IRONWOOD_LEGACY = frozenset({
     'Zcash.Validator.Historical.MonetaryCut',
     'Zcash.Validator.Historical.MonetaryHistory',
     'Zcash.Validator.Historical.MonetaryPublication',
+    'Zcash.Validator.Historical.OriginalDecision',
+    'Zcash.Validator.Historical.OriginalDecisionSemantic',
+    'Zcash.Validator.Historical.OriginalDecisionValidate',
+    'Zcash.Validator.Historical.OriginalOutcomes',
+    'Zcash.Validator.Historical.OriginalRejection',
+    'Zcash.Validator.Historical.OriginalResidual',
+    'Zcash.Validator.Historical.OriginalSemantics',
     'Zcash.Validator.Historical.PreparedSaplingProofs',
     'Zcash.Validator.Historical.Reception',
+    'Zcash.Validator.Historical.ReachableDecision',
+    'Zcash.Validator.Historical.ReachableHistory',
+    'Zcash.Validator.Historical.ReachableTrees',
+    'Zcash.Validator.Historical.SaplingDecisionDomain',
     'Zcash.Validator.Historical.SelectionSteps',
     'Zcash.Validator.Historical.Session',
+    'Zcash.Validator.Historical.SessionAlternatives',
+    'Zcash.Validator.Historical.SessionAlternativesCore',
+    'Zcash.Validator.Historical.SessionAlternativesPublish',
+    'Zcash.Validator.Historical.SessionElection',
+    'Zcash.Validator.Historical.SessionCoverage',
+    'Zcash.Validator.Historical.SessionCustody',
     'Zcash.Validator.Historical.SessionGuards',
+    'Zcash.Validator.Historical.SessionReachability',
+    'Zcash.Validator.Historical.StateDecisionDomain',
     'Zcash.Runtime.Historical.LocalEmptyAdmission',
     'Zcash.Runtime.Historical.LocalHeaderRefusal',
     'Zcash.Runtime.Historical.LocalHistory',
@@ -137,6 +158,7 @@ NU8_IRONWOOD_LEGACY = frozenset({
 LEGACY_PROOF_CLIENTS = {
     'ActionProducer': 'Zcash.Validation.Historical.Ironwood.Producer',
     'HistoricalCorrespondence': 'Zcash.Validator.Historical.Correspondence',
+    'HistoricalOutcomes': 'Zcash.Validator.Historical.OriginalOutcomes',
     'HistoricalRejection': 'Zcash.Validator.Historical.DecisionDomainReadback',
     'HistoricalValidator': 'Zcash.Validator.Historical.Canonical',
     'NativeScriptCapacity': 'Zcash.Runtime.Historical.ScriptTraceCapacity',
@@ -235,7 +257,6 @@ def permitted_legacy_modules(package: Path, vendor: dict[str, str]) -> set[str]:
         legacy.update(IRONWOOD_LEGACY | IRONWOOD_LEGACY_WORKERS)
         legacy.add(IRONWOOD_META)
         # The standalone probe imports the pre-module Orchard arithmetic.
-        # It is not a library owner eligible for native certificate allowances.
         legacy.update({'Tests.PoseidonProbe', 'Tests.IronwoodLocalRetained', 'Tests.OrchardHistoricalAuthorization'})
         legacy.update({'Tests.HistoricalExperimentalReservation', 'Tests.PastaOrder'})
         if (package / 'Zcash/Experimental/NU8.lean').is_file():

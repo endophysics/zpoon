@@ -1,5 +1,8 @@
 import Ironwood.Snark.Keygen.CertificateStructure
 import Ironwood.Snark.Keygen.CertificateLagrangeHead
+import Ironwood.Snark.Keygen.CertificateArithmetic
+import Ironwood.Snark.Keygen.CertificateFixedRows
+import Ironwood.Snark.Keygen.CertificatePermutationRows
 import Mathlib.Util.AssertNoSorry
 
 /-!
@@ -9,30 +12,22 @@ import Mathlib.Util.AssertNoSorry
 kernel. `CertificateLagrangeHead` checks the first Lagrange generator in the kernel
 by reducing its constant-coefficient MSM to a group sum and a scalar multiplication.
 
-The single native check in `certificate` now covers only the remaining nine
-Lagrange generators, 29 fixed-column commitments, and 15 permutation commitments.
-It computes the exact values, not hashes; its native-evaluation trust is separate
-from the structural and constant-row proofs.
-
-The native remainder is bundled and sequential to share the monomial basis on one
-evaluation thread. Column computations run a scalar inverse DFT and the proven
-projective `Nat` MSM (`commitInvDftNatWith_eq`), not a group FFT. Ordinary clients
-need only the generic keygen pipeline.
+`CertificateArithmetic` checks every remaining Lagrange generator and every fixed
+and permutation commitment. The compiler row bindings, inverse scalar transforms,
+projective windows, and final affine points are checked separately in the kernel.
+Ordinary clients need only the generic keygen pipeline.
 -/
 
 namespace Zcash.Snark.Keygen
 
 open Zcash.Arithmetic (commitInvDftNatWith commitInvDftNatWith_eq commitNatPre commitNatPre_eq
-  deltaFp derivedUrsGLagrange lagrangeRow lagrangeRow_length ofPVes omegaOf
-  take_derivedUrsGLagrange_natPre)
+  deltaFp derivedUrsGLagrange lagrangeRow lagrangeRow_length omegaOf take_derivedUrsGLagrange_natPre)
 
 open Zcash.Snark
 open Zcash.Snark.Fixture
 open Halo2
 open Zcash.Circuits.Action (actionCircuit actionCircuit_shape_eq)
 open CompElliptic.Curves.Pasta
-open CompElliptic.Curves.Pasta.Fast.NatKernel (P3)
-open CompElliptic.Curves.Pasta.Fast.Projective.PVes (ofAffine)
 
 /-- The Action circuit's proof-shape parameters at an arbitrary bundle size.  The proof count is
 the number of Actions carried by the Halo 2 proof; the five multiopen point sets are protocol
@@ -40,9 +35,8 @@ constant. -/
 def actionProofParamsFor (numProofs : ℕ) : ProofParams :=
   { numProofs, numPointSets := 5 }
 
-/-- The captured fixture's one-Action proof-shape parameters.  Keeping this name as the captured
-specialization lets the expensive certificate below remain a single computation; consensus-sized
-capstones transport its circuit-owned fields instead of re-running key generation. -/
+/-- The captured fixture's one-Action proof-shape parameters. Consensus-sized capstones
+transport the circuit-owned fields of the same certificate rather than re-running key generation. -/
 def actionProofParams : ProofParams := actionProofParamsFor 1
 
 @[simp] theorem actionProofParamsFor_numProofs (numProofs : ℕ) :
@@ -53,38 +47,31 @@ def actionProofParams : ProofParams := actionProofParamsFor 1
 
 @[simp] theorem actionProofParamsFor_one : actionProofParamsFor 1 = actionProofParams := rfl
 
-/-- The monomial URS as canonical natural-number triples. Nullary, so the
-sequential remainder shares one coordinate conversion. -/
-private def monomialBasis : List P3 :=
-  (List.ofFn capturedURS.g).map fun g => ofPVes (ofAffine g)
-
-/-- The per-column committer: the column's scalar inverse DFT (`bestFftG` at `Fp`,
-GMP-backed), then one scatter Pippenger on the `Nat` kernel against the shared monomial
-basis. -/
+/-- The per-column committer: the scalar inverse DFT and a monomial MSM. -/
 private def commitProj : List Fp → G :=
-  commitInvDftNatWith Fast.Msm.defaultWindow capturedURS.k capturedURS.w monomialBasis
+  commitInvDftNatWith Fast.Msm.defaultWindow capturedURS.k capturedURS.w actionMonomialBasis
 
 /-- The derived Lagrange URS prefix the bundle cross-checks: one monomial MSM per generator
 of the closed coefficient row `n⁻¹·ω^(−j·t)`. -/
 private def lagrangeBasis : List G :=
   List.ofFn fun j : Fin capturedUrsGLagrange.length =>
-    commitNatPre Fast.Msm.defaultWindow 0 monomialBasis
+    commitNatPre Fast.Msm.defaultWindow 0 actionMonomialBasis
       (lagrangeRow capturedURS.k (j : ℕ))
 
 private def lagrangeTail : List G :=
   List.ofFn fun j : Fin (capturedUrsGLagrange.length - 1) =>
-    commitNatPre Fast.Msm.defaultWindow 0 monomialBasis
+    commitNatPre Fast.Msm.defaultWindow 0 actionMonomialBasis
       (lagrangeRow capturedURS.k (j.val + 1))
 
 set_option maxRecDepth 10000 in
 private theorem lagrangeBasis_eq_cons :
     lagrangeBasis = capturedPoint 2050 :: lagrangeTail := by
   change (List.ofFn fun j : Fin (9 + 1) =>
-    commitNatPre Fast.Msm.defaultWindow 0 monomialBasis (lagrangeRow capturedURS.k j.val)) = _
+    commitNatPre Fast.Msm.defaultWindow 0 actionMonomialBasis (lagrangeRow capturedURS.k j.val)) = _
   rw [List.ofFn_succ]
   refine congrArg₂ List.cons ?_ rfl
-  change commitNatPre Fast.Msm.defaultWindow 0 monomialBasis (lagrangeRow capturedURS.k 0) = _
-  rw [monomialBasis, commitNatPre_eq _ (by decide) _ _ _
+  change commitNatPre Fast.Msm.defaultWindow 0 actionMonomialBasis (lagrangeRow capturedURS.k 0) = _
+  rw [actionMonomialBasis, commitNatPre_eq _ (by decide) _ _ _
     (by rw [lagrangeRow_length, List.length_ofFn])]
   exact actionLagrangeHead_eq
 
@@ -189,8 +176,9 @@ private theorem verifyingKey_eq_cast_of_fields
     simp_all
   simpa only using hkey
 
-/-- The original field-by-field deployment equality. The structural equalities and
-the first Lagrange generator are checked separately from the native remainder. -/
+set_option maxRecDepth 10000 in
+/-- The original field-by-field deployment equality, assembled from the independent
+structure, Lagrange basis, and commitment checks. -/
 theorem certificate :
     (lagrangeBasis.take capturedUrsGLagrange.length,
       fixedCommitmentsSeqWith commitProj
@@ -222,25 +210,24 @@ theorem certificate :
        (vk.instanceQueryLayout, vk.adviceQueryLayout, vk.fixedQueryLayout),
        vk.permutationChunks,
        (List.ofFn vk.lookupInputExprs, List.ofFn vk.lookupTableExprs)) := by
-  -- Keep the native root on this declaration, but restrict its proposition to
-  -- the arithmetic not yet covered by the independent certificates.
-  suffices h :
-      (lagrangeTail,
-        fixedCommitmentsSeqWith commitProj actionCircuit.fixedRows,
-        permutationCommitmentsSeqWith commitProj actionCircuit.domainExponent
-          actionCircuit.constraintSystem actionCircuit.operations)
-      = (capturedUrsGLagrange.drop 1, capturedFixedCommitments,
-         capturedPermutationCommonCommitments) by
-    simp only [Prod.mk.injEq] at h
-    have hprefix : lagrangeBasis.take capturedUrsGLagrange.length = capturedUrsGLagrange := by
-      have hlen : lagrangeBasis.length = capturedUrsGLagrange.length := List.length_ofFn
-      rw [List.take_of_length_le hlen.le, lagrangeBasis_eq_cons, h.1]
-      rfl
-    exact Prod.ext hprefix <| Prod.ext h.2.1 <| Prod.ext h.2.2 <|
-      Prod.ext actionKeyScalars_eq <| Prod.ext actionKeyGates_eq <| Prod.ext actionKeyQueryLayouts_eq <|
-        Prod.ext (actionPermutationChunks_eq_verifierCS.trans actionKeyPermutationChunks_eq)
-          actionKeyLookupExprs_eq
-  native_decide
+  have hprefix : lagrangeBasis.take capturedUrsGLagrange.length = capturedUrsGLagrange := by
+    have hlen : lagrangeBasis.length = capturedUrsGLagrange.length := List.length_ofFn
+    rw [List.take_of_length_le hlen.le, lagrangeBasis_eq_cons,
+      show lagrangeTail = capturedUrsGLagrange.drop 1 from actionLagrangeTailChecked]
+    rfl
+  have hfixed : fixedCommitmentsSeqWith commitProj actionCircuit.fixedRows =
+      capturedFixedCommitments := by
+    rw [fixedCommitmentsSeqWith, actionFixedRows_eq_witness]
+    exact actionFixedCommitmentsChecked
+  have hpermutation : permutationCommitmentsSeqWith commitProj actionCircuit.domainExponent
+      actionCircuit.constraintSystem actionCircuit.operations = capturedPermutationCommonCommitments := by
+    rw [permutationCommitmentsSeqWith, actionPermutationRows_eq_witness]
+    exact actionPermutationCommitmentsChecked
+  exact Prod.ext hprefix <| Prod.ext hfixed <|
+    Prod.ext hpermutation <| Prod.ext actionKeyScalars_eq <|
+    Prod.ext actionKeyGates_eq <| Prod.ext actionKeyQueryLayouts_eq <|
+    Prod.ext (actionPermutationChunks_eq_verifierCS.trans actionKeyPermutationChunks_eq)
+      actionKeyLookupExprs_eq
 
 /-- The fixture's full proof shape is the Action circuit shape combined with the captured
 proof parameters. -/
@@ -281,7 +268,7 @@ private theorem committer_eq (l : List Fp)
     commitProj l = Fast.Msm.commitLagrangeFastWith Fast.Msm.defaultWindow capturedURS.w
       (derivedUrsGLagrange capturedURS) l := by
   rw [Fast.Msm.commitLagrangeFastWith_eq _ (by decide)]
-  simp only [commitProj, monomialBasis]
+  simp only [commitProj, actionMonomialBasis]
   rw [commitInvDftNatWith_eq Fast.Msm.defaultWindow (by decide)
     capturedURS (by decide) l
       (by
@@ -308,7 +295,7 @@ theorem derivedUrsGLagrange_prefix_eq :
   have h := certificate
   simp only [Prod.mk.injEq] at h
   have h1 := h.1
-  simp only [lagrangeBasis, monomialBasis] at h1
+  simp only [lagrangeBasis, actionMonomialBasis] at h1
   rw [List.take_of_length_le (by simp)] at h1
   rw [take_derivedUrsGLagrange_natPre Fast.Msm.defaultWindow (by decide) capturedURS
     (by decide) capturedUrsGLagrange.length (by decide)]

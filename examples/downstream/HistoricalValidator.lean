@@ -162,7 +162,7 @@ theorem openingPolicy_then_nominate {memory : Memory} {sdk cfg genesis s}
   refine Session.Ready.run (owner := .start) ?_ trivial
   unfold openThenNominate
   refine .step (Session.Supply.openGenesis_canonical genesisSource execution refs physical allocation) ?_
-  rintro _ _ u _ ⟨h,i,root,rfl,_,_,_,opened,_,_,_,_,limits,rfl,ranks⟩ live
+  rintro _ _ u _ ⟨h,i,root,rfl,_,_,_,opened,_,_,_,_,limits,rfl,ranks,_⟩ live
   obtain ⟨storage,finish⟩ := services h i root u live
   rcases anchor with research | missing
   · have ready := ranks.active.researchReady (limits.symm ▸ research)
@@ -575,6 +575,24 @@ private def installStopAndObserve (h : Handle) (ticket : Ticket) (allowance : Na
   let attempt ← install h ticket (some allowance)
   let after ← observe h
   return (attempt,after)
+
+/-- Finite storage for the actual first checked row, quota row and decision
+suffices for positive private progress without changing the observation. -/
+theorem oneAttemptQuota_then_observe {memory sdk root h i s ticket winner}
+    (live : LiveAt memory sdk root h i s) (picked : NominatedAt h i ticket winner)
+    (two : (Selection.replacement i.book winner).length = 2)
+    (host : TwoBlockQuotaHost memory s sdk root h i winner live.registry picked.chosen)
+    (finish : Finalize memory s h i (interruptionCommand i winner (.quota 1))) :
+    At (installStopAndObserve h ticket 1) s (fun a t => ∃ result j,
+      a = (.ok result,.ok result.installed) ∧ result.progress = 1 ∧ result.committed = false ∧
+      result.refusal = some (.quota ⟨.replacementBudget,some 2,some 1,some 1⟩) ∧
+      Retains i j ∧ LiveAt memory sdk root h j t) := by
+  unfold installStopAndObserve
+  apply (install_two_block_quota_from_rows live picked two host finish).bind
+  rintro _ _ ⟨result,j,rfl,progress,refusal,stopped,ready⟩
+  apply (observe_complete ready).bind
+  rintro _ _ ⟨rfl,after⟩
+  exact At.pure ⟨result,j,by rw [stopped.observation],progress,stopped.committed,refusal,stopped.retained,after⟩
 
 /-- The selected replacement has positive allowance at its reached tree job.
 A checker stop and a storage refusal are different public dispositions. -/
@@ -1117,7 +1135,7 @@ theorem configureAfterReopen_reported {memory sdk root old i s limits}
   refine Session.Ready.run (owner := .live root old i) ?_ live
   unfold configureAfterReopen
   refine .step .checkpoint_complete ?_
-  rintro _ _ _ _ ⟨cut,j,rfl,book,_,_,rfl,_,_,_,invocation⟩ _
+  rintro _ _ _ _ ⟨cut,j,rfl,book,_,_,rfl,_,_,_,invocation,_⟩ _
   refine .step .openCut_complete ?_
   rintro _ _ t _ ⟨fresh,rfl,rfl,_,_⟩ reopened
   obtain ⟨storage,finish⟩ := services fresh j t reopened book invocation

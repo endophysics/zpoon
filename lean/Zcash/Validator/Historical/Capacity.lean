@@ -197,7 +197,7 @@ private theorem prependChecked {sdk root i j} {x : Submission} {path : Path} {ch
   have absent : ∀ t ∈ i.book.tips, t.rank ≠ x.rank := by
     intro tip mem eq
     exact (List.find?_eq_none.mp pending tip mem) (by simp [eq])
-  refine ⟨registry.invariant,registry.work,?_,?_,?_,?_⟩
+  refine ⟨registry.invariant,registry.work,?_,?_,?_,?_,?_⟩
   · rw [active,provider]; exact registry.active
   · rw [tips,provider]
     intro tip mem
@@ -216,6 +216,7 @@ private theorem prependChecked {sdk root i j} {x : Submission} {path : Path} {ch
     · exact False.elim (absent b hb rankEq.symm)
     · exact False.elim (absent a ha rankEq)
     · exact registry.unique a ha b hb rankEq
+  · rw [notices]; exact registry.noticeRanks
 
 /-- Source completeness of the real `validate h x budget` for any positive
 attempt allowance, with the exact returned owner, token and measured balance. -/

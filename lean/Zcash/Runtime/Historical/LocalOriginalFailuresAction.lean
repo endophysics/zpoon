@@ -1,5 +1,5 @@
 import Zcash.Runtime.Historical.LocalOriginalGatesAction
-import Zcash.Validation.Historical.ActionFailureOrder
+import Zcash.Runtime.Historical.LocalOriginalActionFields
 import Zcash.Validation.Historical.SproutSourceProofs
 
 namespace Zcash.Runtime.Historical.BranchProbe.LocalOriginalFailuresAction
@@ -84,12 +84,13 @@ inductive AtPlan (site : Occurrence) (plan : Plan) : LocalAuthorization.Error �
   | binding : Selected.Accepted (input site plan) → (∀ a ∈ plan.actions, Spend site plan a) →
       ¬ Binding site plan → AtPlan site plan (.invalidSignature site.job .binding)
 
-/-- The occurrence is attached to the original block and the scheduled job;
-plan normalization is determined by the independently represented fields. -/
+/-- The scheduled original occurrence stops either during field readback or
+at a verification equation on its uniquely normalized plan. -/
 def AtSite (scope : MixedBlockValidation.Prepared) (job : Job) (error : LocalAuthorization.Error) : Prop :=
   ∃ (site : Occurrence) (raw : ByteArray), site.job = job ∧
-    site.Original scope.prepared scope.commitments.projection raw ∧ PlanDomain site ∧
-    ∀ plan, SourcePlan Primitives.Pallas.group Blake2b256.hash site plan → AtPlan site plan error
+    site.Original scope.prepared scope.commitments.projection raw ∧
+    ((∃ cause, error = .plan site.job cause ∧ FieldFailure site cause) ∨
+      PlanDomain site ∧ ∀ plan, SourcePlan Primitives.Pallas.group Blake2b256.hash site plan → AtPlan site plan error)
 
 /-- The full-local preauthorization schedule, before any state/receipt work. -/
 def Failure (scope : MixedBlockValidation.Prepared) (error : LocalAuthorization.Error) : Prop :=
@@ -97,9 +98,15 @@ def Failure (scope : MixedBlockValidation.Prepared) (error : LocalAuthorization.
     (jobs scope true) job error
 
 /-- Only representations at original occurrences. In particular neither
-the selected proof equation nor any RedPallas equation is assumed. -/
+point admissibility, the selected proof equation nor a RedPallas equation
+is assumed. -/
 def Domain (scope : MixedBlockValidation.Prepared) (raw : ByteArray) : Prop :=
-  ∀ site : Occurrence, site.Original scope.prepared scope.commitments.projection raw → PlanDomain site
+  ∀ site : Occurrence, site.Original scope.prepared scope.commitments.projection raw → PlanEncoding site
+
+theorem Domain.ofPlans {scope : MixedBlockValidation.Prepared} {raw : ByteArray}
+    (plans : ∀ site : Occurrence, site.Original scope.prepared scope.commitments.projection raw → PlanDomain site) :
+    Domain scope raw :=
+  fun site original => .ofDomain (plans site original)
 
 private theorem spends_ok {site : Occurrence} {plan : Plan} {rows : List ActionUse} (i : Nat)
     (valid : ∀ a ∈ rows, Spend site plan a) :
@@ -254,29 +261,34 @@ set_option backward.isDefEq.respectTransparency false in
 private theorem site_error {scope job error} (source : AtSite scope job error)
     (scheduled : job ∈ scope.prepared.jobs) :
     checkSite LocalDecision.check true scope job scheduled = .error error := by
-  obtain ⟨site, raw, rfl, original, domain, meaning⟩ := source
-  obtain ⟨plan, built, normalized⟩ := buildPlan_complete Primitives.Pallas.group Blake2b256.hash
-    original.wire domain Zcash.Validation.Historical.Pallas.faithful
-  exact checkSite_occurrence_error original scheduled (occurrence_error (meaning plan.val normalized)
-    (LocalOriginalGates.proofDomain original normalized) ⟨plan, built, rfl⟩)
+  obtain ⟨site, raw, rfl, original, failed⟩ := source
+  rcases failed with ⟨_, rfl, field⟩ | ⟨domain, meaning⟩
+  · exact field.run original scheduled
+  · obtain ⟨plan, built, normalized⟩ := buildPlan_complete Primitives.Pallas.group Blake2b256.hash
+      original.wire domain Zcash.Validation.Historical.Pallas.faithful
+    exact checkSite_occurrence_error original scheduled (occurrence_error (meaning plan.val normalized)
+      (LocalOriginalGates.proofDomain original normalized) ⟨plan, built, rfl⟩)
 
 theorem Failure.cause {scope error} (source : Failure scope error) :
-    (∃ job, error = .invalid job) ∨ ∃ job signature, error = .invalidSignature job signature := by
+    (∃ job, error = .invalid job) ∨ (∃ job signature, error = .invalidSignature job signature) ∨
+      ∃ job cause, error = .plan job cause ∧ cause.invalidField = true := by
   obtain ⟨_, _, _, _, _, site⟩ := source
-  obtain ⟨occurrence, _, _, original, domain, meaning⟩ := site
-  obtain ⟨plan, _, normalized⟩ := buildPlan_complete Primitives.Pallas.group Blake2b256.hash
-    original.wire domain Zcash.Validation.Historical.Pallas.faithful
-  cases meaning plan.val normalized with
-  | proof => exact .inl ⟨_, rfl⟩
-  | spend => exact .inr ⟨_, _, rfl⟩
-  | binding => exact .inr ⟨_, _, rfl⟩
+  obtain ⟨occurrence, _, _, original, failed⟩ := site
+  rcases failed with ⟨_, rfl, field⟩ | ⟨domain, meaning⟩
+  · exact .inr (.inr ⟨_, _, rfl, field.invalidField⟩)
+  · obtain ⟨plan, _, normalized⟩ := buildPlan_complete Primitives.Pallas.group Blake2b256.hash
+      original.wire domain Zcash.Validation.Historical.Pallas.faithful
+    cases meaning plan.val normalized with
+    | proof => exact .inl ⟨_, rfl⟩
+    | spend => exact .inr (.inl ⟨_, _, rfl⟩)
+    | binding => exact .inr (.inl ⟨_, _, rfl⟩)
 
 /-- Derive the actual gate refusal from the ordered original occurrences. -/
 theorem Failure.runFor {scope error} (source : Failure scope error) :
     LocalAuthorization.runFor true LocalDecision.check scope = .error error :=
   runFor_error site_error source
 
-private theorem decideSite {scope job raw} {site : Occurrence} (eq : site.job = job)
+private theorem decidePlan {scope job raw} {site : Occurrence} (eq : site.job = job)
     (original : site.Original scope.prepared scope.commitments.projection raw)
     (domain : PlanDomain site) :
     SiteSource LocalDecision.check true scope job ∨ ∃ e, AtSite scope job e := by
@@ -286,8 +298,8 @@ private theorem decideSite {scope job raw} {site : Occurrence} (eq : site.job = 
   by_cases proof : Selected.Accepted (input site plan.val)
   · cases signed : RedPallas.verifyResolvedPlan site.bundle plan.val with
     | error e =>
-      exact .inr ⟨_,site,raw,eq,original,domain,fun alt fields =>
-        (plan_eq original.wire normalized fields) ▸ AtPlan.of_signatures proof signed⟩
+      exact .inr ⟨_,site,raw,eq,original,.inr ⟨domain,fun alt fields =>
+        (plan_eq original.wire normalized fields) ▸ AtPlan.of_signatures proof signed⟩⟩
     | ok u =>
       cases u
       obtain ⟨spends,binding⟩ := RedPallas.verifyResolvedPlan_ok signed
@@ -296,8 +308,16 @@ private theorem decideSite {scope job raw} {site : Occurrence} (eq : site.job = 
       cases plan_eq original.wire normalized fields
       exact ⟨LocalDecision.check_iff.mpr ⟨LocalOriginalGates.proofDomain original normalized,proof⟩,
         fun _ => ⟨spends, binding⟩⟩
-  · exact .inr ⟨_,site,raw,eq,original,domain,fun alt fields =>
-      (plan_eq original.wire normalized fields) ▸ AtPlan.proof proof⟩
+  · exact .inr ⟨_,site,raw,eq,original,.inr ⟨domain,fun alt fields =>
+      (plan_eq original.wire normalized fields) ▸ AtPlan.proof proof⟩⟩
+
+private theorem decideSite {scope job raw} {site : Occurrence} (eq : site.job = job)
+    (original : site.Original scope.prepared scope.commitments.projection raw)
+    (encoding : PlanEncoding site) :
+    SiteSource LocalDecision.check true scope job ∨ ∃ e, AtSite scope job e := by
+  rcases encoding.cases with valid | ⟨_,field⟩
+  · exact decidePlan eq original valid
+  · exact .inr ⟨_,site,raw,eq,original,.inl ⟨_,rfl,field⟩⟩
 
 private theorem firstFailure {α ε : Type} {positive : α → Prop} {negative : α → ε → Prop}
     (schedule : List α) (decideSite : ∀ site ∈ schedule, positive site ∨ ∃ e, negative site e) :
@@ -312,8 +332,8 @@ private theorem firstFailure {α ε : Type} {positive : α → Prop} {negative :
           fun site mem => (List.mem_cons.mp mem).elim (fun eq => eq ▸ passed) (earlier site),failed⟩
     · exact .inr ⟨x,e,[],rest,rfl,by simp,failed⟩
 
-/-- An actual full-local error gives the first failed original Action
-proof, SpendAuth signature or binding signature on the represented domain. -/
+/-- An actual full-local error gives the first failed original field,
+aggregate proof, SpendAuth signature or binding signature. -/
 theorem Failure.of_runFor {sha blake parent raw time scope error}
     (prep : MixedBlockValidation.PreparedSource sha blake parent ⟨raw, 0, raw.size⟩ time scope)
     (fold : SourcePreparedFold parent scope.commitments.projection.block scope.prepared)
@@ -339,26 +359,30 @@ theorem Failure.of_runFor {sha blake parent raw time scope error}
   · have same := Except.error.inj ((Failure.runFor ⟨job,source⟩).symm.trans actual)
     exact ⟨job,same ▸ source⟩
 
-/-- The failed scheduled job has a negative equation over the exact
-original byte vector, represented key and signing digest. -/
+/-- The scheduled original occurrence has an indexed field failure or a
+negative equation on its represented plan, message and original bytes. -/
 def OriginalOccurrence (scope : MixedBlockValidation.Prepared) (raw : ByteArray)
     (error : LocalAuthorization.Error) : Prop :=
-  ∃ (site : Occurrence) (plan : Plan), site.job ∈ jobs scope true ∧
+  ∃ site : Occurrence, site.job ∈ jobs scope true ∧
     site.Original scope.prepared scope.commitments.projection raw ∧
-    SourcePlan Primitives.Pallas.group Blake2b256.hash site plan ∧ AtPlan site plan error
+    ((∃ cause, error = .plan site.job cause ∧ FieldFailure site cause) ∨
+      ∃ plan, SourcePlan Primitives.Pallas.group Blake2b256.hash site plan ∧ AtPlan site plan error)
 
 theorem Failure.originalOccurrence {sha blake cursor scope error}
     (projection : MixedBlockProjection.Source sha blake cursor scope.commitments.projection)
     (source : Failure scope error) : OriginalOccurrence scope cursor.bytes error := by
-  obtain ⟨job,before,after,ordered,_,site,raw,jobAt,original,domain,failed⟩ := source
-  obtain ⟨plan,_,fields⟩ := buildPlan_complete Primitives.Pallas.group Blake2b256.hash
-    original.wire domain Zcash.Validation.Historical.Pallas.faithful
+  obtain ⟨job,before,after,ordered,_,site,raw,jobAt,original,failed⟩ := source
   have boundBytes := ((SproutSource.mixed_wire projection).transaction_at original.original).2.1
   have sameBytes : site.transaction.bytes = cursor.bytes := by
     cases tx : site.transaction <;>
       simpa [tx,TxView.supported,TxView.bytes,Zcash.Transaction.Supported.View.cursor,
         Zcash.Transaction.V5.View.bytes,Zcash.Transaction.V6.View.bytes] using boundBytes
   have sameRaw := original.bytes.symm.trans sameBytes
-  exact ⟨site,plan.val,by rw [jobAt,ordered]; simp, sameRaw ▸ original,fields,failed _ fields⟩
+  refine ⟨site,by rw [jobAt,ordered]; simp, sameRaw ▸ original,?_⟩
+  rcases failed with field | ⟨domain,meaning⟩
+  · exact .inl field
+  · obtain ⟨plan,_,fields⟩ := buildPlan_complete Primitives.Pallas.group Blake2b256.hash
+      original.wire domain Zcash.Validation.Historical.Pallas.faithful
+    exact .inr ⟨plan.val,fields,meaning _ fields⟩
 
 end Zcash.Runtime.Historical.BranchProbe.LocalOriginalFailuresAction

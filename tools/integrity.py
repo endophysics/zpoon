@@ -1249,15 +1249,8 @@ def _export_integrity_violations(export: Mapping[str, Any], declarations: Mappin
     return sorted(result), sorted(permitted)
 
 
-# These certificate declarations are justified separately at the bridge
-# endpoints, including origin and the actual native evaluation closure.
-_NATIVE_CERTIFICATES = {
-    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1": "Ironwood.Snark.Keygen.Certificate",
-}
-
-
 def ironwood_certificate_axioms(declarations: Iterable[Mapping[str, Any]], ordinary: Iterable[str]) -> dict:
-    """Candidate exact per-declaration allowances; never select or write them here."""
+    """Report unexpected bridge dependencies, without granting them permission."""
     allowed = set(ordinary)
     owners = IRONWOOD_LEGACY | NU8_IRONWOOD_LEGACY
     result = {}
@@ -1267,26 +1260,6 @@ def ironwood_certificate_axioms(declarations: Iterable[Mapping[str, Any]], ordin
         if extra := sorted(set(row["axioms"]) - allowed):
             result[row["name_text"]] = extra
     return result
-
-
-def _check_certificate_axioms(selected, declarations, axiom_modules, ordinary, violations) -> dict:
-    if not isinstance(selected, dict):
-        raise IntegrityError("native certificate allowances must map exact declarations to axiom lists")
-    for name, axioms in selected.items():
-        if (not isinstance(name, str) or not name or not isinstance(axioms, list) or not axioms
-                or any(not isinstance(axiom, str) or axiom not in _NATIVE_CERTIFICATES for axiom in axioms)
-                or axioms != sorted(set(axioms))):
-            raise IntegrityError(f"invalid Ironwood native certificate allowance: {name}")
-    actual = ironwood_certificate_axioms(declarations.values(), ordinary)
-    for name, axioms in actual.items():
-        for axiom in axioms:
-            if axiom in _NATIVE_CERTIFICATES and axiom_modules.get(axiom) != _NATIVE_CERTIFICATES[axiom]:
-                violations.append(f"declaration {name} has a native certificate axiom from an unapproved module: {axiom}")
-    for name in sorted(selected.keys() | actual.keys()):
-        if selected.get(name) != actual.get(name):
-            violations.append(f"Ironwood native certificate allowance differs for {name}: "
-                              f"selected={selected.get(name)}, actual={actual.get(name)}")
-    return selected
 
 
 def propose(root: Path, catalog: dict[str, Any], export: dict[str, Any]) -> dict[str, Any]:
@@ -1319,13 +1292,13 @@ def propose(root: Path, catalog: dict[str, Any], export: dict[str, Any]) -> dict
     violations.extend(check_import_graph(export, policy))
 
     all_axioms = set(allowed_axioms["global"])
-    certificate_axioms = _check_certificate_axioms(catalog.get("ironwood_certificate_axioms", {}), declarations,
-                                                 export.get("axiom_modules", {}), all_axioms, violations)
+    if catalog.get("ironwood_certificate_axioms", {}) != {}:
+        raise IntegrityError("invalid Ironwood native certificate allowance: no exceptions are permitted")
     for declaration in declarations.values():
         for axiom in declaration["axioms"]:
             if not isinstance(axiom, str) or not axiom:
                 raise IntegrityError(f"declaration {declaration['name_text']} has malformed axiom data")
-            if axiom not in all_axioms and axiom not in certificate_axioms.get(declaration["name_text"], ()):
+            if axiom not in all_axioms:
                 violations.append(
                     f"declaration {declaration['name_text']} uses unallowed axiom {axiom}"
                 )
@@ -1382,8 +1355,6 @@ def propose(root: Path, catalog: dict[str, Any], export: dict[str, Any]) -> dict
     }
     if export.get("worker_proof_occurrences"):
         core["worker_proof_occurrences"] = export["worker_proof_occurrences"]
-    if certificate_axioms:
-        core["ironwood_certificate_axioms"] = certificate_axioms
     for key in ("source_snapshot", "historical_primitives", "semantics_backlog", "semantics_deployments"):
         if key in catalog:
             core["requirements"][key] = _json_copy(catalog[key], f"catalog {key}")

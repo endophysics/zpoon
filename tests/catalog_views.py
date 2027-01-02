@@ -2,6 +2,7 @@
 """Derived graph and query controls for the current requirement catalog."""
 from __future__ import annotations
 from contextlib import redirect_stderr, redirect_stdout
+from copy import deepcopy
 from io import StringIO
 import json
 from pathlib import Path
@@ -221,7 +222,9 @@ class CatalogViews(unittest.TestCase):
         gap, = view["missing"]["operation_gaps"]
         self.assertEqual(gap["operation"], typed)
         self.assertEqual(gap["support"], "partial")
-        self.assertTrue(any("unavailable physical services" in text for text in gap["gaps"]))
+        original, = [row for row in self.catalog["operations"] if row["id"] == typed]
+        self.assertTrue(original["unknown_gaps"])
+        self.assertEqual(gap["gaps"], original["unknown_gaps"])
         self.assertFalse(catalog.view(self.catalog, upgrade="NU5", operation=future, missing=True)
                          ["missing"]["operation_gaps"])
 
@@ -885,6 +888,99 @@ class CatalogViews(unittest.TestCase):
             observed, _ = zpoon._coverage_observations(self.catalog, report, "contract")
             self.assertEqual(observed[scenario]["status"], "stale")
             self.assertEqual(observed[scenario]["counts"], {})
+
+    def test_coverage_unit_families_require_selected_passing_tests(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            report, row, receipt, _ = self._coverage_layout_fixture(Path(directory).resolve())
+            work = report.parent
+            binary = zpoon.identity(self._coverage_executable(work / "validation_core"))
+            row["executables"].append(binary)
+            names = [
+                "tests::malformed_envelopes_and_responses_are_rejected_without_reinterpretation",
+                "tests::request_ids_are_unique_without_reordering_or_monotonicity_requirements",
+            ]
+            direct = {"malformed-protocol": 1, "duplicate-record-id": 1}
+            expected = {**direct, "trailing-bytes": 1}
+            row["scenarios"]["scenario:codec-rejection"] = expected
+            unit = {
+                "executedTests": names, "executionsByFamily": direct, "executable": binary,
+                "buildCommand": execution.unit_build_command(["-p", "validation-core", "--lib"]),
+                "results": [{"test": name, "command": [binary["path"], "--exact", name,
+                                                        "--test-threads=1", "--show-output"],
+                             "exitCode": 0, "stdout": f"test {name} ... ok\n1 passed; 0 failed; 0 ignored\n"}
+                            for name in names],
+            }
+
+            def check(data, status, *, target="validation_core", copies=1):
+                tested = work / (target + ".tested.json")
+                tested.write_text(json.dumps(data))
+                evidence = row["evidence"] + [zpoon.identity(tested)] * copies
+                report.write_text(json.dumps({"observations": [{**row, "evidence": evidence}]}))
+                observed, _ = zpoon._coverage_observations(self.catalog, report, "contract")
+                codec = observed["scenario:codec-rejection"]
+                self.assertEqual(codec["status"], status)
+                self.assertEqual(codec["counts"], expected if status == "fresh" else {})
+                wire = observed["scenario:wire-identity"]
+                self.assertEqual((wire["status"], wire["counts"]), ("fresh", {"wire-identity": 4}))
+
+            check(unit, "fresh")
+            complete = deepcopy(unit)
+            for index, item in enumerate(complete["results"]):
+                name = item["test"]
+                captured = f"\n---- {name} stdout ----\nselected codec test\n\n" if index else ""
+                item["stdout"] = (f"\nrunning 1 test\ntest {name} ... ok\n\nsuccesses:\n{captured}"
+                                  f"\nsuccesses:\n    {name}\n\n"
+                                  "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; "
+                                  "9 filtered out; finished in 0.01s\n\n")
+            check(complete, "fresh")
+            for totals in ((9, 0), (9, 8), (0, 0)):
+                with self.subTest(filtered=totals):
+                    changed = deepcopy(complete)
+                    for item, filtered in zip(changed["results"], totals, strict=True):
+                        item["stdout"] = item["stdout"].replace("9 filtered out", f"{filtered} filtered out")
+                    check(changed, "stale")
+            for roster in (names[0], "", f"{names[1]}\n    {names[1]}"):
+                with self.subTest(successes=roster):
+                    changed = deepcopy(complete)
+                    result = changed["results"][1]
+                    result["stdout"] = result["stdout"].replace(f"    {names[1]}\n", f"    {roster}\n")
+                    check(changed, "stale")
+            check(unit, "reported", target="unrelated")
+            check(unit, "stale", copies=2)
+            duplicate = deepcopy(unit)
+            duplicate["executedTests"].append(names[0])
+            duplicate["results"].append(duplicate["results"][0])
+            duplicate["executionsByFamily"] = expected
+            check(duplicate, "stale")
+            zero = "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored\n"
+            for item in duplicate["results"]:
+                item["stdout"] = zero
+            check(duplicate, "stale")
+            for label, change in (
+                ("no tests ran", {"stdout": zero}),
+                ("wrong passing test", {"stdout": unit["results"][1]["stdout"]}),
+                ("ambiguous output", {"stdout": complete["results"][0]["stdout"] + zero}),
+                ("nonzero exit", {"exitCode": 1}),
+                ("boolean exit", {"exitCode": False}),
+                ("not exact", {"command": [binary["path"], names[0]]}),
+                ("other executable", {"command": [row["command"][0], *unit["results"][0]["command"][1:]]}),
+            ):
+                with self.subTest(label):
+                    altered = deepcopy(unit)
+                    altered["results"][0].update(change)
+                    check(altered, "stale")
+            check({**unit, "buildCommand": [*unit["buildCommand"], "--other"]}, "stale")
+            check({**unit, "executedTests": names[::-1], "results": unit["results"][::-1]}, "stale")
+            check({**unit, "executionsByFamily": {"wire-identity": 1, "malformed-protocol": 1}}, "stale")
+            check({**unit, "executionsByFamily": {**direct, "duplicate-record-id": True}}, "stale")
+            check({**unit, "executable": row["executables"][0]}, "stale")
+            # A native profile can't report the unit families in place of the tests.
+            native = Path(row["receipt"]["path"])
+            receipt["metadata"]["families"].update(expected)
+            native.write_text(json.dumps(receipt))
+            row["receipt"] = zpoon.identity(native)
+            check(unit, "stale", copies=0)
+            check(unit, "stale")
 
     def test_coverage_native_requires_bound_unchanged_worker_launches(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

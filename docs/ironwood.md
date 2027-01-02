@@ -250,10 +250,36 @@ owners, native certificate ranges, original bodies, substitutions, their
 proofs and targets, and review `tools/zpoon.py contract ironwood-axioms`
 separately. Select only individually justified locks before updating the
 repository contract with `python3 -B tools/zpoon.py contract update --apply`.
-`native_decide` trust is endpoint-specific. Both upstream Pasta order proofs
-are kernel-checked. The remaining Action keygen commitments are not. Constructor
-indices have a separate compiler-shape check. The observed h424 witness is a
-privileged qualification client, not a public axiom or a consensus premise.
+The Pasta order and Action keygen proofs use only ordinary Lean axioms.
+The four static fixture checks on the adaptive knowledge-error bound are
+a separate native dependency. Constructor indices have a separate
+compiler-shape check. The observed h424 witness is a privileged qualification
+client, not a public axiom or a consensus premise.
+
+`Ironwood.Snark.Keygen.Certificate` checks the compiler's ordered fixed
+assignments and copy schedule, the inverse scalar transforms and the
+commitments to the captured monomial basis. It checks all ten captured
+Lagrange generators, 29 fixed columns and 15 permutation columns. The
+verification-key bridge retains the bundle's own Action count. None of
+this identifies the deployed key without the deployment premise.
+
+The witness inputs and generators are untrusted. To reproduce them from
+the repository root, use a fresh `OUT` directory:
+
+```sh
+(cd lean && lake --offline env lean --run ../tools/ironwood/ActionCertificateInputs.lean "$OUT")
+python3 -B tools/ironwood/generate_action_certificate.py "$OUT/coefficients"
+python3 -B tools/ironwood/generate_fixed_rows.py "$OUT/rows" --constants "$OUT/constants"
+python3 -B tools/ironwood/generate_region_writes.py "$OUT/regions"
+python3 -B tools/ironwood/generate_permutation_rows.py "$OUT/rows" --copies "$OUT/copies"
+(cd lean && lake --offline build +Ironwood.Snark.Keygen.Certificate:olean +Ironwood.Snark.Keygen.CertificateMsmControls:olean)
+```
+
+Use an absolute `OUT` path. The generators overwrite the corresponding
+witness files, not the selected locks. The opt-in proof build caches each
+column separately. On Apple silicon, individual dense arithmetic leaves
+took 62–80 seconds and their aggregate took 12 seconds. These are proof
+elaboration times, not verification costs per transaction.
 
 ## Bounded runs and portable review
 

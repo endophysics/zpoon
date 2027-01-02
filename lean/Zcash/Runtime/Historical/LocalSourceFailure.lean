@@ -82,7 +82,10 @@ theorem Invalid.consensus {sdk providers parent input f} (source : Invalid sdk p
     classify f = .rejected := by
   cases source with
   | action _ bad =>
-    rcases bad.cause with ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
+    rcases bad.cause with ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, rfl, invalid⟩
+    · rfl
+    · rfl
+    · simp [classify, invalid]
   | state _ _ bad => exact bad.classify
 
 /-- The physical issuance effects required before either reached rejection.

@@ -27,7 +27,6 @@ EARLIER = PRIMITIVE + '.Deployment.Earlier'
 HISTORICAL = 'Zcash.Validation.Historical.Ironwood'
 REPLAY = HISTORICAL + '.Replay'
 LOCAL = HISTORICAL + '.Local'
-MODERN = 'Zcash.Experimental.NU8.Authorization.Shielded.Ironwood'
 NU8_ENTRY = 'Zcash.Experimental.NU8.Acceptance.Ironwood'
 CHAIN = 'Zcash.Chain.Historical.Ironwood'
 BRANCH = 'Zcash.Chain.Historical.Branch'
@@ -45,39 +44,25 @@ CHECKER = Path('.lake/build/bin/ironwood_compare')
 LOG_PREFIX = 'IRONWOOD-AUDIT '
 ORDINARY = frozenset({'propext', 'Classical.choice', 'Quot.sound'})
 NATIVE_MARKER = '._native.native_decide.'
-KEY = 'Zcash.Snark.Keygen.certificate'
-NATIVE_OWNERS = {KEY: 'Ironwood.Snark.Keygen.Certificate',
-                 **dict.fromkeys(('Recorded.executed', 'Recorded.separated'), 'tools.ironwood.clients.Recorded'),
-                 **dict.fromkeys(
-                     ('Zcash.Snark.Fixture.' + name for name in
-                      ('vk_chunk_width_le', 'vk_gates_degree_le', 'vk_lookup_input_degree_le',
-                       'vk_lookup_table_degree_le')),
-                     'Ironwood.Snark.Fixtures.SingleAction.Honest.StaticChecks')}
+STATIC_CHECKS = frozenset('Zcash.Snark.Fixture.' + name for name in (
+    'vk_chunk_width_le', 'vk_gates_degree_le', 'vk_lookup_input_degree_le', 'vk_lookup_table_degree_le'))
+NATIVE_OWNERS = {
+    **dict.fromkeys(('Recorded.executed', 'Recorded.separated'), 'tools.ironwood.clients.Recorded'),
+    **dict.fromkeys(STATIC_CHECKS, 'Ironwood.Snark.Fixtures.SingleAction.Honest.StaticChecks'),
+}
 
 
 def _names(prefix, suffixes):
     return [prefix + '.' + n for n in suffixes.split()]
 
 
-# The endpoint/owner allowances from the prior review, mapped to actual new
-# declarations. Generated auxiliaries are validated by Lean's owner/range
-# checks; exact auxiliary identities are then frozen in the reviewed lock.
-_NATIVE_SETS = [
-    ({KEY}, [*_names(CHAIN, 'contribution localAlternatives openLocalBundle openFinishedBundle'),
-        NU8_ENTRY + '.consume', MODERN + '.FormalUse.extraction',
-        *(_names(HISTORICAL, 'FormalUse.alternatives FormalUse.installed FormalUse.poseidonAlternatives')),
-        'Zcash.Chain.Historical.Lifecycle.composePoseidon',
-        *(_names(PRIMITIVE + '.Deployment', 'columns key commit Matches.bytes Matches.accepts '
-                 'Matches.alternatives Matches.extract')),
-        *(_names('Zcash.Snark.Keygen', 'commitLagrange_eq_commitInstance vk_eq_toVerifierKey'))]),
-    ({KEY, *(_names('Zcash.Snark.Fixture', 'vk_chunk_width_le vk_gates_degree_le '
-        'vk_lookup_input_degree_le vk_lookup_table_degree_le'))},
-        ['Zcash.Snark.Capstone.orchard_action_adaptiveStatement_knowledge_error_bound']),
-    ({'Recorded.executed'}, ['Recorded.executed']),
-    ({'Recorded.separated'}, ['Recorded.separated']),
-    ({'Recorded.executed'}, _names('Recorded', 'consumed deployed strengthen')),
-]
-NATIVE = {endpoint: allowed for allowed, endpoints in _NATIVE_SETS for endpoint in endpoints}
+# The fixture-only capstone and the privileged observation are separate
+# from deployment. No Action keygen endpoint permits native evaluation.
+NATIVE = {
+    'Zcash.Snark.Capstone.orchard_action_adaptiveStatement_knowledge_error_bound': STATIC_CHECKS,
+    'Recorded.separated': {'Recorded.separated'},
+    **dict.fromkeys(_names('Recorded', 'executed consumed deployed strengthen'), {'Recorded.executed'}),
+}
 LOCAL_THEOREM_OWNERS = {
     **dict.fromkeys(_names(LOCAL, 'check_iff check_unsupported_iff'), LOCAL),
     **dict.fromkeys(_names(LOCAL_DECISION, 'check_iff check_invalid_iff check_unsupported_iff '

@@ -377,11 +377,12 @@ private theorem Registry.ofCut {sdk root i j base} (before : Registry sdk root i
     (provider : j.provider = i.provider) (tips : j.book.tips = i.book.tips)
     (notices : j.book.notices = i.book.notices) (active : j.book.current.active = base)
     (path : CheckedPath sdk i.provider root base) : Registry sdk root j := by
-  refine ⟨before.invariant,before.work,?_,?_,?_,?_⟩
+  refine ⟨before.invariant,before.work,?_,?_,?_,?_,?_⟩
   · rw [provider,active]; exact path
   · rw [provider,tips]; exact before.tips
   · rw [tips,notices]; exact before.bounded
   · rw [tips]; exact before.unique
+  · rw [notices]; exact before.noticeRanks
 
 theorem DecisionFinished.withheld {i j after command next step delivery}
     (done : DecisionFinished i j after command step false delivery)

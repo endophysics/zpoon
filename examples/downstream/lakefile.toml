@@ -174,5 +174,9 @@ name = "HistoricalCorrespondence"
 allowNonModules = true
 
 [[lean_lib]]
+name = "HistoricalOutcomes"
+allowNonModules = true
+
+[[lean_lib]]
 name = "ActionProducer"
 allowNonModules = true

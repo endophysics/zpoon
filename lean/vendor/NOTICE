@@ -20,9 +20,11 @@ supplies the former finite uniform distribution interface. Includes the
 selected key, circuit, transcript and honest byte fixtures. The deployment
 identification is a separate premise, not a consequence of import.
 Snark/Keygen/Certificate uses CertificateStructure and the explicit Action
-selector map for circuit-owned fields. CertificateLagrangeHead and its
-checkpoint data verify the first full-domain basis generator; the remaining
-basis and fixed/permutation commitments still use native evaluation.
+selector map for circuit-owned fields. CertificateLagrangeHead and
+CertificateArithmetic check the full captured basis prefix and all fixed
+and permutation commitments. CertificateFixedRows and CertificatePermutationRows
+bind the scalar witnesses to the compiled Action layout. These are local,
+kernel-checked proofs; tools/ironwood generates untrusted witness data.
 
 https://github.com/Verified-zkEVM/clean
 e4f973bf3aed32673cdb9c381ec5671535bae051 (MIT; Clean/LICENSE)

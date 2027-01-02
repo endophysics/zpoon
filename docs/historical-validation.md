@@ -7,10 +7,11 @@ Run commands from the repository root unless noted otherwise. See
 
 An `Except.ok` publication is not a commitment. Inspect `committed`,
 `refusal`, `progress`, `installed` and `delivery` together. The public
-[session theorem](../lean/Zcash/Validator/Historical/Session.lean) uses
-the actual public IO calls, including the error arms. Its scope is the
-closed list of supplied cases, not every possible defect or host failure.
-Diagnostic text in an exact return is not a classification rule.
+[session theorem](../lean/Zcash/Validator/Historical/SessionCoverage.lean)
+uses the actual public IO calls, including the error arms. A program gives
+the next command as a function of its public return. `Session.command_complete`
+derives the applicable effect rather than asking the client to choose a
+success or refusal proof. Diagnostic text is not a classification rule.
 
 | Reached case | Installed state and retained data | Counters, ownership and delivery |
 |---|---|---|
@@ -72,6 +73,37 @@ survive. This includes both wrong-parent and deferred-clock stops. Retry
 with a new submission at that rank. An earlier deferral is
 not evidence of an invalid transition.
 
+`Session.Program.fromGenesis` starts with no handle or assumed genesis
+certificate. Opening establishes `Founded`; the active chain and each side
+tip then have a `RegistryRead` for **any** later submission. This includes
+Sprout's retained anchors, all three note frontiers and the chronological
+history cache, including on an epoch reset. Checking, replay, rewind and
+transfer use the actual paths and roots, not an externally supplied state.
+`Session.Program.readback` also accepts an observed IO result.
+
+The sequential model has one working handle or cut and a growing set of
+spent capabilities. `Session.Environment` binds same-owner tokens to their
+issued data. Each step preserves the active rank and carries retained
+parents, submissions and tickets through changes to the same live handle.
+For example, the caller can reuse the parent returned by `current` after
+adding a notice. A submission can go stale without losing its association
+with the original notice. An arbitrary token supplied from outside the
+session still needs provenance. The validator's own saved election is an
+invariant, not a service: opening starts empty, current coordinates identify
+the elected winner, and committing a replacement clears the slot. Neither
+a stale ticket nor an oversized receive requires reporting storage. For a
+replacement, the model permits the first failing
+attempt append or tree allocation at any ordinal, quota exhaustion and
+failure of the final decision row. An append needs space for the actual
+checker response, not for hypothetical responses with longer receipt lists.
+Tree-counter exhaustion does not require another sequence number.
+Earlier replay service must be adequate;
+there is no assumption of success after the first stop. A second independently
+live session is outside this model. See
+[HistoricalOutcomes](../examples/downstream/HistoricalOutcomes.lean) for
+opening and reading the issued handle, receiving a normal block after
+an oversized input, and retrying an installed ticket before re-election.
+
 `Session.Supply` includes positive check budgets and successful publication
 with the default, exact or surplus allowance. `RankCoordinates` tracks
 active ancestors across checks, installation and rewind. The opening
@@ -87,10 +119,46 @@ cuts. The lock-entry frame preserves only cells with other mutexes; it
 never authorizes a second lock of the held cell. A probe of the old handle can follow reopening, then `observe` can
 still use the fresh owner. Fresh-key separation for an old submission is
 required at the actual cut opening, not at every past or hypothetical
-allocation. The storage and delivery premises start at this
-command’s entry world and follow its lock, read and optional key comparison.
+allocation.
+
+Storage has one additional uniformity requirement. `CommandLock` admits
+both the world just after reading the live cell and the world after a
+successful owner-key comparison. If both admit startup, the chosen write
+or denial must apply from both, even when the command uses only one. For
+example, the model excludes a receive whose append would succeed directly
+after the read but fail after the key comparison. Preserving the cell
+contents alone does not establish this assumption. Finalization uses
+`SelectedLock`, which follows the command's actual comparison path.
 The storage contract admits the startup payload and closed facade updates,
 not allocation of arbitrary predicates on the IO world.
+
+Import `Zcash.Validator.Historical.OriginalOutcomes` for three different
+claims about `validate` at one positive attempt:
+
+- `validate_reachable_decision` starts with a nonempty original frame,
+  selected deployment, size, parent and clock. It follows the actual
+  checker and mandatory recording, including denial. A returned child can
+  be a parent immediately. A provider error, quota or denial is not a
+  statement about consensus validity.
+- `validate_original_observed_rejection` reads a returned `.rejected`
+  at the exact issued attempt. `PreparationFault` distinguishes, for
+  example, duplicate nullifiers in one transaction from a conflict with
+  the set accumulated before that transaction. Later failures keep the
+  indexed prepared obligation. Decodable but disallowed Action and
+  Sapling points are semantic faults, not prerequisites for success.
+- `validate_original_no_allowed` derives a **semantic** refusal from
+  absence of a successor. `OriginalSupport` requires representable source
+  fields, digest contexts, primitive widths, available pool and history
+  geometry and Sprout capacity. `OriginalServices` requires issuance,
+  reached tree allocation and capture, cleanup and refusal storage.
+  Signatures, proofs, Script and completion can fail together. The
+  selected gate, not an arbitrary other defect, determines the return.
+  `validate_original_rejected_iff_no_allowed` also uses the measured
+  positive services for a source-valid child. Neither theorem applies
+  to an arbitrary unsupported input or an unsealed refusal.
+
+The following narrower results remain useful to clients that already have
+a particular execution prefix or work on only one stage.
 
 `validate_decision_partition` starts from the original decision frame, not
 an assumed positive or negative verdict. On the prepared path it reads back

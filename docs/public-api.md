@@ -155,11 +155,29 @@ For the actual returned value, import `Zcash.Validator.Historical.Correspondence
 receipt time and state to an allowed successor at the actual attempt budget.
 `validate_correspondence` relates a particular observed result to that
 successor at every positive budget under the reached measured capacity,
-service and source-read assumptions. Readback still requires applicable
-parent frontiers and history compatibility. The returned checks establish
+service and source-read assumptions. Keep the `Founded` certificate from
+the original genesis. `LiveAt.registryRead` and `CutAt.registryRead` derive
+the frontier and history interpretations for the incumbent and all retained
+tips from checked ancestry. The returned checks establish
 JoinSplit, Sapling and Action authorization at their original sites, including
 the Action reader’s representation conditions. This does not derive witness
 knowledge or arbitrary external proof truth.
+
+Import `Zcash.Validator.Historical.OriginalOutcomes` for the whole
+original-input decision and finite command session.
+`validate_reachable_decision` keeps operational failure and withheld storage
+separate. `validate_original_observed_rejection` reads the exact cause at
+the issued attempt. `validate_original_rejected_iff_no_allowed` derives
+the component alternatives on the supported field, tree and resource
+domain, without asking for Script success or for a signature verdict.
+`Session.Program.fromGenesis` follows each actual public return under
+the [sequential host model](historical-validation.md#typed-local-command-effects).
+The model requires storage to give the same write or denial disposition
+before and after a successful owner-key comparison when both admit startup.
+[HistoricalOutcomes](../examples/downstream/HistoricalOutcomes.lean)
+reuses one current parent across two receives and proves that each returned
+submission still belongs to the resulting session. An earlier submission
+can be stale; custody does not promise a successful validation.
 
 `Zcash.Validator.Historical.DecisionDomain` gives a different equivalence:
 `validate_rejected_iff_no_allowed` covers supported preparation failures
@@ -318,10 +336,11 @@ the classified failure branch. `producerExtractAt` requires all five
 pointwise exclusions. This is neither verification of an external prover
 nor a probability bound. [ActiveSproutMonetary](../examples/downstream/ActiveSproutMonetary.lean)
 uses the designated replay assignments for circuit and ledger reasoning.
-The four Pasta generator witnesses now use kernel reduction. The Action
-key proof checks structural fields and the first full-domain basis generator
-in the kernel; `Zcash.Snark.Keygen.certificate` still uses native evaluation
-for nine basis generators, 29 fixed and 15 permutation commitments.
+The four Pasta generator witnesses and `Zcash.Snark.Keygen.certificate`
+are kernel-checked. The [Action certificate](ironwood.md) covers the
+structural fields, the full captured Lagrange prefix, and all 29 fixed
+and 15 permutation commitments. It does not certify external setup,
+deployment or proof knowledge.
 
 ## Route assurance
 

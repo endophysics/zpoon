@@ -77,6 +77,8 @@ structure Registry (sdk : Deployment) (root : State) (i : Index) : Prop where
   tips : ∀ t ∈ i.book.tips, CheckedPath sdk i.provider root t.path
   bounded : ∀ t ∈ i.book.tips, t.rank ≤ i.book.notices.length
   unique : ∀ a ∈ i.book.tips, ∀ b ∈ i.book.tips, a.rank = b.rank → a = b
+  noticeRanks : ∀ row ∈ i.book.notices,
+    row.1 ≤ i.book.notices.length ∧ i.book.notices.lookup row.1 = some row.2
 
 /-- The selected incumbent and the retained evidence visible to the next
 command. Generation, revision and refusal log are deliberately separate. -/
@@ -90,11 +92,12 @@ structure Retains (i j : Index) : Prop where
 
 theorem Registry.ofRetains {sdk root i j} (before : Registry sdk root i) (kept : Retains i j) :
     Registry sdk root j := by
-  refine ⟨before.invariant,before.work,?_,?_,?_,?_⟩
+  refine ⟨before.invariant,before.work,?_,?_,?_,?_,?_⟩
   · rw [kept.provider, kept.active]; exact before.active
   · rw [kept.provider, kept.tips]; exact before.tips
   · rw [kept.tips, kept.notices]; exact before.bounded
   · rw [kept.tips]; exact before.unique
+  · rw [kept.notices]; exact before.noticeRanks
 
 def indexOf (live : RawLive) (run : SelectionProbe.Session) : Index :=
   ⟨live.provider,run,live.rank,live.invocation,live.nomination,live.last,
@@ -275,7 +278,7 @@ private theorem emptyRegistry {sdk p root limits sink} (valid : StateInvariant r
     Registry sdk root ⟨p,⟨Selection.start ⟨⟨root,[]⟩,0⟩ limits,none⟩,0,1,0,none,none,sink⟩ := by
   let path : Path := ⟨root,[]⟩
   have empty : CheckedPath sdk p root path := ⟨⟨.here,by simp [path]⟩,by simp [path]⟩
-  refine ⟨valid,work,empty,?_,?_,?_⟩
+  refine ⟨valid,work,empty,?_,?_,?_,?_⟩
   · intro t h
     have eq : t = (⟨0,path⟩ : Selection.Tip) := List.mem_singleton.mp h
     exact eq ▸ empty
@@ -284,6 +287,8 @@ private theorem emptyRegistry {sdk p root limits sink} (valid : StateInvariant r
     exact eq ▸ Nat.le_refl 0
   · intro a ha b hb _
     exact (List.mem_singleton.mp ha).trans (List.mem_singleton.mp hb).symm
+  · intro _ h
+    exact (List.not_mem_nil h).elim
 
 /-- Independent configured genesis and the selected embedded key artifacts
 produce the actual public handle. Its witness carries the original checked
@@ -297,7 +302,7 @@ theorem openGenesis_complete_coordinates {memory : Memory} {sdk cfg raw s}
       LocalHeader.GenesisSource cfg.profile raw root ∧ GenesisDerived cfg.profile root ∧
       Selection.findTip i.book 0 = some ⟨0,⟨root,[]⟩⟩ ∧ (∀ input, i.fresh 0 input) ∧
       i.sink = cfg.sink ∧ i.book.limits = cfg.limits ∧ LiveAt memory sdk root h i t ∧
-      i.book.tips = [⟨0,⟨root,[]⟩⟩]) := by
+      i.book.tips = [⟨0,⟨root,[]⟩⟩] ∧ i.run.saved = none) := by
   obtain ⟨p,root,u,opened,capability⟩ := RawLocalOpening.startLocal_complete source keys refs physical
   let c : Controller := ⟨⟨root,[]⟩,0⟩
   let run : SelectionProbe.Session := ⟨Selection.start c cfg.limits,none⟩
@@ -307,7 +312,7 @@ theorem openGenesis_complete_coordinates {memory : Memory} {sdk cfg raw s}
   refine ⟨.ok h,t,?_,h,indexOf live run,root,rfl,rfl,rfl,rfl,capability.genesis,capability.derived,
     rfl,(fun _ _ impossible => False.elim (List.not_mem_nil impossible)),rfl,rfl,
     ⟨⟨live,stored,rfl,rfl,rfl⟩,⟨BranchProbe.LocalSource.StartupSelection.ofCapability capability.toCapability⟩,
-      emptyRegistry capability.invariant capability.work⟩,rfl⟩
+      emptyRegistry capability.invariant capability.work⟩,rfl,rfl⟩
   have started : (liftM (BranchProbe.startLocal LocalDecision.check (.local sdk) cfg.profile raw).toBaseIO :
       IO (Except IO.Error (Except LocalStartupError (Providers × Controller)))) s = .ok (.ok (.ok (p,c))) u := by
     apply lifted
@@ -606,7 +611,7 @@ theorem receive_framed_coordinates {memory sdk root h i s parent path input}
         (congrArg Index.rank coordinates).symm,⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl,
           (congrArg Index.nomination coordinates).symm,outputDelivery output,report⟩⟩
       · simpa only [provider] using ran
-      · refine ⟨current.registry.invariant,current.registry.work,?_,?_,?_,?_⟩
+      · refine ⟨current.registry.invariant,current.registry.work,?_,?_,?_,?_,?_⟩
         · change CheckedPath sdk j.provider root i.book.current.active
           rw [pEq]
           exact current.registry.active
@@ -616,6 +621,16 @@ theorem receive_framed_coordinates {memory sdk root h i s parent path input}
         · intro tip mem
           exact (current.registry.bounded tip mem).trans (Nat.le_succ _)
         · exact current.registry.unique
+        · change ∀ row ∈ (rank,⟨parent.rank,input⟩) :: i.book.notices,
+            row.1 ≤ rank ∧ ((rank,⟨parent.rank,input⟩) :: i.book.notices).lookup row.1 = some row.2
+          intro row member
+          rcases List.mem_cons.mp member with rfl | earlier
+          · simp
+          · obtain ⟨bound,found⟩ := current.registry.noticeRanks row earlier
+            have below : row.1 < rank := Nat.lt_succ_of_le bound
+            have different : (row.1 == rank) = false :=
+              Bool.eq_false_of_not_eq_true (fun eq => (Nat.ne_of_lt below) (Nat.beq_eq.mp eq))
+            exact ⟨Nat.le_of_lt below, by simp only [List.lookup_cons, different, found]⟩
       · refine ⟨rfl,rfl,rfl,⟨input,?_,rfl,Nat.le_refl _,clock⟩,?_,?_,
           parentAt.hit,show rank ≤ rank from Nat.le_refl _⟩
         · change List.lookup rank ((rank,⟨parent.rank,input⟩) :: i.book.notices) = _
@@ -671,6 +686,7 @@ theorem receive_again_coordinates {memory sdk root h i s parent path input origi
       out = .ok submitted ∧ submitted.source = input ∧ submitted.parent = parent.rank ∧
       submitted.rank = rank ∧ j.book = i.book ∧ LiveAt memory sdk root h j t ∧
       ReceivedAt h j submitted path ∧ j.provider = i.provider ∧ j.rank = i.rank ∧
+      j.run.saved = i.run.saved ∧
       ∃ delivery, ReportedAt i j (.receive ⟨parent.rank,input⟩ wireRefusal) false 0 delivery) := by
   obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
   obtain ⟨size,view,decode⟩ := framed
@@ -684,7 +700,7 @@ theorem receive_again_coordinates {memory sdk root h i s parent path input origi
     out = .ok actual ∧ actual.source = input ∧ actual.parent = parent.rank ∧
     actual.rank = rank ∧ j.book = i.book ∧ LiveAt memory sdk root h j t ∧
     ReceivedAt h j actual path ∧ j.provider = i.provider ∧ j.rank = i.rank ∧
-    ∃ delivery, ReportedAt i j cmd false 0 delivery
+    j.run.saved = i.run.saved ∧ ∃ delivery, ReportedAt i j cmd false 0 delivery
   change At _ s post
   unfold receive
   refine (withLive_entry (post := fun out _ t => post out t) cell session ?_).weaken
@@ -699,7 +715,7 @@ theorem receive_again_coordinates {memory sdk root h i s parent path input origi
   let meaning := fun (pair : RawLive × Except Error Submission) =>
     ∃ j, pair.2 = .ok submitted ∧ j.provider = i.provider ∧ j.book = i.book ∧ SelectedAt j pair.1 ∧
       Registry sdk root j ∧ ReceivedAt h j submitted path ∧ j.rank = i.rank ∧
-      ∃ delivery, ReportedAt i j cmd false 0 delivery
+      j.run.saved = i.run.saved ∧ ∃ delivery, ReportedAt i j cmd false 0 delivery
   have did := perform_at (m := (handleCell h).mutex) (post := meaning) (memory.available_of transfer ready)
     controller (command := cmd)
     (answer := fun _ selected step saved _ =>
@@ -707,9 +723,9 @@ theorem receive_again_coordinates {memory sdk root h i s parent path input origi
       else .error (.operational .spool "mandatory spool"))
     (fun spool failed ctx t started => ?_)
   · refine did.weaken ?_
-    rintro ⟨after,out⟩ _ ⟨held,j,ret,pEq,book,selected,registry,received,rankKept,report⟩
+    rintro ⟨after,out⟩ _ ⟨held,j,ret,pEq,book,selected,registry,received,rankKept,saved,report⟩
     exact ⟨held,fun _ stored _ => ⟨submitted,j,ret,rfl,rfl,rfl,book,
-      ⟨⟨after,stored,selected⟩,pEq.symm ▸ current.selection,registry⟩,received,pEq,rankKept,report⟩⟩
+      ⟨⟨after,stored,selected⟩,pEq.symm ▸ current.selection,registry⟩,received,pEq,rankKept,saved,report⟩⟩
   · have physical : Started v i.provider i.invocation [i.generation,i.revision] cmd spool failed ctx t := by
       simpa only [provider,invocation] using started
     have atLock := lock.compared key transfer
@@ -738,7 +754,7 @@ theorem receive_again_coordinates {memory sdk root h i s parent path input origi
       coords op (congrArg AttemptContext.invocation contextEq)
     refine ⟨(step,true),w,?_,output,service,i.run,rfl,j,rfl,pEq,rfl,coords,registry,
       ⟨rfl,rfl,rfl,⟨original,registered,attempt⟩,seen,pending,parentAt.hit,position⟩,
-      (congrArg Index.rank coordinates).symm,outputDelivery output,report⟩
+      (congrArg Index.rank coordinates).symm,rfl,outputDelivery output,report⟩
     simpa only [provider] using ran
 
 theorem receive_again {memory sdk root h i s parent path input original rank}
@@ -755,7 +771,7 @@ theorem receive_again {memory sdk root h i s parent path input original rank}
       ReceivedAt h j submitted path ∧ j.provider = i.provider ∧
       ∃ delivery, ReportedAt i j (.receive ⟨parent.rank,input⟩ wireRefusal) false 0 delivery) :=
   (receive_again_coordinates current parentAt framed attempt seen registered pending position flag finalize).weaken
-    (by rintro _ _ ⟨x,j,out,bytes,parent,rank,book,live,received,p,_,report⟩
+    (by rintro _ _ ⟨x,j,out,bytes,parent,rank,book,live,received,p,_,_,report⟩
         exact ⟨x,j,out,bytes,parent,rank,book,live,received,p,report⟩)
 
 theorem receive_clock_refused {memory sdk root h i s parent path input}
@@ -919,7 +935,8 @@ theorem checkpoint_complete {memory sdk root h i s} (current : LiveAt memory sdk
     simp only [atomicSet,clearIO,atomicPure,pureIO]
     rfl
   · simpa only [indexOf,show after.provider = RawLive.provider live from rfl,pEq] using current.selection
-  · refine ⟨current.registry.invariant,current.registry.work,?_,?_,current.registry.bounded,current.registry.unique⟩
+  · refine ⟨current.registry.invariant,current.registry.work,?_,?_,current.registry.bounded,
+      current.registry.unique,current.registry.noticeRanks⟩
     · simpa only [indexOf,show after.provider = RawLive.provider live from rfl,pEq] using current.registry.active
     · intro tip mem
       simpa only [indexOf,show after.provider = RawLive.provider live from rfl,pEq] using current.registry.tips tip mem
@@ -1166,7 +1183,8 @@ theorem nominate_complete_coordinates {memory sdk root h i s}
       refine ⟨(step,true),w,?_,output,service,next,rfl,j,rfl,pEq,coords,rfl,?_,?_,
         (congrArg Index.rank coordinates).symm,invocation.symm,outputDelivery output,report⟩
       · simpa only [provider] using sealed
-      · refine ⟨current.registry.invariant,current.registry.work,?_,?_,current.registry.bounded,current.registry.unique⟩
+      · refine ⟨current.registry.invariant,current.registry.work,?_,?_,current.registry.bounded,
+          current.registry.unique,current.registry.noticeRanks⟩
         · change CheckedPath sdk j.provider root i.book.current.active
           rw [pEq]
           exact current.registry.active

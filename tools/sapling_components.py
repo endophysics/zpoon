@@ -74,21 +74,33 @@ def constructors(root, output):
     return files
 
 
-def check_result(row, binary, name):
+def check_result(row, binary, name, *, selected: int, inventory: int | None) -> int:
+    """Check a full --exact transcript and recover the binary's test count."""
     command = [binary['path'], '--exact', name, '--test-threads=1', '--show-output']
     if name == KEY_TEST:
         command.append('--ignored')
     _strict_equal(row['command'], command, name + ' exact command')
     _strict_equal(row['exitCode'], 0, name + ' exit')
-    lines = row['stdout'].splitlines()
-    require([line for line in lines if line.startswith('running ')] == ['running 1 test'] and
-            [line for line in lines if line.startswith('test ') and not line.startswith('test result:')] ==
-            [f'test {name} ... ok'] and
-            len([s for s in lines if s.startswith('test result:')]) == 1 and
-            any(re.fullmatch(r'test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; \d+ filtered out; finished in [\d.]+s', s)
-                for s in lines), f'{name}: expected exactly one successful native test')
+    # libtest --show-output prints captured output first, then a second
+    # successes section listing the actual passing names before the summary.
+    lines = [line for line in row['stdout'].splitlines() if line]
+    summary = re.fullmatch(
+        r'test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; '
+        r'(0|[1-9][0-9]*) filtered out; finished in [0-9]+(?:\.[0-9]+)?s', lines[-1]) if lines else None
+    require(len(lines) >= 6 and summary is not None and
+            lines[:3] == ['running 1 test', f'test {name} ... ok', 'successes:'] and
+            lines[-3:-1] == ['successes:', f'    {name}'],
+            f'{name}: expected exactly one successful native test')
+    total = int(summary[1]) + 1
+    require(total >= selected and (inventory is None or total == inventory),
+            f'{name}: inconsistent test binary inventory')
+    captured = lines[3:-3]
+    require(not captured or (captured[0] == f'---- {name} stdout ----' and
+            not any(line.startswith(('running ', 'test ', 'failures:', 'successes:', '---- '))
+                    for line in captured[1:])), f'{name}: ambiguous native test output')
     if name == KEY_TEST:
-        require(lines.count(_KEY_RESULT) == 1, 'Sapling verified key witness missing')
+        require(captured.count(_KEY_RESULT) == 1, 'Sapling verified key witness missing')
+    return total
 
 
 def fixture_openings(cases):
@@ -111,8 +123,9 @@ def native_cases(stage, report):
     for family, count in Counter(NATIVE_TESTS.values()).items():
         _strict_equal(report['executionsByFamily'][family], count, family)
     cases = []
+    inventory = None
     for name, family in NATIVE_TESTS.items():
-        check_result(results[name], binary, name)
+        inventory = check_result(results[name], binary, name, selected=len(results), inventory=inventory)
         case = {'id': name, 'executions': 1, 'families': [family], 'executable': binary,
                 'receiptLevel': 'synthetic-adapter-component', 'sourceSha256': observation['sourceSha256'],
                 'contractSha256': observation['contractSha256']}

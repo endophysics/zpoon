@@ -147,12 +147,13 @@ inductive Debit (initial : List Capacity) (available : Capacity) : Nat → List 
       Debit initial available offset (cost :: rest) remaining →
       cost.Covers remaining → Debit initial available (offset + 1) rest (remaining.spend cost)
 
-/-- The measured physical service concerns only one reached append and the
-next readiness phase. The append capacity is established by the quote,
-not asserted by a successful write given to the prover. -/
+/-- The measured physical service concerns only the returned checker row
+at this ready cut and its next readiness phase. The quote, rather than a
+successful write, establishes the capacity inequality. -/
 def QuotedStorage (providers : Providers) (live : LocalPhase → ReplayState) (context : AttemptContext) (spool : Attempts)
-    (failed : IO.Ref Bool) (capacity : Nat) : Prop :=
-  ∀ c x tail job bytes (ok : Checked c x) t next,
+    (failed : IO.Ref Bool) (capacity : Nat) (checker : Checker IO) : Prop :=
+  ∀ c x tail job bytes (ok : Checked c x) s t next,
+    live .ready c (x :: tail) job bytes s → checker c x s = .ok (.ok ok) t →
     live (.checked x) c tail (job + 1) bytes t → TreeClock providers next t →
     let trace := AttemptTrace.canonical context c x (.ok ok)
     rowCharge bytes trace.fragments ≤ capacity →
@@ -194,7 +195,8 @@ theorem quoted_delivery {p providers check sdk live context spool failed equihas
       (fun input => LocalLive (TreeFunded providers live) (rows.quota origin.bytes) (.checked input)) source observed origin.limit
       (attemptWith providers origin.limit (configured providers equihash replay)))
     (funded : rows.attempts.foldl rowCharge origin.bytes ≤ capacity)
-    (storage : QuotedStorage providers live context spool failed capacity) :
+    (storage : QuotedStorage providers live context spool failed capacity
+      (attemptWith providers origin.limit (configured providers equihash replay))) :
     EdgeDelivery (AttemptReady (QuotedReady p providers equihash replay live context origin rows costs available terminal)
       HistoryStaged.jobBound origin rows (attemptWith providers origin.limit (configured providers equihash replay))
       context spool failed) source observed origin.limit
@@ -223,7 +225,7 @@ theorem quoted_delivery {p providers check sdk live context spool failed equihas
       prior.attempt_charge_le (rows := rows)
     have fits : rowCharge bytes trace.fragments ≤ rows.quota origin.bytes := quotedFit.trans (Nat.le_add_right _ _)
     obtain ⟨checkedPhase,clock,clockReads,clockRoom⟩ := checked.1
-    obtain ⟨cursor,physical,ack⟩ := storage c x tail job bytes prediction t clock checkedPhase clockReads
+    obtain ⟨cursor,physical,ack⟩ := storage c x tail job bytes prediction s t clock live.1 ran checkedPhase clockReads
       (quotedFit.trans funded)
     have space : RowPrimitives spool failed capacity t bytes (attemptDocumentBytes trace) cursor :=
       ⟨by simpa only [rowCharge,attemptDocumentBytes] using quotedFit.trans funded,physical⟩
@@ -258,7 +260,8 @@ theorem measured_cut {p providers check sdk live context spool failed equihash r
     (issuances : origin.blocks.length ≤ WorkerResources.availableJobs HistoryStaged.jobBound origin.job)
     (extentCovers : rows.attempts.foldl rowCharge origin.bytes ≤ overhead.spool)
     (funded : (overhead.serial (Capacity.total costs)).Covers capacity)
-    (storage : QuotedStorage providers live context spool failed capacity.spool) :
+    (storage : QuotedStorage providers live context spool failed capacity.spool
+      (attemptWith providers origin.limit (configured providers equihash replay))) :
     let checker := attemptWith providers origin.limit (configured providers equihash replay)
     let ready := QuotedReady p providers equihash replay live context origin rows costs
       (capacity.spend overhead) terminal

@@ -98,7 +98,7 @@ private theorem checkRegistry {sdk p root i j rank path}
   have absent : ∀ t ∈ i.book.tips, t.rank ≠ rank := by
     intro tip hit eq
     exact (List.find?_eq_none.mp pending tip hit) (by simp [eq])
-  refine ⟨old.invariant,old.work,?_,?_,?_,?_⟩
+  refine ⟨old.invariant,old.work,?_,?_,?_,?_,?_⟩
   · rw [active,provider]; exact old.active
   · rw [records]
     intro tip member
@@ -117,6 +117,7 @@ private theorem checkRegistry {sdk p root i j rank path}
     · exact False.elim (absent b hb rankEq.symm)
     · exact False.elim (absent a ha rankEq)
     · exact old.unique a ha b hb rankEq
+  · rw [notices]; exact old.noticeRanks
 
 /-- One successful private extension of a represented parent, with source
 and local proof inventory attached to the same journal head. -/
@@ -130,6 +131,7 @@ def ValidatedAt (memory : Memory) (sdk : Deployment) (root : State) (h : Handle)
       j.provider.wireJobs (edge.result.receipts.map (·.job)) = [] ∧
       j.book.current.active = i.book.current.active ∧ j.book.tips = ⟨x.rank,nextPath⟩ :: i.book.tips ∧
       j.book.notices = i.book.notices ∧ Valid sdk path.state x.source child ∧
+      j.run.saved = i.run.saved ∧ j.generation = i.generation + 1 ∧ j.revision = i.revision + 1 ∧
       ∃ delivery, ReportedAt i j (checkCommand x) false 0 delivery
 
 /-- `validate` accepts the exact submission produced by `receive_complete`.
@@ -156,13 +158,14 @@ theorem validate_complete_coordinates {memory sdk root h i s x path child}
       edge.after = child ∧ Evidence j.provider edge ∧ j.provider.wireJobs (edge.result.receipts.map (·.job)) = [] ∧
       j.book.current.active = i.book.current.active ∧ j.book.tips = ⟨x.rank,nextPath⟩ :: i.book.tips ∧
       j.book.notices = i.book.notices ∧ Valid sdk path.state x.source child ∧
-      j.rank = i.rank ∧ ∃ delivery, ReportedAt i j (checkCommand x) false 0 delivery
+      j.rank = i.rank ∧ j.run.saved = i.run.saved ∧ j.generation = i.generation + 1 ∧ j.revision = i.revision + 1 ∧
+      ∃ delivery, ReportedAt i j (checkCommand x) false 0 delivery
   suffices composed : At (validate h x) s post by
     refine composed.weaken ?_
     rintro _ _ ⟨r,j,edge,nextPath,ret,rank,parent,original,state,stable,live,kept,spine,before,bytes,
-      after,seen,wire,active,tips,notices,source,rankKept,report⟩
+      after,seen,wire,active,tips,notices,source,rankKept,saved,generation,revision,report⟩
     exact ⟨r,j,ret,⟨edge,nextPath,rank,parent,original,state,stable,live,kept,spine,before,bytes,
-      after,seen,wire,active,tips,notices,source,report⟩,rankKept⟩
+      after,seen,wire,active,tips,notices,source,saved,generation,revision,report⟩,rankKept⟩
   unfold validate
   unfoldHistorical checkInput
   refine (withLive_entry (post := fun out _ t => post out t) cell session ?_).weaken ?_
@@ -185,7 +188,9 @@ theorem validate_complete_coordinates {memory sdk root h i s x path child}
       edge.source = x.source ∧ edge.after = child ∧ Evidence j.provider edge ∧
       j.provider.wireJobs (edge.result.receipts.map (·.job)) = [] ∧
       j.book.current.active = i.book.current.active ∧ j.book.tips = ⟨x.rank,nextPath⟩ :: i.book.tips ∧
-      j.book.notices = i.book.notices ∧ j.rank = i.rank ∧ ∃ delivery, ReportedAt i j (checkCommand x) false 0 delivery
+      j.book.notices = i.book.notices ∧ j.rank = i.rank ∧
+      j.run.saved = i.run.saved ∧ j.generation = i.generation + 1 ∧ j.revision = i.revision + 1 ∧
+      ∃ delivery, ReportedAt i j (checkCommand x) false 0 delivery
     have ran := perform_at (m := (handleCell h).mutex) (post := meaning) (memory.available_of transfer ready)
       controller (command := cmd)
       (answer := fun _ selected step saved _ =>
@@ -194,10 +199,10 @@ theorem validate_complete_coordinates {memory sdk root h i s x path child}
       (fun spool failed ctx t started => ?_)
     · refine ran.weaken ?_
       rintro ⟨after,out⟩ _ ⟨held,j,r,edge,nextPath,ret,rank,parent,original,state,stable,selection,certificate,
-        registry,retained,spine,before,bytes,childAt,seen,wire,active,tips,notices,rankKept,reported⟩
+        registry,retained,spine,before,bytes,childAt,seen,wire,active,tips,notices,rankKept,saved,generation,revision,reported⟩
       exact ⟨held,fun _ stored _ => ⟨r,j,edge,nextPath,ret,rank,parent,original,state,stable,
         (sessionPrivate% LiveAt.mk) ⟨after,stored,selection⟩ certificate registry,retained,spine,before,bytes,childAt,seen,wire,
-        active,tips,notices,source,rankKept,reported⟩⟩
+        active,tips,notices,source,rankKept,saved,generation,revision,reported⟩⟩
     · have physical : Started v i.provider i.invocation [i.generation,i.revision] cmd spool failed ctx t := by
         simpa only [provider,invocation] using started
       have atLock := lock.compared key transfer
@@ -255,7 +260,7 @@ theorem validate_complete_coordinates {memory sdk root h i s x path child}
       refine ⟨(step,true),w,?_,output,service,next,rfl,j,r,edge,nextPath,?_,rfl,rfl,rfl,state,rfl,coords,
         sameProvider.symm ▸ current.selection,reg,(sessionPrivate% RetainedAt.mk) rfl hit rfl rfl parentEq.symm,
         rfl,rfl,rfl,state,sameProvider.symm ▸ observed,sameProvider.symm ▸ wire,rfl,rfl,rfl,
-        (congrArg Index.rank coordinates).symm,outputDelivery output,report⟩
+        (congrArg Index.rank coordinates).symm,rfl,rfl,rfl,outputDelivery output,report⟩
       · simpa only [provider,cmd,checkCommand,step] using sealed
       · change (historical% checkResult) h x 1 next step = .ok r
         unfoldHistorical checkResult
@@ -303,7 +308,10 @@ def PublishReplayHost (memory : Memory) (entry : World) (sdk : Deployment) (root
       LocalDelivery.TreeFunded i.provider live .ready ⟨quote.base,i.generation⟩
         (Selection.replacement i.book winner) job 0 t ∧
       (Selection.replacement i.book winner).length ≤ WorkerResources.availableJobs HistoryStaged.jobBound job ∧
-      (quote.need 0).Covers capacity ∧ LocalHistory.QuotedStorage i.provider live ctx spool failed capacity.spool ∧
+      (quote.need 0).Covers capacity ∧
+      LocalHistory.QuotedStorage i.provider live ctx spool failed capacity.spool
+        (attemptWith i.provider (i.generation + (Selection.replacement i.book winner).length)
+          (configured i.provider false true)) ∧
       ∀ u, LocalDelivery.TreeFunded i.provider live .ready
         ((ReplayOrigin.selected i.book winner job 0 t).terminal quote.result.book.current.active) []
         (job + (Selection.replacement i.book winner).length) (quote.rows.attempts.foldl rowCharge 0) u →
@@ -388,6 +396,7 @@ structure InstalledAt (i j : Index) (winner : Selection.Tip) (result : Publicati
     edges.map Edge.source = (Selection.replacement i.book winner).map Candidate.source ∧
     ∀ edge ∈ edges, Evidence j.provider edge
   replay : PublishedReplay i j winner
+  noTicket : j.run.saved = none
 
 section Openings
 open Zcash.Chain.Historical.Monetary Zcash.Primitives Zcash.Pools.Sprout.Statement
@@ -545,7 +554,8 @@ theorem install_sufficient_allowance {memory sdk root h i s ticket winner} {budg
         · exact observed edge (List.mem_reverse.mp new)
         · exact current.registry.active.observed edge (rewind_keeps quote.restored edge old)
       have inventory : Registry sdk root j := by
-        refine ⟨current.registry.invariant,current.registry.work,active,?_,current.registry.bounded,current.registry.unique⟩
+        refine ⟨current.registry.invariant,current.registry.work,active,?_,current.registry.bounded,
+          current.registry.unique,current.registry.noticeRanks⟩
         intro tip mem
         rw [sameProvider]
         exact current.registry.tips tip mem
@@ -573,7 +583,7 @@ theorem install_sufficient_allowance {memory sdk root h i s ticket winner} {budg
         rfl
       · refine ⟨rfl,rfl,rfl,rfl,⟨reported.invocation,reported.last,reported.incomplete,reported.sink⟩,
           rfl,rank,rank,rfl,rfl,retired,matchesTip,greatest,invariant,
-          ⟨quote.base,edges,quote.restored,suffix,originals,?_⟩,?_⟩
+          ⟨quote.base,edges,quote.restored,suffix,originals,?_⟩,?_,rfl⟩
         · intro e mem
           rw [sameProvider]
           exact observed e mem

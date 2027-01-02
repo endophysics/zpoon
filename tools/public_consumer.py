@@ -598,8 +598,12 @@ _OUTCOME_ENTRIES = (
 )
 _DECISION_ENTRIES = _OUTCOME_ENTRIES | _facade_entries(
     f"{_VALIDATOR}.DecisionDomain", "Historical.LocalDecisionDomain", "Historical.LocalDecisionDomainSigops")
-_CORRESPONDENCE_ENTRIES = _DECISION_ENTRIES | _facade_entries(
-    f"{_VALIDATOR}.Correspondence", "Historical.LocalAuthorizedRead", "Historical.LocalRepresentedRead")
+_CORRESPONDENCE_ENTRIES = (
+    _DECISION_ENTRIES
+    | _facade_entries(f"{_VALIDATOR}.Correspondence", "Historical.LocalAuthorizedRead", "Historical.LocalRepresentedRead")
+    | _facade_entries(f"{_VALIDATOR}.ReachableHistory", "Historical.LocalReachableHistory")
+    | _facade_entries(f"{_VALIDATOR}.ReachableTrees", "Historical.LocalReachableTrees")
+)
 _DISPATCH_ENTRIES = (
     _CORRESPONDENCE_ENTRIES
     | _facade_entries(f"{_VALIDATOR}.DecisionDomainReadback", "Historical.LocalLateDispatch")
@@ -607,10 +611,24 @@ _DISPATCH_ENTRIES = (
                       "Historical.LocalOriginalGatesSapling", private_all=(
                           "Historical.WorkerCompletionLocalAuthorizationSource", "Historical.LocalOriginalGatesSapling"))
 )
+_CANONICAL_ENTRIES = _DISPATCH_ENTRIES | _facade_entries(f"{_VALIDATOR}.Canonical", "Historical.CanonicalKeys")
 _PROOF_FACADE_ENTRIES = {
     f"{_VALIDATOR}.Outcomes": _OUTCOME_ENTRIES,
-    f"{_VALIDATOR}.Canonical": _DISPATCH_ENTRIES | _facade_entries(
-        f"{_VALIDATOR}.Canonical", "Historical.CanonicalKeys"),
+    f"{_VALIDATOR}.Canonical": _CANONICAL_ENTRIES,
+    f"{_VALIDATOR}.OriginalOutcomes": (
+        _CANONICAL_ENTRIES
+        | _facade_entries(f"{_VALIDATOR}.OriginalDecision", "Historical.LocalOriginalDecision")
+        | _facade_entries(f"{_VALIDATOR}.OriginalDecisionSemantic", "Historical.LocalOriginalDecisionSprout")
+        | _facade_entries(f"{_VALIDATOR}.OriginalResidual", "Historical.LocalJoinSplitDecisionDomain",
+                          "Historical.LocalOriginalResidual")
+        | _facade_entries(f"{_VALIDATOR}.SaplingDecisionDomain", "Historical.LocalSaplingDecisionSource")
+        | _facade_entries(f"{_VALIDATOR}.StateDecisionDomain", "Historical.LocalStateDecisionSource")
+        | _facade_entries(f"{_VALIDATOR}.CompletionDecisionDomain", "Historical.LocalCompletionDecisionSource")
+        | _facade_entries(f"{_VALIDATOR}.OriginalRejection", "Historical.LocalPreparationBlock",
+                          "Historical.LocalIndexedRejectionSapling",
+                          "Historical.LocalIndexedRejectionCompletion", "Historical.LocalIndexedRejectionState",
+                          "Historical.LocalIndexedRejectionInspect", "Historical.LocalIndexedRejectionStages")
+    ),
     f"{_VALIDATOR}.Correspondence": _CORRESPONDENCE_ENTRIES,
     f"{_VALIDATOR}.DecisionDomainReadback": _DISPATCH_ENTRIES,
     f"{_VALIDATOR}.CertifiedMonetary": _VALIDATOR_ENTRIES | _facade_entries(

@@ -466,6 +466,53 @@ theorem retryAfterInterruption_complete {memory sdk root h i s ticket winner sto
   rintro _ _ ⟨final,k,rfl,after,installed,_,_⟩
   exact At.pure ⟨first,final,j,nominated,k,fresh,rfl,stopped,same,election,freshTicket,installed,after⟩
 
+/-- A two-block quota control provisions one funded worker issuance and
+exactly three reached mandatory writes. It does not supply an interruption
+host, a successful checker result, or storage for a successful second check. -/
+def TwoBlockQuotaHost (memory : Memory) (entry : World) (sdk : Deployment)
+    (root : Zcash.Validation.Historical.State) (h : Handle) (i : Index) (winner : Selection.Tip)
+    (history : Registry sdk root i) (chosen : Selection.nominate i.book = .ok winner) : Prop :=
+  ∀ s spool failed ctx t, CommandLock memory h entry s →
+    Started s i.provider i.invocation [i.generation,i.revision] (interruptionCommand i winner (.quota 1))
+      spool failed ctx t →
+    ∀ selected : LocalSource.StartupSelection sdk i.provider,
+    let quote := retainedMeasurement ctx false selected (retainedSource history) chosen
+    ∃ (live : LocalPhase → ReplayState) (job : Nat) (x y : Candidate) (_ : LocalDelivery.Host i.provider live),
+      Selection.replacement i.book winner = [x,y] ∧
+      (InterruptionCase.ordinary (.quota 1)).Ready i.provider live i.generation
+        ⟨quote.base,i.generation⟩ [x,y] job 0 t ∧
+      TwoBlockQuotaRows i.provider live ctx spool failed i.run (Selection.ticket i.book winner)
+        ⟨quote.base,i.generation⟩ x y job t
+
+theorem TwoBlockQuotaHost.interruption {memory s sdk root h i winner history chosen}
+    (host : TwoBlockQuotaHost memory s sdk root h i winner history chosen) :
+    InterruptedHost memory s sdk root h i winner (.quota 1) history chosen := by
+  intro lock spool failed ctx t held started selected
+  obtain ⟨live,job,x,y,worker,two,first,rows⟩ := host lock spool failed ctx t held started selected
+  obtain ⟨cuts,capacity,services,ready⟩ :=
+    two_block_quota_services selected (retainedSource history) chosen two worker first rows
+  exact ⟨cuts,job,capacity,services,ready⟩
+
+/-- Acknowledge one real checked row, then the quota refusal and its
+decision. The concrete install neither dispatches the second checker nor
+installs the private first block. The result carries the physical cuts. -/
+theorem install_two_block_quota_from_rows {memory sdk root h i s ticket winner}
+    (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
+    (two : (Selection.replacement i.book winner).length = 2)
+    (host : TwoBlockQuotaHost memory s sdk root h i winner current.registry nomination.chosen)
+    (finalize : Finalize memory s h i (interruptionCommand i winner (.quota 1))) :
+    At (install h ticket (some 1)) s (fun out t => ∃ result j,
+      out = .ok result ∧ result.progress = 1 ∧
+      result.refusal = some (.quota ⟨.replacementBudget,some 2,some 1,some 1⟩) ∧
+      ReachedInterruptionAt i j winner (.ordinary (.quota 1)) result ∧ LiveAt memory sdk root h j t) := by
+  have short : (InterruptionCase.ordinary (.quota 1)).ordinal < (Selection.replacement i.book winner).length := by
+    rw [two]; decide
+  refine (install_reached_interruption (mode := .ordinary (.quota 1))
+    current nomination short trivial host.interruption finalize).weaken ?_
+  rintro _ _ ⟨result,j,ret,live,stopped⟩
+  exact ⟨result,j,ret,stopped.progress,
+    by simpa only [reachedInterruptionError,interruptionError,two] using stopped.refusal,stopped,live⟩
+
 /-- Two-block contrast: the first block checked and spooled successfully
 before the one-attempt limit blocked dispatch of the second. -/
 theorem install_two_block_quota {memory sdk root h i s ticket winner}

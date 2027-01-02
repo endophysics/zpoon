@@ -1,11 +1,13 @@
 """Run one observed native check per selected deployment/execution profile."""
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from hashlib import blake2b
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -1223,10 +1225,43 @@ def offline_configuration_receipt(profile: Path, runtime: Path, details: dict, c
     return evidence
 
 
+def unit_build_command(args: list[str]) -> list[str]:
+    return [os.environ.get("ZPOON_CARGO", "cargo"), "test", "--offline", "--locked", "--release",
+            *args, "--no-run", "--message-format=json"]
+
+
+def _unit_command(executable: dict, name: str) -> list[str]:
+    command = [executable["path"], "--exact", name, "--test-threads=1", "--show-output"]
+    if name == sapling.components.KEY_TEST:
+        command.append("--ignored")
+    return command
+
+
+def unit_result_counts(tests: dict[str, str], results: list[dict], executable: dict, *,
+                       parameters: Path | None = None) -> dict[str, int]:
+    """The selected target, not a receipt's labels, owns the ordered test-to-family mapping."""
+    require(isinstance(results, list) and [result["test"] for result in results] == list(tests),
+            "unit results differ from the selected test roster")
+    inventory = None
+    for result in results:
+        name = result["test"]
+        require(result["command"] == _unit_command(executable, name)
+                and type(result["exitCode"]) is int and result["exitCode"] == 0,
+                f"wrong invocation or exit status for {name}")
+        if name == sapling.components.KEY_TEST:
+            require(parameters is not None and result["parametersDirectory"] == str(parameters),
+                    "Sapling key witness used different parameters")
+        lines = result["stdout"].splitlines()
+        # A compact success transcript must still identify the one passing test.
+        if lines != [f"test {name} ... ok", "1 passed; 0 failed; 0 ignored"] or name == sapling.components.KEY_TEST:
+            inventory = sapling.components.check_result(result, executable, name,
+                                                        selected=len(tests), inventory=inventory)
+    return dict(Counter(tests.values()))
+
+
 def rust_tests(root: Path, work: Path, args: list[str], test_target: str, tests: dict[str, str], *,
                parameters: Path | None = None) -> tuple[dict, dict, dict]:
-    cargo = os.environ.get("ZPOON_CARGO", "cargo")
-    cmd = [cargo, "test", "--offline", "--locked", "--release", *args, "--no-run", "--message-format=json"]
+    cmd = unit_build_command(args)
     log = work / (test_target + ".build.jsonl")
     with log.open("xb") as messages, (work / (test_target + ".build.log")).open("xb") as stderr:
         status = subprocess.run(cmd, cwd=root, stdout=messages, stderr=stderr, check=False)
@@ -1237,24 +1272,21 @@ def rust_tests(root: Path, work: Path, args: list[str], test_target: str, tests:
                        and row.get("executable")]
     require(len(executables) == 1, f"missing unique {test_target} regression executable")
     test_binary = identity(executables[0], executable=True)
-    statuses = {}
     results = []
     receipt = work / (test_target + ".tested.json")
-    for name, family in tests.items():
-        command = [str(executables[0]), "--exact", name, "--test-threads=1", "--show-output"]
+    for name in tests:
+        command = _unit_command(test_binary, name)
         env = None
         if name == sapling.components.KEY_TEST:
             require(parameters is not None, "Sapling key witness requires the selected parameters")
-            command.append("--ignored")
             env = {**os.environ, "ZPOON_SAPLING_PARAMS_DIR": str(parameters)}
         outcome = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                  text=True, check=False, env=env)
-        require(outcome.returncode == 0 and f"test {name} ... ok" in outcome.stdout.splitlines()
-                and "1 passed; 0 failed; 0 ignored" in outcome.stdout, f"required regression did not pass: {name}\n{outcome.stdout}")
-        statuses[family] = statuses.get(family, 0) + 1
         results.append({"test": name, "command": command, "exitCode": outcome.returncode, "stdout": outcome.stdout})
         if name == sapling.components.KEY_TEST:
             results[-1]["parametersDirectory"] = str(parameters)
+        require(outcome.returncode == 0, f"required regression failed: {name}\n{outcome.stdout}")
+    statuses = unit_result_counts(tests, results, test_binary, parameters=parameters)
     require(identity(executables[0], executable=True) == test_binary, f"test executable changed during {test_target}")
     with receipt.open("x") as out:
         json.dump({"executedTests": list(tests), "executionsByFamily": statuses, "executable": test_binary,
@@ -1262,8 +1294,7 @@ def rust_tests(root: Path, work: Path, args: list[str], test_target: str, tests:
     return statuses, test_binary, identity(receipt)
 
 
-def unit_gates(root: Path, work: Path, mode: str, selector: str, *,
-               parameters: Path | None = None) -> tuple[dict, list[dict], list[dict]]:
+def unit_specifications(root: Path, mode: str, selector: str) -> list[tuple[list[str], str, dict[str, str]]]:
     pkg = root / "crates/offline-native/Cargo.toml"
     if mode == "layout":
         specifications = [(["-p", "validation-core", "--lib"], "validation_core", {
@@ -1332,15 +1363,41 @@ def unit_gates(root: Path, work: Path, mode: str, selector: str, *,
         })]
     else:
         specifications = []
+    return specifications
+
+
+def unit_families(target: str, counts: dict) -> dict:
+    if target == "validation_core":
+        # The selected malformed-protocol test also checks trailing request bytes.
+        return {**counts, "trailing-bytes": counts["malformed-protocol"]}
+    return counts
+
+
+def bound_unit_counts(unit: dict, args: list[str], target: str, tests: dict[str, str],
+                      executables: dict[str, dict], *, parameters: Path | None = None) -> dict:
+    binary = unit["executable"]
+    path = binary["path"]
+    require(re.fullmatch(re.escape(target.replace("-", "_")) + r"(?:-[0-9a-f]+)?", Path(path).name)
+            and invocation_executable(path, executables) == binary
+            and unit["buildCommand"] == unit_build_command(args) and unit["executedTests"] == list(tests),
+            f"unit receipt does not match the selected {target} build, binary and roster")
+    counts = unit_result_counts(tests, unit["results"], binary, parameters=parameters)
+    require(unit["executionsByFamily"] == counts
+            and all(type(value) is int for value in unit["executionsByFamily"].values()),
+            f"unit family counts differ from the selected {target} results")
+    return unit_families(target, counts)
+
+
+def unit_gates(root: Path, work: Path, mode: str, selector: str, *,
+               parameters: Path | None = None) -> tuple[dict, list[dict], list[dict]]:
     counts, executables, receipts = {}, [], []
-    for args, target, tests in specifications:
+    for args, target, tests in unit_specifications(root, mode, selector):
         seen, program, receipt = rust_tests(root, work, args, target, tests, parameters=parameters)
-        counts.update(seen)
+        families = unit_families(target, seen)
+        require(counts.keys().isdisjoint(families), f"multiple unit targets own families for {target}")
+        counts.update(families)
         executables.append(program)
         receipts.append(receipt)
-    if counts.get("malformed-protocol") and mode == "layout":
-        # The named malformed protocol test independently checks trailing request and response bytes.
-        counts["trailing-bytes"] = counts["malformed-protocol"]
     return counts, executables, receipts
 
 
@@ -1874,7 +1931,11 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
                 root, work, module, name, parameters=assets / "parameters" if assets is not None else None)
             binaries.extend(test_executables)
             evidence.extend(test_receipts)
-            scenario_counts = scenario_receipts(required, {**observed_families(module, details), **extra})
+            observed = observed_families(module, details)
+            # Historical qualification selects its unit witnesses alongside the derived ledger.
+            if module != "historical":
+                require(observed.keys().isdisjoint(extra), "native receipt claims a selected unit family")
+            scenario_counts = scenario_receipts(required, {**observed, **extra})
         for info in [*inputs, *binaries]:
             require(identity(Path(info["path"])) == info, f"input changed during execution: {info['path']}")
     except (FileNotFoundError, BuildBlocked) as error:

@@ -168,26 +168,42 @@ abbrev InterruptedChecked (providers : Providers) (live : LocalPhase → ReplayS
     (x : Candidate) : ReplayState :=
   fun c tail job bytes s => live (.checked x) c tail job bytes s ∧ ∃ next, LocalDelivery.TreeClock providers next s
 
-/-- The acknowledged prefix charges the concrete bytes of each checked row. -/
+/-- Only the answer returned by the checker from this ready cut may
+consume space and move the replay to the next ready cut. -/
 abbrev InterruptedPrefixStorage (context : AttemptContext) (spool : Attempts) (failed : IO.Ref Bool)
-    (ready : ReplayState) (checked : Candidate → ReplayState) (capacity origin ordinal : Nat) : Prop :=
-  ∀ c x tail job bytes s (ok : Checked c x),
-    c.generation < origin + ordinal → checked x c tail (job + 1) bytes s →
+    (checker : Checker IO) (ready : ReplayState) (checked : Candidate → ReplayState)
+    (capacity origin ordinal : Nat) : Prop :=
+  ∀ c x tail job bytes s u (ok : Checked c x),
+    c.generation < origin + ordinal → ready c (x :: tail) job bytes s →
+    checker c x s = .ok (.ok ok) u → checked x c tail (job + 1) bytes u →
     let trace := AttemptTrace.canonical context c x (.ok ok)
-    ∃ cursor, RowPrimitives spool failed capacity s bytes (attemptDocumentBytes trace) cursor ∧
-      ∀ t, persistPublication spool failed (attemptDocument context c x (.ok ok)) s = .ok true t →
+    ∃ cursor, RowPrimitives spool failed capacity u bytes (attemptDocumentBytes trace) cursor ∧
+      ∀ t, persistPublication spool failed (attemptDocument context c x (.ok ok)) u = .ok true t →
         ready (install ok) tail (job + 1) (charge bytes (attemptDocumentBytes trace)) t
 
 /-- Unlike a quota gate, a tree-allocation refusal first issues the actual
 worker job and audit reference, then encounters allocator exhaustion or a
 mismatch between the two allocated identifiers. -/
 def ReplayTreeStopped (providers : Providers) (job : Nat) (s : World) (cause : Failure) : Prop :=
-  job + 1 < HistoryStaged.jobBound ∧
   ∃ u v audit, advanceSequence providers s = .ok (job + 1) u ∧
     IO.mkRef ([] : List Lean.Json) u = .mk audit v ∧ TreeJobStop providers v cause
 
 abbrev ReplayTreeExhausted (providers : Providers) (job : Nat) (s : World) : Prop :=
   ReplayTreeStopped providers job s .resource
+
+/-- After the last legal paired identifier, sequence issuance still
+succeeds. The next identifier is outside the ABI, and the actual tree
+clock refuses it before a staged request can be sent. -/
+theorem ReplayTreeExhausted.next {p job s u v audit}
+    (last : job + 1 = NoteTree.Wire.jobBound)
+    (advance : advanceSequence p s = .ok (job + 1) u)
+    (allocated : IO.mkRef ([] : List Lean.Json) u = .mk audit v)
+    (clock : LocalDelivery.TreeClock p (job + 1) v) :
+    job < HistoryStaged.jobBound ∧ ¬ job + 1 < HistoryStaged.jobBound ∧ ReplayTreeExhausted p job s := by
+  have same : NoteTree.Wire.jobBound = HistoryStaged.jobBound := rfl
+  have boundary := last.trans same
+  obtain ⟨w,read⟩ := clock.note
+  exact ⟨by omega,by omega,u,v,audit,advance,allocated,.noteExhausted ⟨_,w,last.ge,read⟩⟩
 
 /-- Failed final decision append, reached after the terminal attempt row
 was acknowledged. The flag is still false when its append is attempted. -/
@@ -301,6 +317,8 @@ structure InterruptionServices (providers : Providers) (live : LocalPhase → Re
   localHost : 0 < mode.fuel → LocalDelivery.Host providers live
   prefixRow : 0 < mode.ordinal →
     InterruptedPrefixStorage context spool failed
+      (attemptWith providers (run.book.current.generation + SelectionProbe.publishAllowance run.book key mode.budget)
+        (configured providers false true))
       (InterruptedReady providers live run.book.current.generation mode.fuel)
       (InterruptedChecked providers live) capacity run.book.current.generation mode.ordinal
   treeStop : mode.atAllocator → ∀ c x tail job prior s,
@@ -315,8 +333,11 @@ structure InterruptionServices (providers : Providers) (live : LocalPhase → Re
     else
       let trace := AttemptTrace.canonical context c x (.error mode.gateCause)
       ∃ cursor, RowPrimitives spool failed capacity u prior (attemptDocumentBytes trace) cursor
-  checkedDenied : mode.checkTerminal = true → ∀ c x tail job prior u (ok : Checked c x),
+  checkedDenied : mode.checkTerminal = true → ∀ c x tail job prior s u (ok : Checked c x),
     c.generation = run.book.current.generation + mode.ordinal →
+    InterruptedReady providers live run.book.current.generation mode.fuel c (x :: tail) job prior s →
+    attemptWith providers (run.book.current.generation + SelectionProbe.publishAllowance run.book key mode.budget)
+      (configured providers false true) c x s = .ok (.ok ok) u →
     InterruptedChecked providers live x c tail (job + 1) prior u →
     AttemptDenied context spool failed c x (.ok ok) u
   decision : mode.writes ≠ .attemptDenied → ∀ endBytes s (step : SelectionProbe.Transition),
@@ -420,7 +441,7 @@ theorem replay_tree_job_stop_at {sdk p c x scope s job limit cause}
     (residual : replayReceipts p x.receipts = []) (room : c.generation < limit)
     (host : ReplayTreeStopped p job s cause) :
     ∃ t, attemptWith p limit (configured p false true) c x s = .ok (.error cause) t := by
-  obtain ⟨_,_,u,_,advance,audit,stop⟩ := host
+  obtain ⟨_,u,_,advance,audit,stop⟩ := host
   obtain ⟨b,issued,_⟩ := backend_issue_at advance audit
   have opened : Returned (backend p) b := ⟨s,u,issued⟩
   have laws := (issuedLocalDigests (p := WorkerLocalExecution.interpretations)
@@ -451,6 +472,21 @@ theorem replay_tree_job_exhausted_at {sdk p c x scope s job limit}
     (host : ReplayTreeExhausted p job s) :
     ∃ t, attemptWith p limit (configured p false true) c x s = .ok (.error .resource) t :=
   replay_tree_job_stop_at selected prior residual room host
+
+/-- Exercise the next issuance symbolically after the last legal worker
+identifier. The replay still reaches the tree refusal even though this
+issuance itself is out of range for successful staging. -/
+theorem replay_next_tree_job_exhausted_at {sdk p c x scope s u v job audit limit}
+    (selected : LocalSource.StartupSelection sdk p) (prior : LocalSource.TreeJobPrefix sdk p c.active.state x.source scope)
+    (residual : replayReceipts p x.receipts = []) (room : c.generation < limit)
+    (last : job + 1 = NoteTree.Wire.jobBound)
+    (advance : advanceSequence p s = .ok (job + 1) u)
+    (allocated : IO.mkRef ([] : List Lean.Json) u = .mk audit v)
+    (clock : LocalDelivery.TreeClock p (job + 1) v) :
+    ¬ job + 1 < HistoryStaged.jobBound ∧
+      ∃ t, attemptWith p limit (configured p false true) c x s = .ok (.error .resource) t := by
+  obtain ⟨_,outOfRange,stop⟩ := ReplayTreeExhausted.next last advance allocated clock
+  exact ⟨outOfRange,replay_tree_job_exhausted_at selected prior residual room stop⟩
 
 private def TerminalFootprint (p : Providers) (context : AttemptContext) (spool : Attempts) (failed : IO.Ref Bool)
     (checker : Checker IO) (mode : InterruptionCase) (c : Controller) (blocks : List Candidate)
@@ -510,7 +546,7 @@ private theorem interrupted_terminal {sdk p live context spool failed capacity m
     have funded : c.generation < run.book.current.generation + mode.fuel := by
       rw [reached,InterruptionCase.fuel,terminal]; simp
     obtain ⟨ok,u,ran,phase,_⟩ := checked_reached selected (services.localHost positive) source ready funded room
-    have deniedRow := services.checkedDenied terminal c x tail job prior u ok reached phase
+    have deniedRow := services.checkedDenied terminal c x tail job prior s u ok reached ready ran phase
     obtain ⟨t,v,refused,flag⟩ := denied_return ran deniedRow
     refine ⟨t,?_,fun h => (h denied).elim,fun _ => ⟨v,flag⟩,?_,fun _ => .denied ran deniedRow refused⟩
     · simpa only [InterruptionCase.cause,denied,↓reduceIte] using refused
@@ -555,7 +591,7 @@ private theorem rebuild_interrupted {p ready checked source checker limit c bloc
       c.generation < origin + mode.fuel → c.generation < limit →
       ∃ (ok : Checked c x) (u : World), checker c x s = .ok (.ok ok) u ∧
         checked x c tail (job + 1) bytes u ∧ (install ok).active.state = after)
-    (prefixRows : 0 < mode.ordinal → InterruptedPrefixStorage context spool failed ready checked capacity origin mode.ordinal)
+    (prefixRows : 0 < mode.ordinal → InterruptedPrefixStorage context spool failed checker ready checked capacity origin mode.ordinal)
     (terminal : ∀ c x tail after s job bytes, source c.active.state x after →
       c.generation = origin + mode.ordinal → mode.limitAt c.generation 0 limit →
       ready c (x :: tail) job bytes s →
@@ -591,7 +627,7 @@ private theorem rebuild_interrupted {p ready checked source checker limit c bloc
       obtain ⟨ok,u,actual,phase,child⟩ := delivery c x tail after s job bytes
         (parent.symm ▸ permitted) initial (by omega) funded room
       let trace := AttemptTrace.canonical context c x (.ok ok)
-      obtain ⟨_,space,next⟩ := prefixRows (by omega) c x tail job bytes u ok (by omega) phase
+      obtain ⟨_,space,next⟩ := prefixRows (by omega) c x tail job bytes s u ok (by omega) initial actual phase
       obtain ⟨t,record⟩ := space.record (fun w _ => attemptDocument_append (trace := trace) w)
       apply bind_at (persistAttempt_at actual record)
       have later := ih (next t record) (s := t) (progress := progress + 1) (remaining := k)
@@ -729,7 +765,7 @@ theorem run_reached_interruption {sdk providers root run tip start context spool
     have work : 0 < mode.fuel := by omega
     exact checked_reached selected (services.localHost work) permitted entered reached room
   have prefixRows : 0 < mode.ordinal → InterruptedPrefixStorage context spool failed
-      ready checked capacity origin mode.ordinal := services.prefixRow
+      checker ready checked capacity origin mode.ordinal := services.prefixRow
   have allowance : mode.limitAt origin mode.ordinal limit := by
     cases mode with
     | ordinary stop =>
@@ -840,6 +876,182 @@ theorem run_reached_interruption {sdk providers root run tip start context spool
       · simpa only [TypedSelection.runSealed,save] using sealed
       · exact fun _ => ⟨endBytes,u,extent,executed,fun h => (denyDecision h).elim,fun _ => ⟨row,need,record⟩⟩
       · exact fun h => (denyAttempt h).elim
+
+/-- The spool primitives for `some 1` on exactly two original blocks.
+Only the returned first result is serialized. The other attempt row is
+the quota refusal, and the final row is its uncommitted decision. -/
+def TwoBlockQuotaRows (p : Providers) (live : LocalPhase → ReplayState)
+    (context : AttemptContext) (spool : Attempts) (failed : IO.Ref Bool) (run : SelectionProbe.Session)
+    (key : Ticket) (c : Controller) (x y : Candidate) (job : Nat) (s : World) : Prop :=
+  ∀ (ok : Checked c x) u,
+    attemptWith p (run.book.current.generation + 1) (configured p false true) c x s = .ok (.ok ok) u →
+    let first := AttemptTrace.canonical context c x (.ok ok)
+    let firstBytes := charge 0 (attemptDocumentBytes first)
+    let quota := AttemptTrace.canonical context (install ok) y (.error .attemptBudget)
+    let quotaBytes := charge firstBytes (attemptDocumentBytes quota)
+    let step := publishTransition key ((InterruptionCase.ordinary (.quota 1)).result run.book)
+    let decision := SelectionDecisionTrace.canonical run.book.current
+      (historicalOutcome context.invocation context.owner context.operation) step
+    (∃ cursor, RowHost spool failed u 0 (attemptDocumentBytes first) cursor) ∧
+    ∀ t, persistPublication spool failed (attemptDocument context c x (.ok ok)) u = .ok true t →
+      live .ready (install ok) [y] (job + 1) firstBytes t ∧
+      (∃ cursor, RowHost spool failed t firstBytes (attemptDocumentBytes quota) cursor) ∧
+      ∀ v, persistPublication spool failed (attemptDocument context (install ok) y (.error .attemptBudget)) t = .ok true v →
+        ∃ cursor, RowHost spool failed v quotaBytes (fragmentBytes decision.fragments) cursor
+
+private inductive TwoBlockQuotaCut {c : Controller} {x : Candidate}
+    (y : Candidate) (job : Nat) (s : World) (ok : Checked c x) (nextBytes : Nat) (t : World) :
+    Controller → List Candidate → Nat → Nat → World → Prop where
+  | start : TwoBlockQuotaCut y job s ok nextBytes t c [x,y] job 0 s
+  | acknowledged : TwoBlockQuotaCut y job s ok nextBytes t (install ok) [y] (job + 1) nextBytes t
+
+private theorem two_block_quota_execute {p context spool failed run tip base x y s u t v}
+    {ok : Checked ⟨base,run.book.current.generation⟩ x}
+    (chosen : nominate run.book = .ok tip)
+    (rewound : rewind run.book.current.generation run.book.current.active (handles run.book tip) = .ok base)
+    (two : replacement run.book tip = [x,y])
+    (ran : attemptWith p (run.book.current.generation + 1) (configured p false true)
+      ⟨base,run.book.current.generation⟩ x s = .ok (.ok ok) u)
+    (first : persistPublication spool failed
+      (attemptDocument context ⟨base,run.book.current.generation⟩ x (.ok ok)) u = .ok true t)
+    (quota : persistPublication spool failed (attemptDocument context (install ok) y (.error .attemptBudget)) t =
+      .ok true v) :
+    TypedSelection.execute p context spool failed run (.publish (ticket run.book tip) (some 1)) s =
+      .ok (publishTransition (ticket run.book tip) ((InterruptionCase.ordinary (.quota 1)).result run.book)) v := by
+  let limit := run.book.current.generation + 1
+  let checker := attemptWith p limit (configured p false true)
+  have atLimit : (install ok).generation = limit := rfl
+  have stop : checker (install ok) y t = .ok (.error .attemptBudget) t := by
+    simp only [checker, ← atLimit, attemptWith_budget_zero]
+    rfl
+  have rebuilt : rebuildM (persistAttempt context spool failed checker) ⟨base,run.book.current.generation⟩
+      0 [x,y] s = .ok (.error ⟨.attemptBudget,1,limit⟩) v := by
+    have ranFirst := persistAttempt_at ran first
+    change persistAttempt context spool failed checker _ _ s = _ at ranFirst
+    simp only [rebuildM,io_bind_apply,EST.bind,ranFirst,persistAttempt_at stop quota,Nat.zero_add,atLimit,io_pure_apply]
+  rw [TypedSelection.execute_publish]
+  change ((publishM (persistAttempt context spool failed checker) run.book (ticket run.book tip)) >>= _) s = _
+  simp only [publishM,chosen,↓reduceIte,switchM,rewound,two,io_bind_apply,EST.bind,rebuilt,io_pure_apply]
+  rfl
+
+set_option maxHeartbeats 1000000 in
+/-- Construct the generic interruption services for the two-block quota
+control. The capacity is exactly the three reached charges, independent of
+the discarded second block's possible successful serialization. -/
+theorem two_block_quota_services {sdk p root run tip context spool failed live x y job s}
+    (selected : LocalSource.StartupSelection sdk p) (history : RetainedSource sdk p root run.book)
+    (chosen : nominate run.book = .ok tip) (two : replacement run.book tip = [x,y])
+    (worker : LocalDelivery.Host p live)
+    (first : let quote := retainedMeasurement context false selected history chosen
+      (InterruptionCase.ordinary (.quota 1)).Ready p live run.book.current.generation
+        ⟨quote.base,run.book.current.generation⟩ [x,y] job 0 s)
+    (rows : let quote := retainedMeasurement context false selected history chosen
+      TwoBlockQuotaRows p live context spool failed run (ticket run.book tip)
+        ⟨quote.base,run.book.current.generation⟩ x y job s) :
+    let quote := retainedMeasurement context false selected history chosen
+    ∃ (cuts : LocalPhase → ReplayState) (capacity : Nat)
+      (_ : (InterruptionCase.ordinary (.quota 1)).Services p cuts context spool failed capacity run
+        (ticket run.book tip) quote.base (replacement run.book tip) 0 s),
+      (InterruptionCase.ordinary (.quota 1)).Ready p cuts run.book.current.generation
+        ⟨quote.base,run.book.current.generation⟩ (replacement run.book tip) job 0 s := by
+  dsimp only
+  let quote := retainedMeasurement context false selected history chosen
+  let origin := run.book.current.generation
+  let c : Controller := ⟨quote.base,origin⟩
+  let mode := InterruptionCase.ordinary (.quota 1)
+  let checker := attemptWith p (origin + 1) (configured p false true)
+  have route : Itinerary (ReplayEdge sdk p) c.active.state [x,y] tip.path.state := two ▸ quote.route
+  obtain ⟨after,permitted⟩ : ∃ after, ReplayEdge sdk p c.active.state x after := by
+    cases route with
+    | next source _ => exact ⟨_,source⟩
+  obtain ⟨ok,u,ran,_,_⟩ := checked_reached selected worker permitted first (Nat.lt_succ_self origin) (Nat.lt_succ_self origin)
+  let firstTrace := AttemptTrace.canonical context c x (.ok ok)
+  let firstBytes := charge 0 (attemptDocumentBytes firstTrace)
+  let quotaTrace := AttemptTrace.canonical context (install ok) y (.error .attemptBudget)
+  let quotaBytes := charge firstBytes (attemptDocumentBytes quotaTrace)
+  let step := publishTransition (ticket run.book tip) (mode.result run.book)
+  let decisionTrace := SelectionDecisionTrace.canonical run.book.current
+    (historicalOutcome context.invocation context.owner context.operation) step
+  let capacity := charge quotaBytes (fragmentBytes decisionTrace.fragments)
+  have quotaFits : quotaBytes ≤ capacity := Nat.le_add_right _ _
+  have firstFits : firstBytes ≤ capacity := (Nat.le_add_right firstBytes _).trans quotaFits
+  obtain ⟨⟨firstCursor,firstHost⟩,atQuota⟩ := rows ok u ran
+  have firstSpace : RowPrimitives spool failed capacity u 0 (attemptDocumentBytes firstTrace) firstCursor :=
+    ⟨firstFits,firstHost⟩
+  obtain ⟨t,ack⟩ := firstSpace.record (fun w _ => attemptDocument_append (trace := firstTrace) w)
+  obtain ⟨second,⟨quotaCursor,quotaHost⟩,atDecision⟩ := atQuota t ack
+  have quotaSpace : RowPrimitives spool failed capacity t firstBytes (attemptDocumentBytes quotaTrace) quotaCursor :=
+    ⟨quotaFits,quotaHost⟩
+  obtain ⟨v,quotaAck⟩ := quotaSpace.record (fun w _ => attemptDocument_append (trace := quotaTrace) w)
+  obtain ⟨decisionCursor,decisionHost⟩ := atDecision v quotaAck
+  have decisionSpace : RowPrimitives spool failed capacity v quotaBytes (fragmentBytes decisionTrace.fragments) decisionCursor :=
+    ⟨Nat.le_refl _,decisionHost⟩
+  have executed := two_block_quota_execute chosen quote.restored two ran ack quotaAck
+  let cuts : LocalPhase → ReplayState
+    | .ready => fun before blocks k bytes w =>
+        live .ready before blocks k bytes w ∧ TwoBlockQuotaCut y job s ok firstBytes t before blocks k bytes w
+    | phase => live phase
+  let localWorker : LocalDelivery.Host p cuts := {
+    issue := fun before input pending k bytes next w ready room =>
+      worker.issue before input pending k bytes next w ⟨ready.1.1,ready.2⟩ room
+    enter := worker.enter
+    treeRefs := worker.treeRefs
+    cells := worker.cells
+    rounds := worker.rounds
+    inspected := worker.inspected
+    diagnostic := worker.diagnostic }
+  refine ⟨cuts,capacity,?_,?_⟩
+  · have services : mode.Services p cuts context spool failed capacity run (ticket run.book tip)
+        quote.base (replacement run.book tip) 0 s := by
+      have noAllocator : ¬ mode.atAllocator := by
+        rintro (eq | eq) <;> cases eq
+      have noTerminal : mode.checkTerminal ≠ true := by decide
+      refine ⟨fun _ => localWorker,?_,fun h => (noAllocator h).elim,
+        ?_,fun h => (noTerminal h).elim,?_⟩
+      · intro _ before input pending k bytes w reached actual early ready returned _
+        have cut := ready.1.2
+        cases cut with
+        | start =>
+          obtain ⟨answerEq,worldEq⟩ := EST.Out.ok.inj (returned.symm.trans ran)
+          cases Except.ok.inj answerEq
+          subst reached
+          refine ⟨firstCursor,firstSpace,?_⟩
+          intro next saved
+          have eq := (EST.Out.ok.inj (saved.symm.trans ack)).2
+          subst next
+          exact ⟨⟨second,.acknowledged⟩,fun h => (Nat.lt_irrefl _ h).elim⟩
+        | acknowledged => exact (Nat.lt_irrefl _ early).elim
+      · intro before input pending k bytes w reached clock ready _ returned
+        have cut := ready.2
+        cases cut with
+        | start => exact (Nat.ne_of_lt (Nat.lt_succ_self _) clock).elim
+        | acknowledged =>
+          have gate : checker (install ok) y t = .ok (.error .attemptBudget) t := by
+            simp only [checker, ← show (install ok).generation = origin + 1 from rfl, attemptWith_budget_zero]
+            rfl
+          have eq := (EST.Out.ok.inj (returned.symm.trans gate)).2
+          subst reached
+          exact ⟨quotaCursor,quotaSpace⟩
+      · intro _ endBytes reached actual extent ranStep
+        obtain ⟨stepEq,worldEq⟩ := EST.Out.ok.inj (ranStep.symm.trans executed)
+        subst actual
+        subst reached
+        have charged : endBytes = quotaBytes := by
+          rw [two] at extent
+          cases extent with
+          | accepted checked saved rest =>
+            obtain ⟨answerEq,worldEq⟩ := EST.Out.ok.inj (checked.symm.trans ran)
+            cases Except.ok.inj answerEq
+            subst_vars
+            have worldEq := (EST.Out.ok.inj (saved.symm.trans ack)).2
+            subst_vars
+            cases rest
+            rfl
+        subst endBytes
+        exact ⟨decisionCursor,decisionSpace⟩
+    exact services
+  · rw [two]
+    exact ⟨⟨first.1,.start⟩,first.2⟩
 
 /-- Ordinary interruption: quota seals the terminal attempt and decision
 rows; a denied checked row stops sealing at the marker. -/

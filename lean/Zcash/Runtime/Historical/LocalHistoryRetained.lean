@@ -137,7 +137,9 @@ theorem choose_retained {sdk providers root book tip s job bytes context spool f
       TreeFunded providers live .ready ⟨quote.base,book.current.generation⟩ (replacement book tip) job bytes s)
     (issuances : (replacement book tip).length ≤ WorkerResources.availableJobs HistoryStaged.jobBound job)
     (funded : ((retainedMeasurement context equihash selected source nominated).need bytes).Covers capacity)
-    (storage : QuotedStorage providers live context spool failed capacity.spool) :
+    (storage : QuotedStorage providers live context spool failed capacity.spool
+      (attemptWith providers (book.current.generation + (replacement book tip).length)
+        (configured providers equihash true))) :
     let quote := retainedMeasurement context equihash selected source nominated
     let origin := ReplayOrigin.selected book tip job bytes s
     let checker := attemptWith providers origin.limit (configured providers equihash true)
@@ -222,7 +224,9 @@ theorem seal_retained {sdk providers root tip s job bytes context spool failed e
       TreeFunded providers live .ready ⟨quote.base,run.book.current.generation⟩ (replacement run.book tip) job bytes s)
     (issuances : (replacement run.book tip).length ≤ WorkerResources.availableJobs HistoryStaged.jobBound job)
     (funded : ((retainedMeasurement context equihash selected source nominated).need bytes).Covers capacity)
-    (storage : QuotedStorage providers live context spool failed capacity.spool)
+    (storage : QuotedStorage providers live context spool failed capacity.spool
+      (attemptWith providers (run.book.current.generation + (replacement run.book tip).length)
+        (configured providers equihash true)))
     (decisionHost :
       let quote := retainedMeasurement context equihash selected source nominated
       let origin := ReplayOrigin.selected run.book tip job bytes s

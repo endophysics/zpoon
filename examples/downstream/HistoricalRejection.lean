@@ -169,9 +169,10 @@ theorem observedRejectionReadsOriginal {memory sdk root h i s t x path era commi
           (∀ reason, failure = .finish (.completion reason) →
             LocalSource.FinalRefusal i.provider scope reason ∨
               ¬ LocalSource.LateInvalid sdk i.provider path.state x.source failure) ∧
-          (stage = .action → ∃ error site plan, failure = .localAction error ∧
+          (stage = .action → ∃ error site, failure = .localAction error ∧
             site.Original scope.prepared scope.commitments.projection x.source.raw ∧
-            LocalOriginalFailuresAction.AtPlan site plan error) ∧
+            ((∃ cause, error = .plan site.job cause ∧ LocalOriginalFailuresAction.FieldFailure site cause) ∨
+              ∃ plan, LocalOriginalFailuresAction.AtPlan site plan error)) ∧
           (stage = .authorize → ∃ phase, LocalSource.AuthorizerStop i.provider scope [] phase failure ∧
             (phase = .state → ∀ tx input cause, failure = .finish (.scriptExecution (.script tx input cause)) →
               LocalSource.StateScriptFailure ⟨i.provider.state,i.provider.receiptMode,scope⟩ tx input cause) ∧
@@ -195,8 +196,9 @@ theorem observedRejectionReadsOriginal {memory sdk root h i s t x path era commi
       subst failure
       exact reached.finalization prepared
     · rintro rfl
-      obtain ⟨error,same,_,site,plan,_,original,_,failed⟩ := source.readback.action
-      exact ⟨error,site,plan,same,original,failed⟩
+      obtain ⟨error,same,_,site,_,original,failed⟩ := source.readback.action
+      refine ⟨error,site,same,original,?_⟩
+      exact failed.imp_right fun ⟨plan,_,bad⟩ => ⟨plan,bad⟩
     · rintro rfl
       obtain ⟨phase,authorizer,original⟩ := source.readback.authorizer
       exact ⟨phase,authorizer,fun same _ _ _ diag => by subst phase; subst failure; exact original,
@@ -216,7 +218,7 @@ theorem preparedNoSuccessorRejects {memory sdk root h i s x path era commitments
     (noSuccessor : ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) :
     At (validate h x) s (fun out t => ∃ j f stage,
       out = .error (.rejected f) ∧ LiveAt memory sdk root h j t ∧ j.state = i.state ∧ j.book.tips = i.book.tips ∧
-        j.generation = i.generation + 1 ∧ j.revision = i.revision + 1 ∧
+        j.generation = i.generation + 1 ∧ j.revision = i.revision + 1 ∧ PreparedSourceDiagnostic f ∧
         PreparedRejectionReadback sdk i.provider path.state x.source scope stage f) := by
   refine (validate_prepared_no_allowed_semantic current received domain prepared fields parent rules host finalize
     noSuccessor).weaken ?_

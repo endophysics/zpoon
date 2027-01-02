@@ -436,7 +436,7 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         self.assertIn("scenario removed: scenario.reject", differences)
         self.assertIn("claim removed: claim.acceptance (Zcash.Proofs.acceptance, rule.acceptance, soundness)", differences)
 
-    def test_ironwood_certificate_trust_is_exact_and_owned(self):
+    def test_ironwood_keygen_native_root_cannot_be_reselected(self):
         axiom = 'Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1'
         endpoint = 'Zcash.Primitives.Ironwood.Deployment.key'
         environment = export()
@@ -444,31 +444,19 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         theorem['home_module'] = 'Zcash.Primitives.Ironwood.Deployment'
         environment['declarations'].append(theorem)
         environment['axiom_modules'] = {axiom: 'Ironwood.Snark.Keygen.Certificate'}
+        violations = self.proposed(catalog(), environment)['integrity']['violations']
+        self.assertIn(f'declaration {endpoint} uses unallowed axiom {axiom}', violations)
         selected = {**catalog(), 'ironwood_certificate_axioms': {endpoint: [axiom]}}
-        self.assertEqual(self.proposed(selected, environment)['integrity']['violations'], [])
-        environment['axiom_modules'][axiom] = 'Zcash.Other'
-        self.assertTrue(any('unapproved module' in problem
-                            for problem in self.proposed(selected, environment)['integrity']['violations']))
-        environment['axiom_modules'][axiom] = 'Ironwood.Snark.Keygen.Certificate'
+        with self.assertRaisesRegex(integrity.IntegrityError, 'invalid Ironwood native certificate allowance'):
+            self.proposed(selected, environment)
         theorem['axioms'] = []
-        self.assertTrue(any('allowance differs' in problem
-                            for problem in self.proposed(selected, environment)['integrity']['violations']))
-        theorem['axioms'] = [axiom, 'sorryAx']
-        self.assertTrue(any('unallowed axiom sorryAx' in problem
-                            for problem in self.proposed(selected, environment)['integrity']['violations']))
-        theorem['axioms'] = [axiom]
-        theorem['home_module'] = 'Zcash.Other'
-        self.assertTrue(any('allowance differs' in problem
-                            for problem in self.proposed(selected, environment)['integrity']['violations']))
+        self.assertEqual(self.proposed(catalog(), environment)['integrity']['violations'], [])
 
-    def test_bridge_certificate_trust_does_not_follow_reassigned_claims(self):
-        from zpoon import _certificate_claims
+    def test_bridge_claims_cannot_reuse_native_keygen_trust(self):
         axiom = 'Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1'
         owner = 'Zcash.Validation.Historical.Ironwood.FormalUse'
         endpoints = [owner + '.poseidonAlternatives', owner + '.alternatives']
         document, environment = catalog(), export()
-        certificates = {name: [axiom] for name in endpoints}
-        document['ironwood_certificate_axioms'] = certificates
         environment['axiom_modules'] = {axiom: 'Ironwood.Snark.Keygen.Certificate'}
         for name in endpoints:
             theorem = declaration(name, 'thm', constant('Prop'), axioms=(axiom,))
@@ -478,12 +466,11 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
 
         def violations(identifier, endpoint):
             claim.update(id=identifier, declaration=endpoint)
-            document['allowed_axioms']['claims'] = _certificate_claims(document['rules'], certificates)
             return self.proposed(document, environment)['integrity']['violations']
 
         bridge = 'claim:orchard:accepted-concrete-nullifier'
-        self.assertEqual(violations(bridge, endpoints[0]), [])
-        for identifier, endpoint in [(bridge, endpoints[1]), ('claim:orchard:poseidon-schedule', endpoints[0])]:
+        for identifier, endpoint in [(bridge, endpoints[0]), (bridge, endpoints[1]),
+                                     ('claim:orchard:poseidon-schedule', endpoints[0])]:
             self.assertIn(f'claim {identifier} uses unallowed axioms: {axiom}', violations(identifier, endpoint))
 
     def test_pasta_order_cannot_reenter_the_native_certificate_policy(self):

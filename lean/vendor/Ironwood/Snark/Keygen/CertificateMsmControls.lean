@@ -1,0 +1,25 @@
+import Ironwood.Snark.Keygen.CertificateMsm
+
+namespace Zcash.Snark.Keygen.CertificateMsm
+
+open CompElliptic.Curves.Pasta.Fast.NatKernel
+
+private def terms : List (ℕ × P3) :=
+  [(1, ⟨28009438961796978345466425548661941566504718130217006751128065402778855278149,
+        22015458911769409115933867564110896839854114072066064827824619113020697560369, 1⟩),
+   (3, ⟨5769809550183369164832479995393103108979570584026481968010724785758851350752,
+        5659868567857413334723928848800586489459858462558342081686669466000931112329, 1⟩)]
+
+private def expected : P3 :=
+  ⟨13998307278340057409448545292755742557914861999748583996304054621925304692348,
+   17567566377002964717733266497728084112100170629072087618723751189242006467091,
+   2969759163270865131531203936178959533857046827490711486274366702865643416349⟩
+
+-- A nonzero window uses different occupied buckets and skips an empty middle bucket.
+example : coords (window 2 0 terms) = coords expected := by decide +kernel
+
+-- A one-coordinate corruption fails the same exact equality checked for every window.
+example : coords (window 2 0 terms) ≠ coords {expected with x := expected.x + 1} := by
+  decide +kernel
+
+end Zcash.Snark.Keygen.CertificateMsm

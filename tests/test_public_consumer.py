@@ -711,6 +711,7 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
         for target, dependency in (
                 ("HistoricalValidator", "Zcash.Runtime.Historical.CanonicalKeys"),
                 ("HistoricalCorrespondence", "Zcash.Runtime.Historical.LocalAuthorizedRead"),
+                ("HistoricalOutcomes", "Zcash.Runtime.Historical.LocalOriginalDecision"),
                 ("HistoricalRejection", "Zcash.Runtime.Historical.LocalDecisionDomain"),
                 ("MonetaryPublication", "Zcash.Runtime.Historical.ReturnedOpeningFamily"),
                 ("ActionProducer", "Zcash.Validation.Historical.Ironwood.Producer")):
@@ -718,6 +719,9 @@ print(Path.cwd() / "lib/lean" / (name + ".olean"))
                 source = public_consumer.ROOT / "examples/downstream" / f"{target}.lean"
                 nodes = public_consumer.scan_target(source, package, target)
                 self.assertIn(dependency, nodes)
+                if target == "HistoricalOutcomes":
+                    self.assertIn("Zcash.Runtime.Historical.LocalReachableTrees", nodes)
+                    self.assertIn("Zcash.Runtime.Historical.LocalReachableHistory", nodes)
                 if target == "ActionProducer":
                     self.assertFalse(any(name.startswith("Zcash.Runtime.") for name in nodes))
                 else:
