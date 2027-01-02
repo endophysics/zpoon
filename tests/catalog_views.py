@@ -448,6 +448,15 @@ class CatalogViews(unittest.TestCase):
             {"route:hybrid", "route:positional", "route:comparison"},
         )
 
+    def test_application_owner_is_not_a_pure_protocol_specification(self) -> None:
+        operation = "operation:validation:historical-typed-session"
+        inventory = catalog.semantic_inventory.view(self.catalog, catalog.view(self.catalog, operation=operation))
+        reported = catalog.semantic_inventory.report(inventory, "routes")["operations"][operation]
+        owner = reported["selected_interpretation"]
+        self.assertEqual(owner["application_module"], "Zcash.Validator.Historical")
+        self.assertIn("Zcash.Validation.Historical.SourceCompletionRules", owner["rule_specifications"])
+        self.assertNotIn(owner["declaration"], owner["rule_specifications"])
+
     def test_offline_ffi_does_not_create_per_transaction_verdict_or_proof(self) -> None:
         operation = "operation:sprout:offline-groth16-setup"
         inventory = catalog.semantic_inventory.view(self.catalog, catalog.view(self.catalog, operation=operation))

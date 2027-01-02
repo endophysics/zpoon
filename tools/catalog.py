@@ -993,6 +993,11 @@ def _validate_operations(
                      f"operation {operation_id} has invalid definition declaration", errors)
             _require(definition.get("meaning", "concrete") in {"concrete", "abstract-contract", "shared-selector"},
                      f"operation {operation_id} has invalid semantic definition meaning", errors)
+            if "application_module" in definition:
+                home = definition["application_module"]
+                _require(isinstance(home, str) and home.startswith("Zcash.") and home != "Zcash."
+                         and bool(rules.get(rule_id, {}).get("spec")),
+                         f"operation {operation_id} needs an application module and a source specification", errors)
         formats = operation.get("transaction_formats")
         if formats is not None:
             _require(isinstance(formats, list) and all(type(format) is int and 1 <= format <= 6 for format in formats)

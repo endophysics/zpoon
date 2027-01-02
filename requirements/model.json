@@ -136,6 +136,10 @@
     {"id": "seed-issuance-and-branches", "depends_on": ["transition-composition"], "rules": ["rule:accounting:nu7-reserve-conservation", "rule:accounting:nu7-seed-storage-interpretation", "rule:accounting:seed-backing", "rule:header:compact-work", "rule:validation:retained-branch", "rule:validation:historical-work-selection"], "gap": "Partial: retained checked histories use source-derived exact work and first-observed leaf order to select within the explicitly represented eligible set; checked publication preserves complete state and provenance under its stated premises. Seed backing is an independent observer. No network-wide discovery, liveness, public ancestry or checkpoint authentication, unconditional public seed budget, authorization truth, global monetary cap, durable storage, crash recovery or pruning performance claim."}
   ],
   "theorem_roles": [
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:original-rejection","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validator.Historical.Proofs.ActionReadbackDomain","Zcash.Validator.Historical.Proofs.PreparedRejectionReadback","Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed"],"executable_predicates":["Zcash.Validator.Historical.validate"],"assures":["state-preservation"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:tree-replay-stop","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.NominatedAt","Zcash.Validator.Historical.Proofs.TreeJobInterruptedAt"],"executable_predicates":["Zcash.Validator.Historical.install"],"assures":["state-preservation","constructive-realization"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:quota-decision-denied","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.NominatedAt","Zcash.Validator.Historical.Proofs.QuotaDecisionDeniedAt"],"executable_predicates":["Zcash.Validator.Historical.install"],"assures":["state-preservation","constructive-realization"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:current-parent","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.ActiveRank","Zcash.Validator.Historical.Proofs.CurrentAt","Zcash.Validator.Historical.Proofs.RetainedAt"],"executable_predicates":["Zcash.Validator.Historical.current"],"assures":["state-preservation","constructive-realization"]},
     {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:ordinary-readback","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validator.Historical.Proofs.OrdinaryFinalizationSupply","Zcash.Validator.Historical.Proofs.OrdinaryFinalizationFailure","Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed"],"executable_predicates":["Zcash.Validator.Historical.validate"],"assures":["state-preservation"]},
     {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:prepared-dispatch","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.PreparedDispatchReadback","Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed","Zcash.Runtime.Historical.BranchProbe.LocalSource.Preparation"],"executable_predicates":["Zcash.Validator.Historical.validate"],"assures":["state-preservation","constructive-realization"]},
     {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:ordinary-finalization","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.OrdinaryFinalizationSupply","Zcash.Validator.Historical.Proofs.OrdinaryFinalizationFailure","Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed"],"executable_predicates":["Zcash.Validator.Historical.validate"],"assures":["state-preservation","constructive-realization"]},
@@ -170,7 +174,7 @@
     {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:local-residual","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.ResidualAt"],"executable_predicates":["Zcash.Validator.Historical.residual"],"assures":["state-preservation"]},
     {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:external-refused","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.SubmissionFresh"],"executable_predicates":["Zcash.Validator.Historical.validateHybrid"],"assures":["state-preservation"]},
     {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:dispose","role":"source_to_executable","direction":"converse","source_predicates":["Zcash.Validator.Historical.Proofs.ClosedWith"],"executable_predicates":["Zcash.Validator.Historical.close"],"assures":["state-preservation"]},
-    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:commit-readback","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validator.Historical.Proofs.NominatedAt","Zcash.Validator.Historical.Proofs.CommittedReplayAt"],"executable_predicates":["Zcash.Validator.Historical.install"],"assures":["state-preservation"]},
+    {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:commit-readback","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validator.Historical.Proofs.NominatedAt","Zcash.Validator.Historical.Proofs.CommittedReplayAt","Zcash.Validator.Historical.Proofs.InstallActorReadback"],"executable_predicates":["Zcash.Validator.Historical.install"],"assures":["state-preservation"]},
     {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:installed-index","role":"executable_to_source","direction":"forward","source_predicates":["Zcash.Validator.Historical.Proofs.NominatedAt","Zcash.Validator.Historical.Proofs.InstalledAt"],"executable_predicates":["Zcash.Validator.Historical.install"],"assures":["state-preservation"]},
     {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:finite-session","role":"representation_property","direction":"none","source_predicates":["Zcash.Validator.Historical.Proofs.Session.Ready","Zcash.Validator.Historical.Proofs.Session.Trace"],"executable_predicates":[],"assures":["state-preservation","session-composition"]},
     {"operation":"operation:validation:historical-typed-session","claim":"claim:historical-typed:session-readback","role":"representation_property","direction":"none","source_predicates":["Zcash.Validator.Historical.Proofs.Session.Ready","Zcash.Validator.Historical.Proofs.Session.Trace"],"executable_predicates":[],"assures":["state-preservation","session-composition"]},
@@ -1878,7 +1882,7 @@
         {"id":"claim:historical-typed:local-residual","declaration":"Zcash.Validator.Historical.Proofs.residual_local","kind":"completeness","subject":"Local residual is empty for a ready submission and stale otherwise","scope":"Live local handle; this is not coverage of hybrid receipt construction."},
         {"id":"claim:historical-typed:external-refused","declaration":"Zcash.Validator.Historical.Proofs.validateHybrid_nonempty","kind":"completeness","subject":"External receipts are not accepted on the local deployment","scope":"Nonempty receipt vector on a live local handle. Stale coordinates and unsupported mode are distinct."},
         {"id":"claim:historical-typed:dispose","declaration":"Zcash.Validator.Historical.Proofs.close_live","kind":"completeness","subject":"Disposal retires the handle even if a reached cleanup fails","scope":"Reached primitive disposal and mutex services; no process-death or durability claim."},
-        {"id":"claim:historical-typed:commit-readback","declaration":"Zcash.Validator.Historical.Proofs.install_committed_replay","kind":"soundness","subject":"A committed public result replays the nominated greatest eligible suffix","scope":"Any actual allowance. Read back the nominated replay, installed observation, full progress, delivery and final write and unlock. A configured sink needs immediate temporary-actor read-after-write. No replay capacity or delivery success assumed."},
+        {"id":"claim:historical-typed:commit-readback","declaration":"Zcash.Validator.Historical.Proofs.install_committed_replay","kind":"soundness","subject":"A committed public result replays the nominated greatest eligible suffix","scope":"Any actual allowance. Read back the nominated replay, installed observation, full progress, delivery and final write and unlock. A configured sink requires readback only of the temporary actor value written by this reached report. No replay capacity or delivery success assumed."},
         {"id":"claim:historical-typed:installed-index","declaration":"Zcash.Validator.Historical.Proofs.install_returned_at","kind":"soundness","subject":"Bind the public result to the installed live handle and retained registry","scope":"Exact nomination, reached replay/storage/finalization services, and independently observed return. Delivery need not complete."},
         {"id":"claim:historical-typed:finite-session","declaration":"Zcash.Validator.Historical.Proofs.Session.Ready.run","kind":"property","subject":"Compose arbitrary finite sequential public binds from the reached ownership certificate","scope":"Only the closed supplied source, deployment, capability, policy and execution cases. Continuations may depend on the actual prior refusal or result. No concurrency, crash safety or total classification of unaffordable host actions.","properties":["ownership-preservation","session-composition"]},
         {"id":"claim:historical-typed:session-readback","declaration":"Zcash.Validator.Historical.Proofs.Session.Ready.readback","kind":"property","subject":"Read back the observed finite run and all its intermediate ownership transitions","scope":"Actual IO equality and readiness for supported cases. A returned publication need not have committed.","properties":["observed-return","session-composition"]},
@@ -1888,6 +1892,10 @@
         {"id":"claim:historical-typed:ordinary-finalization","declaration":"Zcash.Validator.Historical.Proofs.validate_prepared_ordinary_no_allowed","kind":"completeness","subject":"A prepared ordinary-sigops input without a successor reaches a semantic finalization refusal","scope":"Earlier source and authorization prefix, Sapling source, historical commitment mode, original component and installer support, issued services and returning mandatory rows. The reached rule is commitment, funding or amount. Not all preparation, provider or dispatch errors."},
         {"id":"claim:historical-typed:prepared-dispatch","declaration":"Zcash.Validator.Historical.Proofs.validate_prepared_no_allowed_dispatch","kind":"completeness","subject":"Prepared dispatch without an allowed successor stops at an identified gate or IO exception","scope":"Independent decision frame, prepared original, parent interpretation and dispatcher, cleanup and reporting services. Preserves the retained state and reports the actual public check error. No general implication of semantic rejection."},
         {"id":"claim:historical-typed:ordinary-readback","declaration":"Zcash.Validator.Historical.Proofs.validate_ordinary_finalization_rejection_source","kind":"soundness","subject":"An actual ordinary finalization rejection identifies an original rule and excludes every allowed successor","scope":"On the supported earlier prefix, ordinary sigops and original finalization supply, with reached services and independent service on the source-valid path. The exact returned world retains the owner and refusal footprint."},
+        {"id":"claim:historical-typed:current-parent","declaration":"Zcash.Validator.Historical.Proofs.current_retained_complete","kind":"completeness","subject":"The active value returned by current is a usable retained parent","scope":"A represented active rank and a live owner identify the same original occurrences and consensus state. Replayed issuance journals need not match. No second public rank lookup."},
+        {"id":"claim:historical-typed:quota-decision-denied","declaration":"Zcash.Validator.Historical.Proofs.install_quota_decision_denied","kind":"completeness","subject":"An acknowledged quota row does not guarantee final sealing","scope":"A short explicit allowance n and a persisted attempt followed by denial of the mandatory decision. The old incumbent remains installed, the generation advances by n + 1 and the spent ticket cannot be retried."},
+        {"id":"claim:historical-typed:tree-replay-stop","declaration":"Zcash.Validator.Historical.Proofs.install_tree_job_interrupted","kind":"completeness","subject":"A reached replay tree job can exhaust checker capacity despite a positive remaining allowance","scope":"Funding through the reached attempt and the actual recording and seal services. Checker quota and mandatory storage refusal have distinct public meanings. Neither installs the private prefix."},
+        {"id":"claim:historical-typed:original-rejection","declaration":"Zcash.Validator.Historical.Proofs.validate_rejection_original_source","kind":"soundness","subject":"An observed consensus rejection identifies the reached gate on the original submission","scope":"On the original decision and Action representation domain with reached host services and the independently supplied positive route. Independent failed source obligations for Action preauthorization, header commitments and JoinSplit signatures at covered gates; other prepared stops give structural readback only."},
         {"id":"claim:historical-typed:cache-refusal","declaration":"Zcash.Validator.Historical.Proofs.openGenesis_cache_refused","kind":"completeness","subject":"Incompatible original empty-tree caches prevent startup","scope":"Bounded original genesis passes deployment checks and initializes, but either the Sprout or Sapling empty tree fails its cache check. No allocation or command invocation."},
         {"id":"claim:historical-typed:registration","declaration":"Zcash.Validator.Historical.Proofs.receive_framed_coordinates","kind":"completeness","subject":"A fresh reception records the original notice and advances revision","scope":"Fresh, clock-bounded framed bytes at a retained parent. Reached storage, flag and reporting services. Revision and invocation advance, not generation or installed state."},
         {"id":"claim:historical-typed:tree-job-stop","declaration":"Zcash.Validator.Historical.Proofs.validate_tree_job_stop","kind":"completeness","subject":"Checker quota and provider disagreement retain the incumbent","scope":"Reached original tree allocation prefix, exhausted identifier space or differing issued IDs, positive budget and sealed report. This does not imply a source violation or show desynchronization is reachable after healthy startup."},
@@ -8062,7 +8070,7 @@
       "upgrades": ["Sapling", "Blossom", "Heartwood", "Canopy", "NU5", "NU6", "NU6.1", "NU6.2", "NU6.3"],
       "transaction_formats": [],
       "definition_scope": "Offline association of the exact selected key, original parameter bytes, validated matrix and public ceremony replay. The recognized circuit preserves the same certificate. This is not a transaction admission rule.",
-      "definition": {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Circuit.HistoricalSetup.PublicCertificate"},
+      "definition": {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Circuit.HistoricalSetup.PublicCertificate", "application_module": "Zcash.Pools.Sprout.Circuit.HistoricalSetup"},
       "executors": [
         {"kind": "lean", "declaration": "Zcash.Pools.Sprout.Circuit.HistoricalSetup.certify"},
         {"kind": "lean", "declaration": "Zcash.Validation.Historical.JoinSplitPlan.CertifiedCircuit.ofFileCertificate"}
@@ -8088,7 +8096,8 @@
       "application_conditions": "Refinement of the selected in-process historical PHGR implementation under the existing pinned authority, key and input bindings. A Darwin H101 compatibility component exercised the reference and optimized implementations on original positive and malformed inputs; no separate timing or behavioral claim is inferred merely from the branch port.",
       "definition": {
         "kind": "lean",
-        "declaration": "Zcash.Primitives.PHGR.Fq12.pow"
+        "declaration": "Zcash.Primitives.PHGR.Fq12.pow",
+        "application_module": "Zcash.Primitives.PHGR.Target"
       },
       "executors": [
         {
@@ -8146,7 +8155,8 @@
       "application_conditions": "CanonicalKeys discharges the embedded Groth16 encodings, point checks, role arities and PHGR coordinates and digest once. Generic theorems retain a key argument. Original genesis, SDK/era, service laws, supported candidates, identifiers and spool capacity remain explicit.",
       "definition": {
         "kind": "lean",
-        "declaration": "Zcash.Runtime.Historical.BranchProbe.RawLocalOpening.Source"
+        "declaration": "Zcash.Runtime.Historical.BranchProbe.RawLocalOpening.Source",
+        "application_module": "Zcash.Runtime.Historical.RawLocalOpeningSource"
       },
       "executors": [
         {
@@ -8205,7 +8215,8 @@
       "application_conditions": "The same fixed supported deployment, era-compatible signature authority, authenticated selected keys, concrete interpretations, host references and sufficient issuance room. checkMeasurement derives the plan and local finish equation from source validity. one_attempt consumes that quote; attempt_exact takes its realized plan directly.",
       "definition": {
         "kind": "lean",
-        "declaration": "Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed"
+        "declaration": "Zcash.Runtime.Historical.BranchProbe.LocalSource.Allowed",
+        "application_module": "Zcash.Runtime.Historical.LocalSource"
       },
       "executors": [
         {
@@ -8251,10 +8262,11 @@
         6
       ],
       "definition_scope": "Open raw genesis or a consumed checked cut, check original bytes and receipt time at the retained parent, then select and publish through the actual worker. Checking is not publication; observation distinguishes committed state and output-delivery status.",
-      "application_conditions": "Import Zcash.Validator.Historical for execution. Correspondence reads back a received local submission; DecisionDomain gives semantic rejection equivalence for preparation and a sigops suffix with non-count obligations. DecisionDomainReadback gives a broader public-error equivalence without those later successes. Session supplies supported cases, capacity and services at the actual entry, lock and allocation prefix. Framed sessions preserve previously spent capabilities. Canonical specializes opening to the embedded keys. Hybrid PHGR receipts are not local evidence.",
+      "application_conditions": "Import Zcash.Validator.Historical for execution. Correspondence reads back a received local submission; DecisionDomain gives semantic rejection equivalence for preparation and a sigops suffix with non-count obligations. DecisionDomainReadback gives a broader public-error equivalence without those later successes. Session supplies supported cases, capacity and services at the actual entry, lock and allocation prefix. ActiveRank justifies using current for the next receipt after replay. Framed sessions preserve previously spent capabilities. Canonical specializes opening to the embedded keys. Hybrid PHGR receipts are not local evidence.",
       "definition": {
         "kind": "lean",
-        "declaration": "Zcash.Validator.Historical.Handle"
+        "declaration": "Zcash.Validator.Historical.Handle",
+        "application_module": "Zcash.Validator.Historical"
       },
       "executors": [
         {
@@ -8354,6 +8366,10 @@
         "claim:historical-typed:ordinary-finalization",
         "claim:historical-typed:prepared-dispatch",
         "claim:historical-typed:ordinary-readback",
+        "claim:historical-typed:current-parent",
+        "claim:historical-typed:quota-decision-denied",
+        "claim:historical-typed:tree-replay-stop",
+        "claim:historical-typed:original-rejection",
         "claim:historical-typed:cache-refusal",
         "claim:historical-typed:registration",
         "claim:historical-typed:tree-job-stop",
@@ -8398,6 +8414,7 @@
       "definition": {
         "kind": "lean",
         "declaration": "Zcash.Runtime.Historical.BranchProbe.WorkerReplay.Itinerary",
+        "application_module": "Zcash.Runtime.Historical.WorkerReplayProofs",
         "meaning": "abstract-contract"
       },
       "executors": [
@@ -8452,6 +8469,7 @@
       "definition": {
         "kind": "lean",
         "declaration": "Zcash.Runtime.Historical.BranchProbe.LocalHistory.SourceSpine",
+        "application_module": "Zcash.Runtime.Historical.LocalHistorySpine",
         "meaning": "abstract-contract"
       },
       "executors": [
@@ -8603,6 +8621,7 @@
       "definition": {
         "kind": "lean",
         "declaration": "Zcash.Validation.Historical.LocalOrchardRecovery.InputSource",
+        "application_module": "Zcash.Validation.Historical.LocalOrchardRecoveryProofs",
         "meaning": "abstract-contract"
       },
       "executors": [
@@ -12267,7 +12286,8 @@
       "definition_scope": "Compare the unchanged historical operational format check with the same rule conjoined with the literal public Mainnet/Testnet note. The only disagreement is a public, otherwise format-admissible Sprout transaction at raw maximum 0x7fffffff. At and after Overwinter the exact format rules exclude both reserved values.",
       "definition": {
         "kind": "lean",
-        "declaration": "Zcash.Validation.Historical.ExperimentalReservation.SourceProtocolTransactionFormat"
+        "declaration": "Zcash.Validation.Historical.ExperimentalReservation.SourceProtocolTransactionFormat",
+        "application_module": "Zcash.Validation.Historical.ExperimentalReservation"
       },
       "executors": [
         {
@@ -12331,7 +12351,8 @@
       "application_conditions": "Import Zcash.Runtime.Historical.WorkerExperimentalReservation. A successful selected configured attempt and explicit network authority are premises of this readback; codec success alone does not establish contextual agreement.",
       "definition": {
         "kind": "lean",
-        "declaration": "Zcash.Validation.Historical.ExperimentalReservation.OriginalVersionAssessment"
+        "declaration": "Zcash.Validation.Historical.ExperimentalReservation.OriginalVersionAssessment",
+        "application_module": "Zcash.Runtime.Historical.WorkerExperimentalReservation"
       },
       "executors": [
         {

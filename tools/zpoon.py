@@ -182,10 +182,21 @@ def _contract_policy_inputs(plain: dict, vendor: dict, lean: dict) -> dict:
     bindings = dict(plain.get("configuration_inputs", {}))
     bindings.update({"lean/vendor/" + name: sha for name, sha in vendor.items()})
     for path in ("toolchains.lock.toml", "lean/lakefile.toml", "lean/lake-manifest.json", "lean/lean-toolchain",
+                 "tools/integrity.py", "tools/public_consumer.py", "lean/Zcash/Meta/IntegrityExport.lean",
                  "lean/Zcash/Meta/IronwoodAudit.lean", "tools/ironwood/audit.py", "tools/ironwood/check.py",
                  "tools/ironwood/prepare.py", "tools/ironwood/clients/LocalWorker.lean", VENDOR_LOCK.as_posix(),
                  IRONWOOD_AXIOMS.as_posix(), *(f"tools/ironwood/locks/{name}.json" for name in endpoints)):
         bindings[path] = identity(ROOT / path)["sha256"]
+    lakefile = tomllib.loads((ROOT / "lean/lakefile.toml").read_text(encoding="utf-8"))
+    routes = plain.get("route_scope", {}).get("routes", ())
+    extern_pins, extern_policy = integrity.offline_sprout_extern_policy(
+        lakefile.get("lean_exe", ()), declared=any(route["id"] == "offline-setup" for route in routes))
+    for path, expected in extern_pins.items():
+        actual = identity(ROOT / path)["sha256"]
+        if actual != expected:
+            raise integrity.IntegrityError(f"unapproved offline Sprout extern source {path}: expected {expected}, got {actual}")
+        bindings[path] = actual
+    bindings.update(extern_policy)
     certificate_axioms = offline_config.strict_json((ROOT / IRONWOOD_AXIOMS).read_text(encoding="utf-8"), IRONWOOD_AXIOMS)
     return {**plain, "configuration_inputs": bindings,
             "allowed_axioms": {"global": lean["checking"]["permitted_axioms"],

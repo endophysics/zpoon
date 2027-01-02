@@ -518,6 +518,132 @@ _SIGNATURE_CODEC_PROOFS = {
     "Zcash.Primitives.Blake2b512.Proofs", "Zcash.Primitives.Blake2b.Proofs",
     "Zcash.Primitives.Blake2b.CompressionProofs",
 }
+_HISTORY_WIRE_APIS = frozenset({
+    "Zcash.Runtime.Historical.NoteTree", "Zcash.Runtime.Historical.SaplingTree",
+    "Zcash.Primitives.Sha256.Batch.Concrete",
+})
+_SPROUT_SETUP_APIS = frozenset({
+    "Zcash.Pools.Sprout.Circuit.HistoricalSetupCertificate",
+    "Zcash.Pools.Sapling.Circuit.BellmanSetupBasis",
+})
+# Despite its name, this module loads selected keys and reports observations.
+# It is not a proof entry: its imports still undergo the regular traversal.
+_HISTORY_PROOF_TRANSPORT = "Zcash.Runtime.Historical.JoinSplitProofs"
+
+# New concrete entries authorize exact proof-bearing paths, not their entire
+# import closure. Every edge after entry must be listed, including intermediate
+# codecs, so a new path to even a previously admitted proof is still checked.
+_CONCRETE_PROOF_EDGES = {
+    # Sized tree-wire requests and checked byte/field codecs.
+    "Runtime.Historical.NoteTree": {"Encoding.Fields.Proofs"},
+    "Runtime.Historical.SaplingTree": {"Encoding.Fields.Proofs", "Runtime.Historical.NoteTree"},
+    "Encoding.Fields.Proofs": {"Accounting.ArithmeticProofs"},
+    "Encoding.Fields.CompositionProofs": {"Encoding.Fields.Proofs"},
+    "Encoding.Fields.LocalityProofs": {"Encoding.Fields.CompositionProofs"},
+    "Encoding.Words.Proofs": {"Encoding.Fields.LocalityProofs"},
+    "Primitives.Sha256.Batch.Concrete": {"Primitives.Sha256.Batch.Proofs", "Primitives.Sha256.Proofs"},
+    # Orchard note recovery and the concrete Sinsemilla exchange.
+    "Pools.Orchard.Recovery.Local": {
+        "Pools.Orchard.Recovery.Aead", "Pools.Orchard.Recovery.Commitment", "Pools.Orchard.Recovery.Keys",
+    },
+    "Pools.Orchard.Recovery.Aead": {"Pools.Orchard.Recovery.Keys"},
+    "Pools.Orchard.Recovery.Commitment": {
+        "Pools.Orchard.Recovery.CommitmentDiversify", "Pools.Orchard.Recovery.Keys", "Primitives.Sinsemilla.Concrete",
+    },
+    "Pools.Orchard.Recovery.CommitmentDiversify": {
+        "Pools.Orchard.Recovery.KeyAgreement", "Primitives.Pallas.GroupHash.Sound",
+    },
+    "Pools.Orchard.Recovery.Keys": {"Pools.Orchard.Recovery.KeyAgreement"},
+    "Pools.Orchard.Recovery.KeyAgreement": {"Primitives.Pallas.Concrete"},
+    "Pools.Orchard.NoteTree.CompressionProofs": {"Encoding.Words.Proofs"},
+    "Primitives.Sinsemilla.Concrete": {
+        "Pools.Orchard.NoteTree.CompressionProofs", "Primitives.Pallas.Generators", "Primitives.Sinsemilla.Kernel",
+    },
+    "Primitives.Sinsemilla.Kernel": {"Primitives.Pallas.Concrete"},
+    "Primitives.Pallas.Concrete": {"Primitives.Pallas.Decode"},
+    "Primitives.Pallas.Decode": {"Primitives.Pallas.Wire"},
+    "Primitives.Pallas.Wire": {"Encoding.Words.Proofs"},
+    "Primitives.Pallas.Generators": {"Primitives.Pallas.Concrete"},
+    "Primitives.Pallas.GroupHash": {"Primitives.Pallas.Decode", "Primitives.Pallas.GroupHash.XMD"},
+    "Primitives.Pallas.GroupHash.Certificate": {"Primitives.Pallas.Generators", "Primitives.Pallas.GroupHash"},
+    "Primitives.Pallas.GroupHash.Sound": {"Primitives.Pallas.GroupHash.Certificate"},
+    "Primitives.Pallas.GroupHash.XMD": {"Primitives.Blake2b512.Proofs"},
+    "Primitives.Blake2b512.Proofs": {"Primitives.Blake2b.Proofs"},
+    "Primitives.Blake2b.Proofs": {"Primitives.Blake2b.CompressionProofs"},
+    # Concrete Sapling tree compression for mixed-block execution.
+    "Pools.Sapling.Recovery.Pedersen": {"Primitives.Pedersen.Protocol"},
+    "Primitives.Pedersen.Protocol": {
+        "Pools.Sapling.NoteTree.CompressionProofs", "Pools.Sapling.Statement.ProtocolBases",
+        "Primitives.Pedersen.FixedWindows",
+    },
+    "Pools.Sapling.NoteTree.CompressionProofs": {"Encoding.Words.Proofs", "Pools.Sapling.Statement.Proofs"},
+    "Pools.Sapling.Statement.ProtocolBases": {"Primitives.Blake2s256.Proofs", "Primitives.Jubjub.GroupHash.Generators"},
+    "Pools.Sapling.Statement.JubjubCodec": {"Encoding.Words.Proofs"},
+    "Pools.Sapling.Statement.JubjubOrder": {"Pools.Sapling.Statement.JubjubCodec"},
+    "Primitives.Pedersen.FixedWindows": {"Primitives.Pedersen.Proofs"},
+    "Primitives.Pedersen.Proofs": {"Pools.Sapling.Statement.JubjubOrder"},
+    "Primitives.Blake2s256.Proofs": {"Primitives.Blake2s256.Compression.Proofs"},
+    "Primitives.Jubjub.GroupHash": {"Pools.Sapling.Statement.JubjubOrder", "Primitives.Blake2s256.Proofs"},
+    "Primitives.Jubjub.GroupHash.Generators": {
+        "Encoding.Fields.Proofs", "Pools.Sapling.Statement.JubjubCodec", "Primitives.Jubjub.GroupHash",
+        "Primitives.Jubjub.GroupHash.SignatureBases",
+    },
+    "Primitives.Jubjub.GroupHash.SignatureBases": {"Pools.Sapling.Statement.JubjubCodec", "Primitives.Jubjub.GroupHash"},
+    # The circuit path's hash encoding, not the JoinSplit source proof fan-in.
+    "Pools.Sprout.Circuit.HashModel": {
+        "Pools.Sprout.NoteTree.CompressionProofs", "Pools.Sprout.Statement.Opening", "Primitives.Sha256.Proofs",
+    },
+    "Pools.Sprout.NoteTree.CompressionProofs": {"Encoding.Words.Proofs"},
+    "Pools.Sprout.Statement.Opening": {"Encoding.Words.Proofs"},
+    # Offline file certificates and Bellman basis checks, not the loader's
+    # separate witness construction and selected-equation layer.
+    "Pools.Sprout.Circuit.HistoricalSetupCertificate": {
+        "Pools.Sapling.Circuit.BellmanSetupPhase2", "Pools.Sprout.Circuit.HistoricalSetup",
+    },
+    "Pools.Sprout.Circuit.HistoricalSetup": {
+        "Pools.Sapling.Circuit.BellmanParameters", "Pools.Sprout.Circuit.Artifact",
+        "Primitives.Groth16.SaplingCeremonyWire", "Primitives.Groth16.Sprout", "Primitives.Sha256.Proofs",
+    },
+    "Pools.Sprout.Circuit.Artifact": {"Pools.Sapling.Circuit.ArtifactWire"},
+    "Pools.Sapling.Circuit.ArtifactWire": {"Encoding.Fields.Proofs"},
+    "Pools.Sapling.Circuit.BellmanSetupPhase2": {
+        "Pools.Sapling.Circuit.BellmanSetupCore", "Pools.Sapling.Circuit.BellmanSetupTranscript",
+        "Primitives.Groth16.SaplingCeremonyWire",
+    },
+    "Pools.Sapling.Circuit.BellmanSetupCore": {
+        "Pools.Sapling.Circuit.BellmanSetupQueries", "Pools.Sapling.Circuit.BellmanSetupUpdate",
+    },
+    "Pools.Sapling.Circuit.BellmanSetupQueries": {"Pools.Sapling.Circuit.BellmanParameters"},
+    "Pools.Sapling.Circuit.BellmanSetupTranscript": {
+        "Pools.Sapling.Circuit.BellmanSetupUpdate", "Primitives.Blake2b512.Proofs",
+    },
+    "Pools.Sapling.Circuit.BellmanSetupUpdate": {"Pools.Sapling.Circuit.BellmanSetupBasis"},
+    "Pools.Sapling.Circuit.BellmanSetupBasis": {"Pools.Sapling.Circuit.BellmanSetupPairing"},
+    "Pools.Sapling.Circuit.BellmanSetupPairing": {
+        "Pools.Sapling.Circuit.BellmanParameters", "Primitives.Groth16.SetupKeyChecks",
+    },
+    "Pools.Sapling.Circuit.BellmanParameters": {
+        "Primitives.Groth16.ParameterWire", "Primitives.Groth16.Verifier.AccumulatorProofs",
+    },
+    "Primitives.Groth16.SaplingCeremonyWire": {"Primitives.Groth16.ParameterWire"},
+    "Primitives.Groth16.ParameterWire": {"Primitives.Groth16.CodecProofs"},
+    "Primitives.Groth16.SetupKeyChecks": {"Primitives.Groth16.CodecProofs"},
+    "Primitives.Groth16.Sprout": {"Primitives.Groth16.Verifier"},
+    "Primitives.Groth16.Verifier": {
+        "Primitives.BLS12381.Proofs", "Primitives.Groth16.CodecProofs", "Primitives.Groth16.Verifier.Equation",
+    },
+    "Primitives.Groth16.Verifier.Equation": {"Primitives.Groth16.Verifier.AccumulatorProofs"},
+}
+_CONCRETE_PROOF_EDGES = {
+    "Zcash." + parent: frozenset("Zcash." + child for child in children)
+    for parent, children in _CONCRETE_PROOF_EDGES.items()
+}
+# Only these *entries* are edge-checked. A codec that occurs inside an
+# edge-checked chain remains an independent API for its own direct workers.
+_SCOPED_PROOF_ENTRIES = _HISTORY_WIRE_APIS | _SPROUT_SETUP_APIS | {
+    "Zcash.Pools.Orchard.Recovery.Local", "Zcash.Pools.Sapling.Recovery.Pedersen",
+    "Zcash.Primitives.Sinsemilla.Concrete", "Zcash.Pools.Sprout.Circuit.HashModel",
+}
 _PALLAS_PROOF_CONSUMERS = {
     **dict.fromkeys(_SAPLING_SIGNATURE_USERS, _SAPLING_SIGNATURE | _ACTION_CODEC),
     # The receipt-free dispatcher may cross into a concrete producer, but
@@ -526,16 +652,20 @@ _PALLAS_PROOF_CONSUMERS = {
         "Zcash.Validation.Historical.LocalTrees",
         "Zcash.Validation.Historical.LocalSaplingRecovery",
         "Zcash.Validation.Historical.LocalIronwoodRecovery",
+        "Zcash.Pools.Orchard.Recovery.Local",
     },
     "Zcash.Pools.Orchard.Recovery.LocalExec": {"Zcash.Pools.Orchard.Recovery.Local"},
-    "Zcash.Runtime.Historical.MixedBlockMain": _HISTORY_LOCAL_STATE,
-    "Zcash.Runtime.Historical.BranchMain": _HISTORY_LOCAL_STATE | _SAPLING_SIGNATURE | _ACTION_CODEC | {
-        "Zcash.Validation.Historical.ConcretePedersen",
-        "Zcash.Validation.Historical.SinsemillaExchange",
+    "Zcash.Runtime.Historical.MixedBlockMain": _HISTORY_LOCAL_STATE | _HISTORY_WIRE_APIS | {
+        "Zcash.Pools.Sapling.Recovery.Pedersen", "Zcash.Primitives.Sinsemilla.Concrete",
     },
-    "Zcash.Runtime.Historical.PedersenBranch": _HISTORY_RECOVERY_APIS | _SAPLING_SIGNATURE | _ACTION_CODEC | {
-        "Zcash.Validation.Historical.SinsemillaExchange",
-    },
+    "Zcash.Runtime.Historical.BranchMain": (
+        _HISTORY_LOCAL_STATE | _SAPLING_SIGNATURE | _ACTION_CODEC | _HISTORY_WIRE_APIS |
+        {"Zcash.Validation.Historical.ConcretePedersen", "Zcash.Validation.Historical.SinsemillaExchange"}
+    ),
+    "Zcash.Runtime.Historical.PedersenBranch": (
+        _HISTORY_RECOVERY_APIS | _SAPLING_SIGNATURE | _ACTION_CODEC | _HISTORY_WIRE_APIS |
+        {"Zcash.Validation.Historical.SinsemillaExchange"}
+    ),
     # The canonical point codec carries its word and field readback proofs.
     "Zcash.Primitives.RedPallas.Exec": {"Zcash.Primitives.Pallas.Concrete"},
     # Replay decodes compressed points via the proved Pallas wire codec.
@@ -545,11 +675,64 @@ _PALLAS_PROOF_CONSUMERS = {
     "Zcash.Runtime.Historical.Pallas.Main": {
         "Zcash.Validation.Historical.Pallas", "Zcash.Validation.Historical.Pallas.Plan",
     },
-    "Zcash.Runtime.Historical.RedPallas.Main": _HISTORY_SIGNATURE_APIS,
-    "Zcash.Runtime.Historical.RedJubjub.Main": _HISTORY_SIGNATURE_APIS | _SAPLING_SIGNATURE | _ACTION_CODEC | {
-        "Zcash.Validation.Historical.RedJubjub.Route",
+    "Zcash.Runtime.Historical.RedPallas.Main": _HISTORY_SIGNATURE_APIS | _HISTORY_WIRE_APIS | {
+        "Zcash.Primitives.Sinsemilla.Concrete",
     },
+    "Zcash.Runtime.Historical.RedJubjub.Main": (
+        _HISTORY_SIGNATURE_APIS | _SAPLING_SIGNATURE | _ACTION_CODEC | _HISTORY_WIRE_APIS |
+        {"Zcash.Validation.Historical.RedJubjub.Route", "Zcash.Primitives.Sinsemilla.Concrete"}
+    ),
+    "Zcash.Pools.Sprout.Circuit.PathExec": {"Zcash.Pools.Sprout.Circuit.HashModel"},
+    "Zcash.Pools.Sprout.Circuit.HistoricalSetupMain": _SPROUT_SETUP_APIS,
+    "Zcash.Pools.Sprout.Circuit.HistoricalSetupReference": _SPROUT_SETUP_APIS,
 }
+
+
+# These two gadget contracts quantify over an already compiled circuit's
+# Lookup/Build, not the public transaction specification. Their only imports
+# are the selected witness projection and layout stability laws. A rule or
+# ordinary operation registering either one still has to pass Zcash.Spec.
+_CIRCUIT_REALIZATIONS = {
+    "Zcash.Pools.Sprout.Circuit.JoinSplitOldSpec",
+    "Zcash.Pools.Sprout.Circuit.JoinSplitNewSpec",
+}
+_CIRCUIT_INTERFACES = {
+    "Zcash.Pools.Sprout.Circuit.Projection",
+    "Zcash.Pools.Sprout.Circuit.LayoutProofs",
+}
+
+
+def _facade_module(name: str) -> bool:
+    # The authorization and state proofs are clients of the same workers as
+    # the public facade. Ordinary validation code must not reach these clients.
+    return _matches_prefix("Zcash.Validator.Historical", name) or name in {
+        "Zcash.Validation.Historical.ActionFailureOrder",
+        "Zcash.Validation.Historical.AuthorizationFieldFailure",
+        "Zcash.Validation.Historical.LocalOriginalFailuresState",
+    }
+
+
+def _check_facade_edges(export: Mapping[str, Any], violations: list[str]) -> None:
+    if __package__:
+        from .public_consumer import FACADE_RUNTIME_ENTRIES
+    else:
+        from public_consumer import FACADE_RUNTIME_ENTRIES
+    for row in export["modules"]:
+        source = row["module"]
+        if source in _CIRCUIT_REALIZATIONS:
+            entries = {(edge["module"], edge.get("meta", False), edge.get("exported", True),
+                        edge.get("import_all", False)) for edge in row["imports"] if edge["module"] != "Init"}
+            if entries != {(name, False, True, False) for name in _CIRCUIT_INTERFACES}:
+                violations.append(f"unexpected circuit projection imports for {source}")
+        if not _facade_module(source):
+            continue
+        for edge in row["imports"]:
+            target = edge["module"]
+            if _matches_prefix("Zcash.Runtime", target):
+                crossing = (source, target, edge.get("meta", False), edge.get("exported", True),
+                            edge.get("import_all", False))
+                if crossing not in FACADE_RUNTIME_ENTRIES:
+                    violations.append(f"unreviewed facade crossing: {crossing}")
 
 
 def selected_import_policy(modules: Sequence[str], applications: Sequence[str]) -> dict[str, Any]:
@@ -557,7 +740,8 @@ def selected_import_policy(modules: Sequence[str], applications: Sequence[str]) 
     execs = sorted(set(applications) | {name for name in modules
                    if name == "Zcash.Exec" or name.endswith(("Exec", ".Finalize"))})
     proofs = [name for name in modules if name == "Zcash.Proofs" or name.endswith("Proofs")]
-    pure = [name for name in modules if name.startswith("Zcash.") and not _matches_prefix("Zcash.Runtime", name)]
+    pure = [name for name in modules if name.startswith("Zcash.")
+            and not _matches_prefix("Zcash.Runtime", name) and not _facade_module(name)]
     pairs = {(name, "Zcash.Runtime") for name in pure}
     pairs |= {(name, theorem) for name in execs for theorem in proofs
               # Constructive termination/arithmetic helpers are below the checkers.
@@ -602,7 +786,8 @@ def selected_import_policy(modules: Sequence[str], applications: Sequence[str]) 
         ],
         "specification": {
             "public": "Zcash.Spec",
-            "conventional": sorted(name for name in modules if name.endswith("Spec")),
+            "conventional": sorted(name for name in modules
+                                   if name.endswith("Spec") and name not in _CIRCUIT_REALIZATIONS),
             "forbidden": ["Zcash.Runtime", *execs],
         },
     }
@@ -624,7 +809,29 @@ def _registered_specification_policy(policy: dict, rules: Sequence[Mapping[str, 
                 pending.append(child)
     owners = set(specification["conventional"]) | {public}
     names = {name for rule in rules for name in rule["spec"]}
-    names.update(operation["definition"]["declaration"] for operation in operations if operation.get("definition"))
+    # Operation owners may describe applications of an independently
+    # registered rule, e.g. a handle or a worker itinerary. Pin those owners
+    # to the declared implementation module, never infer an exception from
+    # a failed reachability check or from a Runtime.* declaration name.
+    rules_by_id = {rule["id"]: rule for rule in rules}
+    for operation in operations:
+        definition = operation.get("definition")
+        if not definition:
+            continue
+        name = definition["declaration"]
+        if "application_module" not in definition:
+            names.add(name)
+            continue
+        home = _required_string(definition["application_module"], "application_module")
+        if not rules_by_id.get(operation.get("rule"), {}).get("spec"):
+            violations.append(f"application {operation['id']} lacks a source rule specification")
+        declaration = declarations.get(name)
+        if declaration is not None:
+            if declaration.get("home_module") != home or home not in graph:
+                violations.append(f"application {name} is not owned by {home}")
+            if declaration.get("exported") is False or declaration.get("meta") is True:
+                violations.append(f"application {name} is not a public runtime-phase declaration")
+    _check_facade_edges(export, violations)
     for name in sorted(names & declarations.keys()):
         home = _required_string(declarations[name].get("home_module"), f"specification {name}.home_module")
         owners.add(home)
@@ -678,6 +885,117 @@ def _module_graph(export: Mapping[str, Any], *, public_only: bool = False) -> di
     return graph
 
 
+# Startup, JoinSplit, circuit packing and file setup are proof-carrying
+# APIs. E.g. LocalStartup also proves initializeLocal_source, while
+# LocalGroth16 consumes groth16Scalars from PackingProofs. A module-name
+# exception here would admit an arbitrary proof dependency behind the API.
+# Instead bind (1) every edge on *any* path to a proof, including private
+# and meta edges; (2) the concrete non-theorem references across that cut.
+# The explicit ingress pairs below still have to match. Neither an unpinned
+# worker nor a different path to an already reviewed proof can use them.
+_MIXED_PROOF_SURFACES = {
+    "Zcash.Pools.Sprout.Circuit.HistoricalSetupMain":
+        "63c3d628c76d8cf9f69702824d5bee3582b5bfc2fb7c6c9c37b24f3884f84802",
+    "Zcash.Pools.Sprout.Circuit.HistoricalSetupReference":
+        "5bbcf4a8f1b455c6a6230e8472e07a1d73af768357c714f25dfce4a950f523c6",
+    "Zcash.Pools.Sprout.Circuit.PathExec":
+        "645262173cd80922a541afc5a6d264163fa7dfa15f9df0357b6bd0c4830c3742",
+    "Zcash.Runtime.Historical.BranchMain":
+        "c43c4790070bf9813be8adec284a3161cbe091893a215393f96d2093c00783ec",
+    "Zcash.Runtime.Historical.MixedBlockMain":
+        "eb3d983e7cf0f1e02e503636b73ad3572613576271326df0a215289962e293d0",
+    "Zcash.Runtime.Historical.PedersenBranch":
+        "86224f5dfa296ac67a0299c33479aab6100692a89bcbc894324efaba4ba2619f",
+    "Zcash.Runtime.Historical.RedJubjub.Main":
+        "bbfba5cc233c4f9a1ecb4975508317e583f32f0ab93afa0617e24518ae06c9b1",
+    "Zcash.Runtime.Historical.RedPallas.Main":
+        "d51dea99a85b21ad9e4ebba125e6db660489033cbb61e3494da3c4d5456a58f9",
+}
+
+_PLAN = "Zcash.Validation.Historical.JoinSplitPlan."
+_CIRCUIT = "Zcash.Pools.Sprout.Circuit."
+_HISTORICAL_BRIDGES = {
+    (_PLAN + "LocalAuthorization", _PLAN + "SourceProofs"),
+    (_PLAN + "LocalAuthorization", "Zcash.Validation.Historical.Proofs"),
+    (_PLAN + "ProofSchedule", "Zcash.Validation.Historical.Proofs"),
+    (_PLAN + "LocalGroth16", _PLAN + "PackingProofs"),
+    (_PLAN + "LocalPhgr", _PLAN + "PackingProofs"),
+    ("Zcash.Runtime.Historical.LocalStartup", "Zcash.Validation.Historical.LocalHeaderGenesisProofs"),
+}
+_CIRCUIT_BRIDGES = {
+    ("Zcash.Pools.Sapling.Circuit.ArtifactWire", "Zcash.Encoding.Fields.Proofs"),
+    ("Zcash.Pools.Sapling.Statement.JubjubCodec", "Zcash.Encoding.Words.Proofs"),
+    (_CIRCUIT + "HashModel", "Zcash.Pools.Sprout.NoteTree.CompressionProofs"),
+    (_CIRCUIT + "HashModel", "Zcash.Primitives.Sha256.Proofs"),
+    (_CIRCUIT + "Packing", _PLAN + "BytesProofs"),
+    (_CIRCUIT + "Path", _CIRCUIT + "HashProofs"),
+    (_CIRCUIT + "JoinSplitSuffix", _CIRCUIT + "ProjectionProofs"),
+    ("Zcash.Pools.Sprout.Statement.Opening", "Zcash.Encoding.Words.Proofs"),
+    (_PLAN + "LocalGroth16", _PLAN + "PackingProofs"),
+    *((_CIRCUIT + "JoinSplit" + kind, _CIRCUIT + "NoteProofs") for kind in ("Old", "New")),
+    *((_CIRCUIT + "JoinSplit" + kind, _CIRCUIT + "LayoutProofs") for kind in ("Header", "OldSpec", "NewSpec")),
+}
+
+
+def _mixed_proof_surfaces(export, graph):
+    """Reproducible review material; do not generate approvals from this in check/update."""
+    roots = _MIXED_PROOF_SURFACES.keys() & graph.keys()
+    if not roots or not export.get("declarations"):
+        return {}
+    proofs = {m for m in graph if m.startswith("Zcash.") and m.endswith("Proofs")
+              and m != _HISTORY_PROOF_TRANSPORT}
+    proofs.update({m for m in graph if "Proofs." in m and any(
+        m.startswith(parent + ".") for parent in proofs)})
+    # Reverse reachability keeps *all* alternate paths, not only a BFS tree.
+    parents = {}
+    for module, children in graph.items():
+        for child in children:
+            parents.setdefault(child, []).append(module)
+    reaches = proofs.copy()
+    pending = list(proofs)
+    while pending:
+        for parent in parents.get(pending.pop(), ()):
+            if parent not in reaches:
+                reaches.add(parent)
+                pending.append(parent)
+    imports = {row["module"]: [(e["module"], e.get("meta", False), e.get("exported", True),
+                                e.get("import_all", False)) for e in row["imports"] if e["module"] in reaches]
+               for row in export["modules"] if row["module"] in reaches}
+    homes = {r["name_text"]: r["home_module"] for r in export["declarations"] if r.get("home_module") in proofs}
+    uses = {}
+    for row in export["declarations"]:
+        owner = row.get("home_module")
+        if owner not in reaches or owner in proofs or row["kind"] == "thm":
+            continue
+        for name in row["dependencies"]["owned"]:
+            if name in homes:
+                uses.setdefault(owner, []).append((owner, row["name_text"], homes[name], name))
+
+    result = {}
+    for root in roots:
+        edges, crossings = [], []
+        pending, seen = [root], {root}
+        while pending:
+            source = pending.pop()
+            for edge in imports.get(source, ()):
+                edges.append((source, *edge))
+                if edge[0] not in seen:
+                    seen.add(edge[0])
+                    pending.append(edge[0])
+        # Only a caller that can be reached without crossing a proof module
+        # is on the application side. A second non-proof path counts too.
+        pending, seen = [root], {root}
+        while pending:
+            source = pending.pop()
+            crossings.extend(uses.get(source, ()))
+            for child, *_ in imports.get(source, ()):
+                if child not in proofs and child not in seen:
+                    seen.add(child)
+                    pending.append(child)
+        result[root] = {"imports": sorted(edges), "uses": sorted(crossings)}
+    return result
+
+
 def check_import_graph(export: Mapping[str, Any], policy: Mapping[str, Any]) -> list[str]:
     """Return forbidden *real import paths*, using direct imports from Lean's .olean data."""
     graph = _module_graph(export)
@@ -693,6 +1011,8 @@ def check_import_graph(export: Mapping[str, Any], policy: Mapping[str, Any]) -> 
     for rule in normalised["forbidden"]:
         by_source.setdefault(rule["from_prefix"], []).append(rule)
     violations = []
+    reviewed = {root for root, surface in _mixed_proof_surfaces(export, graph).items()
+                if digest(surface) == _MIXED_PROOF_SURFACES[root]}
     for start in graph:
         pending_rules: dict[str, list[str]] = {}
         for prefix in prefixes[start]:
@@ -700,19 +1020,36 @@ def check_import_graph(export: Mapping[str, Any], policy: Mapping[str, Any]) -> 
                 pending_rules.setdefault(rule["to_prefix"], []).append(rule["id"])
         # One traversal per source, not per source/target rule. A pinned
         # dependency can add many transitive modules common to all targets.
-        if start in _PALLAS_PROOF_CONSUMERS:
-            # Traverse again without the approved entries: an allowed first
-            # path must not hide a second, private path to the same theorem.
-            seen = set(_PALLAS_PROOF_CONSUMERS[start])
-            work = [start]
+        if (entries := _PALLAS_PROOF_CONSUMERS.get(start)) is not None:
+            mixed = ()
+            if start in reviewed:
+                mixed = _CIRCUIT_BRIDGES if start.startswith(_CIRCUIT) else _HISTORICAL_BRIDGES
+            scoped = entries & _SCOPED_PROOF_ENTRIES
+            # Keep approved and unapproved visits separate: a valid path must
+            # not hide a second, private path to the same module.
+            unchecked = {start}
+            unchecked.update(entries - scoped)
+            checked = set()
+            work = [(start, False)]
             while work:
-                for target in graph.get(work.pop(), ()):
+                parent, inside = work.pop()
+                approved = _CONCRETE_PROOF_EDGES.get(parent, ()) if inside else ()
+                for target in graph.get(parent, ()):
+                    if (parent, target) in mixed:
+                        continue
+                    inside_entry = target in scoped or target in approved
+                    seen = checked if inside_entry else unchecked
                     if target in seen:
                         continue
                     seen.add(target)
-                    if target.startswith("Zcash.") and target.endswith("Proofs"):
+                    transport = (target == _HISTORY_PROOF_TRANSPORT and start in _MIXED_PROOF_SURFACES
+                                 and start.startswith("Zcash.Runtime.Historical."))
+                    if (not inside_entry and target.startswith("Zcash.") and not transport
+                            and (target.endswith("Proofs") or ("Proofs." in target and any(
+                                prefix in graph and prefix.endswith("Proofs") for prefix in prefixes[target][1:]
+                            )))):
                         violations.append(f"{start} imports {target} outside its concrete entry points")
-                    work.append(target)
+                    work.append((target, inside_entry))
         queue = deque([start])
         parents: dict[str, str | None] = {start: None}
         while pending_rules and queue:
@@ -773,6 +1110,106 @@ def _operation_rows(catalog: dict, declarations: Mapping[str, Mapping[str, Any]]
 
 
 
+# The exporter reports only an extern bit, not the linker symbol. The reviewed
+# Lean source pins the actual attributes; the C shim and its Linux build inputs
+# pin the separate executable substitution, not a proof or a consensus service.
+_OFFLINE_SPROUT_MODULE = "Zcash.Pools.Sprout.Circuit.HistoricalSetupMain"
+_OFFLINE_SPROUT_TARGET = {"name": "sprout_setup_certificate", "root": _OFFLINE_SPROUT_MODULE}
+_OFFLINE_SPROUT_EXTERNALS = {
+    f"_private.{_OFFLINE_SPROUT_MODULE}.0.Zcash.Pools.Sprout.Circuit.HistoricalSetup.Offline.{name}": symbol
+    for name, symbol in (
+        ("nativePair", "zpoon_sprout_setup_pair_eq"),
+        ("abiControls", "zpoon_sprout_setup_abi_controls"),
+    )
+}
+_OFFLINE_SPROUT_METADATA = {
+    "home_module": _OFFLINE_SPROUT_MODULE,
+    "kind": "defn",
+    "visibility": "private",
+    "exported": False,
+    "exposed_body": False,
+    "meta": False,
+    "compiler": {
+        "compiler_lowering_of": None,
+        "extern": True,
+        "implemented_by": None,
+        "partial": False,
+        "safety": "safe",
+        "unsafe": False,
+    },
+}
+# Exact reviewed inputs from the offline Linux build evidence. Do not derive
+# these approvals from the checkout or from a newly proposed contract.
+_OFFLINE_SPROUT_SOURCE_PINS = {
+    "lean/Zcash/Pools/Sprout/Circuit/HistoricalSetupMain.lean": "9b2112eaa3bf3a06c846a6cc3353e32a2ea11f73684603870ed97b1c78c5cff2",
+    "tools/sapling-setup/lean_sprout.c": "c72a387e179229b06ee0e8e07cabb9560e7642d36a7628e726993f021e9c27a8",
+    "tools/sapling-setup/build-sprout-certificate": "977e7f7f12dcde5e1dcd0b8e526677b3736ec4e4f8449a1d990baae25f531cab",
+    "tools/sapling-setup/Cargo.toml": "753633a50b54f89a98b736c3b2983d6bb58bc82426964b2759faea969f691778",
+    "tools/sapling-setup/Cargo.lock": "ae83045d20e74b23de9cc32836917dea002c0259a71403d2412a6ec2531fabbf",
+    "tools/sapling-setup/src/lib.rs": "2b20eaeb3a4ebb0a13e77e2219cff2ff8b0eda8124fcec959497bc26df9ed6f2",
+}
+# Logical configuration key, not another source file. Compare it on the cheap
+# consistency path as well as in the elaborated contract.
+_OFFLINE_SPROUT_POLICY_INPUT = "policy/offline-sprout-externs"
+
+
+def _offline_sprout_policy_digest() -> str:
+    return digest({
+        "scope": "standalone offline executable; no importing module",
+        "target": _OFFLINE_SPROUT_TARGET,
+        "external_symbols": _OFFLINE_SPROUT_EXTERNALS,
+        "declaration_metadata": _OFFLINE_SPROUT_METADATA,
+        "source_pins": _OFFLINE_SPROUT_SOURCE_PINS,
+    })
+
+
+def offline_sprout_extern_policy(executables: Sequence[Mapping[str, Any]], *,
+                                declared: bool) -> tuple[dict[str, str], dict[str, str]]:
+    """Return reviewed source pins to measure, and their semantic policy binding."""
+    selected = [exe for exe in executables if any(exe.get(k) == v for k, v in _OFFLINE_SPROUT_TARGET.items())]
+    if not selected and not declared:
+        return {}, {}
+    if selected != [_OFFLINE_SPROUT_TARGET]:
+        raise IntegrityError("offline Sprout externs require the exact sprout_setup_certificate Lake target")
+    return _OFFLINE_SPROUT_SOURCE_PINS.copy(), {_OFFLINE_SPROUT_POLICY_INPUT: _offline_sprout_policy_digest()}
+
+
+def _offline_sprout_extern_gate(
+    export: Mapping[str, Any], declarations: Mapping[str, Mapping[str, Any]], inputs: Mapping[str, str],
+    violations: list[str],
+) -> set[str]:
+    if (inputs[_OFFLINE_SPROUT_POLICY_INPUT] != _offline_sprout_policy_digest()
+            or any(inputs.get(path) != pin for path, pin in _OFFLINE_SPROUT_SOURCE_PINS.items())):
+        violations.append("offline Sprout extern policy lacks its exact approved source identities")
+        return set()
+
+    graph = _module_graph(export)
+    if _OFFLINE_SPROUT_MODULE not in graph:
+        violations.append(f"missing offline Sprout extern worker: {_OFFLINE_SPROUT_MODULE}")
+        return set()
+    # Any path into this worker ends with a direct import. Restrict all such
+    # edges, including private and meta imports, not just known validator roots.
+    importers = [module for module, imports in graph.items() if _OFFLINE_SPROUT_MODULE in imports]
+    if importers:
+        violations.extend(f"offline Sprout extern worker must not be imported: {module} -> {_OFFLINE_SPROUT_MODULE}"
+                          for module in importers)
+        return set()
+
+    approved = set()
+    metadata = canonical_json(_OFFLINE_SPROUT_METADATA)
+    for name, row in declarations.items():
+        if row.get("home_module") != _OFFLINE_SPROUT_MODULE or row.get("compiler", {}).get("extern") is not True:
+            continue
+        if (name in _OFFLINE_SPROUT_EXTERNALS
+                and canonical_json({field: row.get(field) for field in _OFFLINE_SPROUT_METADATA}) == metadata
+                and row.get("body") is not None
+                and row.get("integrity_violations") == [{"code": "extern", "detail": name}]):
+            approved.add(name)
+        else:
+            violations.append(f"unapproved offline Sprout extern declaration or compiler metadata: {name}")
+    return approved
+
+
 def _export_integrity_violations(export: Mapping[str, Any], declarations: Mapping[str, Mapping[str, Any]],
                                  policy: Mapping[str, Any]) -> tuple[list[str], list[str]]:
     raw = export.get("integrity_violations")
@@ -783,6 +1220,11 @@ def _export_integrity_violations(export: Mapping[str, Any], declarations: Mappin
         raise IntegrityError("runtime_partial_loops must list distinct exact declaration names")
     result = []
     accepted = set()
+    bindings = policy.get("configuration_inputs", {})
+    offline_sprout_selected = isinstance(bindings, Mapping) and _OFFLINE_SPROUT_POLICY_INPUT in bindings
+    approved_externs = (_offline_sprout_extern_gate(export, declarations, bindings, result)
+                        if offline_sprout_selected else set())
+    seen_externs = set()
     for entry in raw:
         declaration = entry.get("declaration")
         violation = entry.get("violation", {})
@@ -795,9 +1237,14 @@ def _export_integrity_violations(export: Mapping[str, Any], declarations: Mappin
                 and row.get("home_module", "").startswith("Zcash.Runtime.")
                 and row.get("compiler", {}).get("partial") is True):
             accepted.add(declaration)
+        elif code == "extern" and declaration in approved_externs and detail == declaration and declaration not in seen_externs:
+            seen_externs.add(declaration)
         else:
             result.append(f"declaration {declaration}: {code}: {detail}")
     result.extend(f"unused runtime partial-loop allowance: {name}" for name in sorted(set(permitted) - accepted))
+    if offline_sprout_selected:
+        result.extend(f"missing approved offline Sprout extern: {name}"
+                      for name in _OFFLINE_SPROUT_EXTERNALS.keys() - seen_externs)
     return sorted(result), sorted(permitted)
 
 
@@ -1312,6 +1759,8 @@ def consistency(catalog: dict[str, Any], selected_contract: Path,
     before, current = _registrations(requirements["rules"]), _registrations(catalog["rules"])
     diff = _registration_differences(before, current)
     diff.extend(_role_differences(requirements.get("theorem_roles", ()), catalog.get("theorem_roles", ())))
+    if "operations" in catalog:
+        diff.extend(_row_differences("operations", selected, {"requirements": catalog}))
 
     claims = _rows_by_id(selected, ("claims",))
     binding = selected["binding"]["claims"]

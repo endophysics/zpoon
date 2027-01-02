@@ -835,6 +835,29 @@ If the Lean upgrade identity source changed, run
 view with `python3 -B tools/zpoon.py docs`. Do not hand-edit either derived
 file or treat reselection as a qualification run.
 
+Use `python3 -B tools/zpoon.py contract consistency` for a fast comparison
+of registered claims, operation owners, theorem roles and configuration
+pins. It neither builds Lean nor updates the selection. It cannot certify
+an edited proof body. The elaborated audit remains necessary.
+
+In `query --report routes`, an `application_module` owns a concrete use
+or a boundary contract, not an independent pure specification. Its
+`rule_specifications` must still be public through `Zcash.Spec`. The audit
+checks the application’s actual exported owner and the facade’s exact
+ordinary, private and meta crossings into Runtime. Circuit lookup and
+layout contracts describe the compiled JoinSplit gadgets, not public
+transaction specifications.
+
+Some setup and historical workers import proof-carrying code. Inspect both
+the paths and the non-theorem references when changing one: e.g. the
+startup proof is not a predicate run on a block, but selected scalar
+packing is used by the verifier. Changes to a reviewed path, its import
+flags or those references invalidate that review. New routes are not
+approved by regenerating the selected contract. The two offline Sprout
+foreign declarations additionally require the reviewed standalone target,
+compiler metadata, source and link inputs. Neither those identities nor
+the Lean fallback equations prove a linked implementation.
+
 For a reusable export add `--closure-output DIR --closure-retain-artifacts`
 to `contract diff` or `contract update --apply`. Name extra registered Lake
 workers with repeated `--closure-target NAME`. Reuse requires both

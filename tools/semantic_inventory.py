@@ -34,15 +34,17 @@ def _claims(rows: Iterable[dict], direction: str) -> dict:
     return {"claims": selected, "gap": None if selected else f"No selected {label} theorem for this operation."}
 
 
-def _definition(operation: dict) -> dict:
+def _definition(operation: dict, rule: dict) -> dict:
     definition = operation["definition"]
     if "exclusion" in operation:
         return {"kind": "excluded", "scope": operation["exclusion"]}
     if definition is None:
         return {"kind": "missing", "scope": operation["definition_scope"]}
-    declaration = definition["declaration"]
-    return {"kind": definition.get("meaning", "concrete"), "declaration": declaration,
-            "scope": operation["definition_scope"]}
+    result = {"kind": definition.get("meaning", "concrete"), "declaration": definition["declaration"],
+              "scope": operation["definition_scope"]}
+    if "application_module" in definition:
+        result.update(application_module=definition["application_module"], rule_specifications=rule["spec"])
+    return result
 
 
 def _evidence(scenarios: list[dict], assurance: dict, observations: Mapping[str, dict]) -> dict:
@@ -249,7 +251,7 @@ def view(
         ]
         lean = [row["declaration"] for row in operation["executors"] if row["kind"] == "lean"]
         native = [row for row in operation["executors"] if row["kind"] == "native"]
-        definition = _definition(operation)
+        definition = _definition(operation, rule)
         bindings = operation.get("provisions", [])
         operation_routes = by_operation.get(operation["id"], [])
         execution = {"lean": lean, "native": native,

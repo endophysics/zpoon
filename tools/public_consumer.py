@@ -612,6 +612,13 @@ _PROOF_FACADE_ENTRIES = {
 }
 
 
+# The integrity check examines every compiled facade, including proof leaves
+# which are not themselves a downstream executable target. Individual clients
+# still get only their own narrower entry set in scan_target.
+FACADE_RUNTIME_ENTRIES = frozenset().union(*_PROOF_FACADE_ENTRIES.values()) | _facade_entries(
+    f"{_VALIDATOR}.HeaderOutcomes", "Historical.LocalHeaderRefusal")
+
+
 def scan_target(source: Path, package: Path, target: str) -> dict:
     module, boundary = _PUBLIC_TARGETS.get(target, (target, ()))
     proof = _HISTORICAL_PROOFS.get(target, ())

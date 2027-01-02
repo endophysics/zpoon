@@ -476,6 +476,161 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
             proposal["integrity"]["violations"],
         )
 
+    def test_application_owner_neither_replaces_pure_rule_nor_authorizes_a_facade_bypass(self):
+        environment = export()
+        facade = "Zcash.Validator.Historical"
+        terminal = "Zcash.Runtime.Historical.TypedSelection"
+        actor = declaration(facade + ".Handle", "induct", constant("Type"))
+        actor.update(home_module=facade, exported=True)
+        environment["declarations"].append(actor)
+        edge = {"module": terminal}
+        environment["modules"].extend([{"module": facade, "imports": [edge]},
+                                       {"module": terminal, "imports": []}])
+        settings = catalog(import_policy=integrity.selected_import_policy(
+            [m["module"] for m in environment["modules"]], []))
+        owner = {"kind": "lean", "declaration": actor["name_text"], "application_module": facade}
+        settings["operations"][0].update(rule="rule.acceptance", definition=owner)
+
+        def errors():
+            return self.proposed(settings, environment)["integrity"]["violations"]
+
+        self.assertEqual(errors(), [])
+        owner["application_module"] = terminal
+        self.assertTrue(any("is not owned by" in message for message in errors()))
+        owner["application_module"] = facade
+        actor["exported"] = False
+        self.assertTrue(any("public runtime-phase" in message for message in errors()))
+        actor["exported"] = True
+        edge["import_all"] = True
+        self.assertTrue(any("unreviewed facade crossing" in message for message in errors()))
+        edge["import_all"] = False
+        environment["modules"][0]["imports"] = [{"module": facade}]
+        self.assertTrue(any("Zcash.Spec -> " + facade + " -> " + terminal in message for message in errors()))
+        settings["rules"][0]["spec"] = [actor["name_text"]]
+        self.assertTrue(any("spec:" + facade + "->Zcash.Runtime" in message for message in errors()))
+
+    def test_internal_circuit_contract_cannot_import_a_checker_directly(self):
+        environment = export()
+        module = "Zcash.Pools.Sprout.Circuit.JoinSplitNewSpec"
+        entries = [{"module": "Zcash.Pools.Sprout.Circuit." + name} for name in ("Projection", "LayoutProofs")]
+        environment["modules"].append({"module": module, "imports": entries})
+        settings = catalog(import_policy=integrity.selected_import_policy(["Zcash.Spec", module], []))
+        self.assertEqual(self.proposed(settings, environment)["integrity"]["violations"], [])
+        entries.append({"module": "Zcash.Validation.Historical.Exec"})
+        self.assertIn(f"unexpected circuit projection imports for {module}",
+                      self.proposed(settings, environment)["integrity"]["violations"])
+
+    def test_offline_sprout_externs_require_exact_isolated_compiler_reports(self):
+        from zpoon import contract_model
+
+        worker = "Zcash.Pools.Sprout.Circuit.HistoricalSetupMain"
+        prefix = f"_private.{worker}.0.Zcash.Pools.Sprout.Circuit.HistoricalSetup.Offline."
+        names = [prefix + "abiControls", prefix + "nativePair"]
+        current = contract_model(catalog(), ["Zcash.Spec", "Zcash.Proofs"], [worker], {},
+                                 {"checking": {"permitted_axioms": [], "runtime_partial_loops": []}})
+        document = {**catalog(), "configuration_inputs": current["configuration_inputs"]}
+
+        def extern(name):
+            row = declaration(name, "defn", constant("Bool"), body=constant("Bool.false"))
+            row.update(home_module=worker, visibility="private", exported=False, exposed_body=False, meta=False)
+            row["compiler"]["extern"] = True
+            row["integrity_violations"] = [{"code": "extern", "detail": name}]
+            return row
+
+        def evidence():
+            data = export()
+            data["modules"].append({"module": worker, "is_module": True, "imports": []})
+            for name in names:
+                row = extern(name)
+                data["declarations"].append(row)
+                data["integrity_violations"].append({"declaration": name, "violation": row["integrity_violations"][0]})
+            return data
+
+        def violations(environment):
+            return self.proposed(document, environment)["integrity"]["violations"]
+
+        selected = self.proposed(document, evidence())
+        self.assertEqual(selected["integrity"]["violations"], [])
+        self.assertIn("policy/offline-sprout-externs", selected["configuration"]["inputs"])
+
+        missing = f"missing approved offline Sprout extern: {names[1]}"
+        self.assertIn(missing, violations(export()))
+        changed = evidence()
+        changed["integrity_violations"].pop()
+        self.assertIn(missing, violations(changed))
+
+        changed = evidence()
+        changed["declarations"][-1]["home_module"] = "Zcash.Runtime.Other"
+        self.assertIn(missing, violations(changed))
+        changed = evidence()
+        changed["declarations"][-1]["compiler"]["implemented_by"] = "Zcash.Other.pair"
+        self.assertIn(missing, violations(changed))
+
+        changed = evidence()
+        renamed = extern(prefix + "differentPair")
+        changed["declarations"][-1] = renamed
+        changed["integrity_violations"][-1] = {
+            "declaration": renamed["name_text"], "violation": renamed["integrity_violations"][0]}
+        errors = violations(changed)
+        self.assertIn(missing, errors)
+        self.assertIn(f"declaration {prefix}differentPair: extern: {prefix}differentPair", errors)
+
+        changed = evidence()
+        changed["declarations"].append(extern(prefix + "extra"))
+        self.assertIn("unapproved offline Sprout extern declaration or compiler metadata: " + prefix + "extra",
+                      violations(changed))
+        changed = evidence()
+        changed["modules"] += [
+            {"module": "Zcash.Runtime.Validator", "imports": [{"module": "Zcash.Other"}]},
+            {"module": "Zcash.Other", "is_module": True,
+             "imports": [{"module": worker, "exported": False, "meta": True, "import_all": False}]},
+        ]
+        self.assertIn(f"offline Sprout extern worker must not be imported: Zcash.Other -> {worker}", violations(changed))
+
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "contract.json"
+            integrity.apply(path, selected)
+            self.assertTrue(integrity.consistency(document, path).ok)
+            document["configuration_inputs"] = {**document["configuration_inputs"], "policy/offline-sprout-externs": "0" * 64}
+            drift = integrity.consistency(document, path)
+            self.assertFalse(drift.ok)
+            self.assertTrue(any("configuration input policy/offline-sprout-externs" in delta for delta in drift.differences))
+            self.assertIn("offline Sprout extern policy lacks its exact approved source identities", violations(evidence()))
+
+    def test_offline_sprout_source_changes_cannot_be_self_approved(self):
+        from unittest.mock import patch
+        import zpoon
+
+        worker = "Zcash.Pools.Sprout.Circuit.HistoricalSetupMain"
+        lean = {"checking": {"permitted_axioms": [], "runtime_partial_loops": []}}
+        document = {**catalog(), "route_scope": {"routes": [{"id": "offline-setup"}]}}
+        live = zpoon.contract_model(document, [], [worker], {}, lean)["configuration_inputs"]
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            for name in live.keys() - {"policy/offline-sprout-externs"}:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((ROOT / name).read_bytes())
+            with patch.object(zpoon, "ROOT", root):
+                self.assertIn("policy/offline-sprout-externs",
+                              zpoon.contract_model(document, [], [worker], {}, lean)["configuration_inputs"])
+                for name in ("lean/Zcash/Pools/Sprout/Circuit/HistoricalSetupMain.lean",
+                             "tools/sapling-setup/lean_sprout.c", "tools/sapling-setup/build-sprout-certificate"):
+                    with self.subTest(path=name):
+                        path = root / name
+                        original = path.read_bytes()
+                        path.write_bytes(original + b"\n")
+                        with self.assertRaisesRegex(integrity.IntegrityError, "unapproved offline Sprout extern source " + name):
+                            zpoon.contract_model(document, [], [worker], {}, lean)
+                        path.write_bytes(original)
+
+                (root / "lean/lakefile.toml").write_text('name = "fixture"\n')
+                with self.assertRaisesRegex(integrity.IntegrityError, "exact sprout_setup_certificate Lake target"):
+                    zpoon.contract_model(document, [], [], {}, lean)
+                (root / "tools/sapling-setup/lean_sprout.c").unlink()
+                self.assertNotIn("policy/offline-sprout-externs",
+                                 zpoon.contract_model(catalog(), [], [], {}, lean)["configuration_inputs"])
+
     def test_registered_owner_is_checked_even_without_a_spec_suffix(self):
         environment = export()
         environment["declarations"][0]["home_module"] = "Zcash.Historical.Relation"
@@ -568,6 +723,112 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
 
     def test_concrete_worker_cannot_bypass_realization_for_proofs(self):
         self.check_proof_path("Zcash.Runtime.Pallas.Arithmetic", "Zcash.Validation.Historical.Pallas.Realization")
+
+    def test_worker_mixed_proof_ingress_binds_all_paths_and_semantic_uses(self):
+        from unittest.mock import patch
+
+        root = "Zcash.Runtime.Historical.BranchMain"
+        producer = "Zcash.Runtime.Historical.LocalStartup"
+        proof = "Zcash.Validation.Historical.LocalHeaderGenesisProofs"
+        # Even with an approved producer, the same nested proof reached
+        # privately, via a second path, or as a new body dependency is not
+        # covered by the original review.
+        call = declaration("Zcash.open", "defn", constant("Prop"), body=constant("True"))
+        call["home_module"] = producer
+        theorem = declaration("Zcash.startupSource", "thm", constant("Prop"))
+        theorem["home_module"] = proof
+        crossing = {"module": proof}
+        modules = [{"module": root, "imports": [{"module": producer}]},
+                   {"module": producer, "imports": [crossing]}, {"module": proof, "imports": []}]
+        env = {"modules": modules, "declarations": [call, theorem]}
+        policy = {"forbidden": []}
+        surface = integrity._mixed_proof_surfaces(env, integrity._module_graph(env))[root]
+        self.assertTrue(integrity.check_import_graph(env, policy))
+        with patch.dict(integrity._MIXED_PROOF_SURFACES, {root: integrity.digest(surface)}):
+            self.assertEqual(integrity.check_import_graph(env, policy), [])
+            for flag in ("meta", "import_all"):
+                crossing[flag] = True
+                self.assertTrue(integrity.check_import_graph(env, policy))
+                del crossing[flag]
+            modules[0]["imports"].append({"module": proof})
+            self.assertTrue(integrity.check_import_graph(env, policy))
+            modules[0]["imports"].pop()
+            call["dependencies"]["owned"].append(theorem["name_text"])
+            self.assertTrue(integrity.check_import_graph(env, policy))
+
+    def test_concrete_worker_orchard_recovery_only_admits_reviewed_proof_paths(self):
+        worker = "Zcash.Validation.Historical.LocalStateExec"
+        dispatch = "Zcash.Validation.Historical.LocalOrchardRecovery"
+        orchard = "Zcash.Pools.Orchard.Recovery."
+        sinsemilla = "Zcash.Primitives.Sinsemilla.Concrete"
+        proof = "Zcash.Pools.Orchard.NoteTree.CompressionProofs"
+        graph = {
+            worker: [dispatch], dispatch: [orchard + "V2"], orchard + "V2": [orchard + "LocalExec"],
+            orchard + "LocalExec": [orchard + "Local"], orchard + "Local": [orchard + "Commitment"],
+            orchard + "Commitment": [sinsemilla], sinsemilla: [proof], proof: [],
+        }
+        self.assertEqual(self.concrete_worker_import_violations(worker, graph), [])
+        graph[orchard + "Commitment"].append(proof)
+        self.assertIn(f"{worker} imports {proof} outside its concrete entry points",
+                      self.concrete_worker_import_violations(worker, graph))
+
+    def test_concrete_worker_transport_preserves_wire_proofs_not_evidence_imports(self):
+        runtime = "Zcash.Runtime.Historical."
+        worker, probe = runtime + "MixedBlockMain", runtime + "MixedBlockProbe"
+        transport = runtime + "JoinSplitProofs"
+        note_tree, sapling_tree = runtime + "NoteTree", runtime + "SaplingTree"
+        fields, arithmetic = "Zcash.Encoding.Fields.Proofs", "Zcash.Accounting.ArithmeticProofs"
+        proof = "Zcash.Block.Supported.Proofs"
+        child = proof + ".Internal"
+        graph = {
+            worker: [probe], probe: [transport, sapling_tree],
+            transport: [], sapling_tree: [note_tree, fields], note_tree: [fields],
+            fields: [arithmetic], arithmetic: [], proof: [], child: [],
+        }
+        self.assertEqual(self.concrete_worker_import_violations(worker, graph), [])
+        # An alternative private route to the same arithmetic proof is invalid
+        # even though its immediate Fields.Proofs importer has been approved.
+        graph[transport] = [fields, child]
+        errors = self.concrete_worker_import_violations(worker, graph)
+        for target in (fields, arithmetic, child):
+            self.assertIn(f"{worker} imports {target} outside its concrete entry points", errors)
+
+    def test_concrete_worker_sprout_path_accepts_hash_model_not_source_evidence(self):
+        circuit = "Zcash.Pools.Sprout.Circuit."
+        worker, encoding, packing = circuit + "PathExec", circuit + "NoteEncoding", circuit + "Packing"
+        model, proof = circuit + "HashModel", "Zcash.Primitives.Sha256.Proofs"
+        evidence = "Zcash.Validation.Historical.JoinSplitPlan.BytesProofs"
+        graph = {worker: [encoding], encoding: [model, packing], model: [proof], packing: [], proof: [], evidence: []}
+        self.assertEqual(self.concrete_worker_import_violations(worker, graph), [])
+        graph[packing] = [evidence]
+        self.assertIn(f"{worker} imports {evidence} outside its concrete entry points",
+                      self.concrete_worker_import_violations(worker, graph))
+
+    def test_concrete_worker_offline_setup_admits_certification_not_loader_fan_in(self):
+        circuit = "Zcash.Pools.Sprout.Circuit."
+        offline, certificate = circuit + "HistoricalSetupOffline", circuit + "HistoricalSetupCertificate"
+        loader = "Zcash.Validation.Historical.JoinSplitPlan.CertifiedCircuitLoader"
+        setup = circuit + "HistoricalSetup"
+        proof = "Zcash.Primitives.Sha256.Proofs"
+        for name in ("HistoricalSetupMain", "HistoricalSetupReference"):
+            worker = circuit + name
+            with self.subTest(worker=worker):
+                graph = {
+                    worker: [offline], offline: [loader], loader: [certificate],
+                    certificate: [setup], setup: [proof], proof: [],
+                }
+                self.assertEqual(self.concrete_worker_import_violations(worker, graph), [])
+                graph[loader].append(proof)
+                self.assertIn(f"{worker} imports {proof} outside its concrete entry points",
+                              self.concrete_worker_import_violations(worker, graph))
+
+    def concrete_worker_import_violations(self, worker, graph):
+        modules = [{
+            "module": origin,
+            "imports": [{"module": target, "exported": False, "meta": True} for target in targets],
+        } for origin, targets in graph.items()]
+        policy = integrity.selected_import_policy(list(graph), [worker])
+        return integrity.check_import_graph({"modules": modules}, {"forbidden": policy["forbidden"]})
 
     def test_grouphash_worker_cannot_bypass_the_byte_api_or_generator_ledger(self):
         for entry in ("GroupHash", "Generators"):
