@@ -245,15 +245,20 @@ See [command effects](historical-validation.md#typed-local-command-effects).
 
 `Zcash.Validator.Historical.MonetaryPublication` provides
 `install_monetary_observe` and `install_spool_denied_monetary_observe`.
-The former uses the exact winning replay and the following observation;
+The former uses the exact winning replay and the following observation.
+Its common ancestor must be at or after the certified cut. A pruning floor
+at that cut suffices, but a full unpruned book need not discard older ranks.
 `MonetaryInstalledAt.continueLocal_sameAssignments` keeps the openings when
 the caller proceeds. `conservation` is relative to the supplied cut;
 `absoluteBound` additionally requires nonnegative initial backing. The
 [monetary consumer](../examples/downstream/MonetaryPublication.lean) keeps
 that premise even when subsequent validation succeeds. It uses
 `Proofs.install_certified_monetary_bound` from `CertifiedMonetary` with the selected Sprout circuit, returned Action producer
-and concrete tree and nullifier operations. `ReplaySproutReturns` designates a
-raw assignment by published path and original call. Its knowledge law binds
+and concrete tree and nullifier operations. `ReplaySproutReturns` records
+the response of a fixed `SproutExtractionExperiment` at each fresh call on
+its own path and ordinals. The experiment is a security input, not a result
+of accepting a proof. Equal proof bytes on a sibling path do not justify
+copying its response. The separate knowledge law binds
 that same assignment to the certified R1CS and public ports when the local
 equation holds. `ReplaySproutKnowledge` alone establishes existence, not
 identity with a designated extractor output. The
@@ -640,7 +645,7 @@ uses the resulting assignment for the selected old slot. See the
   live membership or an actual earlier spend.
 
 The [active monetary client](../examples/downstream/ActiveSproutMonetary.lean)
-uses `ReplaySproutKnowledge.extract` with the returned local worker.
+uses `certifiedSproutExtract` on the actual local and streamed returns.
 It neither asks for a replacement native proof receipt nor reopens the
 retained cut. `publishNativeOpened` remains available for the native route.
 

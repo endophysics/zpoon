@@ -55,17 +55,26 @@ theorem CheckedPath.monetaryCut {sdk p root path primitives notes witnesses}
     (boundary : CutBoundary primitives path notes witnesses) : CertifiedCut Concrete primitives path notes witnesses :=
   CertifiedCut.ofRetained (checked.monetaryProofs genesis) saplingRoot Zcash.Primitives.Sinsemilla.initialRoot boundary
 
-/-- Operational selection enforces the declared minimum depth. Only its
-relationship to the private inventory cut is a premise. -/
-theorem InstalledAt.monetaryWithinCut {i j winner result base edges}
-    (installed : InstalledAt i j winner result) (incumbent : Suffix base edges i.book.current.active)
-    (floor : base.records.length ≤ i.book.limits.retainedFrom) :
-    i.book.current.active.records.length - (Selection.ticket i.book winner).ancestor ≤ edges.length := by
-  have depth := installed.greatest.2.1.2.1
+/-- Rewinding stays within the private inventory history exactly when the
+selected ancestor is at or after its cut. -/
+theorem monetaryWithinCut_iff {book : Selection.Book} {winner : Selection.Tip} {base edges}
+    (incumbent : Suffix base edges book.current.active) :
+    book.current.active.records.length - (Selection.ticket book winner).ancestor ≤ edges.length ↔
+      base.records.length ≤ Selection.cut book.current.active winner.path := by
   have len := congrArg List.length (LocalHistory.records_of_suffix incumbent)
   simp only [List.length_append, List.length_reverse] at len
-  change i.book.current.active.records.length - Selection.cut i.book.current.active winner.path ≤ edges.length
+  change book.current.active.records.length - Selection.cut book.current.active winner.path ≤ edges.length ↔ _
   omega
+
+/-- The configured retention floor is sufficient when it already protects
+the private inventory cut; a particular nomination may reach a later ancestor. -/
+theorem NominatedAt.monetaryAncestor {h i ticket winner} {base : Path}
+    (nomination : NominatedAt h i ticket winner)
+    (floor : base.records.length ≤ i.book.limits.retainedFrom) :
+    base.records.length ≤ Selection.cut i.book.current.active winner.path := by
+  have selected : winner ∈ Selection.eligible i.book :=
+    (Selection.choose_best (Selection.nomination nomination.chosen).1).1
+  exact floor.trans (Selection.eligible_iff.mp selected).2.2.1
 
 /-- Starting with the first secure Action successor, independently of
 whether the deployment schedules NU6.3 separately from configured NU7. -/
@@ -109,11 +118,11 @@ theorem InstalledAt.monetaryEra {i j winner result base primitives notes witness
     (cut : CertifiedCut Concrete primitives base notes witnesses)
     (incumbent : ExtractedSuffix Concrete primitives (cutAuthority notes witnesses subsequent)
       base (Inventory.initial notes) i.book.current.active priorEdges priorInventory)
-    (floor : base.records.length ≤ i.book.limits.retainedFrom)
+    (ancestor : base.records.length ≤ Selection.cut i.book.current.active winner.path)
     (secure : MonetaryEraFrom base.state.profile.consensus (base.state.height + 1)) :
     ∀ e, ReplayScope i.book (Selection.ticket i.book winner) chosen e → ActionEra e.result.prepared := by
   obtain ⟨common, fresh, rewind, suffix, _, seen⟩ := installed.fresh
-  have within := installed.monetaryWithinCut incumbent.history.suffix floor
+  have within := (monetaryWithinCut_iff (winner := winner) incumbent.history.suffix).2 ancestor
   have handlesCount : (Selection.handles i.book winner).length ≤ priorEdges.length := by
     change ((i.book.current.active.records.take
       (i.book.current.active.records.length - Selection.cut i.book.current.active winner.path)).map _).length ≤ _

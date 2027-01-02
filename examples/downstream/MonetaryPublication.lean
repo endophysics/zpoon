@@ -210,13 +210,14 @@ with incomplete report delivery. -/
 theorem installed_and_observed_bound {memory : Memory} {sdk root h i s ticket winner fallback native}
     {cut : ConcreteMonetaryBoundary fallback}
     (c : Zcash.Validation.Historical.JoinSplitPlan.CertifiedCircuit)
+    (experiment : SproutExtractionExperiment WorkerLocalExecution.interpretations c)
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
     (host : PublishHost memory s sdk root h i winner current.registry nomination.chosen)
     (finish : Finalize memory s h i (publicationCommand i winner))
     (previous : MonetaryHistory cut.toMonetaryBoundary i.provider.script native
       (Zcash.Validation.Historical.JoinSplitPlan.selectedCircuit c.artifact) i.book.current.active)
-    (floor : cut.base.records.length ≤ i.book.limits.retainedFrom)
-    (security : CertifiedMonetarySupply sdk c previous winner floor)
+    (commonBound : cut.base.records.length ≤ Selection.cut i.book.current.active winner.path)
+    (security : CertifiedMonetarySupply sdk c experiment previous winner commonBound)
     (backed : 0 ≤ openedLedgerDeficit cut.base.state cut.toMonetaryBoundary.initial cut.initialSprout) :
     At (do
       let publication ← install h ticket
@@ -232,7 +233,7 @@ theorem installed_and_observed_bound {memory : Memory} {sdk root h i s ticket wi
       openedAssetValue result.installed.state next.live next.liveSprout ≤
         scheduledTotal (sourceBlockSubsidy cut.base.state.profile.consensus) result.installed.state.height +
           storedNsmSeedCredit cut.base.state.profile.consensus result.installed.state.height) :=
-  install_certified_monetary_bound c current nomination host finish previous floor security backed
+  install_certified_monetary_bound c experiment current nomination host finish previous commonBound security backed
 
 /-- A late storage refusal retains the actual old holdings and *both*
 opening families. This does not assume the failing candidate had no
@@ -387,7 +388,6 @@ theorem divergent_winner_preserves_designated_sites
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
     (installed : InstalledAt i j winner result)
     (previous : MonetaryHistory boundary i.provider.script native circuit i.book.current.active)
-    (floor : boundary.base.records.length ≤ i.book.limits.retainedFrom)
     (security : MonetarySupply sdk previous winner)
     (keptModel : Suffix boundary.base (prefixEdge :: prefixTail) common)
     (oldModel : Suffix common (oldEdge :: oldTail) i.book.current.active)
@@ -425,13 +425,20 @@ theorem divergent_winner_preserves_designated_sites
       c.call.edge = newEdge ∧ c.call.edge.source.raw ≠ oldEdge.source.raw ∧
       ∃ member : ReplayScope i.book (Selection.ticket i.book winner) chosen c.call.edge,
         c.assignment = ((security selected money.installed money.replay).sproutExtract c.call member).assignment := by
-  obtain ⟨chosen, next, money⟩ := installed.monetary current previous floor security
+  have strictly : boundary.base.records.length < common.records.length := by
+    have length := keptModel.sproutLength
+    simp only [List.length_reverse, List.length_cons] at length
+    omega
+  have selectedCut := nomination.cut.symm.trans ancestor
+  have atOrAfter : boundary.base.records.length ≤ Selection.cut i.book.current.active winner.path :=
+    selectedCut.symm ▸ strictly.le
+  obtain ⟨chosen, next, money⟩ := installed.monetary current previous atOrAfter security
   obtain ⟨selected, actual, prior, removed, added, replay, keeps, rewound, priorEdges, oldEdges, newEdges, sources,
     _, openings, families, _, designated⟩ := kept_prefix_and_fresh_sites money
   have reversed := congrArg List.reverse oldModel.sproutChronology
   simp only [List.reverse_reverse, List.reverse_append] at reversed
   have handleList : handles i.book winner = (oldEdge :: oldTail).reverse.map (handle i.generation) := by
-    simp only [handles, nomination.cut.symm.trans ancestor, reversed, List.length_append,
+    simp only [handles, selectedCut, reversed, List.length_append,
       Nat.add_sub_cancel, List.take_left, Index.generation]
   have restored : rewind i.generation i.book.current.active (handles i.book winner) = .ok common := by
     simpa only [handleList] using oldModel.restore_all i.generation
@@ -444,10 +451,8 @@ theorem divergent_winner_preserves_designated_sites
   have model : Suffix common (newEdge :: newTail) chosen.book.current.active := by rw [money.book]; exact newModel
   have sameAdded := List.append_cancel_left (replay.new.sproutChronology.symm.trans model.sproutChronology)
   subst added
-  have between := keptModel.sproutLength
-  have strictly : boundary.base.records.length < common.records.length := by
-    simp only [List.length_reverse, List.length_cons] at between
-    omega
+  have within : boundary.base.records.reverse.length ≤ common.records.reverse.length := by
+    simpa only [List.length_reverse] using strictly.le
   have oldLength := oldModel.sproutLength
   obtain ⟨_, _, _, _, atBase, baseHistory⟩ := previous.sprout.at_length
     (n := boundary.base.records.reverse.length) (Nat.le_refl _) (by omega)
@@ -491,7 +496,7 @@ theorem divergent_winner_preserves_designated_sites
   have oldPrefix := (replay.sharedAt prefixAt).1
   have newPrefix := (replay.sharedAt prefixAt).2
   have assigned := keeps.same _ _ scope original
-  have freshScope : previous.sproutContext.start ≤ common.records.reverse.length := scope.trans (by omega)
+  have freshScope : previous.sproutContext.start ≤ common.records.reverse.length := scope.trans within
   have assignedFresh := designated _ _ (Nat.le_refl _) freshScope newRow
   have freshEdge := Option.some.inj
     ((next.sproutContext.assignments _ _ (keeps.start.symm ▸ freshScope) newRow).call.edgeAt.symm.trans freshAt)
@@ -501,6 +506,46 @@ theorem divergent_winner_preserves_designated_sites
   · exact Option.some.inj ((previous.sproutContext.assignments _ _ _ _).call.edgeAt.symm.trans oldPrefix)
   · exact Option.some.inj ((next.sproutContext.assignments _ _ _ _).call.edgeAt.symm.trans newPrefix)
   · simpa only [freshEdge] using diverges.symm
+
+/-- With pruning disabled, an actual winning extension can start its monetary
+history at a positive cut: replay keeps the entire incumbent, even though
+the operational retention floor does not certify that fact. -/
+theorem unpruned_extension_at_monetary_cut
+    {memory sdk root h i j s winner result boundary native circuit} {first : Edge} {rest : List Edge}
+    (current : LiveAt memory sdk root h i s) (installed : InstalledAt i j winner result)
+    (previous : MonetaryHistory boundary i.provider.script native circuit i.book.current.active)
+    (unpruned : i.book.limits.retainedFrom = 0)
+    (atTip : boundary.base = i.book.current.active) (positive : 0 < boundary.base.records.length)
+    (extension : Suffix i.book.current.active (first :: rest) winner.path)
+    (security : MonetarySupply sdk previous winner) :
+    ¬ boundary.base.records.length ≤ i.book.limits.retainedFrom ∧
+      ∃ chosen next, MonetaryInstalledAt (j := j) (chosen := chosen) (result := result) security next := by
+  have length := extension.sproutLength
+  simp only [List.length_reverse] at length
+  have all : i.book.current.active.records.length ≤ Selection.cut i.book.current.active winner.path := by
+    refine Selection.cut_greatest _ _ _ (Nat.le_refl _) (by omega) ?_
+    have activeLength : (i.book.current.active.records.reverse.map Edge.source).length =
+        i.book.current.active.records.length := by simp
+    simp only [Selection.originals, extension.sproutChronology, List.map_append, ← activeLength,
+      List.take_length, List.take_left]
+  exact ⟨by omega, installed.monetary current previous (atTip.symm ▸ all) security⟩
+
+/-- An installation can succeed with its ancestor just one record before the
+private inventory cut. Its required rewind exceeds the certified monetary
+suffix, so this history cannot justify monetary replay; no consensus rule
+has been violated. -/
+theorem ancestor_before_monetary_cut
+    {h i j ticket winner result boundary native circuit}
+    (nomination : NominatedAt h i ticket winner) (installed : InstalledAt i j winner result)
+    (previous : MonetaryHistory boundary i.provider.script native circuit i.book.current.active)
+    (before : ticket.commonHeight + 1 = boundary.base.records.length) :
+    Selection.nominate i.book = .ok winner ∧ result.committed = true ∧
+      ¬ i.book.current.active.records.length - (Selection.ticket i.book winner).ancestor ≤ previous.edges.length := by
+  refine ⟨nomination.chosen, installed.committed, ?_⟩
+  intro within
+  have ancestor := (monetaryWithinCut_iff (winner := winner) previous.source.history.suffix).1 within
+  rw [← nomination.cut] at ancestor
+  omega
 
 /-- A local Action opening cannot be moved to another transaction. Matching
 bytes, public rows and balances would not establish the ordinal equality. -/

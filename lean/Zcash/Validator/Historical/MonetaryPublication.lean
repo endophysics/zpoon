@@ -227,7 +227,7 @@ occurrence. No new execution or monetary history is supplied by the caller. -/
 theorem InstalledAt.monetary {memory sdk root h i j s winner result boundary native circuit}
     (installed : InstalledAt i j winner result) (current : LiveAt memory sdk root h i s)
     (previous : MonetaryHistory boundary i.provider.script native circuit i.book.current.active)
-    (floor : boundary.base.records.length ≤ i.book.limits.retainedFrom)
+    (ancestor : boundary.base.records.length ≤ Selection.cut i.book.current.active winner.path)
     (supply : MonetarySupply sdk previous winner) :
     ∃ chosen next, MonetaryInstalledAt (j := j) (chosen := chosen) (result := result) supply next := by
   obtain ⟨selected⟩ := current.selection
@@ -239,8 +239,8 @@ theorem InstalledAt.monetary {memory sdk root h i j s winner result boundary nat
   have genesis := current.registry.monetaryGenesis boundary.certified previous.source.history.suffix
   have contenders (tip : Selection.Tip) (mem : tip ∈ Selection.eligible i.book) :=
     (current.registry.tips tip (List.mem_filter.mp mem).1).monetaryProofs genesis
-  have within := installed.monetaryWithinCut previous.source.history.suffix floor
-  have domain := installed.monetaryEra book boundary.certified previous.source floor boundary.secure
+  have within := (monetaryWithinCut_iff (winner := winner) previous.source.history.suffix).2 ancestor
+  have domain := installed.monetaryEra book boundary.certified previous.source ancestor boundary.secure
   have residual (e : Edge) (mem : ReplayScope i.book (Selection.ticket i.book winner) chosen e) :
       ReplayEdgeSecurity boundary.certified previous.source (Selection.ticket i.book winner) chosen
         (FullLocalReplay.extractionChoice security.extract) e :=
@@ -292,7 +292,7 @@ theorem install_monetary_observe {memory sdk root h i s ticket winner boundary n
     (host : PublishHost memory s sdk root h i winner current.registry nomination.chosen)
     (finish : Finalize memory s h i (publicationCommand i winner))
     (previous : MonetaryHistory boundary i.provider.script native circuit i.book.current.active)
-    (floor : boundary.base.records.length ≤ i.book.limits.retainedFrom)
+    (ancestor : boundary.base.records.length ≤ Selection.cut i.book.current.active winner.path)
     (supply : MonetarySupply sdk previous winner) :
     At (do
       let publication ← install h ticket
@@ -302,7 +302,7 @@ theorem install_monetary_observe {memory sdk root h i s ticket winner boundary n
       MonetaryInstalledAt (j := j) (chosen := chosen) (result := result) supply next) := by
   apply (install_complete current nomination host finish).bind
   rintro _ u ⟨result, j, rfl, live, installed, _, _⟩
-  obtain ⟨chosen, next, money⟩ := installed.monetary current previous floor supply
+  obtain ⟨chosen, next, money⟩ := installed.monetary current previous ancestor supply
   apply (observe_complete live).bind
   rintro _ _ ⟨rfl, after⟩
   exact At.pure ⟨result, j, chosen, next, by rw [installed.observation], after, money⟩

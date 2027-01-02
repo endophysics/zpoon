@@ -196,20 +196,35 @@ def DesignatedSproutKnowledge (c : CertifiedCircuit) (row : ProofCall) (a : Assi
   SproutProofEquation c.key (groth16Scalars row.input.packed) row.input.proof →
   a.publicInputs = 1 :: groth16Scalars row.input.packed ∧ Satisfied c.artifact.system a
 
-structure CertifiedSproutReturn (c : CertifiedCircuit) (row : ProofCall) where
-  assignment : Assignment
-  knowledge : DesignatedSproutKnowledge c row assignment
+/-- The modeled producer/extractor run for this certified setup is fixed
+outside the replay evidence. Its query includes the ticket, exact path,
+both original ordinals and the full scheduled call (including the original
+source buffer and proof input). `none` records no successful response.
+The trace alone asserts neither verifier acceptance nor satisfaction. -/
+structure SproutExtractionExperiment (p : Interpreters) (c : CertifiedCircuit) where
+  response : (key : Selection.Ticket) → (path : Path) → (i j : Nat) →
+    SproutProofAt p.blake path i j → Option Assignment
 
-theorem CertifiedSproutReturn.toKnowledge {c row} (ret : CertifiedSproutReturn c row) :
-    row.Knowledge c.key c.artifact :=
+/-- A successful response of the fixed experiment and conditional circuit
+knowledge are separate obligations at the very same call. -/
+structure CertifiedSproutReturn {p : Interpreters} {c : CertifiedCircuit}
+    (experiment : SproutExtractionExperiment p c) (key : Selection.Ticket) {path : Path} {i j : Nat}
+    (call : SproutProofAt p.blake path i j) where
+  assignment : Assignment
+  returned : experiment.response key path i j call = some assignment
+  knowledge : DesignatedSproutKnowledge c call.row assignment
+
+theorem CertifiedSproutReturn.toKnowledge {p : Interpreters} {c : CertifiedCircuit}
+    {experiment : SproutExtractionExperiment p c} {key path i j} {call : SproutProofAt p.blake path i j}
+    (ret : CertifiedSproutReturn experiment key call) : call.row.Knowledge c.key c.artifact :=
   fun association eq => ⟨ret.assignment, ret.knowledge association eq⟩
 
-/-- Equal statements do not identify two returns: the published path, both
-ordinals and the original call index the data. Inherited calls stay out. -/
+/-- Supply evidence only for fresh calls. Replay membership is not a query
+key and cannot change the response of the fixed experiment. -/
 abbrev ReplaySproutReturns (p : Interpreters) (c : CertifiedCircuit) (book : Selection.Book) (key : Selection.Ticket)
-    (chosen : Selection.Result) :=
+    (chosen : Selection.Result) (experiment : SproutExtractionExperiment p c) :=
   ∀ {i j} (call : SproutProofAt p.blake chosen.book.current.active i j),
-    ReplayScope book key chosen call.edge → CertifiedSproutReturn c call.row
+    ReplayScope book key chosen call.edge → CertifiedSproutReturn experiment key call
 
 /-- Preserve the assignment component when adapting a knowledge certificate
 at a particular returned call to the circuit's semantic projection. -/
@@ -222,7 +237,7 @@ def designatedSproutExtract {circuit : CircuitModel} {row : ProofCall}
 /-- Use the very assignment designated at this occurrence. The selected
 circuit and packing lemmas discharge correspondence, not extraction. -/
 def certifiedSproutExtract {p : Interpreters} {book key chosen} (c : CertifiedCircuit)
-    (returns : ReplaySproutReturns p c book key chosen)
+    {experiment : SproutExtractionExperiment p c} (returns : ReplaySproutReturns p c book key chosen experiment)
     {i j} (call : SproutProofAt p.blake chosen.book.current.active i j)
     (member : ReplayScope book key chosen call.edge) : SproutExtractionReturn (selectedCircuit c.artifact) call.row :=
   designatedSproutExtract (circuit := selectedCircuit c.artifact) (row := call.row)

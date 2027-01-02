@@ -127,12 +127,13 @@ def CertifiedMonetaryOpenings.fullLocal {fallback keys e}
 is derived from the cut and installation. The origin laws apply to the
 single selected family. -/
 structure CertifiedMonetarySecurity {i : Index} {fallback cut native} (c : CertifiedCircuit)
+    (experiment : SproutExtractionExperiment Concrete c)
     (previous : MonetaryHistory (@ConcreteMonetaryBoundary.toMonetaryBoundary fallback cut) i.provider.script native
       (JoinSplitPlan.selectedCircuit c.artifact) i.book.current.active)
     (winner : Selection.Tip) (chosen : Selection.Result) (keys : SaplingGroth16.Keys)
     (era : ∀ e, ReplayScope i.book (Selection.ticket i.book winner) chosen e → ActionEra e.result.prepared) where
   openings : ∀ e, ReplayScope i.book (Selection.ticket i.book winner) chosen e → CertifiedMonetaryOpenings fallback keys e
-  returns : ReplaySproutReturns Concrete c i.book (Selection.ticket i.book winner) chosen
+  returns : ReplaySproutReturns Concrete c i.book (Selection.ticket i.book winner) chosen experiment
   origin : ∀ {e} (_member : ReplayScope i.book (Selection.ticket i.book winner) chosen e)
     {parent edges current}
     (retained : ExtractedSuffix Concrete (Nullifier.primitives fallback) cut.toMonetaryBoundary.authority
@@ -152,8 +153,8 @@ structure CertifiedMonetarySecurity {i : Index} {fallback cut native} (c : Certi
       route.extract call member = certifiedSproutExtract (p := Concrete) c returns call member) →
     ReturnedSproutSecurity previous.sproutContext route cut.base cut.initialSprout cut.cutOpenings
 
-noncomputable def CertifiedMonetarySecurity.toMonetarySecurity {i fallback cut native c previous winner chosen keys era}
-    (h : @CertifiedMonetarySecurity i fallback cut native c previous winner chosen keys era) :
+noncomputable def CertifiedMonetarySecurity.toMonetarySecurity {i fallback cut native c experiment previous winner chosen keys era}
+    (h : @CertifiedMonetarySecurity i fallback cut native c experiment previous winner chosen keys era) :
     MonetarySecurity previous winner chosen keys where
   extract e member := (h.openings e member).fullLocal (era e member)
   origin := by
@@ -169,20 +170,21 @@ private theorem replayBook {i j winner chosen} (reached : MonetaryReplayAt i j w
   exact book
 
 /-- Supply only the setup-indexed knowledge and producer/origin laws for the
-actual typed replay. The secure-cut era and local proof equation are read
-from the same installed result used by the monetary theorem. -/
+actual typed replay. Fix the extraction experiment before quantifying over
+the installed result. Require only that the selected common ancestor belongs
+to the certified interval, not that older histories have been pruned. -/
 abbrev CertifiedMonetarySupply (sdk : Deployment) {i : Index} {fallback} {cut : ConcreteMonetaryBoundary fallback} {native}
-    (c : CertifiedCircuit)
+    (c : CertifiedCircuit) (experiment : SproutExtractionExperiment Concrete c)
     (previous : MonetaryHistory cut.toMonetaryBoundary i.provider.script native (JoinSplitPlan.selectedCircuit c.artifact)
       i.book.current.active) (winner : Selection.Tip)
-    (floor : cut.base.records.length ≤ i.book.limits.retainedFrom) :=
+    (commonBound : cut.base.records.length ≤ Selection.cut i.book.current.active winner.path) :=
   ∀ (selected : LocalSource.StartupSelection sdk i.provider) {j result chosen}
     (installed : InstalledAt i j winner result) (reached : MonetaryReplayAt i j winner chosen),
-    let era := installed.monetaryEra (replayBook reached) cut.certified previous.source floor cut.secure
-    CertifiedMonetarySecurity c previous winner chosen selected.saplingKey era
+    let era := installed.monetaryEra (replayBook reached) cut.certified previous.source commonBound cut.secure
+    CertifiedMonetarySecurity c experiment previous winner chosen selected.saplingKey era
 
-noncomputable def CertifiedMonetarySupply.toMonetarySupply {sdk i fallback cut native c previous winner floor}
-    (security : @CertifiedMonetarySupply sdk i fallback cut native c previous winner floor) :
+noncomputable def CertifiedMonetarySupply.toMonetarySupply {sdk i fallback cut native c experiment previous winner commonBound}
+    (security : @CertifiedMonetarySupply sdk i fallback cut native c experiment previous winner commonBound) :
     MonetarySupply sdk previous winner :=
   fun selected {_ _ _} installed reached => (security selected installed reached).toMonetarySecurity
 
@@ -192,13 +194,14 @@ are independent of any post-publication delivery failure. -/
 theorem install_certified_monetary_bound {memory : Memory} {sdk root h i s ticket winner fallback native}
     {cut : ConcreteMonetaryBoundary fallback}
     (c : Zcash.Validation.Historical.JoinSplitPlan.CertifiedCircuit)
+    (experiment : SproutExtractionExperiment Concrete c)
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
     (host : PublishHost memory s sdk root h i winner current.registry nomination.chosen)
     (finish : Finalize memory s h i (publicationCommand i winner))
     (previous : MonetaryHistory cut.toMonetaryBoundary i.provider.script native
       (Zcash.Validation.Historical.JoinSplitPlan.selectedCircuit c.artifact) i.book.current.active)
-    (floor : cut.base.records.length ≤ i.book.limits.retainedFrom)
-    (security : CertifiedMonetarySupply sdk c previous winner floor)
+    (commonBound : cut.base.records.length ≤ Selection.cut i.book.current.active winner.path)
+    (security : CertifiedMonetarySupply sdk c experiment previous winner commonBound)
     (backed : 0 ≤ openedLedgerDeficit cut.base.state cut.toMonetaryBoundary.initial cut.initialSprout) :
     At (do
       let publication ← install h ticket
@@ -214,7 +217,7 @@ theorem install_certified_monetary_bound {memory : Memory} {sdk root h i s ticke
       openedAssetValue result.installed.state next.live next.liveSprout ≤
         scheduledTotal (sourceBlockSubsidy cut.base.state.profile.consensus) result.installed.state.height +
           storedNsmSeedCredit cut.base.state.profile.consensus result.installed.state.height) := by
-  refine (install_monetary_observe current nomination host finish previous floor security.toMonetarySupply).weaken ?_
+  refine (install_monetary_observe current nomination host finish previous commonBound security.toMonetarySupply).weaken ?_
   rintro _ _ ⟨result, j, chosen, next, out, live, monetary⟩
   exact ⟨result, j, chosen, next, out, live, monetary, monetary.incomplete_observed, monetary.conservation,
     monetary.absoluteBound backed⟩
