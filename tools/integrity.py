@@ -34,7 +34,8 @@ else:
 
 
 CONTRACT_SCHEMA = "zpoon.integrity.contract.v1"
-_STORAGE_SCHEMA = "zpoon.integrity.contract.compact.v1"
+_STORAGE_V1 = "zpoon.integrity.contract.compact.v1"
+_STORAGE_SCHEMA = "zpoon.integrity.contract.compact.v2"
 LEAN_EXPORT_SCHEMA = "zpoon.integrity.lean-export.v1"
 
 # Primitive operation interfaces must remain below validation composition. These
@@ -1636,7 +1637,13 @@ def differences(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
     return result
 
 
-def _pack_policy(rules: list[dict]) -> dict:
+def _compact_index(index: Any, table: list, label: str, used: int | None = None) -> int:
+    if type(index) is not int or not 0 <= index < len(table) or (used is not None and index > used):
+        raise IntegrityError(f"invalid compact {label} index")
+    return index
+
+
+def _pack_policy(rules: list[dict], *, shared: bool) -> dict:
     """Factor only reversible rule IDs. Never infer edges from the current module inventory."""
     groups = {"layer": {}, "spec": {}}
     explicit = []
@@ -1647,26 +1654,49 @@ def _pack_policy(rules: list[dict]) -> dict:
             groups[kind].setdefault(source, []).append(target)
         else:
             explicit.append(rule)
-    return {**groups, "explicit": explicit}
+    if not shared:
+        return {**groups, "explicit": explicit}
+    # Many sources forbid precisely the same ordered set of targets.
+    indices = {}
+    for sources in groups.values():
+        for source, targets in sources.items():
+            sources[source] = indices.setdefault(tuple(targets), len(indices))
+    return {**groups, "targets": [list(key) for key in indices], "explicit": explicit}
 
 
-def _unpack_policy(packed: dict) -> dict:
-    if not isinstance(packed, dict) or packed.keys() != {"layer", "spec", "explicit"}:
+def _unpack_policy(packed: dict, *, shared: bool) -> dict:
+    keys = {"layer", "spec", "explicit", "targets"} if shared else {"layer", "spec", "explicit"}
+    if not isinstance(packed, dict) or packed.keys() != keys:
         raise IntegrityError("malformed compact import policy")
+    table = packed.get("targets", [])
+    if not isinstance(table, list):
+        raise IntegrityError("malformed compact import target table")
     rules = _normalise_import_policy({"import_policy": {"forbidden": packed["explicit"]}})["forbidden"]
     for kind in ("layer", "spec"):
         if not isinstance(packed[kind], dict):
             raise IntegrityError(f"malformed compact {kind} groups")
-        for source, targets in packed[kind].items():
+        for source, value in packed[kind].items():
+            targets = table[_compact_index(value, table, "target list")] if shared else value
             if not source or not isinstance(targets, list) or not targets:
                 raise IntegrityError(f"malformed compact {kind} targets")
             for target in targets:
                 _required_string(target, f"compact {kind} target")
                 rules.append({"id": f"{kind}:{source}->{target}", "from_prefix": source, "to_prefix": target})
     rules.sort(key=lambda row: row["id"])
-    if any(a["id"] == b["id"] for a, b in pairwise(rules)) or _pack_policy(rules) != packed:
+    if any(a["id"] == b["id"] for a, b in pairwise(rules)) or _pack_policy(rules, shared=shared) != packed:
         raise IntegrityError("duplicate or noncanonical compact import policy")
     return {"forbidden": rules}
+
+
+def _definition_rows(declarations: list[dict], rows: list):
+    # Both inventories are sorted by declaration name. Only these kinds carry bodies.
+    if not isinstance(rows, list):
+        raise IntegrityError("malformed compact definition table")
+    owners = (d for d in declarations if d.get("kind") in ("defn", "opaque"))
+    for owner, row in zip_longest(owners, rows):
+        if owner is None or row is None:
+            raise IntegrityError("definition binding length differs")
+        yield owner, row
 
 
 def _pack_contract(contract: Mapping[str, Any]) -> dict:
@@ -1676,6 +1706,7 @@ def _pack_contract(contract: Mapping[str, Any]) -> dict:
     if len(names) != len(declarations):
         raise IntegrityError("declaration binding length differs")
     indices: dict[bytes, int] = {}
+    modules: dict[str, int] = {}
     metadata = []
     rows = []
     for name, declaration in zip(names, declarations, strict=True):
@@ -1683,48 +1714,79 @@ def _pack_contract(contract: Mapping[str, Any]) -> dict:
         if fields.pop("name_text") != name:
             raise IntegrityError("declaration binding order differs")
         type_digest = fields.pop("type_digest")
+        home = _required_string(fields.pop("home_module"), "declaration home module")
         index = indices.setdefault(canonical_json(fields), len(metadata))
         if index == len(metadata):
             metadata.append(fields)
-        rows.append([index, type_digest])
-    return {**contract, "schema": _STORAGE_SCHEMA, "declarations": {"metadata": metadata, "rows": rows},
-            "import_policy": _pack_policy(contract["import_policy"]["forbidden"])}
+        rows.append([index, modules.setdefault(home, len(modules)), type_digest])
+
+    definitions = []
+    for owner, row in _definition_rows(declarations, contract["definitions"]):
+        if (not isinstance(row, dict) or row.keys() != {"name", "kind", "local_digest", "semantic_digest"}
+                or row["name"] != owner["name_text"] or row["kind"] != owner["kind"]):
+            raise IntegrityError("definition binding differs")
+        definitions.append([row["local_digest"], row["semantic_digest"]])
+    return {**contract, "schema": _STORAGE_SCHEMA, "definitions": definitions,
+            "declarations": {"modules": list(modules), "metadata": metadata, "rows": rows},
+            "import_policy": _pack_policy(contract["import_policy"]["forbidden"], shared=True)}
 
 
 def _unpack_contract(stored: dict) -> dict:
+    shared = stored["schema"] == _STORAGE_SCHEMA
     table = stored.get("declarations")
     binding = stored.get("binding")
-    if not isinstance(table, dict) or table.keys() != {"metadata", "rows"} or not isinstance(binding, dict):
+    keys = {"modules", "metadata", "rows"} if shared else {"metadata", "rows"}
+    if not isinstance(table, dict) or table.keys() != keys or not isinstance(binding, dict):
         raise IntegrityError("malformed compact declaration table")
     names, metadata, rows = binding.get("declarations"), table["metadata"], table["rows"]
     if not all(isinstance(part, list) for part in (names, metadata, rows)) or len(names) != len(rows):
         raise IntegrityError("malformed compact declaration inventory")
+    modules = table.get("modules", [])
+    if (not isinstance(modules, list) or not all(isinstance(m, str) and m for m in modules)
+            or len(set(modules)) != len(modules)):
+        raise IntegrityError("malformed compact module table")
     for fields in metadata:
         if (not isinstance(fields, dict) or "name_text" in fields or "type_digest" in fields
+                or (shared and "home_module" in fields)
                 or not isinstance(fields.get("compiler"), dict) or not isinstance(fields.get("axioms"), list)):
             raise IntegrityError("malformed compact declaration metadata")
     if len({canonical_json(fields) for fields in metadata}) != len(metadata):
         raise IntegrityError("duplicate compact declaration metadata")
 
     declarations = []
-    used = 0
+    used = modules_used = 0
+    width = 3 if shared else 2
     for name, row in zip(names, rows, strict=True):
-        if not isinstance(row, list) or len(row) != 2:
+        if not isinstance(row, list) or len(row) != width:
             raise IntegrityError("malformed compact declaration row")
-        index, type_digest = row
-        if type(index) is not int or not 0 <= index < len(metadata) or index > used:
-            raise IntegrityError("invalid compact declaration metadata index")
+        index = _compact_index(row[0], metadata, "declaration metadata", used)
         if index == used:
             used += 1
         fields = metadata[index]
         # Sharing is on disk only: a consumer editing one row must not change another.
-        declarations.append({**fields, "name_text": _required_string(name, "declaration name"),
-                             "type_digest": _required_string(type_digest, "declaration type digest"),
-                             "compiler": fields["compiler"].copy(), "axioms": fields["axioms"].copy()})
-    if used != len(metadata):
-        raise IntegrityError("unused compact declaration metadata")
-    return {**stored, "schema": CONTRACT_SCHEMA, "declarations": declarations,
-            "import_policy": _unpack_policy(stored.get("import_policy"))}
+        declaration = {**fields, "name_text": _required_string(name, "declaration name"),
+                       "type_digest": _required_string(row[-1], "declaration type digest"),
+                       "compiler": fields["compiler"].copy(), "axioms": fields["axioms"].copy()}
+        if shared:
+            home = _compact_index(row[1], modules, "module", modules_used)
+            if home == modules_used:
+                modules_used += 1
+            declaration["home_module"] = modules[home]
+        declarations.append(declaration)
+    if used != len(metadata) or modules_used != len(modules):
+        raise IntegrityError("unused compact declaration metadata or module")
+    result = {**stored, "schema": CONTRACT_SCHEMA, "declarations": declarations,
+              "import_policy": _unpack_policy(stored.get("import_policy"), shared=shared)}
+    if shared:
+        definitions = []
+        for owner, row in _definition_rows(declarations, stored.get("definitions")):
+            if not isinstance(row, list) or len(row) != 2:
+                raise IntegrityError("malformed compact definition row")
+            definitions.append({"name": owner["name_text"], "kind": owner["kind"],
+                                "local_digest": _required_string(row[0], "local digest"),
+                                "semantic_digest": _required_string(row[1], "semantic digest")})
+        result["definitions"] = definitions
+    return result
 
 
 def read_contract(path: Path) -> dict[str, Any]:
@@ -1735,7 +1797,7 @@ def read_contract(path: Path) -> dict[str, Any]:
         raise IntegrityError(f"cannot read contract {path}: {error}") from error
     if not isinstance(value, dict):
         raise IntegrityError(f"contract {path} must be an object")
-    if value.get("schema") == _STORAGE_SCHEMA:
+    if value.get("schema") in (_STORAGE_V1, _STORAGE_SCHEMA):
         value = _unpack_contract(value)
     if value.get("schema") != CONTRACT_SCHEMA:
         raise IntegrityError(f"contract {path} has unsupported schema {value.get('schema')!r}")

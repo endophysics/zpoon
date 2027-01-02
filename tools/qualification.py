@@ -370,6 +370,7 @@ MANDATORY_CASES = {
     },
     "contract_integrity_regressions.py": {
         'ElaboratedIntegrityContractRegression.test_compact_selection_preserves_semantics_and_independent_rows',
+        'ElaboratedIntegrityContractRegression.test_archived_compact_contract_migrates_without_changing_identity',
         'ElaboratedIntegrityContractRegression.test_compact_selection_rejects_ambiguous_or_unbound_metadata',
         'ElaboratedIntegrityContractRegression.test_compact_selection_authenticates_metadata_and_exact_import_edges',
         'ElaboratedIntegrityContractRegression.test_definition_body_change_changes_transitive_semantic_digest',

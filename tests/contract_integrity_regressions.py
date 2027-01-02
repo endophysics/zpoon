@@ -288,7 +288,10 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
     def test_compact_selection_preserves_semantics_and_independent_rows(self):
         environment = export()
         environment["declarations"].append(declaration("Zcash.Proofs.another", "thm", constant("True")))
-        environment["declarations"][-1]["home_module"] = "Zcash.Proofs"
+        environment["declarations"][-1]["home_module"] = "Zcash.Other"
+        environment["modules"].append({"module": "Zcash.Other", "imports": []})
+        environment["declarations"].append(declaration("Zcash.Spec.hidden", "opaque", constant("Prop"),
+                                                       body=constant("False")))
         policy = integrity.selected_import_policy(["Zcash.Spec", "Zcash.Proofs", "Zcash.Exec"], [])
         policy["forbidden"].append({"id": "layer:custom", "from_prefix": "A", "to_prefix": "B"})
         document = catalog(import_policy=policy)
@@ -313,19 +316,41 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
             self.assertFalse(second["compiler"]["unsafe"])
             self.assertEqual(second["axioms"], [])
 
+    def test_archived_compact_contract_migrates_without_changing_identity(self):
+        policy = {"forbidden": [{"id": "layer:A->B", "from_prefix": "A", "to_prefix": "B"}]}
+        candidate = self.proposed(catalog(import_policy=policy), export())
+        metadata = [{k: v for k, v in row.items() if k not in ("name_text", "type_digest")}
+                    for row in candidate["declarations"]]
+        rows = [[i, row["type_digest"]] for i, row in enumerate(candidate["declarations"])]
+        archive = {**candidate, "schema": "zpoon.integrity.contract.compact.v1",
+                   "declarations": {"metadata": metadata, "rows": rows},
+                   "import_policy": {"layer": {"A": ["B"]}, "spec": {}, "explicit": []}}
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "contract.json"
+            path.write_bytes(integrity.canonical_json(archive))
+            decoded = integrity.read_contract(path)
+            self.assertEqual(decoded, candidate)
+            integrity.apply(path, decoded)
+            self.assertEqual(integrity.read_contract(path), candidate)
+
     def test_compact_selection_rejects_ambiguous_or_unbound_metadata(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "contract.json"
             integrity.apply(path, self.proposed(catalog(), export()))
             original = path.read_bytes()
-            for bad in (-1, False, 0.0, 2):
-                value = json.loads(original)
-                value["declarations"]["rows"][0][0] = bad
-                path.write_bytes(integrity.canonical_json(value))
-                with self.subTest(index=bad), self.assertRaisesRegex(integrity.IntegrityError, "metadata index"):
-                    integrity.read_contract(path)
+            for column, label in enumerate(("metadata", "module")):
+                for bad in (-1, False, 0.0, 1, 2):
+                    value = json.loads(original)
+                    value["declarations"]["rows"][0][column] = bad
+                    path.write_bytes(integrity.canonical_json(value))
+                    with self.subTest(column=column, index=bad), self.assertRaisesRegex(
+                            integrity.IntegrityError, f"{label} index"):
+                        integrity.read_contract(path)
             for change in (
-                lambda t: t["metadata"].append({**t["metadata"][0], "home_module": "unused"}),
+                lambda t: t["modules"].append("Unused"),
+                lambda t: t["modules"].append(t["modules"][0]),
+                lambda t: t["metadata"].append({**t["metadata"][0], "kind": "unused"}),
+                lambda t: t["metadata"][0].update(home_module="shadow"),
                 lambda t: t["metadata"].append(t["metadata"][0]),
                 lambda t: t["metadata"][0].update(name_text="shadow"),
                 lambda t: t["rows"].pop(),
@@ -338,7 +363,7 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
                     integrity.read_contract(path)
 
     def test_compact_selection_authenticates_metadata_and_exact_import_edges(self):
-        policy = integrity.selected_import_policy(["Zcash.Spec", "Zcash.Proofs", "Zcash.Exec"], [])
+        policy = integrity.selected_import_policy(["Zcash.Spec", "Zcash.Proofs", "Zcash.Exec", "Zcash.MoreExec"], [])
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "contract.json"
             integrity.apply(path, self.proposed(catalog(import_policy=policy), export()))
@@ -346,7 +371,8 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
             for change in (
                 lambda v: v["declarations"]["metadata"][0]["compiler"].update(unsafe=True),
                 lambda v: v["import_policy"]["layer"].pop("Zcash.Proofs"),
-                lambda v: v["import_policy"]["spec"]["Zcash.Spec"].remove("Zcash.Exec"),
+                lambda v: v["import_policy"]["targets"][v["import_policy"]["spec"]["Zcash.Spec"]].remove("Zcash.Exec"),
+                lambda v: v["definitions"][0].reverse(),
                 lambda v: v["import_policy"]["explicit"][0].update(to_prefix="Zcash.Other"),
             ):
                 value = json.loads(original)
@@ -354,11 +380,20 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
                 path.write_bytes(integrity.canonical_json(value))
                 with self.assertRaisesRegex(integrity.IntegrityError, "digest is corrupt"):
                     integrity.read_contract(path)
-            value = json.loads(original)
-            value["import_policy"]["layer"]["Zcash.Proofs"].append("Zcash.Runtime")
-            path.write_bytes(integrity.canonical_json(value))
-            with self.assertRaisesRegex(integrity.IntegrityError, "duplicate"):
-                integrity.read_contract(path)
+            for change in (
+                lambda v: v["import_policy"]["layer"].update({"Zcash.Proofs": False}),
+                lambda v: v["import_policy"]["spec"].update({"Zcash.Spec": -1}),
+                lambda v: v["import_policy"]["targets"].append(["Unused"]),
+                lambda v: v["import_policy"]["targets"][v["import_policy"]["layer"]["Zcash.Proofs"]].append("Zcash.Runtime"),
+                lambda v: v["definitions"].pop(),
+                lambda v: v["definitions"].append(v["definitions"][0]),
+                lambda v: v["definitions"][0].pop(),
+            ):
+                value = json.loads(original)
+                change(value)
+                path.write_bytes(integrity.canonical_json(value))
+                with self.assertRaises(integrity.IntegrityError):
+                    integrity.read_contract(path)
 
     def test_definition_body_change_changes_transitive_semantic_digest(self):
         before = self.proposed(catalog(), export(definition_body=constant("True")))
