@@ -1083,6 +1083,77 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
             self.assertIn(f'configuration input {pin}: "{"a" * 64}" -> "{"b" * 64}"', result.differences)
             self.assertEqual(original, path.read_bytes())
 
+    def test_route_policy_detects_single_hybrid_use_change_with_same_aggregate(self):
+        document = catalog()
+        document["operations"].append({**document["operations"][0], "id": "operation.followup"})
+
+        def use(operation):
+            return {"route": "hybrid", "operations": [operation], "formal_link": "component-only",
+                    "scope": "Original PHGR sites only.",
+                    "choices": [{"entrypoints": [0], "selector": "--hybrid-validator", "external_jobs": ["job:phgr"]}]}
+
+        def jobs(scope):
+            return {job for use in scope["uses"] for choice in use["choices"] for job in choice["external_jobs"]}
+
+        scope = {"milestone": "Original-byte binding.",
+                 "routes": [{"id": "hybrid", "host": "Truthful original PHGR replies."}],
+                 "uses": [use("operation.coinbase"), use("operation.followup")], "obligation_reasons": {},
+                 "job_upgrades": {"job:phgr": ["Sprout", "Overwinter"]}}
+        document["route_scope"] = scope
+        environment = export()
+        selected = self.proposed(document, environment)
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "contract.json"
+            integrity.apply(path, selected)
+            self.assertTrue(integrity.consistency(document, path, selected["digest"]).ok)
+            original = path.read_bytes()
+
+            aggregate = jobs(scope)
+            scope["uses"][0]["choices"][0]["external_jobs"] = []
+            self.assertEqual(jobs(scope), aggregate)
+            current = self.proposed(document, environment)
+            self.assertNotEqual(current["digest"], selected["digest"])
+            delta = 'route scope.uses[0].choices[0].external_jobs: ["job:phgr"] -> []'
+            self.assertEqual(integrity.differences(selected, current), [delta])
+            static = integrity.consistency(document, path, selected["digest"])
+            self.assertFalse(static.ok)
+            self.assertEqual(static.differences, [delta])
+            self.assertEqual(path.read_bytes(), original)
+
+    def test_route_policy_first_adoption_does_not_authenticate_an_unbound_selection(self):
+        document = catalog()
+        environment = export()
+        previous = self.proposed(document, environment)
+        # Integrity consumes the entire validated object, including new fields,
+        # without requiring its schema to be independently registered here.
+        document["route_scope"] = {"routes": [], "uses": [], "future_policy": {"boundary": None}}
+        current = self.proposed(document, environment)
+        adoption = "route scope added (previous contract did not bind it)"
+        self.assertEqual(integrity.differences(previous, current), [adoption])
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "contract.json"
+            integrity.apply(path, previous)
+            self.assertEqual(integrity.read_contract(path)["digest"], previous["digest"])
+            missing = integrity.consistency(document, path, previous["digest"])
+            self.assertFalse(missing.ok)
+            self.assertEqual(missing.differences, [adoption])
+            self.assertEqual(missing.violations, [])
+
+            integrity.apply(path, current)
+            self.assertTrue(integrity.consistency(document, path, current["digest"]).ok)
+            old_expected = integrity.consistency(document, path, previous["digest"])
+            self.assertFalse(old_expected.ok)
+            self.assertEqual(old_expected.differences, [])
+            self.assertIn(
+                f"external expected digest {previous['digest']} does not match selected contract {current['digest']}",
+                old_expected.violations,
+            )
+
+            document["route_scope"]["future_policy"].clear()
+            drift = integrity.consistency(document, path, current["digest"])
+            self.assertFalse(drift.ok)
+            self.assertEqual(drift.differences, ["route scope.future_policy.boundary: null -> <absent>"])
+
     def test_consistency_rejects_relabelled_claim_and_direction(self):
         document = catalog()
         environment = export(theorem_type=constant("Zcash.Spec.semanticGuard"))

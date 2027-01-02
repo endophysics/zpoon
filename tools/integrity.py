@@ -1386,6 +1386,8 @@ def propose(root: Path, catalog: dict[str, Any], export: dict[str, Any]) -> dict
     for key in ("source_snapshot", "historical_primitives", "semantics_backlog", "semantics_deployments"):
         if key in catalog:
             core["requirements"][key] = _json_copy(catalog[key], f"catalog {key}")
+    if "route_scope" in catalog:
+        core["requirements"]["route_scope"] = catalog["route_scope"]
     if configuration_inputs is not None:
         core["configuration"] = {"inputs": configuration_inputs}
     contract = _json_copy(core, "proposed contract")
@@ -1440,6 +1442,34 @@ def _format_delta(before: Any, after: Any) -> str:
 def _keyed_differences(label: str, before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
     return [f"{label} {key}: {_format_delta(before.get(key), after.get(key))}"
             for key in sorted(before.keys() | after.keys()) if before.get(key) != after.get(key)]
+
+
+def route_scope_differences(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
+    """Compare the complete route policy in two validated requirements inventories."""
+    if "route_scope" not in before:
+        return ["route scope added (previous contract did not bind it)"] if "route_scope" in after else []
+    if "route_scope" not in after:
+        return ["route scope removed"]
+
+    absent = object()
+    result: list[str] = []
+
+    def compare(path: str, left: Any, right: Any) -> None:
+        if isinstance(left, dict) and isinstance(right, dict):
+            for key in sorted(left.keys() | right.keys()):
+                compare(f"{path}.{key}", left.get(key, absent), right.get(key, absent))
+        elif (isinstance(left, list) and isinstance(right, list)
+              and all(isinstance(row, dict) for rows in (left, right) for row in rows)):
+            for index, (old, new) in enumerate(zip_longest(left, right, fillvalue=absent)):
+                compare(f"{path}[{index}]", old, new)
+        else:
+            old = b"<absent>" if left is absent else canonical_json(left)
+            new = b"<absent>" if right is absent else canonical_json(right)
+            if old != new:
+                result.append(f"{path}: {old.decode('utf-8')} -> {new.decode('utf-8')}")
+
+    compare("route scope", before["route_scope"], after["route_scope"])
+    return result
 
 
 def _registration_differences(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
@@ -1534,6 +1564,7 @@ def differences(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
         if canonical_json(left) != canonical_json(right):
             result.append(f"{label.replace('_', ' ')} changed")
     before_requirements, after_requirements = before["requirements"], after["requirements"]
+    result.extend(route_scope_differences(before_requirements, after_requirements))
     before_registrations = _registrations(before_requirements["rules"])
     after_registrations = _registrations(after_requirements["rules"])
     result.extend(_registration_differences(before_registrations, after_registrations))
@@ -1753,12 +1784,13 @@ def check(
 
 def consistency(catalog: dict[str, Any], selected_contract: Path,
                 expected_digest: str | None = None) -> ContractCheck:
-    """Compare registrations and measured pins only; no elaboration or writes."""
+    """Compare registrations, route policy and measured pins; no elaboration or writes."""
     selected = read_contract(selected_contract)
     requirements = selected["requirements"]
     before, current = _registrations(requirements["rules"]), _registrations(catalog["rules"])
     diff = _registration_differences(before, current)
     diff.extend(_role_differences(requirements.get("theorem_roles", ()), catalog.get("theorem_roles", ())))
+    diff.extend(route_scope_differences(requirements, catalog))
     if "operations" in catalog:
         diff.extend(_row_differences("operations", selected, {"requirements": catalog}))
 

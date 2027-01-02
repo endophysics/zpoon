@@ -79,7 +79,7 @@ ASSURANCE_FIELDS = {
 OPERATION_FIELDS = {
     "id", "rule", "subject", "revision", "upgrades", "definition_scope", "application_conditions", "definition",
     "executors", "claims", "support", "unknown_gaps", "provisions", "assurance", "transaction_formats",
-    "exclusion",
+    "exclusion", "application_only", "remaining_assumptions", "discrepancies", "scenario_families",
 }
 PROTOCOL_HEADING = re.compile(
     r"^\\l(?P<kind>part|section|subsection|subsubsection)\{.*\}\{(?P<label>[^{}]+)\}\s*$"
@@ -628,11 +628,21 @@ _SCOPE_REASONS = {
 }
 
 
-def _validate_route_scope(root, scope, operations, obligations, primitives, errors):
-    """Validate route references without promoting any registration to observed runtime evidence."""
-    if not isinstance(scope, dict) or set(scope) != {"milestone", "routes", "uses", "obligation_reasons"}:
-        errors.append("route_scope must contain milestone, routes, uses and obligation_reasons")
+def _validate_route_scope(root, scope, operations, obligations, primitives, theorem_roles, upgrades, errors):
+    """Validate selectors, residual schedules and exact theorem-role use references."""
+    fields = {"milestone", "routes", "uses", "job_upgrades", "formal_roles", "obligation_reasons"}
+    if not isinstance(scope, dict) or set(scope) != fields:
+        errors.append(f"route_scope must contain {', '.join(sorted(fields))}")
         return
+    upgrade_ids = set(upgrades)
+
+    def valid_refs(values, allowed):
+        return (isinstance(values, list) and all(isinstance(value, str) and value in allowed for value in values)
+                and len(values) == len(set(values)))
+
+    def valid_upgrades(values):
+        return bool(values) and valid_refs(values, upgrade_ids)
+
     _require(isinstance(scope["milestone"], str) and scope["milestone"], "route milestone is empty", errors)
     if not isinstance(scope["routes"], list) or not isinstance(scope["uses"], list) or not scope["uses"]:
         errors.append("route scope requires route and operation-use arrays")
@@ -642,9 +652,10 @@ def _validate_route_scope(root, scope, operations, obligations, primitives, erro
     offline = accelerated | {"offline-reference"}
     _require(set(routes) == {"local", "hybrid", "positional", "comparison"} | offline,
              "route scope must enumerate dedicated, older, comparison and offline runtime routes", errors)
+    selectors = {}
     for name, row in routes.items():
         where = f"route {name}"
-        _require(set(row) == {"id", "entrypoints", "adoption", "applicability", "host", "ffi"},
+        _require(set(row) == {"id", "entrypoints", "adoption", "applicability", "host", "selectors", "ffi"},
                  f"{where} has unknown or missing fields", errors)
         for field in ("adoption", "applicability", "host"):
             _require(isinstance(row.get(field), str) and row[field], f"{where} lacks {field}", errors)
@@ -653,32 +664,80 @@ def _validate_route_scope(root, scope, operations, obligations, primitives, erro
         if isinstance(anchors, list):
             for anchor in anchors:
                 _validate_assurance_anchor(root, anchor, where, errors)
+        route_selectors = row.get("selectors")
+        if not isinstance(route_selectors, dict) or not route_selectors:
+            errors.append(f"{where} lacks selectors")
+            continue
+        for selector_id, selector in route_selectors.items():
+            label = f"{where} selector {selector_id}"
+            if (not isinstance(selector_id, str) or not selector_id or ":" in selector_id
+                    or not isinstance(selector, dict) or set(selector) - {"upgrades"} != {"selector", "entrypoints"}):
+                errors.append(f"{label} has an invalid ID or fields")
+                continue
+            _require(isinstance(selector["selector"], str) and selector["selector"], f"{label} is empty", errors)
+            points = selector["entrypoints"]
+            _require(isinstance(points, list) and points and isinstance(anchors, list)
+                     and all(type(point) is int and 0 <= point < len(anchors) for point in points)
+                     and len(points) == len(set(points)), f"{label} has invalid entrypoints", errors)
+            if "upgrades" in selector:
+                _require(valid_upgrades(selector["upgrades"]), f"{label} has invalid upgrades", errors)
+            selectors[f"{name}:{selector_id}"] = selector
         ffi = row.get("ffi")
         _require(isinstance(ffi, list) and all(isinstance(item, str) and item for item in ffi)
                  and bool(ffi) == (name in accelerated), f"{where} has incorrect offline FFI scope", errors)
 
-    operation_ids = {row["id"] for row in operations if isinstance(row, dict) and isinstance(row.get("id"), str)}
+    operation_upgrades = {
+        row["id"]: upgrade_ids if row.get("upgrades") == ["all"] else set(row["upgrades"])
+        for row in operations
+        if isinstance(row, dict) and isinstance(row.get("id"), str) and valid_refs(row.get("upgrades"), upgrade_ids | {"all"})
+    }
     job_ids = {row["id"] for row in primitives["jobs"]}
+    job_upgrades = scope["job_upgrades"]
+    valid_job_upgrades = (isinstance(job_upgrades, dict) and set(job_upgrades) == job_ids
+                          and all(valid_upgrades(labels) for labels in job_upgrades.values()))
+    _require(valid_job_upgrades, "route scope must assign canonical upgrades to each external job", errors)
     seen = set()
+    used_selectors = set()
+    component_choices = defaultdict(set)
     for use in scope["uses"]:
         if not isinstance(use, dict) or not isinstance(use.get("route"), str):
             errors.append("route use requires an object with a route identifier")
             continue
         route = use["route"]
         where = f"route use {route}"
-        _require(set(use) == {"route", "operations", "external_jobs", "formal_link", "scope"},
+        _require(set(use) == {"route", "operations", "choices", "formal_link", "scope"},
                  f"{where} has unknown or missing fields", errors)
         _require(route in routes, f"{where} is unregistered", errors)
         linked = use.get("operations")
-        jobs = use.get("external_jobs")
-        _require(isinstance(jobs, list) and all(isinstance(job, str) and job in job_ids for job in jobs)
-                 and len(jobs) == len(set(jobs)),
-                 f"{where} references unknown or repeated external jobs", errors)
-        _require(route != "local" and route not in offline or not jobs,
-                 f"{where} cannot consume a per-input external verdict", errors)
-        _require(route != "hybrid" or jobs in ([], ["job:phgr"]),
-                 f"{where} can consume only original PHGR jobs", errors)
-        _require(use.get("formal_link") in {"operation", "component-only", "not-registered"},
+        choices = use.get("choices")
+        if not isinstance(choices, list) or not choices:
+            errors.append(f"{where} has no selector choices")
+            continue
+        choice_ids = set()
+        choice_jobs = {}
+        for choice in choices:
+            if (not isinstance(choice, dict) or set(choice) != {"selector", "external_jobs"}
+                    or not isinstance(choice["selector"], str)):
+                errors.append(f"{where} has a malformed selector choice")
+                continue
+            choice_id = f"{route}:{choice['selector']}"
+            label = f"{where} selector {choice['selector']}"
+            _require(choice_id in selectors and choice_id not in choice_ids,
+                     f"{label} is unknown or repeated", errors)
+            choice_ids.add(choice_id)
+            jobs = choice["external_jobs"]
+            if valid_refs(jobs, job_ids):
+                choice_jobs[choice_id] = jobs
+            else:
+                errors.append(f"{where} references unknown or repeated external jobs")
+            _require(route != "local" and route not in offline or jobs == [],
+                     f"{where} cannot consume a per-input external verdict", errors)
+            _require(route != "hybrid" or jobs in ([], ["job:phgr"]),
+                     f"{where} can consume only original PHGR jobs", errors)
+            _require(route != "comparison" or bool(jobs), f"{label} lacks a comparison reference", errors)
+        used_selectors.update(choice_ids)
+        formal_link = use.get("formal_link")
+        _require(formal_link in ("operation", "component-only", "not-registered"),
                  f"{where} lacks a scoped formal link", errors)
         _require(isinstance(use.get("scope"), str) and use["scope"], f"{where} lacks selected use scope", errors)
         if not isinstance(linked, list) or not linked or not all(isinstance(value, str) for value in linked):
@@ -686,10 +745,58 @@ def _validate_route_scope(root, scope, operations, obligations, primitives, erro
             continue
         for operation in linked:
             key = route, operation
-            _require(operation in operation_ids and key not in seen,
+            _require(operation in operation_upgrades and key not in seen,
                      f"{where} references unknown or repeated operation {operation}", errors)
             seen.add(key)
+            if operation in operation_upgrades and valid_job_upgrades:
+                for choice_id, jobs in choice_jobs.items():
+                    selector = selectors.get(choice_id)
+                    if selector is None:
+                        continue
+                    applicable = selector.get("upgrades", upgrades)
+                    if not valid_upgrades(applicable) and "upgrades" in selector:
+                        continue
+                    eras = operation_upgrades[operation].intersection(applicable)
+                    _require(bool(eras), f"{operation} cannot select {choice_id} in a registered upgrade", errors)
+                    for job in jobs:
+                        _require(not eras.isdisjoint(job_upgrades[job]),
+                                 f"{operation} {choice_id} cannot reach {job} in a registered upgrade", errors)
+            if formal_link == "component-only":
+                component_choices[operation].update(choice_ids)
     _require({route for route, _ in seen} == set(routes), "every route needs a registered operation use", errors)
+    _require(used_selectors == set(selectors), "every route selector needs a registered operation use", errors)
+
+    roles_by_operation = defaultdict(set)
+    for row in theorem_roles:
+        if isinstance(row, dict) and all(isinstance(row.get(key), str) for key in ("operation", "claim", "direction")):
+            roles_by_operation[row["operation"]].add(semantic_inventory.role_ref(row))
+    formal_roles = scope["formal_roles"]
+    if not isinstance(formal_roles, dict) or not formal_roles.keys() <= component_choices.keys():
+        errors.append("route scope formal roles must name known component operation uses")
+    if isinstance(formal_roles, dict):
+        for operation, groups in formal_roles.items():
+            if not isinstance(groups, list) or not groups:
+                errors.append(f"{operation} has no route role groups")
+                continue
+            bindings = set()
+            for group in groups:
+                label = f"{operation} route role group"
+                if not isinstance(group, dict) or set(group) - {"upgrades"} != {"choices", "roles"}:
+                    errors.append(f"{label} has unknown or missing fields")
+                    continue
+                choices, refs = group["choices"], group["roles"]
+                if not (choices and valid_refs(choices, component_choices.get(operation, ()))
+                        and refs and valid_refs(refs, roles_by_operation.get(operation, ()))):
+                    errors.append(f"{label} references unknown or repeated selectors or theorem roles")
+                    continue
+                eras = group.get("upgrades", upgrades)
+                if "upgrades" in group and not valid_upgrades(eras):
+                    errors.append(f"{label} has invalid upgrades")
+                    continue
+                keys = {(choice, ref, era) for choice in choices for ref in refs for era in eras}
+                _require(bindings.isdisjoint(keys), f"{label} repeats a selector and theorem role binding", errors)
+                bindings.update(keys)
+
     reasons = scope["obligation_reasons"]
     required = {row["id"] for row in obligations if row.get("support") in {"unknown", "excluded"}}
     _require(isinstance(reasons, dict) and set(reasons) == required
@@ -1304,6 +1411,32 @@ def _validate_model_links(
     _validate_reviewed_obligations(reviewed_obligations, obligation_by_id, errors)
     operations_by_rule = _validate_operations(root, rule_by_id, obligation_by_id, claim_ids, operations,
                                               canonical_upgrades, errors)
+    for operation in operations:
+        name = operation.get("id")
+        if "application_only" in operation:
+            _require(isinstance(operation["application_only"], str) and operation["application_only"].strip()
+                     and "provisions" not in operation,
+                     f"operation {name} has a missing or contradictory application-only scope", errors)
+        for field in ("remaining_assumptions", "discrepancies"):
+            if field not in operation:
+                continue
+            values = operation[field]
+            _require(isinstance(values, list) and values and all(isinstance(value, str) and value.strip()
+                     and (field != "discrepancies" or value in discrepancy_by_id) for value in values)
+                     and len(values) == len(set(values)), f"operation {name} has invalid {field}", errors)
+        families = operation.get("scenario_families", {})
+        if not isinstance(families, dict):
+            errors.append(f"operation {name} requires a scenario-to-family mapping")
+            continue
+        owner = rule_by_id.get(operation.get("rule"), {})
+        for scenario, selected in families.items():
+            record = scenario_by_id.get(scenario, {})
+            _require(scenario in owner.get("scenarios", []) and isinstance(selected, list) and selected
+                     and all(isinstance(family, str) and family in record.get("required_families", [])
+                             for family in selected) and len(selected) == len(set(selected))
+                     and any(era in record.get("upgrades", []) or era == "all" or "all" in record.get("upgrades", [])
+                             for era in operation.get("upgrades", [])),
+                     f"operation {name} has an unregistered scenario family or deployment: {scenario}", errors)
     _validate_theorem_roles(theorem_roles, operations, errors)
     case_obligations = set(rule_by_id) | set(obligation_by_id) | {op["id"] for op in operations if "id" in op}
     for rule in rules:
@@ -1434,7 +1567,8 @@ def load(root: Path) -> dict[str, Any]:
     try:
         backlog = semantic_inventory.backlog(model.get("semantics_backlog"), {rule["id"] for rule in rules})
         historical_primitives = native_semantics.load(root)
-        _validate_route_scope(root, model.get("route_scope"), operations, obligations, historical_primitives, errors)
+        _validate_route_scope(root, model.get("route_scope"), operations, obligations, historical_primitives,
+                              theorem_roles, canonical_upgrades, errors)
     except (OSError, ValueError) as error:
         errors.append(str(error))
     if errors:
@@ -1664,6 +1798,10 @@ def graph(catalog: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
             node(operation["id"], "operation", subject=operation["subject"], revision=operation["revision"],
                  definition_scope=operation["definition_scope"], support=operation["support"])
             edge(operation["id"], rule_id, "operation_ownership")
+            for discrepancy_id in operation.get("discrepancies", []):
+                edge(discrepancy_id, operation["id"], "live_discrepancy")
+            for scenario_id, families in operation.get("scenario_families", {}).items():
+                edge(scenario_id, operation["id"], "operation_evidence", families=families)
             for upgrade in _effective_upgrades(operation["upgrades"], canonical_upgrades):
                 edge(operation["id"], upgrade_node(upgrade), "operation_applicability")
             if operation["definition"] is not None:
@@ -1750,12 +1888,16 @@ def graph(catalog: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     jobs = {row["id"]: row for row in catalog["historical_primitives"]["jobs"]}
     for use in catalog["route_scope"]["uses"]:
         route = f"route:{use['route']}"
+        selectors_by_job = defaultdict(list)
+        for choice in use["choices"]:
+            for job in choice["external_jobs"]:
+                selectors_by_job[job].append(choice["selector"])
         for operation in use["operations"]:
             edge(route, operation, "route_operation", scope=use["scope"], formal_link=use["formal_link"])
-            for job in use["external_jobs"]:
+            for job, selectors in selectors_by_job.items():
                 node(job, "historical_external_job", constructor=jobs[job]["constructor"],
-                     source_clause=jobs[job]["source_clause"])
-                edge(operation, job, "route_external_job", route=route)
+                     source_clause=jobs[job]["source_clause"], era_labels=catalog["route_scope"]["job_upgrades"][job])
+                edge(operation, job, "route_external_job", route=route, selectors=selectors)
     return {"nodes": nodes, "edges": edges}
 
 
@@ -1867,6 +2009,7 @@ def view(
     sources = catalog["sources"] if unfiltered else [row for row in catalog["sources"] if row["id"] in source_ids]
     result: dict[str, Any] = {
         "upgrade_identities": [identity_by_label[upgrade]] if upgrade is not None else [],
+        "selected_upgrade": upgrade,
         "rules": rules,
         "operations": operations,
         "owner_operations": owner_operations,
@@ -1874,7 +2017,8 @@ def view(
         "obligations": obligations,
         "scenarios": scenarios,
         "discrepancies": [d for d in catalog["discrepancies"]
-                          if any(d["id"] in rule.get("discrepancies", []) for rule in rules)],
+                          if any(d["id"] in rule.get("discrepancies", []) for rule in rules)
+                          or any(d["id"] in op.get("discrepancies", []) for op in operations)],
     }
     if missing:
         gaps = missing_coverage(catalog)

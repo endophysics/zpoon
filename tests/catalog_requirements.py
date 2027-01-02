@@ -52,16 +52,23 @@ class CatalogRequirements(unittest.TestCase):
     def test_backlog_cannot_precede_a_prerequisite(self) -> None:
         self.mutated_model_rejects(lambda model: model["semantics_backlog"].reverse(), "out-of-order depends_on")
 
+    def test_scenario_evidence_must_name_a_registered_family_of_the_operation_owner(self) -> None:
+        def misplaced(model):
+            setup = next(op for op in model["operations"] if op["id"] == "operation:sprout:offline-groth16-setup")
+            setup["scenario_families"] = {"scenario:nu5-funded-sprout": ["offline-setup-verification"]}
+
+        self.mutated_model_rejects(misplaced, "unregistered scenario family")
+
     def test_dedicated_routes_cannot_smuggle_an_external_consensus_job(self) -> None:
         def add_verdict(model):
             use = next(row for row in model["route_scope"]["uses"] if row["route"] == "local")
-            use["external_jobs"] = ["job:phgr"]
+            use["choices"][0]["external_jobs"] = ["job:phgr"]
 
         self.mutated_model_rejects(add_verdict, "route use local cannot consume a per-input external verdict")
 
         def broaden_hybrid(model):
             use = next(row for row in model["route_scope"]["uses"] if row["route"] == "hybrid")
-            use["external_jobs"].append("job:sapling")
+            use["choices"][0]["external_jobs"].append("job:sapling")
 
         self.mutated_model_rejects(broaden_hybrid, "route use hybrid can consume only original PHGR jobs")
 

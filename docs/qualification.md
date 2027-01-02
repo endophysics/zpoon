@@ -34,14 +34,28 @@ python3 -B tools/zpoon.py query --report evidence
 `--report directions` separates realization, both refinement directions,
 scoped equivalence, state preservation and session composition. A theorem
 scoped to an operation or component cannot establish a sibling route's
-whole-validator correspondence. `--report adoption` identifies public
+whole-validator correspondence. Only matching source and executable
+endpoints on the same registered claim and operation count as an
+equivalence. Use `--route` to distinguish applicable roles from material
+registered only at the operation level. `--report adoption` identifies public
 entrypoints and the scope in which they consume a result. Selected theorem
 axioms are formal dependencies, not runtime receipts. `--report gaps` keeps
 missing implementation, proof direction, fixed artifact and runtime trust,
 application assumptions, excluded behavior, and unexecuted evidence
 separate. No rule total is a completeness denominator. Some whole source
 containers have no completed disposition, and a reviewed container may
-still have unindexed portions.
+still have unindexed portions. Gaps include missing operation links on
+partial obligations. An application-only interface (for example the
+offline setup checker) is not itself a normative transaction rule.
+
+`--report availability` respects both the selected entrypoint and the
+upgrade. Hybrid PHGR receipts apply in Sprout and Overwinter, not Sapling.
+The sequential Sapling comparison flags are not retained-worker selectors.
+The local and SDK paths for [Sapling V1 recovery](historical-validation.md)
+require agreement on the ephemeral-key check to yield the same verdict.
+The selected contract binds the per-operation route choices as well as
+the registered claims. Pass `--expected-contract-digest` before `query`
+when an independent selection is required.
 
 ### Evidence freshness
 
@@ -49,6 +63,11 @@ A required scenario or coverage plan is not a recorded execution.
 `query --report evidence --observations REPORT` checks the existing
 observation format against the selected contract, source closure, toolchain,
 actual input/executable/receipt files, and required scenario families.
+A count must match its receipt; a replay endpoint must agree with the
+accepted-block ledger. A passed summary with no supported receipt
+projection is `reported`, not `fresh`. Only explicitly associated families
+are evidence for an operation. Other scenarios of its owning rule are
+navigation, not credit for that operation.
 An observation of a configured profile alone does not establish that a
 particular local, hybrid or comparison worker was used. Record the exact
 invocation/route and profile, input, and executable identities for any new

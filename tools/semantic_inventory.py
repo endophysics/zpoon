@@ -28,10 +28,10 @@ def backlog(rows: Any, rule_ids: set[str]) -> list[dict]:
     return rows
 
 
-def _claims(rows: Iterable[dict], direction: str) -> dict:
+def _claims(rows: Iterable[dict], direction: str, scope: str = "operation") -> dict:
     selected = [claim for claim in rows if claim["role"]["direction"] == direction]
     label = "forward refinement" if direction == "forward" else "converse refinement"
-    return {"claims": selected, "gap": None if selected else f"No selected {label} theorem for this operation."}
+    return {"claims": selected, "gap": None if selected else f"No selected {label} theorem for this {scope}."}
 
 
 def _definition(operation: dict, rule: dict) -> dict:
@@ -55,11 +55,13 @@ def _evidence(scenarios: list[dict], assurance: dict, observations: Mapping[str,
         if scenario.get("gate") == "historical-adversarial":
             level = "component_and_countermodel_gate"
         selector = scenario.get("selector") or scenario.get("gate")
+        observed = observations.get(scenario["id"], {"status": "not-executed-here" if selector else "unselected"})
+        if "counts" in observed:
+            observed = {**observed, "counts": {key: value for key, value in observed["counts"].items()
+                                               if key in scenario["required_families"]}}
         registered[level].append({"scenario": scenario["id"], "selector": scenario.get("selector"),
                                   "gate": scenario.get("gate"), "required_families": scenario["required_families"],
-                                  "observation": observations.get(scenario["id"], {
-                                      "status": "not-executed-here" if selector else "unselected",
-                                  })})
+                                  "observation": observed})
     for evidence in assurance.get("evidence", []):
         registered[evidence["kind"]].append(evidence)
     return dict(registered)
@@ -127,28 +129,92 @@ def _logical_premises(projected_claims: Iterable[dict]) -> list[dict]:
     return rows
 
 
-def _route_indexes(model: dict, operations: list[dict], route_filter: str | None) -> tuple[dict, dict]:
+def role_ref(role: dict) -> str:
+    """Stable within its operation: the role registry forbids repeated claim directions."""
+    return f"{role['claim']}#{role['direction']}"
+
+
+def _route_indexes(model: dict, operations: list[dict], route_filter: str | None,
+                   upgrade: str | None, labels: list[str]) -> tuple[dict, dict]:
     route_scope = model["route_scope"]
     routes = {route["id"]: route for route in route_scope["routes"]}
     if route_filter is not None and route_filter not in routes:
         raise ValueError(f"unknown assurance route {route_filter}")
-    jobs = {job["id"]: job for job in model["historical_primitives"]["jobs"]}
+    primitives = model["historical_primitives"]
+    provider_routes = defaultdict(list)
+    for provider in primitives["providers"]:
+        for provider_route in provider["routes"]:
+            for job in provider_route["job_refs"]:
+                provider_routes[job].append(provider_route["id"])
+    jobs = {job["id"]: {**job, "provider_route_refs": provider_routes[job["id"]]} for job in primitives["jobs"]}
+    job_upgrades = route_scope["job_upgrades"]
     by_operation = defaultdict(list)
-    operation_ids = {row["id"] for row in operations}
+    operation_upgrades = {row["id"]: labels if row["upgrades"] == ["all"] else row["upgrades"]
+                          for row in operations}
     for use in route_scope["uses"]:
-        if route_filter is not None and use["route"] != route_filter:
+        route_id = use["route"]
+        if route_filter is not None and route_id != route_filter:
             continue
-        route = routes[use["route"]]
+        route = routes[route_id]
         for operation in use["operations"]:
-            if operation not in operation_ids:
+            upgrades = operation_upgrades.get(operation)
+            if upgrades is None:
                 continue
+            if upgrade is not None:
+                upgrades = [upgrade] if upgrade in upgrades else []
+            choices = []
+            all_job_eras = defaultdict(set)
+            owner = "comparison-reference" if route_id == "comparison" else "validation-provider"
+            for choice in use["choices"]:
+                selector_id = choice["selector"]
+                selector = route["selectors"][selector_id]
+                selector_upgrades = selector.get("upgrades", upgrades)
+                eras = [era for era in upgrades if era in selector_upgrades]
+                if not eras:
+                    continue
+                job_eras = {job: [era for era in eras if era in job_upgrades[job]]
+                            for job in choice["external_jobs"]}
+                if route_id == "comparison":
+                    eras = [era for era in eras if any(era in applicable for applicable in job_eras.values())]
+                    if not eras:
+                        continue
+                external = []
+                for job, applicable in job_eras.items():
+                    if applicable:
+                        all_job_eras[job].update(applicable)
+                        external.append({**jobs[job], "era_labels": applicable, "residual_owner": owner})
+                choice_id = f"{route_id}:{selector_id}"
+                role_eras = defaultdict(set)
+                for binding in route_scope["formal_roles"].get(operation, ()):
+                    if choice_id in binding["choices"]:
+                        applicable = set(eras if "upgrades" not in binding else
+                                         (era for era in eras if era in binding["upgrades"]))
+                        if applicable:
+                            for ref in binding["roles"]:
+                                role_eras[ref].update(applicable)
+                choices.append({
+                    "id": selector_id, "selector": selector["selector"], "era_labels": eras,
+                    "entrypoints": [route["entrypoints"][point] for point in selector["entrypoints"]],
+                    "external_per_input_jobs": external,
+                    "role_applicability": {ref: [era for era in eras if era in applicable]
+                                           for ref, applicable in role_eras.items()},
+                })
+            if not choices:
+                continue
+            entrypoints = [point for point in route["entrypoints"]
+                           if any(point in choice["entrypoints"] for choice in choices)]
             by_operation[operation].append({
-                "route": route["id"],
+                "route": route_id,
                 "scope": use["scope"],
                 "formal_link": use["formal_link"],
-                "adoption": {key: route[key] for key in ("entrypoints", "adoption", "applicability")},
+                "adoption": {"entrypoints": entrypoints, "adoption": route["adoption"],
+                             "applicability": route["applicability"]},
+                "choices": choices,
                 "boundary": {
-                    "external_per_input_jobs": [jobs[job] for job in use["external_jobs"]],
+                    "external_per_input_jobs": [
+                        {**jobs[job], "era_labels": [era for era in upgrades if era in eras], "residual_owner": owner}
+                        for job, eras in all_job_eras.items()
+                    ],
                     "offline_ffi": route["ffi"],
                     "compiled_host": route["host"],
                 },
@@ -158,6 +224,47 @@ def _route_indexes(model: dict, operations: list[dict], route_filter: str | None
                 },
             })
     return routes, by_operation
+
+
+def _direction_gaps(claims: Iterable[dict]) -> list[str]:
+    present = {row["role"]["direction"] for row in claims}
+    return [direction for direction in ("forward", "converse") if direction not in present]
+
+
+def _claim_axioms(claims: Iterable[dict]) -> dict:
+    return {row["id"]: row["selected_statement"]["axioms"] for row in claims
+            if row["selected_statement"]["status"] == "selected"}
+
+
+def _route_claims(uses: list[dict], claims: list[dict], selected_route: str | None) -> list[dict]:
+    """Project directions and proof trust once from the same exact role bindings."""
+    by_ref = {role_ref(row["role"]): row for row in claims}
+    result = []
+    for use in uses:
+        refs = set()
+        for choice in use["choices"]:
+            applicability = choice["role_applicability"]
+            if use["formal_link"] == "operation":
+                applicability.update(dict.fromkeys(by_ref, choice["era_labels"]))
+            selected = [by_ref[ref] for ref in applicability]
+            choice["formal_link"] = use["formal_link"] if selected else "not-registered"
+            choice["missing_directions"] = _direction_gaps(selected)
+            covered_eras = defaultdict(set)
+            for ref, eras in applicability.items():
+                covered_eras[by_ref[ref]["role"]["direction"]].update(eras)
+            choice["missing_direction_eras"] = {
+                direction: [era for era in choice["era_labels"] if era not in covered_eras[direction]]
+                for direction in ("forward", "converse")
+            }
+            choice["selected_claim_axioms"] = _claim_axioms(selected)
+            refs.update(applicability)
+        selected = [row for ref, row in by_ref.items() if ref in refs]
+        use["formal_link"] = use["formal_link"] if selected else "not-registered"
+        use["missing_directions"] = _direction_gaps(selected)
+        use["boundary"]["selected_claim_axioms"] = _claim_axioms(selected)
+        if use["route"] == selected_route:
+            result = selected
+    return result
 
 
 def _formal(semantics: dict, execution: dict, refinement: dict, properties: list[dict]) -> dict:
@@ -175,7 +282,9 @@ def _formal(semantics: dict, execution: dict, refinement: dict, properties: list
         "equivalence": [
             {"claim": row["id"], "declaration": row["declaration"], "scope": row["scope"],
              "forward": row["role"], "converse": converse_by_id[row["id"]]["role"]}
-            for row in forward if row["id"] in converse_by_id and row["kind"] == "equivalence"
+            for row in forward if row["id"] in converse_by_id
+            and all(row["role"][key] == converse_by_id[row["id"]]["role"][key]
+                    for key in ("operation", "source_predicates", "executable_predicates"))
         ],
         "constructive_realization": list(assures["constructive-realization"].values()),
         "state_preservation": list(assures["state-preservation"].values()),
@@ -200,7 +309,9 @@ def view(
     """
     scope = model if selected is None else selected
     observations = {} if observations is None else observations
-    route_profiles, by_operation = _route_indexes(model, scope["operations"], route)
+    labels = [row["label"] for row in model["upgrade_identities"]]
+    upgrade = scope.get("selected_upgrade")
+    route_profiles, by_operation = _route_indexes(model, scope["operations"], route, upgrade, labels)
     provision_index = {
         (row["id"], provision["locator"]): provision
         for row in model["obligations"] for provision in row["provisions"]
@@ -210,7 +321,6 @@ def view(
     scenarios = {row["id"]: row for row in scope["scenarios"]}
     sources = {row["id"]: row for row in model["sources"]}
     discrepancies = {row["id"]: row for row in model["discrepancies"]}
-    labels = [row["label"] for row in model["upgrade_identities"]]
     deployment_index = model["semantics_deployments"]
     primitive_assumptions = {
         assumption["kind"]: assumption["id"]
@@ -237,10 +347,24 @@ def view(
         )
         formats = operation.get("transaction_formats")
         applicable = labels if operation["upgrades"] == ["all"] else operation["upgrades"]
-        linked = [scenarios[name] for name in rule["scenarios"] if name in scenarios and
-                  ("all" in scenarios[name]["upgrades"] or not set(applicable).isdisjoint(scenarios[name]["upgrades"]))]
+        # Owner membership and era overlap are navigation only. Only directly
+        # associated scenario families may carry an observation on this operation.
+        linked = [{**scenarios[name], "required_families": families}
+                  for name, families in operation.get("scenario_families", {}).items() if name in scenarios]
         evidenced_deployments = [deployment_index[name] for name in dict.fromkeys(s.get("selector") for s in linked)
                                  if name in deployment_index]
+        operation_routes = by_operation.get(operation["id"], [])
+        definition = _definition(operation, rule)
+        bindings = operation.get("provisions", [])
+        by_rule[rule["id"]].append(operation["id"])
+        for binding in bindings:
+            exact_links[binding["obligation"]].append({
+                "operation": operation["id"],
+                "locator": binding["locator"],
+                "definition": definition,
+            })
+        if route is not None and not operation_routes:
+            continue
         projected_claims = [
             {
                 **claims[role["claim"]],
@@ -251,27 +375,42 @@ def view(
         ]
         lean = [row["declaration"] for row in operation["executors"] if row["kind"] == "lean"]
         native = [row for row in operation["executors"] if row["kind"] == "native"]
-        definition = _definition(operation, rule)
-        bindings = operation.get("provisions", [])
-        operation_routes = by_operation.get(operation["id"], [])
         execution = {"lean": lean, "native": native,
                      "gap": None if lean or native else "No selected implementation for this operation."}
-        refinement = {"forward": _claims(projected_claims, "forward"),
-                      "converse": _claims(projected_claims, "converse")}
+        operation_only = None
+        has_native_jobs = consumes_native_verdict = bool(native)
+        needs_native_projection = bool(native)
+        if operation_routes:
+            selected_for_route = _route_claims(operation_routes, projected_claims, route)
+            if route is not None:
+                use, = operation_routes
+                selected_refs = {role_ref(claim["role"]) for claim in selected_for_route}
+                other_claims = [claim for claim in projected_claims if role_ref(claim["role"]) not in selected_refs]
+                operation_only = {
+                    "scope": "Operation registrations not attributed to this route selection.",
+                    "execution": execution,
+                    "refinement": {direction: _claims(other_claims, direction) for direction in ("forward", "converse")},
+                    "properties": [claim for claim in other_claims if claim["role"]["direction"] == "none"],
+                    "logical_premises": _logical_premises(other_claims),
+                    "native_assumption_refs": list(primitive_assumptions.values()) if native else [],
+                }
+                execution = {"scope": "selected-route", "entrypoints": use["adoption"]["entrypoints"], "gap": None}
+                projected_claims = selected_for_route
+                has_native_jobs = bool(use["boundary"]["external_per_input_jobs"])
+                consumes_native_verdict = has_native_jobs and route != "comparison"
+                needs_native_projection = False
+        refinement = {direction: _claims(projected_claims, direction, "route use" if route else "operation")
+                      for direction in ("forward", "converse")}
         properties = [claim for claim in projected_claims if claim["role"]["direction"] == "none"]
-        by_rule[rule["id"]].append(operation["id"])
-        for binding in bindings:
-            exact_links[binding["obligation"]].append({
-                "operation": operation["id"],
-                "locator": binding["locator"],
-                "definition": definition,
-            })
         operations.append({
             "id": operation["id"], "rule": rule["id"], "subject": operation["subject"],
             "support": operation["support"],
             "routes": operation_routes,
             "obligations": list(dict.fromkeys(binding["obligation"] for binding in bindings)),
             "owner_obligations": owner_obligations[rule["id"]],
+            "provision_scope": ({"kind": "exact"} if bindings else
+                                {"kind": "application-only", "scope": operation["application_only"]}
+                                if "application_only" in operation else {"kind": "unlinked"}),
             "provisions": [{**binding, **provision_index[binding["obligation"], binding["locator"]]}
                            for binding in bindings],
             "pin_locators": [sources[name]["locator"] for name in rule["source_refs"]],
@@ -287,32 +426,36 @@ def view(
             "execution": execution,
             "refinement": refinement,
             "properties": properties,
+            **({"operation_only": operation_only} if operation_only is not None else {}),
             "premises": {
                 "logical": _logical_premises(projected_claims),
                 "application": application_conditions,
                 "application_assumption_refs": (
-                    [primitive_assumptions["projection"]] if native else []
+                    [primitive_assumptions["projection"]] if needs_native_projection else []
                 ),
                 "primitive": (
                     {
                         "correctness": [primitive_assumptions["native-truth"]],
                         "realizability": [primitive_assumptions["completeness"]],
-                    } if native else {}
+                    } if consumes_native_verdict else {}
                 ),
-                "authored_assumptions": assurance.get("remaining_assumptions", []),
+                "authored_assumptions": [*assurance.get("remaining_assumptions", []),
+                                         *operation.get("remaining_assumptions", [])],
                 "owner_navigation": rule["native_premises"],
                 "evidence_limits": {
                     "operation": operation["unknown_gaps"],
                     "primitive": [
                         primitive_assumptions[kind]
                         for kind in ("availability", "independence")
-                    ] if native else [],
+                    ] if has_native_jobs else [],
                 },
             },
             "shared_dependencies": assurance.get("common_dependencies", []),
-            "evidence": _evidence(linked, assurance, observations),
+            "evidence": _evidence(linked, assurance, observations if route is None else {}),
+            "owner_scenarios": [name for name in rule["scenarios"] if name in scenarios],
             "remaining_work": operation["unknown_gaps"],
-            "discrepancies": [discrepancies[name] for name in rule.get("discrepancies", [])],
+            "discrepancies": [discrepancies[name] for name in dict.fromkeys(
+                [*rule.get("discrepancies", []), *operation.get("discrepancies", [])])],
         })
 
     obligations = []
@@ -361,6 +504,7 @@ def view(
         "operations": operations, "obligations": obligations,
         "route_profiles": {route: route_profiles[route]} if route is not None else route_profiles,
         "selected_route": route,
+        "selected_upgrade": upgrade,
         "milestone": model["route_scope"]["milestone"],
         "rules": [{"id": rule["id"], "applicable_eras": labels if rule["upgrades"] == ["all"] else rule["upgrades"],
                    "scope_limit": rule["incomplete_reason"], "unresolved_dependencies": [
@@ -379,31 +523,85 @@ def view(
     return result
 
 
+def _route_equivalence(use: dict, claim: str) -> dict[str, list[str]]:
+    forward, converse = f"{claim}#forward", f"{claim}#converse"
+    result = {}
+    for choice in use["choices"]:
+        scopes = choice["role_applicability"]
+        eras = [era for era in scopes.get(forward, ()) if era in scopes.get(converse, ())]
+        if eras:
+            result[choice["id"]] = eras
+    return result
+
+
+def _missing_directions(operations: list[dict], route: str | None) -> list[dict]:
+    gaps = []
+    for row in operations:
+        if row["semantics"]["kind"] == "excluded":
+            continue
+        if route is None:
+            missing = [direction for direction, scope in row["refinement"].items() if scope["gap"]]
+            if missing:
+                gaps.append({"operation": row["id"], "route": None, "not_registered": missing})
+        for use in row["routes"]:
+            choice_gaps = {choice["id"]: choice["missing_direction_eras"] for choice in use["choices"]
+                           if any(choice["missing_direction_eras"].values())}
+            if choice_gaps:
+                gaps.append({"operation": row["id"], "route": use["route"], "formal_link": use["formal_link"],
+                             "not_registered": use["missing_directions"], "choices": choice_gaps})
+    return gaps
+
+
+def _proof_boundaries(row: dict, route: str | None) -> dict:
+    scope = row if route is None else row["operation_only"]
+    bound = {ref for use in row["routes"] for choice in use["choices"] for ref in choice["role_applicability"]}
+    other_axioms = _claim_axioms(
+        claim for group in (scope["refinement"]["forward"]["claims"], scope["refinement"]["converse"]["claims"],
+                            scope["properties"])
+        for claim in group if role_ref(claim["role"]) not in bound
+    )
+    return {
+        "operation": row["id"],
+        "routes": {use["route"]: {**use["boundary"], "choices": use["choices"]} for use in row["routes"]},
+        "operation_only_selected_claim_axioms": other_axioms,
+    }
+
+
 def report(inventory: dict, topic: str, *, delivery: list[dict] = ()) -> dict:
     """Select a report rather than changing the scope of any formal result."""
     operations = inventory["operations"]
+    route = inventory["selected_route"]
     if topic == "directions":
-        route = inventory["selected_route"]
         result = {}
         for row in operations:
-            uses = row["routes"]
-            if route is not None:
-                if not uses:
-                    continue
-                use, = uses
-                if use["formal_link"] == "not-registered":
-                    result[row["id"]] = {"route": route, "formal_link": "not-registered", "scope": use["scope"]}
-                    continue
-            result[row["id"]] = {
-                **_formal(row["semantics"], row["execution"], row["refinement"], row["properties"]),
-                "route": route,
-                "formal_link": uses[0]["formal_link"] if route is not None else "operation",
+            if route is None:
+                result[row["id"]] = {
+                    **_formal(row["semantics"], row["execution"], row["refinement"], row["properties"]),
+                    "route": None, "formal_link": "operation",
+                }
+                continue
+            use, = row["routes"]
+            selected = {
+                "route": route, "formal_link": use["formal_link"], "scope": use["scope"],
+                "missing_directions": use["missing_directions"], "choices": use["choices"],
+                "selected_claim_axioms": use["boundary"]["selected_claim_axioms"],
+                "operation_only": row["operation_only"],
             }
+            if use["formal_link"] != "not-registered":
+                formal = _formal(row["semantics"], row["execution"], row["refinement"], row["properties"])
+                formal["equivalence"] = [
+                    {**pair, "selector_eras": eras} for pair in formal["equivalence"]
+                    if (eras := _route_equivalence(use, pair["claim"]))
+                ]
+                selected.update(formal)
+            result[row["id"]] = selected
         return result
     if topic == "routes":
         return {"milestone": inventory["milestone"], "profiles": inventory["route_profiles"],
+                "selected_route": route, "selected_upgrade": inventory["selected_upgrade"],
                 "operations": {row["id"]: {"routes": row["routes"], "provisions": row["provisions"],
                                             "applicability": row["applicability"], "support": row["support"],
+                                            "provision_scope": row["provision_scope"],
                                             "selected_interpretation": row["semantics"],
                                             "remaining_assumptions": row["premises"]["authored_assumptions"],
                                             "discrepancies": row["discrepancies"]}
@@ -411,8 +609,8 @@ def report(inventory: dict, topic: str, *, delivery: list[dict] = ()) -> dict:
     if topic in {"adoption", "availability"}:
         return {row["id"]: {
             use["route"]: {
-                "scope": use["scope"],
-                **({"adoption": use["adoption"], "formal_link": use["formal_link"]} if topic == "adoption" else {
+                "scope": use["scope"], "formal_link": use["formal_link"], "choices": use["choices"],
+                **({"adoption": use["adoption"]} if topic == "adoption" else {
                     **use["boundary"], "observation": use["evidence"],
                 }),
             } for use in row["routes"]
@@ -422,6 +620,7 @@ def report(inventory: dict, topic: str, *, delivery: list[dict] = ()) -> dict:
                 "source_review_open": inventory["source_review_open"]}
     if topic == "evidence":
         return {"operations": {row["id"]: {"scenario_evidence": row["evidence"],
+                                           "owner_scenarios": row["owner_scenarios"],
                                            "route_evidence": {use["route"]: use["evidence"] for use in row["routes"]}}
                                for row in operations},
                 "retained_delivery_metadata": delivery}
@@ -429,25 +628,19 @@ def report(inventory: dict, topic: str, *, delivery: list[dict] = ()) -> dict:
         raise ValueError(f"unknown coverage report {topic}")
     return {
         "in_scope_consensus_obligation_gaps": [row for row in inventory["obligations"]
-                                               if row["scope_reason"] == "consensus-rule"],
+                                               if row["scope_reason"] == "consensus-rule" or
+                                               (row["support"] == "partial" and row["definition_gap"])],
+        "unlinked_provisions": [
+            {"obligation": row["id"], "support": row["support"], "locators": row["unlinked_provision_locators"]}
+            for row in inventory["obligations"] if row["unlinked_provision_locators"] and not row["exclusion"]
+        ],
         "missing_formal_rule_or_implementation": [
             {"operation": row["id"], "definition": row["semantics"], "execution": row["execution"]["gap"]}
             for row in operations if row["semantics"]["kind"] in {"missing", "abstract-contract"}
             or row["execution"]["gap"] and row["semantics"]["kind"] != "excluded"
         ],
-        "missing_directions": [
-            {"operation": row["id"], "not_registered": [direction for direction, scope in row["refinement"].items()
-                                                        if scope["gap"]]}
-            for row in operations if row["semantics"]["kind"] != "excluded"
-            and any(direction["gap"] for direction in row["refinement"].values())
-        ],
-        "fixed_artifacts_and_native_boundaries": [
-            {"operation": row["id"], "routes": {use["route"]: use["boundary"] for use in row["routes"]},
-             "selected_claim_axioms": {premise["claim"]: premise["selected_statement"]["axioms"]
-                                       for premise in row["premises"]["logical"]
-                                       if premise["selected_statement"]["status"] == "selected"}}
-            for row in operations if row["routes"]
-        ],
+        "missing_directions": _missing_directions(operations, route),
+        "fixed_artifacts_and_native_boundaries": [_proof_boundaries(row, route) for row in operations if row["routes"]],
         "application_and_initial_state_assumptions": [
             {"operation": row["id"], "application": row["premises"]["application"],
              "authored": row["premises"]["authored_assumptions"], "remaining_work": row["remaining_work"]}
@@ -487,7 +680,9 @@ def render(model: dict) -> list[str]:
     lines = ["", "## Historical validation routes", "", inventory["milestone"], "",
              "This is a route inventory, not a passing execution report. Use `query --operation ID --route ROUTE "
              "--report routes`, and `--report directions`, `availability`, `adoption`, `exclusions`, `evidence` "
-             "or `gaps` to inspect separate dimensions.", "",
+             "or `gaps` to inspect separate dimensions. The table shows a union across alternative selectors; "
+             "availability identifies the exact entrypoint, selector, era and residual owner. "
+             "Selected-claim axiom roots are reported separately from per-input jobs and offline FFI.", "",
              "| Route | Public adoption and applicability | External per-input job types | Offline FFI (not proof roots) |",
              "|---|---|---|---|"]
     for row in inventory["route_profiles"].values():

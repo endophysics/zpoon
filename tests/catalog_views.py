@@ -422,6 +422,123 @@ class CatalogViews(unittest.TestCase):
         else:
             self.assertIn(funding_id, local_section)
 
+    def test_route_proofs_and_trust_do_not_transfer_across_selectors(self) -> None:
+        semantics = catalog.semantic_inventory
+        monetary = "operation:accounting:mixed-pool-history"
+        local_claim = "claim:accounting:published-local"
+        native_claim = "claim:accounting:published-native"
+        for route, included, other in (("local", local_claim, native_claim), ("positional", native_claim, local_claim)):
+            with self.subTest(route=route):
+                inventory = semantics.view(self.catalog, catalog.view(self.catalog, operation=monetary, upgrade="NU7"),
+                                           route=route, selected_claims=self.selected_claims)
+                directions = semantics.report(inventory, "directions")[monetary]
+                self.assertIn(included, {claim["id"] for claim in directions["soundness"]["claims"]})
+                self.assertNotIn(other, {claim["id"] for claim in directions["soundness"]["claims"]})
+                self.assertIn(other, {claim["id"] for claim in
+                                      directions["operation_only"]["refinement"]["forward"]["claims"]})
+                boundary, = semantics.report(inventory, "gaps")["fixed_artifacts_and_native_boundaries"]
+                self.assertIn(included, boundary["routes"][route]["selected_claim_axioms"])
+                self.assertNotIn(other, boundary["routes"][route]["selected_claim_axioms"])
+                self.assertIn(other, boundary["operation_only_selected_claim_axioms"])
+                self.assertEqual(bool(boundary["routes"][route]["external_per_input_jobs"]), route == "positional")
+
+        action = "operation:validation:action-local-acceptance"
+        comparison = "claim:action-local:actor-comparison"
+        for route in ("local", "comparison"):
+            with self.subTest(route=route):
+                inventory = semantics.view(self.catalog, catalog.view(self.catalog, operation=action, upgrade="NU7"),
+                                           route=route, selected_claims=self.selected_claims)
+                directions = semantics.report(inventory, "directions")[action]
+                selected = {claim["id"] for claim in directions["properties"]}
+                operation_only = {claim["id"] for claim in directions["operation_only"]["properties"]}
+                self.assertEqual(comparison in selected, route == "comparison")
+                self.assertEqual(comparison in operation_only, route == "local")
+                self.assertEqual(comparison in directions["selected_claim_axioms"], route == "comparison")
+
+    def test_hybrid_direction_gaps_do_not_borrow_the_local_handle_roles(self) -> None:
+        semantics = catalog.semantic_inventory
+        operation = "operation:validation:historical-typed-session"
+        inventory = semantics.view(self.catalog, catalog.view(self.catalog, operation=operation), route="hybrid",
+                                   selected_claims=self.selected_claims)
+        directions = semantics.report(inventory, "directions")[operation]
+        self.assertEqual(directions["formal_link"], "not-registered")
+        self.assertEqual(directions["selected_claim_axioms"], {})
+        self.assertTrue(directions["operation_only"]["refinement"]["forward"]["claims"])
+        self.assertTrue(directions["operation_only"]["refinement"]["converse"]["claims"])
+        gap, = semantics.report(inventory, "gaps")["missing_directions"]
+        self.assertEqual(gap["route"], "hybrid")
+        self.assertEqual(gap["not_registered"], ["forward", "converse"])
+        self.assertEqual(gap["not_registered"], directions["missing_directions"])
+
+    def test_sapling_rejection_converses_apply_only_to_local_typed_validation(self) -> None:
+        semantics = catalog.semantic_inventory
+        for version, era, decision in (("v4", "Sapling", "v4"), ("modern", "NU7", "mixed")):
+            operation = f"operation:validation:sapling-local-{version}-use"
+            scope = catalog.view(self.catalog, operation=operation, upgrade=era)
+            for route in ("local", "hybrid", "comparison"):
+                with self.subTest(version=version, route=route):
+                    inventory = semantics.view(self.catalog, scope, route=route, selected_claims=self.selected_claims)
+                    directions = semantics.report(inventory, "directions")[operation]
+                    decisions = [pair["selector_eras"] for pair in directions.get("equivalence", [])
+                                 if pair["claim"] == f"claim:sapling-local:{decision}-typed-decision"]
+                    self.assertEqual(decisions, [{"typed": [era]}] if route == "local" else [])
+
+    def test_sapling_comparison_selectors_are_sequential_not_retained(self) -> None:
+        semantics = catalog.semantic_inventory
+        retained = "operation:validation:sapling-local-retained"
+        sequential = "operation:validation:sapling-local-completion"
+        retained_view = semantics.view(self.catalog, catalog.view(self.catalog, operation=retained), route="comparison")
+        self.assertNotIn(retained, semantics.report(retained_view, "adoption"))
+        sequential_view = semantics.view(self.catalog, catalog.view(self.catalog, operation=sequential), route="comparison")
+        choices = semantics.report(sequential_view, "adoption")[sequential]["comparison"]["choices"]
+        self.assertEqual({row["selector"] for row in choices}, {"--local-groth16", "--local-redjubjub"})
+        for choice in choices:
+            self.assertEqual({point["path"] for point in choice["entrypoints"]},
+                             {"lean/Zcash/Runtime/Historical/RedJubjub/Cli.lean"})
+            self.assertEqual([job["id"] for job in choice["external_per_input_jobs"]], ["job:sapling"])
+
+    def test_recovery_comparisons_retain_the_original_reply_unlike_local_replacement(self) -> None:
+        semantics = catalog.semantic_inventory
+        for pool, upgrade, job in (("sapling", "NU5", "job:coinbase-recovery"),
+                                   ("ironwood", "NU7", "job:ironwood-coinbase-recovery")):
+            with self.subTest(pool=pool):
+                operation = f"operation:{pool}:local-coinbase-recovery"
+                inventory = semantics.view(self.catalog, catalog.view(self.catalog, operation=operation, upgrade=upgrade))
+                reported = semantics.report(inventory, "availability")[operation]
+                replacement, = [choice for choice in reported["positional"]["choices"]
+                                if choice["selector"] == "--local-coinbase-recovery"]
+                comparison, = [choice for choice in reported["comparison"]["choices"]
+                               if choice["selector"] == "--local-recovery"]
+                self.assertEqual(replacement["external_per_input_jobs"], [])
+                self.assertEqual(reported["local"]["external_per_input_jobs"], [])
+                reply, = comparison["external_per_input_jobs"]
+                self.assertEqual((reply["id"], reply["residual_owner"], reply["era_labels"]),
+                                 (job, "comparison-reference", [upgrade]))
+                self.assertTrue(replacement["role_applicability"])
+                self.assertFalse(comparison["role_applicability"])
+        sapling = "operation:sapling:local-coinbase-recovery"
+        early = semantics.view(self.catalog, catalog.view(self.catalog, operation=sapling, upgrade="Heartwood"))
+        self.assertNotIn("comparison", semantics.report(early, "availability")[sapling])
+
+    def test_hybrid_phgr_residual_and_local_role_stop_at_sapling(self) -> None:
+        semantics = catalog.semantic_inventory
+        operation = "operation:validation:sprout-original-calls"
+        proof = "claim:sprout-input:original-phgr-selected-equations"
+        for upgrade in ("Overwinter", "Sapling"):
+            with self.subTest(upgrade=upgrade):
+                selected = catalog.view(self.catalog, operation=operation, upgrade=upgrade)
+                hybrid = semantics.view(self.catalog, selected, route="hybrid")
+                availability = semantics.report(hybrid, "availability")[operation]["hybrid"]
+                early = upgrade == "Overwinter"
+                jobs = availability["external_per_input_jobs"]
+                self.assertEqual([job["id"] for job in jobs], ["job:phgr"] if early else [])
+                self.assertEqual([job["era_labels"] for job in jobs], [[upgrade]] if early else [])
+                local = semantics.view(self.catalog, selected, route="local")
+                properties = semantics.report(local, "directions")[operation]["properties"]
+                self.assertEqual(proof in {claim["id"] for claim in properties}, early)
+                properties = semantics.report(hybrid, "directions")[operation]["properties"]
+                self.assertNotIn(proof, {claim["id"] for claim in properties})
+
     def test_original_sprout_sites_have_route_specific_boundaries(self) -> None:
         operation = "operation:validation:sprout-original-calls"
         selected = catalog.view(self.catalog, operation=operation)
@@ -487,6 +604,124 @@ class CatalogViews(unittest.TestCase):
         self.assertEqual(exact["converse"]["direction"], "converse")
         self.assertEqual(exact["forward"]["operation"], codec_id)
 
+    def _coverage_fixture(self, work, selector, workload, receipt_name, receipt, command, *, inputs=(), evidence=()):
+        runtime = work / "runtime"
+        runtime.mkdir(exist_ok=True)
+        measured = runtime / receipt_name
+        measured.write_text(json.dumps(receipt))
+        binding = {
+            "sourceSha256": "source", "contractSha256": "contract", "toolchains": {},
+            "inputs": [zpoon.identity(path) for path in inputs], "executables": [zpoon.identity(Path(sys.executable))],
+        }
+        invocation = work / "invocation.json"
+        invocation.write_text(json.dumps({"argv": command, **binding}))
+        self.enterContext(mock.patch.object(zpoon, "source_closure", return_value=binding["sourceSha256"]))
+        self.enterContext(mock.patch.object(zpoon, "toolchain_identities", return_value=binding["toolchains"]))
+        report = work / "observations.json"
+        row = {**binding, "scenario": selector, "workload": workload, "command": command,
+               "status": "passed", "exitCode": 0, "failure": None,
+               "executions": receipt.get("executions", 1), "receipt": zpoon.identity(measured),
+               "evidence": [zpoon.identity(path) for path in (invocation, *evidence)]}
+        return report, row
+
+    def test_coverage_retention_count_must_match_control_receipt(self) -> None:
+        selector = "historical-retention"
+        scenario = "scenario:historical-retention"
+        families = dict.fromkeys(CONTROL_GATES[selector]["families"], 1)
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory).resolve()
+            command = [sys.executable, "-B", str(ROOT / "tools/qualification.py"), "--root", str(ROOT),
+                       "--output", str(work / "runtime"), selector]
+            report, row = self._coverage_fixture(work, selector, "bounded-control", "receipt.json", {
+                "gate": selector, "status": "passed", "families": families, "executions": sum(families.values()),
+                "artifacts": [],
+            }, command)
+            row["scenarios"] = {scenario: families.copy()}
+            report.write_text(json.dumps({"observations": [row]}))
+            observed, _ = zpoon._coverage_observations(self.catalog, report, "contract")
+            self.assertEqual(observed[scenario]["status"], "fresh")
+            self.assertEqual(observed[scenario]["counts"], families)
+
+            row["scenarios"][scenario]["fast-parity"] += 1
+            report.write_text(json.dumps({"observations": [row]}))
+            observed, _ = zpoon._coverage_observations(self.catalog, report, "contract")
+            self.assertEqual(observed[scenario]["status"], "stale")
+            self.assertEqual(observed[scenario]["counts"], {})
+
+    def test_coverage_native_count_must_match_profile_receipt(self) -> None:
+        selector = "standalone-layout"
+        scenario = "scenario:wire-identity"
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory).resolve()
+            command = [sys.executable, "layout-check", "--output", str(work / "runtime")]
+            report, row = self._coverage_fixture(work, selector, "bounded-verification", "result.json", {
+                "check": "layout", "status": "passed", "failures": 0, "executions": 4,
+                "metadata": {"families": {"wire-identity": 4}},
+            }, command, inputs=(ROOT / "profiles/execution.json", ROOT / "profiles/standalone-layout.json"))
+            row["scenarios"] = {scenario: {"wire-identity": 4},
+                                "scenario:codec-rejection": {"malformed-protocol": 1, "duplicate-record-id": 1,
+                                                             "trailing-bytes": 1}}
+            report.write_text(json.dumps({"observations": [row]}))
+            observed, _ = zpoon._coverage_observations(self.catalog, report, "contract")
+            self.assertEqual(observed[scenario]["status"], "fresh")
+            self.assertEqual(observed[scenario]["counts"], {"wire-identity": 4})
+            self.assertEqual(observed["scenario:codec-rejection"]["status"], "reported")
+            self.assertEqual(observed["scenario:codec-rejection"]["counts"], {})
+
+            row["scenarios"][scenario]["wire-identity"] = 5
+            report.write_text(json.dumps({"observations": [row]}))
+            observed, _ = zpoon._coverage_observations(self.catalog, report, "contract")
+            self.assertEqual(observed[scenario]["status"], "stale")
+            self.assertEqual(observed[scenario]["counts"], {})
+
+    def test_coverage_replay_endpoint_must_match_profile_and_ledger(self) -> None:
+        profile = ROOT / "profiles/zcash-historical-mainnet-v2.json"
+        profile_id = json.loads(profile.read_text())["profileId"]
+        profile_hash = zpoon.identity(profile)["sha256"]
+        endpoint = "a" * 64
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory).resolve()
+            runtime = work / "runtime"
+            runtime.mkdir()
+            corpus = work / "corpus"
+            corpus.mkdir()
+            manifest, index, controls = (corpus / part for part in
+                                         ("manifest.json", "prefix.index.jsonl", "controls.index.jsonl"))
+            manifest.write_text(json.dumps({"profileId": profile_id, "profileSha256": profile_hash,
+                                            "selectedSnapshots": [0]}))
+            index.write_text(json.dumps({"height": 0, "blockHash": endpoint}) + "\n")
+            controls.touch()
+            events = runtime / "events.jsonl"
+            events.write_text("".join(json.dumps(event) + "\n" for event in (
+                {"lane": "primary", "kind": "genesis", "height": 0, "blockHash": endpoint},
+                {"lane": "primary", "kind": "complete_state_equal", "height": 0, "label": "accepted"},
+                {"kind": "complete", "validatedThrough": 0, "status": "completed_not_promoted"},
+            )))
+            command = [sys.executable, "--work-root", str(runtime), "history-replay", "--profile", str(profile),
+                       "--corpus", str(corpus), "--output", str(runtime), "--stop-height", "0"]
+            report, row = self._coverage_fixture(work, "mainnet", "historical-replay", "qualification.json", {
+                "status": "completed_not_promoted", "sourceReferenceReplay": True,
+                "profileId": profile_id, "profileSha256": profile_hash, "validatedThrough": 0,
+            }, command, inputs=(ROOT / "profiles/execution.json", profile, manifest, index, controls),
+                evidence=(events,))
+            row["detail"] = detail = {"lastHeight": 0, "lastBlockHash": endpoint}
+            report.write_text(json.dumps({"observations": [row]}))
+            _, replays = zpoon._coverage_observations(self.catalog, report, "contract")
+            replay, = replays
+            self.assertEqual(replay["status"], "fresh")
+            self.assertEqual(replay["detail"], detail)
+            self.assertIn(zpoon.identity(events), replay["binding"]["supportingEvidence"])
+
+            for altered in (
+                {**row, "detail": {**detail, "lastHeight": 1}},
+                {**row, "detail": {**detail, "lastBlockHash": "b" * 64}},
+                {**row, "scenario": "configured-regtest-sprout"},
+            ):
+                with self.subTest(altered=altered["scenario"], detail=altered["detail"]):
+                    report.write_text(json.dumps({"observations": [altered]}))
+                    _, replays = zpoon._coverage_observations(self.catalog, report, "contract")
+                    self.assertEqual(replays, [])
+
     def test_exclusion_and_retained_evidence_are_not_current_admission(self) -> None:
         inventory = catalog.semantic_inventory.view(self.catalog, catalog.view(self.catalog))
         exclusions = catalog.semantic_inventory.report(inventory, "exclusions")
@@ -508,6 +743,63 @@ class CatalogViews(unittest.TestCase):
         self.assertTrue(rendered["obligation_index"]["obligations"])
         self.assertTrue(all(source["status"] in {"classified", "incomplete", "excluded"} for source in rendered["source_index"]))
         self.assertTrue(all("observation" not in rule for domain in rendered["domain_index"].values() for rule in domain["rules"]))
+
+    def test_paired_scope_and_configured_worker_readback(self) -> None:
+        inventory = catalog.semantic_inventory.view(self.catalog)
+        directions = catalog.semantic_inventory.report(inventory, "directions")
+        for operation, claim in (
+            ("validation:retained-branch", "branch:comparison"),
+            ("transparent:coinbase-layout", "transaction:coinbase-layout-acceptance"),
+            ("upgrades:effective-selection", "upgrades:select-upgrade-spec"),
+            ("orchard:historical-nu5-state", "orchard:historical-bundle"),
+            ("orchard:nu61-temporary-restriction", "orchard:nu61-temporary-restriction"),
+            ("validation:historical-typed-session", "historical-typed:two-sided"),
+        ):
+            scope = directions["operation:" + operation]
+            pair, = [item for item in scope["equivalence"] if item["claim"] == "claim:" + claim]
+            self.assertEqual(pair["forward"]["source_predicates"], pair["converse"]["source_predicates"])
+            self.assertEqual(pair["forward"]["executable_predicates"], pair["converse"]["executable_predicates"])
+        worker = directions["operation:validation:historical-configured-local-attempt"]
+        self.assertIn("Zcash.Runtime.Historical.BranchProbe.LocalSource.allowed_of_checked_authorized",
+                      [item["declaration"] for item in worker["soundness"]["claims"]])
+        self.assertFalse(worker["equivalence"])
+
+    def test_registered_source_and_agreement_are_operation_specific(self) -> None:
+        inventory = catalog.semantic_inventory.view(self.catalog)
+        operations = catalog.semantic_inventory.report(inventory, "routes")["operations"]
+        revision = operations["operation:orchard:revision-selected-verifier"]
+        self.assertTrue(any(link["obligation"] == "obligation:orchard:action-revision-policy" and
+                            link["locator"].endswith("zip-0257.md:159-167") for link in revision["provisions"]))
+        recovery = operations["operation:sapling:local-coinbase-recovery"]
+        self.assertIn("discrepancy:sapling-v1-recovery-epk", [row["id"] for row in recovery["discrepancies"]])
+        self.assertTrue(any("V1" in premise and "ephemeral key" in premise
+                            for premise in recovery["remaining_assumptions"]))
+        self.assertTrue(any(link["locator"].endswith("protocol.tex:8924-9060") for link in recovery["provisions"]))
+        setup = operations["operation:sprout:offline-groth16-setup"]
+        self.assertEqual(setup["provision_scope"]["kind"], "application-only")
+        self.assertFalse(setup["provisions"])
+        gaps = catalog.semantic_inventory.report(inventory, "gaps")
+        deposit = "obligation:zip211:sprout-deposits-disabled"
+        self.assertIn(deposit, [row["id"] for row in gaps["in_scope_consensus_obligation_gaps"]])
+        pending, = [row for row in gaps["unlinked_provisions"] if row["obligation"] == deposit]
+        self.assertTrue(any(loc.endswith("zip-0211.rst:74-75") for loc in pending["locators"]))
+
+    def test_owner_profiles_do_not_certify_an_unrelated_operation(self) -> None:
+        withdrawal = "scenario:nu5-funded-sprout"
+        observations = {
+            withdrawal: {"status": "fresh", "counts": {"nu5-funded-sprout": 1}},
+            "scenario:nu7-historical-composition": {"status": "fresh", "counts": {
+                "semantics-exact-difficulty-vectors": 13, "nu7-cold-replay": 4}},
+        }
+        inventory = catalog.semantic_inventory.view(self.catalog, observations=observations)
+        evidence = catalog.semantic_inventory.report(inventory, "evidence")["operations"]
+        setup = evidence["operation:sprout:offline-groth16-setup"]
+        self.assertIn(withdrawal, setup["owner_scenarios"])
+        self.assertFalse(setup["scenario_evidence"])
+        self.assertFalse(evidence["operation:validation:historical-typed-session"]["scenario_evidence"])
+        exact = evidence["operation:header:nu7-spacing-and-difficulty"]["scenario_evidence"]
+        example, = [case for group in exact.values() for case in group if "observation" in case]
+        self.assertEqual(example["observation"]["counts"], {"semantics-exact-difficulty-vectors": 13})
 
     def test_semantics_view_does_not_infer_full_header_or_native_completeness(self) -> None:
         selected = catalog.semantic_inventory.view(

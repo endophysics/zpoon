@@ -353,42 +353,179 @@ def _discrepancy_line(entry: dict) -> str:
 
 
 def _coverage_observations(model: dict, report: Path, contract: str) -> tuple[dict, list[dict]]:
-    statuses = {}
+    from execution import (CONTROL_GATES, historical_counts, load_json, native_counts, observed_families,
+                           profiles, require, scenario_receipts)
+
+    rows = {}
     for row in offline_config.strict_json(report.read_bytes(), report)["observations"]:
-        if row["scenario"] in statuses:
+        if row["scenario"] in rows:
             raise ValueError("duplicate execution profile in observations")
-        statuses[row["scenario"]] = row
+        rows[row["scenario"]] = row
     version = toolchain_identities(native=True)
     source = source_closure(ROOT)
+    available = profiles(ROOT)
 
-    def verify(row: dict) -> str:
-        if (row.get("contractSha256"), row.get("sourceSha256"), row.get("toolchains")) != (contract, source, version):
-            return "stale"
-        if row["status"] in {"blocked", "failed"}:
-            return row["status"]
-        return "fresh" if fresh_pass(row, contract=contract, source=source, toolchains=version) else "stale"
+    def read_bound(row: dict, binding: dict) -> tuple[dict, dict | None]:
+        """Project results only from the files bound to this workload, not its outer summary."""
+        if not fresh_pass(row, contract=contract, source=source, toolchains=version):
+            raise ValueError("stale observation binding")
+        selector, workload = row["scenario"], row["workload"]
+        path = Path(row["receipt"]["path"])
+        runtime = path.parent
+        evidence = {item["path"]: item for item in row["evidence"]}
+        invocation = evidence[str(runtime.parent / "invocation.json")]
+        run = load_json(Path(invocation["path"]))
+        argv = run["argv"]
+        require(argv == row["command"] and all(run[key] == row[key] for key in
+                ("sourceSha256", "contractSha256", "toolchains"))
+                and all(item in row[key] for key in ("inputs", "executables") for item in run[key]),
+                "receipt invocation differs from observation")
+        binding["supportingEvidence"] = supporting = [invocation]
+        if workload == "bounded-control":
+            require(path.name == "receipt.json" and argv[1:8] == [
+                "-B", str(ROOT / "tools/qualification.py"), "--root", str(ROOT), "--output", str(runtime), selector,
+            ], "receipt is not from the selected control invocation")
+            receipt = load_json(path)
+            families = receipt["families"]
+            require(receipt["gate"] == selector and receipt["status"] == "passed"
+                    and families.keys() == CONTROL_GATES[selector]["families"]
+                    and all(type(count) is int and count > 0 for count in families.values())
+                    and row["executions"] == receipt["executions"] == sum(families.values())
+                    and all(evidence.get(item["path"]) == item for item in receipt["artifacts"]),
+                    "control family receipt is incomplete or belongs to a different gate")
+            return families, None
 
-    freshness = {key: verify(row) for key, row in statuses.items()}
-    observations = {}
+        def argument(flag: str) -> str:
+            return argv[argv.index(flag) + 1]
+
+        spec = available[selector]
+        mode = spec["mode"]
+        profile = ROOT / spec["document"]
+        inputs = {item["path"]: item for item in run["inputs"]}
+        require(str(ROOT / "profiles/execution.json") in inputs and str(profile) in inputs,
+                "receipt selected a different execution profile")
+        profile_hash = inputs[str(profile)]["sha256"]
+        if mode == "historical":
+            receipt, deployment = load_json(path), load_json(profile)
+            require(path.name == "qualification.json" and argument("--profile") == str(profile)
+                    and argument("--output") == str(runtime) and receipt["status"] == "completed_not_promoted"
+                    and receipt["profileId"] == deployment["profileId"]
+                    and receipt["profileSha256"] == profile_hash,
+                    "historical receipt is for a different profile or invocation")
+            if workload != "historical-replay":
+                require("--work-root" not in argv, "bounded observation references a supervised replay")
+                # The runner receipt has no inventory of the Python qualification's derived families.
+                return {}, None
+            height = receipt["validatedThrough"]
+            require("history-replay" in argv and argument("--work-root") == str(runtime)
+                    and receipt["sourceReferenceReplay"] is True
+                    and type(height) is int and height >= 0 and height == int(argument("--stop-height")),
+                    "replay receipt did not validate the requested endpoint")
+            corpus = Path(argument("--corpus"))
+            supporting.extend(inputs[str(corpus / name)] for name in
+                              ("manifest.json", "prefix.index.jsonl", "controls.index.jsonl"))
+            supporting.append(evidence[str(runtime / "events.jsonl")])
+            # Replay readback only: do not run the bounded historical qualification.
+            executed, observed = historical_counts(
+                runtime, corpus, {**spec, "canopyHeight": deployment["consensus"]["activations"]["canopy"]},
+                full=False, end=height, compact="--measure-io" in argv,
+            )
+            detail = {key: observed[key] for key in ("lastHeight", "lastBlockHash")}
+            endpoint = detail["lastBlockHash"]
+            require(executed == row["executions"] and isinstance(endpoint, str) and len(endpoint) == 64
+                    and all(character in "0123456789abcdef" for character in endpoint)
+                    and type(row["detail"]["lastHeight"]) is int
+                    and all(row["detail"].get(key) == value for key, value in detail.items()),
+                    "reported replay endpoint differs from the receipt")
+            return {}, detail
+
+        require(workload == "bounded-verification", "only historical profiles support replay")
+        if mode == "offline":
+            require(path.name == "runtime.json" and argv[1] == str(profile) and argv[-1] == str(runtime),
+                    "receipt is not from the selected offline invocation")
+        else:
+            require(path.name == "result.json" and argv[1:] == [mode + "-check", "--output", str(runtime)],
+                    "receipt is not from the selected bounded invocation")
+        executed, receipt = native_counts(path, mode)
+        require(executed == row["executions"], "reported execution count differs from the native receipt")
+        if mode == "offline":
+            require(receipt["configuration"]["selected_profile"] == {
+                "path": str(profile), "sha256": profile_hash, "profile_id": load_json(profile)["profile_id"],
+            }, "native receipt selected a different offline profile")
+        elif mode == "context":
+            require(receipt["metadata"]["profile"] == {
+                "path": spec["document"], "sha256": profile_hash, "id": load_json(profile)["profile_id"],
+            }, "native receipt selected a different context profile")
+        elif mode == "seeded":
+            require(receipt["metadata"]["profile_digest"] == profile_hash,
+                    "native receipt selected a different seeded profile")
+        families = observed_families(mode, receipt)
+        for item in evidence.values():
+            tested = Path(item["path"])
+            if tested.parent != runtime.parent or not tested.name.endswith(".tested.json"):
+                continue
+            unit = load_json(tested)
+            results, tests, counts = unit["results"], unit["executedTests"], unit["executionsByFamily"]
+            require(unit["executable"] in row["executables"] and [result["test"] for result in results] == tests
+                    and all(result["exitCode"] == 0 for result in results)
+                    and all(type(count) is int and count > 0 for count in counts.values())
+                    and sum(counts.values()) == len(tests),
+                    "unit family receipt is incomplete or uses a different executable")
+            supporting.append(item)
+            families.update(counts)
+        return families, None
+
+    scenarios = {}
     for scenario in model["scenarios"]:
         selector = scenario.get("selector") or scenario.get("gate")
-        row = statuses.get(selector)
-        workload = "bounded-control" if scenario.get("gate") else "bounded-verification"
-        if row is None or row.get("workload") != workload:
+        if selector:
+            workload = "bounded-control" if scenario.get("gate") else "bounded-verification"
+            scenarios.setdefault((selector, workload), []).append(scenario)
+
+    observations, replays = {}, []
+    for selector, row in rows.items():
+        workload = row.get("workload")
+        required = scenarios.get((selector, workload), ())
+        if not required and workload != "historical-replay":
             continue
-        status = freshness[selector]
-        counts = row.get("scenarios", {}).get(scenario["id"], {}) if status == "fresh" else {}
-        if status == "fresh" and not all(type(counts.get(name)) is int and counts[name] > 0
-                                         for name in scenario["required_families"]):
-            status = "incomplete"
-        observations[scenario["id"]] = {
-            "status": status, "counts": counts, "selector": selector, "workload": workload,
-            "binding": {key: row.get(key) for key in
-                        ("sourceSha256", "contractSha256", "toolchains", "inputs", "executables", "command", "receipt")},
-            "route": "not-established-by-profile",
-        }
-    replays = [row for key, row in statuses.items()
-               if row.get("workload") == "historical-replay" and freshness[key] == "fresh"]
+        status = "stale"
+        binding = {key: row.get(key) for key in
+                   ("sourceSha256", "contractSha256", "toolchains", "inputs", "executables", "command", "receipt")}
+        families = {}
+        if (row.get("contractSha256"), row.get("sourceSha256"), row.get("toolchains")) == (contract, source, version):
+            if row["status"] in {"blocked", "failed"}:
+                status = row["status"]
+            else:
+                try:
+                    families, endpoint = read_bound(row, binding)
+                except (KeyError, TypeError, ValueError, OSError, IndexError, AttributeError):
+                    pass
+                else:
+                    status = "fresh"
+                    if endpoint is not None:
+                        replays.append({"scenario": selector, "status": status, "workload": workload,
+                                        "detail": endpoint, "binding": binding})
+        summaries = row.get("scenarios")
+        for scenario in required:
+            scenario_id = scenario["id"]
+            outcome, counts = status, {}
+            if status == "fresh":
+                names = scenario["required_families"]
+                summary = summaries.get(scenario_id) if isinstance(summaries, dict) else None
+                if (not isinstance(summary, dict) or summary.keys() != set(names)
+                        or any(type(count) is not int or count <= 0 for count in summary.values())):
+                    outcome = "incomplete"
+                elif any(name in families and (type(families[name]) is not int or families[name] != summary[name])
+                         for name in names):
+                    outcome = "stale"
+                elif any(name not in families for name in names):
+                    outcome = "reported"
+                else:
+                    counts = scenario_receipts([scenario], families)[scenario_id]
+            observations[scenario_id] = {
+                "status": outcome, "counts": counts, "selector": selector, "workload": workload,
+                "binding": binding, "route": "not-established-by-profile",
+            }
     return observations, replays
 
 
@@ -631,20 +768,30 @@ def main() -> int:
                 model, domain=args.domain, upgrade=args.upgrade, source=args.source, obligation=args.obligation,
                 operation=args.operation, affected=args.affected, missing=args.missing)
             if args.semantics or args.route or args.report:
-                need_contract = args.semantics or args.report in {"directions", "gaps"} or args.observations is not None
+                expected = args.expected_contract_digest
+                need_contract = (expected is not None or args.semantics or args.route is not None or
+                                 args.report in {"directions", "gaps", "routes", "availability"} or
+                                 args.observations is not None)
                 selected = integrity.read_contract(CONTRACT) if need_contract and CONTRACT.is_file() else None
                 digest = selected["digest"] if selected is not None else None
-                if need_contract and args.expected_contract_digest not in (None, digest):
+                if expected is not None and expected != digest:
                     raise ValueError("selected contract disagrees with the independent expected digest")
+                if selected is not None:
+                    drift = integrity.route_scope_differences(selected["requirements"], model)
+                    if drift:
+                        raise ValueError("selected contract route policy drift:\n- " + "\n- ".join(drift))
                 if args.observations and digest is None:
                     raise ValueError("an observation needs a selected contract")
                 claims = {row["id"]: row for row in selected["claims"]} if selected is not None else None
-                observations = _coverage_observations(model, args.observations, digest)[0] if args.observations else None
+                observations, replays = (_coverage_observations(model, args.observations, digest)
+                                         if args.observations else (None, []))
                 result = semantic_inventory.view(model, result, selected_claims=claims, route=args.route,
                                                  observations=observations)
                 if args.report:
                     result = {"report": args.report, "data": semantic_inventory.report(
                         result, args.report, delivery=_coverage_delivery() if args.report == "evidence" else ())}
+                    if args.report == "evidence":
+                        result["data"]["historical_replays"] = replays
                 if need_contract:
                     result["selected_contract_sha256"] = digest
             print(json.dumps(result, indent=2, sort_keys=True))
