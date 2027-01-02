@@ -48,9 +48,94 @@ private def phgr (h : Handle) (blocks : System.FilePath) (receivedAt : Nat) : IO
     after.state.tip.displayHex == "0cdbe1955e945ec1204cf5055417b5feec0df952b13baf5b6269850de189c8fb") "H101 publication"
   IO.println s!"H101 PHGR: original proof ({tx},{js}) rejected; healthy original freshly installed {after.state.tip.displayHex}"
 
+/-- The extra H2 has the same transaction section and parent as the indexed
+Overwinter H2, but a different, valid header. First install that sibling by
+receipt order, then switch to the greater-work path through the original H2. -/
+private def competing (profile : String) (blocks sibling : System.FilePath) : IO Unit := do
+  let .ok cfg := Config.ofProfile (← IO.FS.readBinFile profile) (.local .legacy)
+    | throw (IO.userError "short historical profile")
+  require (cfg.profile.profileSha256 == "b2ec944b50079ccd0d44f249ab7876099ba346fee95a85151d9dacbd030d5f55")
+    "wrong short-window profile"
+  let original := fun file => IO.FS.readBinFile (blocks / file)
+  let genesis ← original "0000000000.raw"
+  let challenge : Input := ⟨← IO.FS.readBinFile sibling, 1794952469⟩
+  let indexed : Input := ⟨← original "0000000002.raw", challenge.receivedAt⟩
+  require (challenge.raw.extract 1487 challenge.raw.size == indexed.raw.extract 1487 indexed.raw.size)
+    "H2 transaction section changed"
+  let check := fun (h : Handle) (parent : Retained) (source : Input) => do
+    let submitted ← expect "receive fork" (receive h parent source)
+    let checked ← expect "validate fork" (validate h submitted)
+    require (checked.rank == submitted.rank && checked.parent == some parent.rank &&
+      checked.source == some source && checked.state.height == parent.state.height + 1) "wrong fork provenance"
+    return checked
+  let h ← expect "fork genesis" (openGenesis {cfg with limits := ⟨.research,0,none⟩} genesis)
+  try
+    let parent ← check h (← expect "fork root" (current h)) ⟨← original "0000000001.raw", challenge.receivedAt⟩
+    let first ← check h parent challenge
+    let other ← check h parent indexed
+    require (first.rank < other.rank && first.state.chainWork == other.state.chainWork &&
+      first.state.tip.displayHex == "0de42954073376c7a265dbef25f5aa1bae46af5c4461ac7dceecca5167c351f5" &&
+      other.state.tip.displayHex == "09641f5ca3283687103aa43f5f94a38cf930266bd5e1b6bc50f9fa1121def8c6")
+      "not the two equal-work H2 siblings"
+    let tie ← expect "tied fork election" (nominate h)
+    let incumbent ← expect "install first sibling" (install h tie)
+    require (tie.rank == first.rank && incumbent.committed && incumbent.installed.state.tip == first.state.tip)
+      "equal work did not select the earlier receipt"
+    let winner ← check h other ⟨← original "0000000003.raw", challenge.receivedAt⟩
+    let pending ← expect "competing H3" (nominate h)
+    let still ← expect "before transfer" (current h)
+    require (pending.rank == winner.rank && pending.commonHeight == 1 && pending.required == 2 &&
+      winner.state.chainWork > first.state.chainWork && still.rank == first.rank)
+      "wrong common ancestor, winner or premature installation"
+    let cut ← expect "live-ticket checkpoint" (checkpoint h)
+    let resumed ← expect "live-ticket reopen" (openCut cut)
+    try
+      let .error .closed ← install h pending | throw (IO.userError "transferred handle still usable")
+      let fresh ← expect "renominate H3" (nominate resumed)
+      require (fresh.rank == pending.rank && fresh.required == pending.required && fresh.commonHeight == 1)
+        "lost checked fork across transfer"
+      let before ← expect "before foreign ticket" (observe resumed)
+      let .error .stale ← install resumed pending | throw (IO.userError "old nomination reused")
+      let after ← expect "after foreign ticket" (observe resumed)
+      require (after.rank == first.rank && after.state.tip == first.state.tip &&
+        after.revision == before.revision && after.generation == before.generation &&
+        after.last.map (·.invocation) == before.last.map (·.invocation)) "foreign ticket affected new owner"
+      let result ← expect "replace sibling" (install resumed fresh)
+      let active ← expect "installed H3" (current resumed)
+      let predecessor ← expect "installed parent" (retained resumed other.rank)
+      require (result.committed && result.progress == 2 && result.installed.rank == winner.rank &&
+        active.rank == winner.rank && active.parent == some other.rank && active.source == winner.source &&
+        predecessor.state.tip == other.state.tip && predecessor.source == some indexed &&
+        active.state.tip.displayHex == "0163411aa4218d113a7279c80c321ef5d0f6d2b576d9b2defafadab32b539c71" &&
+        active.state.tip == winner.state.tip && active.state.chainWork == winner.state.chainWork)
+        "wrong replacement branch, state or work"
+      IO.println s!"Overwinter H2 tie: rank {first.rank} installed; H3 via rank {other.rank} selected at H1; outstanding old ticket stale after reopen; fresh replay={result.progress} tip={active.state.tip.displayHex}"
+    finally discard (close resumed)
+  finally discard (close h)
+
+/-- The same candidate can be retried after a denied mandatory row. In
+particular neither an admission error nor a deferral is returned first. -/
+private def deniedCheck (h : Handle) (parent : Retained) (input : Input)
+    (spool unavailable : System.FilePath) : IO Submission := do
+  let x ← expect "denied submission" (receive h parent input)
+  let prior ← expect "before denied check" (observe h)
+  IO.FS.rename spool unavailable
+  let denied ← try validate h x 2 finally IO.FS.rename unavailable spool
+  let .error (.operational .spool _) := denied | throw (IO.userError "attempt masked mandatory spool denial")
+  let seen ← expect "after denied check" (observe h)
+  require (seen.rank == prior.rank && seen.state.tip == prior.state.tip && seen.revision == prior.revision &&
+    seen.generation == prior.generation + 1 && seen.last.any fun d =>
+      !d.committed && d.progress == 0 && prior.last.any (·.invocation + 1 == d.invocation))
+    "denial installed, recorded a refusal or missed attempt progress"
+  let .error .stale ← validate h x | throw (IO.userError "denied submission remained valid")
+  let again ← expect "retry same notice" (receive h parent input)
+  require (again.rank == x.rank) "lost pending notice"
+  return again
+
 /-- Supply an exclusive TMPDIR to let this process exercise real mandatory
 spool failure without touching the parent process's temporary storage. -/
 def main (args : List String) : IO Unit := do
+  if let [profile, blocks, "--fork", sibling] := args then return ← competing profile blocks sibling
   let sessionOnly := args.drop 3 == ["--session"]
   let [profile, blocks, tmp] := if sessionOnly then args.take 3 else args
     | throw (IO.userError "expected original profile, blocks directory, exclusive TMPDIR and optional --session")
@@ -92,7 +177,7 @@ def main (args : List String) : IO Unit := do
       let header := one.raw.extract 0 177
       let .error (.wire _) ← receive test parent ⟨header,one.receivedAt⟩
         | throw (IO.userError "missing transaction count accepted")
-      let empty ← expect "framed empty block" (receive test parent ⟨header.push 0,one.receivedAt⟩)
+      let empty ← deniedCheck test parent ⟨header.push 0,one.receivedAt⟩ spool unavailable
       let issued ← expect "empty submission" (observe test)
       let .error (.rejected f) ← validate test empty
         | throw (IO.userError "empty block not rejected")
@@ -105,7 +190,7 @@ def main (args : List String) : IO Unit := do
       let healthy ← expect "same-parent H1" (receive test parent one)
       let child ← expect "same-parent healthy check" (validate test healthy)
       require (child.state.height == 1 && child.parent == some parent.rank) "same-parent H1 association"
-      IO.println "H1 header missing count: wire; count zero: empty-block, retired; original H1 at same parent: checked"
+      IO.println "H1 header missing count: wire; count zero: denied mandatory row, retried as empty-block, retired; original H1 at same parent: checked"
     finally discard (close test)
     let test ← expect "fresh handle" (openGenesis cfg genesis)
     try
@@ -179,7 +264,8 @@ def main (args : List String) : IO Unit := do
   let x ← expect "receive retry" (receive old root one)
   require (x.rank == first.rank) "receipt ordinal changed"
   let a ← expect "check first" (validate old x 2)
-  let early ← expect "receive early successor" (receive old a {two with receivedAt := 0})
+  let early ← if sessionOnly then deniedCheck old a {two with receivedAt := 0} spool unavailable
+    else expect "receive early successor" (receive old a {two with receivedAt := 0})
   let .error (.deferred .time) ← validate old early (if sessionOnly then 2 else 1) | throw (IO.userError "early receipt was not deferred")
   let .error .stale ← validate old early | throw (IO.userError "deferred submission reused")
   let y ← expect "receive successor" (receive old a two)
@@ -288,7 +374,7 @@ def main (args : List String) : IO Unit := do
     let final ← expect "healthy reinstall" (install h retry (some allowance))
     if sessionOnly then
       require (final.progress == retry.required && allowance == 2) "surplus charged as replacement work"
-      IO.println "deferred with budget 2; current old refused after reopen; surplus publication consumed one of two"
+      IO.println "time deferral withheld on mandatory denial, then deferred with budget 2; current old refused after reopen; surplus publication consumed one of two"
     let after ← expect "final state" (observe h)
     require (retry.required == 1 && retry.commonHeight == 1 && final.delivery == .complete && final.committed &&
       after.state.tip == b.state.tip && after.state.chainWork == b.state.chainWork &&
