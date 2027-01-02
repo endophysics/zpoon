@@ -160,11 +160,52 @@ theorem observedRejectionReadsOriginal {memory sdk root h i s t x path era commi
         j.generation = i.generation + 1 ∧ j.revision = i.revision + 1 ∧
         ((∃ reason, failure = .prepare reason ∧ LocalSource.PreparationConsensus reason ∧
           MixedBlockValidation.prepareFromResult path.state commitments x.source.receivedAt = .error reason) ∨
-        ∃ scope, LocalSource.Preparation path.state x.source scope ∧
-          PreparedRejectionReadback sdk i.provider scope x.source.raw failure) := by
+        ∃ scope stage, LocalSource.Preparation path.state x.source scope ∧
+          PreparedRejectionReadback sdk i.provider path.state x.source scope stage failure ∧
+          (stage = .action → ∃ error site plan, failure = .localAction error ∧
+            site.Original scope.prepared scope.commitments.projection x.source.raw ∧
+            LocalOriginalFailuresAction.AtPlan site plan error) ∧
+          (stage = .authorize → ∃ phase, LocalSource.AuthorizerStop i.provider scope [] phase failure ∧
+            (phase = .signature → ∀ tx label bytes,
+              failure = .finish (.joinSplitInputs (.localSignatureInvalid tx label bytes)) →
+              OriginalJoinSplitSignature sdk scope x.source.raw (.localSignatureInvalid tx label bytes)) ∧
+            (phase = .proof → ∀ reason, failure = .finish (.joinSplitInputs reason) →
+              LocalSource.joinSplitProofFault reason = true →
+              OriginalJoinSplitProof i.provider scope x.source.raw reason))) := by
   obtain ⟨no,j,live,refused,_,meaning⟩ :=
     validate_rejection_original_source current received domain fields parent host healthy finalize actual
-  exact ⟨no,j,live,congrArg Path.state refused.retained.active,refused.retained.tips,
-    refused.generation,refused.revision,meaning⟩
+  refine ⟨no,j,live,congrArg Path.state refused.retained.active,refused.retained.tips,
+    refused.generation,refused.revision,?_⟩
+  rcases meaning with preparation | ⟨scope,stage,prepared,source⟩
+  · exact .inl preparation
+  · refine .inr ⟨scope,stage,prepared,source,?_,?_⟩
+    · rintro rfl
+      obtain ⟨error,same,_,site,plan,_,original,_,failed⟩ := source.action
+      exact ⟨error,site,plan,same,original,failed⟩
+    · rintro rfl
+      obtain ⟨phase,stop,original⟩ := source.authorizer
+      exact ⟨phase,stop,fun same _ _ _ diag => by subst phase; subst failure; exact original,
+        fun same _ diag failed => by subst phase; subst failure; exact original failed⟩
+
+/-- Healthy physical services and pure component support suffice for a
+public rejection, including when authorization itself rejects. The caller
+does not select a diagnostic or supply any failed original equation. -/
+theorem preparedNoSuccessorRejects {memory sdk root h i s x path era commitments scope}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
+    (prepared : LocalSource.Preparation path.state x.source scope)
+    (fields : ActionReadbackDomain path.state x.source) (parent : ParentRead path.state x.source)
+    (rules : PreparedSemanticDomain i.provider scope) (host : HealthyPreparedHost memory s h i x path scope)
+    (finalize : Finalize memory s h i (checkCommand x))
+    (noSuccessor : ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) :
+    At (validate h x) s (fun out t => ∃ j f stage,
+      out = .error (.rejected f) ∧ LiveAt memory sdk root h j t ∧ j.state = i.state ∧ j.book.tips = i.book.tips ∧
+        j.generation = i.generation + 1 ∧ j.revision = i.revision + 1 ∧
+        PreparedRejectionReadback sdk i.provider path.state x.source scope stage f) := by
+  refine (validate_prepared_no_allowed_semantic current received domain prepared fields parent rules host finalize
+    noSuccessor).weaken ?_
+  rintro _ _ ⟨j,f,stage,out,live,refused,reached⟩
+  exact ⟨j,f,stage,out,live,congrArg Path.state refused.retained.active,refused.retained.tips,
+    refused.generation,refused.revision,reached⟩
 
 end Zcash.Examples.HistoricalRejection

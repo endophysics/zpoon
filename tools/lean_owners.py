@@ -58,6 +58,7 @@ IRONWOOD_LEGACY = frozenset({
     'Zcash.Validator.Historical.SelectionSteps',
     'Zcash.Validator.Historical.Session',
     'Zcash.Validator.Historical.SessionGuards',
+    'Zcash.Runtime.Historical.LocalEmptyAdmission',
     'Zcash.Runtime.Historical.LocalHeaderRefusal',
     'Zcash.Runtime.Historical.LocalHistory',
     'Zcash.Runtime.Historical.LocalHistoryInterrupted',

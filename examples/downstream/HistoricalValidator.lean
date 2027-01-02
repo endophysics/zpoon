@@ -434,6 +434,61 @@ theorem deniedZeroDecision_then_observe {memory sdk root h i s ticket winner}
   rintro _ _ _ _ ⟨rfl,rfl⟩ _
   exact .done ⟨result,j,rfl,by rw [withheld.observation],withheld⟩
 
+private def denyFirstAndObserve (h : Handle) (ticket : Ticket) :
+    IO (Except Error Publication × Except Error Observation × Except Error Publication × Except Error Publication) := do
+  let attempt ← install h ticket (some 1)
+  let after ← observe h
+  let stale ← install h ticket
+  match ← nominate h with
+  | .error e => return (attempt,after,stale,.error e)
+  | .ok fresh =>
+    let committed ← install h fresh
+    return (attempt,after,stale,committed)
+
+/-- The first private check ran with room to spare. A denied mandatory row
+is not an exhausted quota, even if an explicit allowance was supplied.
+The original ticket fails; a fresh election installs the same winner. -/
+theorem denyFirstAndObserve_stale {memory sdk root h i s ticket winner}
+    (live : LiveAt memory sdk root h i s) (picked : NominatedAt h i ticket winner)
+    (two : (Selection.replacement i.book winner).length = 2)
+    (host : ∀ registry : Registry sdk root i,
+      ReachedInterruptionHost memory s sdk root h i winner (.checkedRowDenied 0 (some 1)) registry picked.chosen)
+    (finish : Finalize memory s h i (reachedInterruptionCommand i winner (.checkedRowDenied 0 (some 1))))
+    (elect : ∀ j t result, LiveAt memory sdk root h j t →
+      ReachedInterruptionAt i j winner (.checkedRowDenied 0 (some 1)) result →
+      DecisionStorage memory t h j .plan (nominationDecision j) ∧ Finalize memory t h j .plan)
+    (retry : ∀ j t fresh, LiveAt memory sdk root h j t → ∀ choice : NominatedAt h j fresh winner,
+      (∀ registry : Registry sdk root j, PublishHost memory t sdk root h j winner registry choice.chosen) ∧
+      Finalize memory t h j (publicationCommand j winner)) :
+    At (denyFirstAndObserve h ticket) s (fun a t => ∃ final,
+      (∃ result j fresh nominated committed k, final = Session.Owner.live root h k ∧
+        a = (.ok result,.ok result.installed,.error .stale,.ok committed) ∧
+        result.refusal = some (.operational .spool "mandatory spool") ∧ result.progress = 0 ∧
+        ReachedInterruptionAt i j winner (.checkedRowDenied 0 (some 1)) result ∧
+        NominatedAt h nominated fresh winner ∧ InstalledAt nominated k winner committed) ∧
+      Session.Owns memory sdk final t ∧
+      Session.Trace memory sdk (.live root h i) s (denyFirstAndObserve h ticket) a final t) := by
+  refine Session.Ready.run (owner := .live root h i) ?_ live
+  unfold denyFirstAndObserve
+  refine .step (.install_reached_interruption (mode := .checkedRowDenied 0 (some 1)) picked
+    (by change 0 < _; rw [two]; decide) (by change 0 < 1; decide) host finish) ?_
+  rintro _ _ _ _ ⟨result,j,rfl,rfl,stopped⟩ _
+  refine .step .observe_complete ?_
+  rintro _ _ _ _ ⟨rfl,rfl⟩ _
+  refine .step (.install_stale_without_nomination stopped.noTicket ticket none) ?_
+  rintro _ _ u _ ⟨rfl,rfl⟩ after
+  obtain ⟨same,ready⟩ := stopped.retained.reelect picked.chosen
+  obtain ⟨record,cleanup⟩ := elect j u result after stopped
+  refine .step (.nominate_complete ready record cleanup) ?_
+  rintro _ _ v _ ⟨fresh,nominated,tip,rfl,book,rfl,choice,_⟩ owner
+  have agreed : tip = winner := Except.ok.inj (choice.chosen.symm.trans (book.symm ▸ same))
+  subst tip
+  obtain ⟨supply,report⟩ := retry nominated v fresh owner choice
+  refine .step (.install_complete choice supply report) ?_
+  rintro _ _ _ _ ⟨committed,k,rfl,rfl,installed,_⟩ _
+  exact .done ⟨result,j,fresh,nominated,committed,k,rfl,by rw [stopped.observation],
+    stopped.refusal,stopped.progress,stopped,choice,installed⟩
+
 private def installStopAndObserve (h : Handle) (ticket : Ticket) (allowance : Nat) :
     IO (Except Error Publication × Except Error Observation) := do
   let attempt ← install h ticket (some allowance)
@@ -552,19 +607,67 @@ private def moveAndTryOld (h : Handle) (previous : Retained) : IO (Except Error 
 key, not from changing the target's rank or its historical meaning. -/
 theorem moveAndTryOld_refuses {memory sdk root h i s previous path}
     (current : LiveAt memory sdk root h i s) (prior : RetainedAt h i previous path)
-    (allocator : ∀ cut, ReopenKeySupply memory cut h) :
+    (allocator : ∀ cut u, checkpoint h s = .ok (.ok cut) u → ReopenKeySupply memory cut u h) :
     At (moveAndTryOld h previous) s (fun out t => ∃ h' j,
       out = .ok (h',.error .stale) ∧ SeparateOwners h' h ∧ j.book = i.book ∧ j.sink = i.sink ∧
       LiveAt memory sdk root h' j t) := by
   unfold moveAndTryOld
-  apply (checkpoint_complete current).bind
-  rintro _ u ⟨cut,j,rfl,book,_,_,sealed,_,_,sameSink⟩
+  obtain ⟨_,u,moved,cut,j,rfl,book,_,_,sealed,_,_,sameSink⟩ := checkpoint_complete current
+  apply bind_at moved
   apply (openCut_complete sealed).bind
   rintro _ v ⟨h',rfl,live,_,fresh⟩
-  have different := fresh h (allocator cut)
+  have different := fresh h (allocator cut u moved)
   apply (rewind_foreign live (ForeignRetained.ofSeparateOwners different prior)).bind
   rintro _ _ ⟨rfl,same⟩
   exact At.pure ⟨h',j,rfl,different,book,sameSink,same⟩
+
+/-- Reopen twice. The original submission is still held when the second
+owner key is allocated. Neither the allocator nor the proof ranges over
+any earlier opening world or an unrelated cut. -/
+private def reopenTwice (h : Handle) (x : Submission) :
+    IO (Except Error (Handle × Except Error Retained × Except Error Observation)) := do
+  match ← checkpoint h with
+  | .error e => return .error e
+  | .ok first =>
+    match ← openCut first with
+    | .error e => return .error e
+    | .ok middle =>
+      match ← checkpoint middle with
+      | .error e => return .error e
+      | .ok second =>
+        match ← openCut second with
+        | .error e => return .error e
+        | .ok next =>
+          let answer ← validate next x
+          let seen ← observe next
+          return .ok (next,answer,seen)
+
+theorem reopenTwice_refuses {memory sdk root h i s x path}
+    (live : LiveAt memory sdk root h i s) (prior : ReceivedAt h i x path)
+    (allocator : ∀ first u, checkpoint h s = .ok (.ok first) u →
+      ∀ middle v, openCut first u = .ok (.ok middle) v →
+      ∀ second w, checkpoint middle v = .ok (.ok second) w → ReopenKeySupply memory second w h) :
+    At (reopenTwice h x) s (fun a t => ∃ final,
+      (∃ next j, a = .ok (next,.error .stale,.ok i.observation) ∧
+        final = Session.Owner.live root next j ∧ SeparateOwners next h ∧ j.book = i.book) ∧
+      Session.Owns memory sdk final t ∧
+      Session.Trace memory sdk (.live root h i) s (reopenTwice h x) a final t) := by
+  refine Session.Ready.run (owner := .live root h i) ?_ live
+  unfold reopenTwice
+  refine .step .checkpoint_complete ?_
+  rintro _ _ u made ⟨first,j,rfl,book,_,_,rfl,_,observation,_⟩ _
+  refine .step .openCut_complete ?_
+  rintro _ _ v opened ⟨middle,rfl,rfl,_,_⟩ _
+  refine .step .checkpoint_complete ?_
+  rintro _ _ w moved ⟨second,k,rfl,book',_,_,rfl,_,seen,_⟩ _
+  refine .step .openCut_complete ?_
+  rintro _ _ _ _ ⟨next,rfl,rfl,_,distinct⟩ _
+  have apart := distinct h (allocator first u made middle v opened second w moved)
+  refine .step (.validate_stale (prior.notFresh_ofSeparateOwners apart) 1) ?_
+  rintro _ _ _ _ ⟨rfl,rfl⟩ _
+  refine .step .observe_complete ?_
+  rintro _ _ _ _ ⟨rfl,rfl⟩ _
+  exact .done ⟨next,k,by rw [seen,observation],rfl,apart,book'.trans book⟩
 
 theorem submitted_original_iff {memory sdk root h i s x path child}
     (live : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)

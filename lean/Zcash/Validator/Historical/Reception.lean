@@ -63,7 +63,7 @@ structure ReportOnly (i j : Index) (cmd : SelectionProbe.Command) : Prop where
 private theorem reportOnly_at {entry} {memory : Memory} {h : Handle} {i : Index} {l : RawLive}
     {cmd : SelectionProbe.Command} {result : SelectionProbe.Session → SelectionProbe.Transition → Except Error α}
     {status rank cause s} (old : SelectedAt i l)
-    (lock : CommandLock memory h entry s) (ready : memory.available s)
+    (lock : SelectedLock memory entry h i cmd l s) (ready : memory.available s)
     (notPlanning : cmd.name ≠ "workPlan")
     (execute : ∀ context spool failed t, TypedSelection.execute i.provider context spool failed i.run cmd t =
       .ok ⟨some i.run,status,rank,0,false,cause⟩ t)
@@ -89,9 +89,9 @@ private theorem reportOnly_at {entry} {memory : Memory} {h : Handle} {i : Index}
       (historicalOutcome ctx.invocation ctx.owner ctx.operation) step = none := by
     have notOpen : cmd.name ≠ "workOpen" := by cases cmd <;> simp [SelectionProbe.Command.name]
     simp [selectionEvidence, op, step, notOpen, notPlanning]
-  obtain ⟨u,clear⟩ := flag s spool failed ctx t lock physical
+  obtain ⟨u,clear⟩ := flag s spool failed ctx t lock.commandLock physical
   have ran := seal_unchanged (i := i) (execute ctx spool failed t) noRow clear
-  obtain ⟨output,service⟩ := finish l old s spool failed ctx t lock physical (step,true) u ran
+  obtain ⟨output,service⟩ := finish s spool failed ctx t lock physical (step,true) u ran
   have coords := finishCoordinates (command := cmd) (context := ctx) (output := output)
     (acknowledgedSelection (live := l) (show step.next = some i.run from rfl))
   have report := finishReported old coords op (congrArg AttemptContext.invocation eq)
@@ -162,7 +162,7 @@ theorem receive_existing {memory sdk root h i s parent path status rank cause} {
   apply bind_at same
   simp only [↓reduceIte,Nat.not_lt_of_ge size,Nat.not_le_of_lt clock]
   refine (reportOnly_at (cmd := cmd) (result := (historical% receiveResult) h parent input) old
-    (lock.compared key transfer) (memory.available_of transfer ready)
+    (SelectedLock.compared cell old lock key transfer) (memory.available_of transfer ready)
     (by change "workReceive" ≠ "workPlan"; decide) execute flag finish).weaken ?_
   rintro ⟨after,out⟩ _ ⟨held,j,selected,record,ret⟩
   refine ⟨held,fun _ stored _ => ⟨j,record.live live stored selected,record,?_⟩⟩
@@ -205,7 +205,7 @@ theorem validate_duplicate {memory sdk root h i s x tip} (live : LiveAt memory s
   apply bind_at owned
   simp only [↓reduceIte,List.isEmpty_nil,Bool.not_true]
   refine (reportOnly_at (cmd := checkWith x budget) (result := (historical% checkResult) h x budget) old
-    (lock.compared key transfer) (memory.available_of transfer ready)
+    (SelectedLock.compared cell old lock key transfer) (memory.available_of transfer ready)
     (by change "workCheck" ≠ "workPlan"; decide) execute flag finish).weaken ?_
   rintro ⟨after,out⟩ _ ⟨held,j,selected,record,ret⟩
   exact ⟨held,fun _ stored _ => ⟨j,record.live live stored selected,record,ret⟩⟩

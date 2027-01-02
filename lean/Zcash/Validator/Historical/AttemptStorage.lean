@@ -244,7 +244,8 @@ private theorem validateSpoolDeniedAt {memory sdk root h i s x path stage}
     have atLock := lock.compared key transfer
     obtain ⟨z,answer,attempt,classify,rows⟩ := host v spool failed ctx t atLock physical
     obtain ⟨step,w,sealed,progress,proposed,trace⟩ := sealCheckDenied received attempt classify rows
-    obtain ⟨output,service⟩ := finalize live old v spool failed ctx t atLock physical (step,false) w sealed
+    obtain ⟨output,service⟩ := finalize v spool failed ctx t
+      (SelectedLock.compared cell old lock key transfer) physical (step,false) w sealed
     let next : SelectionProbe.Session := ⟨{i.book with current := Branch.retire i.book.current},none⟩
     let after := finishCommand live cmd ctx step false output
     let j := indexOf after next

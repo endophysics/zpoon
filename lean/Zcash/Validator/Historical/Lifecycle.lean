@@ -226,7 +226,7 @@ reopen because the checked cut has no saved nomination. -/
 theorem openCut_retires_capabilities {memory sdk root cut i s} (checked : CutAt memory sdk root cut i s) :
     At (openCut cut) s (fun out t => ∃ h,
       out = .ok h ∧ LiveAt memory sdk root h i t ∧ CutSpent memory cut t ∧
-      (∀ old j x path, ReopenKeySupply memory cut old → ReceivedAt old j x path → ∀ budget,
+      (∀ old j x path, ReopenKeySupply memory cut s old → ReceivedAt old j x path → ∀ budget,
         At (validate h x budget) t (fun answer u => answer = .error .stale ∧ LiveAt memory sdk root h i u)) ∧
       (∀ ticket budget, At (install h ticket budget) t
         (fun answer u => answer = .error .stale ∧ LiveAt memory sdk root h i u))) := by

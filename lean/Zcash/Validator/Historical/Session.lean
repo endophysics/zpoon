@@ -258,6 +258,15 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       Supply memory sdk s (.live root h i) (validate h x budget)
         (fun out next _ => ∃ j, out = .error (.unsupported .deployment "historical signature deployment") ∧
           next = .live root h j ∧ RefusedAt i j x budget .signatureDeployment)
+  | validate_empty_admission {root h i x path budget}
+      (received : ReceivedAt h i x path) (positive : 0 < budget)
+      (source : LocalSource.EmptyAdmission sdk path.state x.source)
+      (host : RefusalHost memory s h i x path LocalSource.emptyAdmissionCause budget)
+      (finalize : Finalize memory s h i (checkWith x budget)) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => ∃ j, out = .error (.rejected LocalSource.emptyAdmissionCause) ∧
+          (¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) ∧
+          next = .live root h j ∧ RefusedAt i j x budget LocalSource.emptyAdmissionCause)
   | validate_reached_header_budget {root h i x path f budget}
       (received : ReceivedAt h i x path) (positive : 0 < budget)
       (source : ReachedHeader sdk path.state x.source f)
@@ -353,6 +362,19 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
         (fun out next _ => ∃ j f, out = .error (.operational .spool "mandatory spool") ∧
           next = .live root h j ∧ DecisionRejection path.state x.source commitments f ∧
           BudgetWithheldAt i j x path budget stage (.error f))
+  | validate_prepared_no_allowed_semantic {root h i x path era commitments scope}
+      (received : ReceivedAt h i x path)
+      (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
+      (prep : LocalSource.Preparation path.state x.source scope)
+      (fields : ActionReadbackDomain path.state x.source) (parent : ParentRead path.state x.source)
+      (rules : PreparedSemanticDomain i.provider scope)
+      (host : HealthyPreparedHost memory s h i x path scope)
+      (finalize : Finalize memory s h i (checkCommand x))
+      (no : ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) :
+      Supply memory sdk s (.live root h i) (validate h x)
+        (fun out next _ => ∃ j f stage, out = .error (.rejected f) ∧
+          next = .live root h j ∧ RefusedAt i j x 1 f ∧
+          PreparedRejectionReadback sdk i.provider path.state x.source scope stage f)
   | validate_decision_partition {root h i x path era commitments}
       (received : ReceivedAt h i x path)
       (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
@@ -547,6 +569,15 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       Supply memory sdk s (.live root h i) (install h ticket)
         (fun out next _ => ∃ result j,
           out = .ok result ∧ next = .live root h j ∧ WithheldAt i j winner result)
+  | install_decision_denied_with_allowance {root h i ticket winner} {budget : Option Nat}
+      (nomination : NominatedAt h i ticket winner)
+      (adequate : ticket.required ≤ budget.getD ticket.required)
+      (host : ∀ registry : Registry sdk root i,
+          PublishDeniedHost memory s sdk root h i winner registry nomination.chosen)
+      (finalize : Finalize memory s h i (.publish (Selection.ticket i.book winner) budget)) :
+      Supply memory sdk s (.live root h i) (install h ticket budget)
+        (fun out next _ => ∃ result j,
+          out = .ok result ∧ next = .live root h j ∧ PublicationDecisionDeniedAt i j winner budget result)
   | install_quota_row_denied {root h i ticket winner n}
       (nomination : NominatedAt h i ticket winner)
       (short : n < (Selection.replacement i.book winner).length)
@@ -574,6 +605,15 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       Supply memory sdk s (.live root h i) (install h ticket (some allowance))
         (fun out next _ => ∃ result j,
           out = .ok result ∧ next = .live root h j ∧ TreeJobInterruptedAt i j winner n allowance writes result)
+  | install_reached_interruption {root h i ticket winner} {mode : LocalHistory.InterruptionCase}
+      (nomination : NominatedAt h i ticket winner)
+      (short : mode.ordinal < (Selection.replacement i.book winner).length) (allowed : mode.hasAllowance)
+      (host : ∀ registry : Registry sdk root i,
+          ReachedInterruptionHost memory s sdk root h i winner mode registry nomination.chosen)
+      (finalize : Finalize memory s h i (reachedInterruptionCommand i winner mode)) :
+      Supply memory sdk s (.live root h i) (install h ticket mode.budget)
+        (fun out next _ => ∃ result j,
+          out = .ok result ∧ next = .live root h j ∧ ReachedInterruptionAt i j winner mode result)
   | install_interrupted {root h i ticket winner stop}
       (nomination : NominatedAt h i ticket winner)
       (short : stop.ordinal < (Selection.replacement i.book winner).length)
@@ -663,7 +703,7 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       Supply memory sdk s (.cut root cut i) (openCut cut)
         (fun out next t => ∃ h,
           out = .ok h ∧
-          next = .live root h i ∧ CutSpent memory cut t ∧ ∀ old, ReopenKeySupply memory cut old → SeparateOwners h old)
+          next = .live root h i ∧ CutSpent memory cut t ∧ ∀ old, ReopenKeySupply memory cut s old → SeparateOwners h old)
   | close_live {root h i}
       (host : HandleCloseHost memory h i s) :
       Supply memory sdk s (.live root h i) (close h)
@@ -859,6 +899,10 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     refine (Proofs.validate_unsupported_deployment owned received positive unsupported storage finalize).weaken ?_
     rintro _ _ ⟨j,ret,cert,info⟩
     exact ⟨.live root h j,⟨j,ret,rfl,info⟩,cert⟩
+  | @validate_empty_admission root h i x path budget received positive source host finalize =>
+    refine (Proofs.validate_empty_admission owned received source host finalize positive).weaken ?_
+    rintro _ _ ⟨j,reported,excluded,cert,refused⟩
+    exact ⟨.live root h j,⟨j,reported,excluded,rfl,refused⟩,cert⟩
   | @validate_reached_header_budget root h i x path f budget received positive source host finalize =>
     refine (Proofs.validate_reached_header owned received source host finalize positive).weaken ?_
     rintro _ _ ⟨j,ret,cert,info⟩
@@ -905,6 +949,10 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     refine (Proofs.validate_no_allowed_spool_denied owned received positive domain tail host finalize no).weaken ?_
     rintro _ _ ⟨j,f,ret,cert,info⟩
     exact ⟨.live root h j,⟨j,f,ret,rfl,info⟩,cert⟩
+  | @validate_prepared_no_allowed_semantic root h i x path era commitments scope received domain prep fields parent rules host finalize no =>
+    refine (Proofs.validate_prepared_no_allowed_semantic owned received domain prep fields parent rules host finalize no).weaken ?_
+    rintro _ _ ⟨j,f,stage,rejected,live,refusal,reached⟩
+    exact ⟨.live root h j,⟨j,f,stage,rejected,rfl,refusal,reached⟩,live⟩
   | @validate_decision_partition root h i x path era commitments received domain parent host positive finalize =>
     refine (Proofs.validate_decision_partition owned received domain parent host positive finalize).weaken ?_
     rintro out t (⟨child,r,j,ret,checked⟩ | ⟨no,j,f,ret,live,refusal,reached⟩)
@@ -981,6 +1029,11 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     refine (Proofs.install_spool_denied owned nomination (host (LiveAt.registry owned)) finalize).weaken ?_
     rintro _ _ ⟨result,j,p0,cert,p2⟩
     exact ⟨.live root h j,⟨result,j,p0,rfl,p2⟩,cert⟩
+  | @install_decision_denied_with_allowance root h i ticket winner budget nomination adequate host finalize =>
+    refine (Proofs.install_decision_denied_with_allowance (budget := budget) owned nomination adequate
+      (host (LiveAt.registry owned)) finalize).weaken ?_
+    rintro _ _ ⟨result,j,ret,cert,info⟩
+    exact ⟨.live root h j,⟨result,j,ret,rfl,info⟩,cert⟩
   | @install_quota_row_denied root h i ticket winner n nomination short host finalize =>
     refine (Proofs.install_quota_row_denied owned nomination short (host (LiveAt.registry owned)) finalize).weaken ?_
     rintro _ _ ⟨result,j,ret,cert,info⟩
@@ -991,6 +1044,11 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     exact ⟨.live root h j,⟨result,j,ret,rfl,info⟩,cert⟩
   | @install_tree_job_interrupted root h i ticket winner n allowance writes nomination short room host finalize =>
     refine (Proofs.install_tree_job_interrupted owned nomination short room
+      (host (LiveAt.registry owned)) finalize).weaken ?_
+    rintro _ _ ⟨result,j,ret,cert,info⟩
+    exact ⟨.live root h j,⟨result,j,ret,rfl,info⟩,cert⟩
+  | @install_reached_interruption root h i ticket winner mode nomination short allowed host finalize =>
+    refine (Proofs.install_reached_interruption owned nomination short allowed
       (host (LiveAt.registry owned)) finalize).weaken ?_
     rintro _ _ ⟨result,j,ret,cert,info⟩
     exact ⟨.live root h j,⟨result,j,ret,rfl,info⟩,cert⟩

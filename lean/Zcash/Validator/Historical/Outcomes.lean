@@ -3,6 +3,7 @@ import Zcash.Validation.Historical.AuthorizationFieldFailure
 import Zcash.Validator.Historical.RetainedPrefix
 import Zcash.Runtime.Historical.LocalSourceFailure
 import Zcash.Runtime.Historical.LocalHeaderRefusal
+import Zcash.Runtime.Historical.LocalEmptyAdmission
 import Zcash.Runtime.Historical.LocalSourceLateFailure
 import Zcash.Runtime.Historical.LocalSourceChecked
 
@@ -180,7 +181,8 @@ theorem validatedStop {memory sdk root h i s x path budget} {reason : Failure �
           (fun z _ => selectionEvidence_append (trace := trace) decision z)
       have sealedAt : TypedSelection.runSealed i.provider ctx spool failed i.run cmd t = .ok (step,true) closed :=
         sealSelected_at executed decision sealed
-      obtain ⟨output,service⟩ := finalize live old v spool failed ctx t atLock physical (step,true) closed sealedAt
+      obtain ⟨output,service⟩ := finalize v spool failed ctx t
+        (SelectedLock.compared cell old lock key transfer) physical (step,true) closed sealedAt
       let next : SelectionProbe.Session := {i.run with book := {i.book with
         current := Branch.retire i.book.current
         revision := i.revision + 1
@@ -203,6 +205,29 @@ theorem validatedStop {memory sdk root h i s x path budget} {reason : Failure �
         cases f <;> first | rfl | (simp only [noChecked, Bool.false_eq_true, ↓reduceIte]; rfl)
   · rintro _ _ ⟨_,_,cert⟩
     exact cert
+
+/-- The selected local check rejects an exactly framed zero-transaction block
+on the admitted parent. Unlike malformed framing, this consumes a normal
+check attempt and records its refusal without retaining a child. -/
+theorem validate_empty_admission {memory sdk root h i s x path budget}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (source : LocalSource.EmptyAdmission sdk path.state x.source)
+    (host : RefusalHost memory s h i x path LocalSource.emptyAdmissionCause budget)
+    (finalize : Finalize memory s h i (checkWith x budget)) (positive : 0 < budget := by decide) :
+    At (validate h x budget) s (fun out t => ∃ j,
+      out = .error (.rejected LocalSource.emptyAdmissionCause) ∧
+      (¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) ∧
+      LiveAt memory sdk root h j t ∧ RefusedAt i j x budget LocalSource.emptyAdmissionCause) := by
+  obtain ⟨selected⟩ := current.selection
+  have invariant := (current.registry.tips _ (findTip_member received.parent)).invariant current.registry.invariant
+  refine (validatedStop (reason := (· = LocalSource.emptyAdmissionCause)) current received ?_ finalize).weaken ?_
+  · intro u spool failed ctx t lock started
+    obtain ⟨⟨job,issue⟩,rows⟩ := host u spool failed ctx t lock started
+    obtain ⟨_,v,ran,rfl⟩ := source.attemptAt (c := parentController i path) (replay := false)
+      selected invariant (Nat.lt_add_of_pos_right positive) issue
+    exact ⟨_,v,ran,rows v ran,rfl,by decide,by decide⟩
+  · rintro _ _ ⟨j,_,ret,live,refused,rfl⟩
+    exact ⟨j,ret,source.frame.noAllowed,live,refused⟩
 
 /-- A positive budget reaches the next-era guard, which refuses before
 backend issuance. The normal refusal journal and report still advance. -/

@@ -360,16 +360,39 @@ structure SelectionCallEntry (memory : Memory) (h : Handle) (entry : World)
     | none => s = u
     | some key => (handleKey h).ptrEq (m := BaseIO) key u = .mk true s
 
+theorem ReadLock.read_at {memory h entry live s}
+    (start : ReadLock memory h entry s)
+    (current : memory.cell (handleCell h) (some live) entry) :
+    ∃ t, (handleCell h).mutex.lock entry = .mk () t ∧
+      ((mutexRef (handleCell h)).get : BaseIO (Option RawLive)) t = .mk (some live) s := by
+  obtain ⟨t,u,locked,read,_,_⟩ := memory.enter current
+  obtain ⟨v,_,locked',read'⟩ := start.reached
+  obtain rfl : t = v := (ST.Out.mk.inj (locked.symm.trans locked')).2
+  obtain ⟨_,rfl⟩ := ST.Out.mk.inj (read.symm.trans read')
+  exact ⟨_,locked,read⟩
+
+theorem SelectionCallEntry.direct {memory h entry live s}
+    (current : memory.cell (handleCell h) (some live) entry)
+    (start : ReadLock memory h entry s) :
+    SelectionCallEntry memory h entry none live s := by
+  obtain ⟨t,locked,read⟩ := start.read_at current
+  exact ⟨current,t,s,locked,read,rfl⟩
+
 theorem SelectionCallEntry.compared {memory h entry key live s w}
     (current : memory.cell (handleCell h) (some live) entry)
     (start : ReadLock memory h entry s)
     (compared : (handleKey h).ptrEq (m := BaseIO) key s = .mk true w) :
     SelectionCallEntry memory h entry (some key) live w := by
-  obtain ⟨t,u,locked,read,_,_⟩ := memory.enter current
-  obtain ⟨v,payload,locked',read'⟩ := start.reached
+  obtain ⟨t,locked,read⟩ := start.read_at current
+  exact ⟨current,t,s,locked,read,compared⟩
+
+theorem SelectionCallEntry.payload_eq {memory h entry owner live payload s}
+    (reached : SelectionCallEntry memory h entry owner live s)
+    (current : memory.cell (handleCell h) (some payload) entry) : live = payload := by
+  obtain ⟨t,_,locked,read,_,_⟩ := memory.enter current
+  obtain ⟨v,_,locked',read',_⟩ := reached.reached
   obtain rfl : t = v := (ST.Out.mk.inj (locked.symm.trans locked')).2
-  obtain ⟨_,rfl⟩ := ST.Out.mk.inj (read.symm.trans read')
-  exact ⟨current,t,u,locked,read,compared⟩
+  exact Option.some.inj (ST.Out.mk.inj (read'.symm.trans read)).1
 
 private def reportBeforeActorWrite (sink : String → IO Unit) (ref : IO.Ref Actor)
     (actor : Actor) (outcome : Report.Outcome) (attempts diagnostics : Document)

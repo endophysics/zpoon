@@ -17,6 +17,9 @@ import Zcash.Validation.Historical.LocalCommitmentFailure
 import all Zcash.Validation.Historical.LocalStateSchedule
 import all Zcash.Validation.Historical.LocalStateExec
 import Zcash.Validation.Historical.SourceFailureOrder
+import all Zcash.Validation.Historical.JoinSplitPlan.ProofSchedule
+import all Zcash.Primitives.PHGR.Verifier
+public import Zcash.Runtime.Historical.LocalOriginalFailuresJoinSplit
 import all Init.System.ST
 
 @[expose] public section
@@ -28,6 +31,20 @@ open Zcash.Chain.Historical.Branch Zcash.Validation.Historical
 
 private theorem transportBind (act : Transport α) (next : α → Transport β) (s : World) :
     (act >>= next) s = EST.bind act.run (ExceptT.bindCont next) s := rfl
+
+/-- A Sprout construction error occurs before Action preauthorization or
+any authorizer effect. -/
+theorem selected_sprout_error_at {p b c x scope s t error}
+    (full : p.actionMode = .fullLocal) (sprout : p.localSprout = true)
+    (prepared : (prepareM b c x.source).run s = .ok (.ok (.ok scope)) t)
+    (failed : MixedBlockValidation.prepareSprout scope = .error error) :
+    (selectedChecker p b c x).run s = .ok (.ok (.error (.finish error))) t := by
+  have dispatch : (p.actionMode != .native || p.localSapling.isSome) = true := by rw [full]; rfl
+  change prepareM b c x.source s = _ at prepared
+  simp only [selectedChecker, dispatch, ↓reduceIte, validateLocalProofsM]
+  change EST.bind _ _ s = _
+  simp only [EST.bind, prepared, ExceptT.bindCont, sprout, ↓reduceIte, failed, Functor.map, Except.map]
+  rfl
 
 /-- The selected Sapling failure exits before the finisher's staged work or
 inspection. The exact prefix is the real prepared, woven authorization. -/
@@ -225,21 +242,30 @@ namespace LocalSource
 
 open Zcash.Primitives Zcash.Primitives.Historical
 
+inductive AuthorizerStage where
+  | state | proof | signature | residual
+
 /-- Reaching a state-producer error, reaching the proof or signature
 normalizer, and stopping in the residual services are distinct events.
 Only the concrete state/authorization phases are inverted here. -/
 inductive AuthorizerStop (p : Providers) (scope : MixedBlockValidation.Prepared)
-    (rows : List Receipt) : Failure → Prop where
+    (rows : List Receipt) : AuthorizerStage → Failure → Prop where
   | state {reason} : (LocalState.Plan.mk p.state p.receiptMode scope).produce = .error reason →
-      AuthorizerStop p scope rows (produceFailure reason)
-  | proof {reason} : p.proofRoute.normalize scope
-      (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state (p.receiptMode.jobs scope))) rows =
-        .error reason →
-      AuthorizerStop p scope rows (.finish (.joinSplitInputs reason))
-  | signature {mode proved reason} : p.joinSplitSignatures = some mode →
+      AuthorizerStop p scope rows .state (produceFailure reason)
+  | proof {reason} : (∃ produced, (LocalState.Plan.mk p.state p.receiptMode scope).produce = .ok produced) →
+      p.proofRoute.normalize scope
+        (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state (p.receiptMode.jobs scope))) rows =
+          .error reason →
+      AuthorizerStop p scope rows .proof (.finish (.joinSplitInputs reason))
+  | signature {mode proved reason} :
+      (∃ produced, (LocalState.Plan.mk p.state p.receiptMode scope).produce = .ok produced) →
+      p.proofRoute.normalize scope
+        (JoinSplitSignatures.wireJobs p.joinSplitSignatures (externalJobs p.state (p.receiptMode.jobs scope))) rows =
+          .ok proved →
+      p.joinSplitSignatures = some mode →
       MixedBlockValidation.localSignatureReceipts mode scope proved
         (externalJobs p.state (p.receiptMode.jobs scope)) = .error (.joinSplitInputs reason) →
-      AuthorizerStop p scope rows (.finish (.joinSplitInputs reason))
+      AuthorizerStop p scope rows .signature (.finish (.joinSplitInputs reason))
   | residual {f proved signed mode b s t} :
       (∃ produced, (LocalState.Plan.mk p.state p.receiptMode scope).produce = .ok produced) →
       p.proofRoute.normalize scope
@@ -250,7 +276,13 @@ inductive AuthorizerStop (p : Providers) (scope : MixedBlockValidation.Prepared)
         (externalJobs p.state (p.receiptMode.jobs scope)) = .ok signed →
       Returned (backend p) b →
       ((configured p false false b).authorize scope rows).run s = .ok (.error f) t →
-      AuthorizerStop p scope rows f
+      AuthorizerStop p scope rows .residual f
+
+/-- A residual error, or one from a different owner, cannot witness the
+same normalizer stop on the same prepared scope and receipt vector. -/
+theorem AuthorizerStop.stage_eq {p scope rows a b f g}
+    (first : AuthorizerStop p scope rows a f) (second : AuthorizerStop p scope rows b g) : a = b := by
+  cases first <;> cases second <;> grind
 
 /-- Read the deterministic prefix of the actual selected authorizer's
 return. The residual branch does not attribute its error to that prefix. -/
@@ -259,13 +291,13 @@ theorem authorizerStop_of_return {p scope b rows s t f mode}
     (config : p.config.isNone = false) (owner : p.proofRoute.enabled = true)
     (era : p.checkEra scope = .ok ()) (signatureMode : p.joinSplitSignatures = some mode)
     (actual : ((configured p false false b).authorize scope rows).run s = .ok (.error f) t) :
-    AuthorizerStop p scope rows f := by
+    ∃ stage, AuthorizerStop p scope rows stage f := by
   cases state : (LocalState.Plan.mk p.state p.receiptMode scope).produce with
   | error reason =>
     have ran := configured_state_error (b := b) (world := s) (receipts := rows) (replay := false)
       enabled era config state
     cases Except.error.inj (EST.Out.ok.inj (ran.symm.trans actual)).1
-    exact .state state
+    exact ⟨_, .state state⟩
   | ok produced =>
     let jobs := externalJobs p.state (p.receiptMode.jobs scope)
     cases proved : p.proofRoute.normalize scope (JoinSplitSignatures.wireJobs p.joinSplitSignatures jobs) rows with
@@ -273,7 +305,7 @@ theorem authorizerStop_of_return {p scope b rows s t f mode}
       have ran := configured_proof_error (world := s) (receipts := rows) (replay := false)
         issued enabled era config ⟨produced,state⟩ owner proved
       cases Except.error.inj (EST.Out.ok.inj (ran.symm.trans actual)).1
-      exact .proof proved
+      exact ⟨_, .proof ⟨produced,state⟩ proved⟩
     | ok proofs =>
       cases signed : MixedBlockValidation.localSignatureReceipts mode scope proofs jobs with
       | error error =>
@@ -287,8 +319,164 @@ theorem authorizerStop_of_return {p scope b rows s t f mode}
         have ran := configured_signature_error (world := s) (receipts := rows) (replay := false)
           issued enabled era config ⟨produced,state⟩ owner proved signatureMode signed
         cases Except.error.inj (EST.Out.ok.inj (ran.symm.trans actual)).1
-        exact .signature signatureMode signed
-      | ok signedRows => exact .residual ⟨produced,state⟩ proved signatureMode signed issued actual
+        exact ⟨_, .signature ⟨produced,state⟩ proved signatureMode signed⟩
+      | ok signedRows => exact ⟨_, .residual ⟨produced,state⟩ proved signatureMode signed issued actual⟩
+
+open JoinSplitPlan LocalOriginalFailuresJoinSplit in
+/-- Only the proof normalizer's concrete proof faults count here, not
+profile, key, scalar layout, or receipt association errors. -/
+def joinSplitProofFault : JoinSplitPlan.Error → Bool
+  | .localPhgrInvalid _ _ error => error.isInvalidProof
+  | .localGroth16Invalid _ _ error => error.isInvalidProof
+  | _ => false
+
+open JoinSplitPlan in
+private theorem bindProofs_empty {prepared route jobs calls} :
+    match bindProofs prepared route jobs calls [] with
+    | .error e => e = .receipt
+    | .ok steps => jobs = calls.map ProofCall.job ∧
+        (∀ call ∈ calls, route.owner call.job.kind = .standalone) ∧
+        steps = calls.map (fun call => .local call none) := by
+  induction jobs generalizing calls with
+  | nil => cases calls <;> simp [bindProofs]
+  | cons job jobs ih =>
+    by_cases native : route.owner job.kind = .native
+    · simp [bindProofs, native]
+    · cases calls with
+      | nil => simp [bindProofs, native]
+      | cons call calls =>
+        by_cases same : call.job = job
+        · by_cases compare : route.owner job.kind = .compare
+          · simp [bindProofs, same, compare]
+          · have owned : route.owner call.job.kind = .standalone := by
+              rw [same]
+              cases h : route.owner job.kind <;> simp_all
+            have tail := ih (calls := calls)
+            cases bound : bindProofs prepared route jobs calls [] with
+            | error e =>
+              simpa [bindProofs, native, same, compare, bound, Except.map] using tail
+            | ok steps =>
+              rw [bound] at tail
+              obtain ⟨jobsAt, owners, rfl⟩ := tail
+              simp only [bindProofs, native, same, ne_self_iff_false, compare, ↓reduceIte, bound, Except.map]
+              exact ⟨by simp [← same, jobsAt], fun row mem => (List.mem_cons.mp mem).elim
+                (fun h => h ▸ owned) (owners row), rfl⟩
+        · simp [bindProofs, native, same]
+
+open JoinSplitPlan LocalOriginalFailuresJoinSplit in
+private theorem failedStandaloneProof {phgr groth call error}
+    (failed : (ProofRoute.mk (.standalone groth) (.standalone phgr)).check call none = .error error)
+    (semantic : joinSplitProofFault error = true) :
+    FailsProof phgr groth call ∧ ProofCause call error := by
+  cases kind : call.job.kind <;> simp only [ProofRoute.check, kind] at failed
+  all_goals try
+    (cases Except.error.inj failed; cases semantic)
+  case phgr =>
+    unfold finishProof at failed
+    cases checked : call.checkPhgr phgr with
+    | ok u => cases u; simp [checked] at failed
+    | error reason =>
+      have same : error = .localPhgrInvalid call.job.txIndex call.job.joinSplitIndex reason := by
+        simpa [checked] using failed.symm
+      subst error
+      refine ⟨?_,kind,rfl,rfl,semantic⟩
+      unfold ProofCall.checkPhgr at checked
+      by_cases profile : call.PhgrProfile
+      · by_cases key : call.input.keySha256 = keySha256 .phgr
+        · by_cases digest : call.hSig = Blake2b256.hash hSigPersonalization call.hSigMessage
+          · cases proof : PHGR.checkProof phgr call.input.packed call.input.proof with
+            | ok u => simp [profile, key, digest, proof, Except.mapError] at checked
+            | error bad =>
+              have same : reason = .verifier bad := by simpa [profile, key, digest, proof, Except.mapError] using checked.symm
+              subst reason
+              have arity : call.input.packed.length = PHGR.phgrArity := by
+                by_contra no
+                have eq : bad = .arity := by
+                  simpa [PHGR.checkProof, PHGR.checkProofWith, phgr.arity, no] using proof.symm
+                subst bad
+                cases semantic
+              have canonical : call.input.packed.all (fun n => decide (n < PHGR.r)) = true := by
+                cases ok : call.input.packed.all (fun n => decide (n < PHGR.r))
+                · have eq : bad = .scalar := by
+                    simpa [PHGR.checkProof, PHGR.checkProofWith, phgr.arity, arity, ok] using proof.symm
+                  subst bad
+                  cases semantic
+                · rfl
+              refine .phgr kind profile key digest arity (by simpa [List.all_eq_true] using canonical) ?_
+              intro h
+              cases proof.symm.trans (PHGR.checkProof_iff.mpr h)
+          · have eq : reason = .hSig := by simpa [profile, key, digest] using checked.symm
+            subst reason
+            cases semantic
+        · have eq : reason = .keyIdentity := by simpa [profile, key] using checked.symm
+          subst reason
+          cases semantic
+      · have eq : reason = .profile := by simpa [profile] using checked.symm
+        subst reason
+        cases semantic
+  case sproutGroth16 =>
+    unfold finishProof at failed
+    cases checked : call.checkGroth16 groth with
+    | ok u => cases u; simp [checked] at failed
+    | error reason =>
+      have same : error = .localGroth16Invalid call.job.txIndex call.job.joinSplitIndex reason := by
+        simpa [checked] using failed.symm
+      subst error
+      refine ⟨?_,kind,rfl,rfl,semantic⟩
+      unfold ProofCall.checkGroth16 at checked
+      by_cases profile : call.format = 4 ∧ call.input.revision = .groth16
+      · by_cases key : call.input.keySha256 = keySha256 .groth16
+        · by_cases digest : call.hSig = Blake2b256.hash hSigPersonalization call.hSigMessage
+          · cases proof : Groth16.checkSproutProof groth (groth16Scalars call.input.packed) call.input.proof with
+            | ok u => simp [profile, key, digest, proof, Except.mapError] at checked
+            | error bad =>
+              refine .groth16 kind profile.1 profile.2 key digest ?_
+              intro h
+              cases proof.symm.trans (Groth16.checkSproutProof_iff.mpr h)
+          · have eq : reason = .hSig := by simpa [profile, key, digest] using checked.symm
+            subst reason
+            cases semantic
+        · have eq : reason = .keyIdentity := by simpa [profile, key] using checked.symm
+          subst reason
+          cases semantic
+      · have eq : reason = .profile := by simpa [profile] using checked.symm
+        subst reason
+        cases semantic
+
+open JoinSplitPlan LocalOriginalFailuresJoinSplit in
+/-- Invert the real standalone normalizer with no external rows. A proof
+fault locates the reached call of the selected original schedule, with an
+independent failed verifier equation and successful earlier equations. -/
+theorem joinSplitProof_of_normalize {phgr groth scope jobs inventory error}
+    (planned : plan Sha256.hash Blake2b256.hash scope.prepared scope.commitments.projection = .ok inventory)
+    (failed : (ProofRoute.mk (.standalone groth) (.standalone phgr)).normalize scope jobs [] = .error error)
+    (semantic : joinSplitProofFault error = true) :
+    ∃ call, ReachedProof phgr groth scope jobs call ∧ ProofCause call error := by
+  let route := ProofRoute.mk (.standalone groth) (.standalone phgr)
+  let calls := inventory.selectedProofCalls route
+  have bound := bindProofs_empty (prepared := scope.prepared) (route := route) (jobs := jobs) (calls := calls)
+  change route.normalize scope jobs [] = .error error at failed
+  simp only [ProofRoute.normalize, show route.enabled = true from rfl, ↓reduceIte, planned, bind, Except.bind,
+    ProofRoute.normalizeCalls, show inventory.selectedProofCalls route = calls from rfl] at failed
+  cases h : bindProofs scope.prepared route jobs calls [] with
+  | error bad =>
+    rw [h] at bound
+    rw [h] at failed
+    change Except.error bad = Except.error error at failed
+    cases Except.error.inj failed
+    rw [bound] at semantic
+    cases semantic
+  | ok steps =>
+    rw [h] at bound
+    obtain ⟨jobsAt, owners, rfl⟩ := bound
+    rw [h] at failed
+    change (calls.map (fun call => ProofStep.local call none)).mapM (ProofStep.check route) = .error error at failed
+    rw [List.mapM_map] at failed
+    obtain ⟨call,before,after,ordered,earlier,stopped⟩ := SourceFailureOrder.of_mapM_error
+      (positive := ProofCall.SelectedEquation) (negative := fun call reason => route.check call none = .error reason)
+      (fun _ _ h => (route.check_success h).2.2) (fun _ h => h) failed
+    obtain ⟨bad,cause⟩ := failedStandaloneProof stopped semantic
+    exact ⟨call, ⟨inventory,planned,jobsAt,owners,before,after,ordered,earlier,bad⟩,cause⟩
 
 /-- The selected state producer reaches a mismatched original commitment
 after the successful prefix of the actual producer schedule. -/
@@ -322,6 +510,13 @@ private theorem commitment_of_slot {p trees job failed}
     | error reason =>
       have same : job = failed ∧ reason = .mismatch := by simpa [owner,h] using ran
       exact ⟨rfl,LocalCommitment.produce_mismatch_iff.mp (same.2 ▸ h)⟩
+
+theorem produceFailure_headerCommitment {reason : LocalState.Error}
+    (mapped : produceFailure reason = .prepare .headerCommitment) :
+    ∃ job, reason = .commitment job .mismatch := by
+  unfold produceFailure at mapped
+  split at mapped <;> try contradiction
+  exact ⟨_,rfl⟩
 
 theorem StateCommitmentFailure.of_produce {p job}
     (actual : p.produce = .error (.commitment job .mismatch)) :
@@ -361,25 +556,29 @@ inductive FinishStop (p : Providers) (calls : Exchanges Transport) (s : World) :
   | inspectSuccess {a f t} : (calls.inspect (.ok a.result)).run s = .ok (.error f) t →
       FinishStop p calls s (.ok (.ok a)) f
 
+/-- Provenance of a typed refusal, independent of the diagnostic payload. -/
+inductive PreparedStage where
+  | sprout | action | authorize | script | finish
+
 /-- After a successful preparation, the next refusal comes from a reached
 selected gate. The transport result of an exchange is distinct from a
 negative answer by the local checker. -/
 inductive PreparedGate (p : Providers) (b : Backend Transport) (x : Candidate)
-    (scope : MixedBlockValidation.Prepared) (s : World) : Failure → Prop where
+    (scope : MixedBlockValidation.Prepared) (s : World) : PreparedStage → Failure → Prop where
   | sprout {e} : MixedBlockValidation.prepareSprout scope = .error e →
-      PreparedGate p b x scope s (.finish e)
+      PreparedGate p b x scope s .sprout (.finish e)
   | action {ready e} : MixedBlockValidation.prepareSprout scope = .ok ready →
       Ironwood.preauthorize p.checkAction p.actionMode scope = .error e →
-      PreparedGate p b x scope s (.localAction e)
+      PreparedGate p b x scope s .action (.localAction e)
   | authorize {ready token f t} : MixedBlockValidation.prepareSprout scope = .ok ready →
       Ironwood.preauthorize p.checkAction p.actionMode scope = .ok token →
       (b.authorize scope x.receipts).run s = .ok (.error f) t →
-      PreparedGate p b x scope s f
+      PreparedGate p b x scope s .authorize f
   | script {ready token calls t} : MixedBlockValidation.prepareSprout scope = .ok ready →
       Ironwood.preauthorize p.checkAction p.actionMode scope = .ok token →
       (b.authorize scope x.receipts).run s = .ok (.ok calls) t →
       p.script.check calls.receipts = false →
-      PreparedGate p b x scope s (.finish (.scriptExecution .association))
+      PreparedGate p b x scope s .script (.finish (.scriptExecution .association))
   | finish {ready token calls t u result f} :
       MixedBlockValidation.prepareSprout scope = .ok ready →
       Ironwood.preauthorize p.checkAction p.actionMode scope = .ok token →
@@ -389,7 +588,13 @@ inductive PreparedGate (p : Providers) (b : Backend Transport) (x : Candidate)
         calls.blake calls.history calls.note calls.sapling b.job calls.noteJob scope token calls.receipts
         (some ready)).run t = .ok result u →
       FinishStop p calls u result f →
-      PreparedGate p b x scope s f
+      PreparedGate p b x scope s .finish f
+
+/-- A later transport or inspection result cannot serve as evidence of an
+earlier refusal of this same prepared checker invocation. -/
+theorem PreparedGate.stage_eq {p b x scope s a d f g}
+    (first : PreparedGate p b x scope s a f) (second : PreparedGate p b x scope s d g) : a = d := by
+  cases first <;> cases second <;> grind
 
 set_option maxHeartbeats 1200000 in
 /-- Invert a typed return, including the actual prefix and inspection, of
@@ -399,7 +604,7 @@ theorem preparedGate_of_return {p b c x scope s t u f}
     (prepared : (prepareM b c x.source).run s = .ok (.ok (.ok scope)) t)
     (stopped : (selectedChecker p b c x).run s = .ok (.error f) u ∨
       (selectedChecker p b c x).run s = .ok (.ok (.error f)) u) :
-    PreparedGate p b x scope t f := by
+    ∃ stage, PreparedGate p b x scope t stage f := by
   have dispatch : (p.actionMode != .native || p.localSapling.isSome) = true := by rw [full]; rfl
   change prepareM b c x.source s = _ at prepared
   simp only [selectedChecker, dispatch, ↓reduceIte, validateLocalProofsM] at stopped
@@ -410,7 +615,7 @@ theorem preparedGate_of_return {p b c x scope s t u f}
     rcases stopped with h | h <;> simp only [Functor.map, Except.map, hs] at h
     · cases h
     · cases h
-      exact .sprout hs
+      exact ⟨_, .sprout hs⟩
   | ok ready =>
     simp only [Functor.map, Except.map, hs] at stopped
     cases ha : Ironwood.preauthorize p.checkAction p.actionMode scope with
@@ -418,7 +623,7 @@ theorem preparedGate_of_return {p b c x scope s t u f}
       rcases stopped with h | h <;> simp only [ha] at h
       · cases h
       · cases h
-        exact .action hs ha
+        exact ⟨_, .action hs ha⟩
     | ok token =>
       cases hc : b.authorize scope x.receipts t with
       | error e w =>
@@ -429,7 +634,7 @@ theorem preparedGate_of_return {p b c x scope s t u f}
           rcases stopped with h | h <;> simp only [ha, transportBind, ExceptT.run, EST.bind, hc,
             ExceptT.bindCont] at h
           · cases h
-            exact .authorize hs ha hc
+            exact ⟨_, .authorize hs ha hc⟩
           · cases h
         | ok calls =>
           cases script : p.script.check calls.receipts with
@@ -438,7 +643,7 @@ theorem preparedGate_of_return {p b c x scope s t u f}
               ExceptT.bindCont, script] at h
             · cases h
             · cases h
-              exact .script hs ha hc script
+              exact ⟨_, .script hs ha hc script⟩
           | true =>
             simp only [ha, transportBind, ExceptT.run, EST.bind, hc, ExceptT.bindCont, script, ↓reduceIte] at stopped
             cases hf : Ironwood.finishPreauthorizedM p.checkAction p.actionMode p.localSapling
@@ -451,17 +656,17 @@ theorem preparedGate_of_return {p b c x scope s t u f}
               cases result with
               | error f' =>
                 rcases stopped with h | h <;> cases h
-                exact .finish hs ha hc script hf .transport
+                exact ⟨_, .finish hs ha hc script hf .transport⟩
               | ok result =>
                 cases result with
                 | error f' =>
                   cases f' with
                   | sapling e =>
                     rcases stopped with h | h <;> cases h
-                    exact .finish hs ha hc script hf .sapling
+                    exact ⟨_, .finish hs ha hc script hf .sapling⟩
                   | action e =>
                     rcases stopped with h | h <;> cases h
-                    exact .finish hs ha hc script hf .action
+                    exact ⟨_, .finish hs ha hc script hf .action⟩
                   | validation e =>
                     have mapped : actionFinishFailure p.actionMode p.localSapling.isSome scope calls.receipts e = .finish e := by
                       rw [full]
@@ -475,14 +680,14 @@ theorem preparedGate_of_return {p b c x scope s t u f}
                         rcases stopped with h | h <;> simp only [transportBind, ExceptT.run, EST.bind, hi,
                           ExceptT.bindCont] at h
                         · cases h
-                          exact .finish hs ha hc script hf (.inspectValidation hi)
+                          exact ⟨_, .finish hs ha hc script hf (.inspectValidation hi)⟩
                         · cases h
                       | ok _ =>
                         rcases stopped with h | h <;> simp only [transportBind, ExceptT.run, EST.bind, hi,
                           ExceptT.bindCont, mapped] at h
                         · cases h
                         · cases h
-                          exact .finish hs ha hc script hf (.validation hi)
+                          exact ⟨_, .finish hs ha hc script hf (.validation hi)⟩
                 | ok a =>
                   cases hi : calls.inspect (.ok a.result) v with
                   | error e w =>
@@ -493,7 +698,7 @@ theorem preparedGate_of_return {p b c x scope s t u f}
                       rcases stopped with h | h <;> simp only [transportBind, ExceptT.run, EST.bind, hi,
                         ExceptT.bindCont] at h
                       · cases h
-                        exact .finish hs ha hc script hf (.inspectSuccess hi)
+                        exact ⟨_, .finish hs ha hc script hf (.inspectSuccess hi)⟩
                       · cases h
                     | ok _ =>
                       rcases stopped with h | h <;> simp only [transportBind, ExceptT.run, EST.bind, hi,
@@ -619,9 +824,9 @@ theorem attempt_returns_reached {p limit realize c x s}
 gate of the selected checker or an actual IO exception. -/
 inductive PreparedDispatchFailure (p : Providers) (realize : Backend Transport → Backend Transport)
     (c : Controller) (x : Candidate) (scope : MixedBlockValidation.Prepared) (s : World) : Failure → Prop where
-  | gate {b t u f} : backend p s = .ok b t →
+  | gate {b t u stage f} : backend p s = .ok b t →
       (prepareM (realize b) c x.source).run t = .ok (.ok (.ok scope)) u →
-      PreparedGate p (realize b) x scope u f → PreparedDispatchFailure p realize c x scope s f
+      PreparedGate p (realize b) x scope u stage f → PreparedDispatchFailure p realize c x scope s f
   | fault {b t u error} : backend p s = .ok b t →
       (prepareM (realize b) c x.source).run t = .ok (.ok (.ok scope)) t →
       (selectedChecker p (realize b) c x).run t = .error error u →
@@ -639,7 +844,8 @@ theorem DispatchReturn.preparedFailure {p limit realize c x s b t f scope}
   | era failed => rw [era] at failed; cases failed
   | refused opened stopped =>
     obtain ⟨rfl,rfl⟩ := EST.Out.ok.inj (issued.symm.trans opened)
-    exact .gate issued prepared (preparedGate_of_return full sprout prepared stopped)
+    obtain ⟨_,gate⟩ := preparedGate_of_return full sprout prepared stopped
+    exact .gate issued prepared gate
   | fault fault =>
     cases fault with
     | issue failed => rw [issued] at failed; cases failed

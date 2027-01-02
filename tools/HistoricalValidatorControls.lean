@@ -86,6 +86,27 @@ def main (args : List String) : IO Unit := do
       let .ok altered := Config.ofProfile raw.compress.toUTF8 cfg.execution | throw (IO.userError field)
       let .error (.unsupported .deployment reason) ← openGenesis altered genesis | throw (IO.userError field)
       require (reason.contains cause) "wrong startup gate"
+    let test ← expect "empty-block handle" (openGenesis cfg genesis)
+    try
+      let parent ← expect "empty-block parent" (current test)
+      let header := one.raw.extract 0 177
+      let .error (.wire _) ← receive test parent ⟨header,one.receivedAt⟩
+        | throw (IO.userError "missing transaction count accepted")
+      let empty ← expect "framed empty block" (receive test parent ⟨header.push 0,one.receivedAt⟩)
+      let issued ← expect "empty submission" (observe test)
+      let .error (.rejected f) ← validate test empty
+        | throw (IO.userError "empty block not rejected")
+      let refused ← expect "empty rejection" (observe test)
+      require (Error.code (.rejected f) == "empty-block" && refused.state.tip == parent.state.tip &&
+        refused.generation == issued.generation + 1 && refused.revision == issued.revision + 1 &&
+        refused.last.any (fun d => !d.committed && d.generation == refused.generation))
+        "wrong empty-block cause or installed footprint"
+      let .error .stale ← validate test empty | throw (IO.userError "empty rejection not retired")
+      let healthy ← expect "same-parent H1" (receive test parent one)
+      let child ← expect "same-parent healthy check" (validate test healthy)
+      require (child.state.height == 1 && child.parent == some parent.rank) "same-parent H1 association"
+      IO.println "H1 header missing count: wire; count zero: empty-block, retired; original H1 at same parent: checked"
+    finally discard (close test)
     let test ← expect "fresh handle" (openGenesis cfg genesis)
     try
       let parent ← expect "fresh parent" (current test)
@@ -97,6 +118,17 @@ def main (args : List String) : IO Unit := do
       require (second.rank == first.rank + 1 && after.generation == before.generation &&
         after.revision == before.revision + 1 && after.last.any fun d =>
           before.last.any (·.invocation + 1 == d.invocation)) "token refusal changed the registration report"
+      let next ← expect "first reopen" (openCut (← expect "first cut" (checkpoint test)))
+      try
+        let fresh ← expect "second reopen" (openCut (← expect "second cut" (checkpoint next)))
+        try
+          let .error .stale ← validate fresh second | throw (IO.userError "pre-transfer notice still usable")
+          let seen ← expect "use twice-reopened handle" (observe fresh)
+          require (seen.state.tip == after.state.tip && seen.generation == after.generation &&
+            seen.revision == after.revision) "stale use changed twice-reopened handle"
+        finally discard (close fresh)
+      finally discard (close next)
+      IO.println "second reopen: prior submission stale; new owner observation retained"
     finally discard (close test)
     IO.println "both empty-tree cache refusals; second notice superseded first without checking it"
   let fail ← IO.mkRef false
@@ -195,6 +227,23 @@ def main (args : List String) : IO Unit := do
     still.generation > failed.installed.generation && kept.source == some two &&
     still.last.any (fun d => !d.committed && d.generation == still.generation)) "spool refusal lost or installed state"
   let .error .stale ← install old denied | throw (IO.userError "spool-refused ticket reused")
+  let still ← if sessionOnly then do
+    let ticket ← expect "nominate for denied checked row" (nominate old)
+    let pre ← expect "before denied checked row" (observe old)
+    IO.FS.rename spool unavailable
+    let withheld ←
+      try expect "deny first checked row" (install old ticket (some 1))
+      finally IO.FS.rename unavailable spool
+    let seen ← expect "after denied checked row" (observe old)
+    let some (.operational .spool _) := withheld.refusal | throw (IO.userError "quota masked denied first row")
+    require (ticket.required == 2 && !withheld.committed && withheld.progress == 0 &&
+      seen.generation == pre.generation + 1 && seen.revision == pre.revision &&
+      seen.rank == pre.rank && seen.state.tip == pre.state.tip && seen.generation == withheld.installed.generation)
+      "explicit budget denial changed the incumbent or advanced the wrong clock"
+    let .error .stale ← install old ticket | throw (IO.userError "denied first row retained ticket")
+    IO.println "explicit one-attempt budget: first mandatory row denied, progress zero; observed and spent"
+    pure seen
+  else pure still
   let next ← expect "renominate" (nominate old)
   if sessionOnly then
     let refused ← expect "rewind to checked non-ancestor" (rewind old b)

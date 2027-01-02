@@ -38,18 +38,18 @@ private theorem failedStatus (f : Failure) :
 private theorem notCheckedBool {status : Selection.Status} (no : status ≠ .checked) :
     (status == .checked) = false := by cases status <;> first | contradiction | rfl
 
-private theorem executeReadback {i x path spool failed ctx step s t}
+private theorem executeReadback {i x path spool failed ctx step s t budget}
     (received : ReceivedAt h i x path)
-    (ran : TypedSelection.execute i.provider ctx spool failed i.run (checkCommand x) s = .ok step t)
+    (ran : TypedSelection.execute i.provider ctx spool failed i.run (checkWith x budget) s = .ok step t)
     (status : step.status = .checked) :
-    ∃ checked, Returned (attemptWith i.provider (i.generation+1) (configured i.provider false false)
+    ∃ checked, Returned (attemptWith i.provider (i.generation + budget) (configured i.provider false false)
         (parentController i path) (BranchProbe.LocalSource.candidate x.source)) (.ok checked) ∧
       step = TypedSelection.retained i.run x.rank checked := by
   let parent := parentController i path
   let raw := BranchProbe.LocalSource.candidate x.source
-  let checker := attemptWith i.provider (i.generation+1) (configured i.provider false false)
+  let checker := attemptWith i.provider (i.generation + budget) (configured i.provider false false)
   let wrapped := persistAttempt ctx spool failed checker
-  change TypedSelection.execute i.provider ctx spool failed i.run (.check x.rank raw (some 1)) s = _ at ran
+  change TypedSelection.execute i.provider ctx spool failed i.run (.check x.rank raw (some budget)) s = _ at ran
   have splitRun := ran
   unfold TypedSelection.execute at splitRun
   change (Selection.completeM wrapped i.book x.rank raw >>= _) s = _ at splitRun
@@ -59,11 +59,11 @@ private theorem executeReadback {i x path spool failed ctx step s t}
   change wrapped parent raw s = .ok result v at attempted
   cases result with
   | ok checked =>
-    have exactStep := TypedSelection.execute_check (budget := some 1) (checkedContext received) attempted
+    have exactStep := TypedSelection.execute_check (budget := some budget) (checkedContext received) attempted
     exact ⟨checked,persistAttempt_readback ⟨s,v,attempted⟩,(EST.Out.ok.inj (ran.symm.trans exactStep)).1⟩
   | error f =>
     have rejected := failedStatus f
-    have exactStep := TypedSelection.execute_check_stopped (budget := some 1)
+    have exactStep := TypedSelection.execute_check_stopped (budget := some budget)
       (checkedContext received) rejected.2 rejected.1 attempted
     have stepEq := (EST.Out.ok.inj (ran.symm.trans exactStep)).1
     rw [stepEq] at status
@@ -100,15 +100,15 @@ private theorem deliveredAt {memory mutex live ctx spool step saved s output}
     cases complete <;> rfl
 
 set_option maxHeartbeats 850000 in
-/-- Invert the actual sealed check, tying the returned token to the exact
+/-- Invert the sealed check at the submitted allowance, tying the returned token to the exact
 worker result selected by that invocation. `Finalize` supplies reached
 output primitives, not authorization or a validator return. -/
-theorem validate_retained_readback {memory sdk root h i s t x path r}
+theorem validate_retained_readback {memory sdk root h i s t x path r budget}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
-    (finish : Finalize memory s h i (checkCommand x))
-    (actual : validate h x 1 s = .ok (.ok r) t) :
+    (finish : Finalize memory s h i (checkWith x budget))
+    (actual : validate h x budget s = .ok (.ok r) t) :
     ∃ checked : Checked (parentController i path) (BranchProbe.LocalSource.candidate x.source),
-      Returned (attemptWith i.provider (i.generation+1) (configured i.provider false false)
+      Returned (attemptWith i.provider (i.generation + budget) (configured i.provider false false)
         (parentController i path) (BranchProbe.LocalSource.candidate x.source)) (.ok checked) ∧
       RetainedSuccessor x (recorded checked).after r := by
   obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
@@ -126,24 +126,25 @@ theorem validate_retained_readback {memory sdk root h i s t x path r}
   unfoldHistoricalAt checked at action
   let answer := fun (_ : RawLive) (selected : SelectionProbe.Session) (step : SelectionProbe.Transition)
       (saved : Bool) (_ : Delivery) =>
-    if saved then (historical% checkResult) h x 1 selected step else .error (.operational .spool "mandatory spool")
-  change (historical% perform) live i.run (checkCommand x) answer w = .ok (after,.ok r) v at action
+    if saved then (historical% checkResult) h x budget selected step else .error (.operational .spool "mandatory spool")
+  change (historical% perform) live i.run (checkWith x budget) answer w = .ok (after,.ok r) v at action
   unfoldHistoricalAt perform at action
   obtain ⟨spool,a,b,start,available,body⟩ := withAttempts_readback (memory.available_of transfer ready) action
   obtain ⟨failed,c,failedAt,first⟩ := memory.allocate available false .failed
   obtain ⟨diag,d,diagAt,_⟩ := memory.allocate (memory.available_of first available) (none : Option Document) .diagnostic
-  let ctx : AttemptContext := ⟨RawLive.invocation live,[i.generation,i.revision],some (checkCommand x).name,
+  let ctx : AttemptContext := ⟨RawLive.invocation live,[i.generation,i.revision],some (checkWith x budget).name,
     modeSeries (RawLive.provider live),diag⟩
   simp only [controller,bindIO,EST.bind,lifted failedAt,lifted diagAt] at body
-  change (TypedSelection.runSealed (RawLive.provider live) ctx spool failed i.run (checkCommand x) >>= _) d = _ at body
+  change (TypedSelection.runSealed (RawLive.provider live) ctx spool failed i.run (checkWith x budget) >>= _) d = _ at body
   obtain ⟨⟨step,saved⟩,e,sealed,post⟩ := returned_bind body
   have provider : RawLive.provider live = i.provider := (congrArg Index.provider coordinates).symm
   have invocation : RawLive.invocation live = i.invocation := (congrArg Index.invocation coordinates).symm
-  have started : Started w i.provider i.invocation [i.generation,i.revision] (checkCommand x) spool failed ctx d :=
+  have started : Started w i.provider i.invocation [i.generation,i.revision] (checkWith x budget) spool failed ctx d :=
     ⟨a,c,diag,start,failedAt,diagAt,by simp only [ctx,provider,invocation]⟩
   have exactSealed := provider ▸ sealed
-  obtain ⟨output,service⟩ := finish live ⟨coordinates,session,controller⟩ w spool failed ctx d
-    (locked.compared key transfer) started (step,saved) e exactSealed
+  obtain ⟨output,service⟩ := finish w spool failed ctx d
+    (SelectedLock.compared cell ⟨coordinates,session,controller⟩ locked key transfer)
+    started (step,saved) e exactSealed
   obtain ⟨f,delivered⟩ := deliveredAt service
   change ((historical% deliverSelection) live ctx spool step saved
     (selectedInstall i.book.current (RawLive.actor live).selection step saved) >>= _) e = _ at post
@@ -162,7 +163,7 @@ theorem validate_retained_readback {memory sdk root h i s t x path r}
       | some atBook =>
         simp only [chosen,pureIO] at post
         have callback := (Prod.mk.inj (EST.Out.ok.inj post).1).2
-        change (historical% checkResult) h x 1 atBook step = .ok r at callback
+        change (historical% checkResult) h x budget atBook step = .ok r at callback
         unfoldHistoricalAt checkResult at callback
         split at callback
         · cases callback

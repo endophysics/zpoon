@@ -149,12 +149,45 @@ theorem ReceivedAt.clock {h i x p} (received : ReceivedAt h i x p) :
   obtain ⟨_,_,attempt⟩ := received.registered
   exact attempt.2.2
 
+/-- Capability-bearing commands continue only after their owner compares
+equal to this handle's key. Other commands start directly after the read. -/
+def commandOwner (h : Handle) : SelectionProbe.Command → Option (IO.Ref Unit)
+  | .configure _ | .plan => none
+  | .receive .. | .check .. | .rewind _ | .publish .. => some (handleKey h)
+
+/-- The selected payload actually read by the command, after any required
+owner comparison. Selection coordinates alone do not identify its actor. -/
+structure SelectedLock (memory : Memory) (entry : World) (h : Handle) (i : Index)
+    (command : SelectionProbe.Command) (live : RawLive) (s : World) : Prop where
+  reached : SelectionCallEntry memory h entry (commandOwner h command) live s
+  held : memory.held (handleCell h).mutex s
+  selected : SelectedAt i live
+
+theorem SelectedLock.direct {memory entry h i command live s}
+    (cell : memory.cell (handleCell h) (some live) entry) (selected : SelectedAt i live)
+    (lock : ReadLock memory h entry s) (mode : commandOwner h command = none := by rfl) :
+    SelectedLock memory entry h i command live s :=
+  ⟨mode.symm ▸ SelectionCallEntry.direct cell lock, lock.held, selected⟩
+
+theorem SelectedLock.compared {memory entry h i command live s u}
+    (cell : memory.cell (handleCell h) (some live) entry) (selected : SelectedAt i live)
+    (lock : ReadLock memory h entry s)
+    (same : (handleKey h).ptrEq (m := BaseIO) (handleKey h) s = .mk true u)
+    (frame : memory.unchanged s u) (mode : commandOwner h command = some (handleKey h) := by rfl) :
+    SelectedLock memory entry h i command live u :=
+  ⟨mode.symm ▸ SelectionCallEntry.compared cell lock same, memory.held_of frame lock.held, selected⟩
+
+theorem SelectedLock.commandLock {memory entry h i command live s} (lock : SelectedLock memory entry h i command live s) :
+    CommandLock memory h entry s := by
+  obtain ⟨t,u,locked,read,owner⟩ := lock.reached.reached
+  refine ⟨lock.held,t,u,live,locked,read,?_⟩
+  cases command <;> first | exact .inl owner | exact .inr owner
+
 /-- Reached output and cleanup service after the genuine sealed command,
 on either side of the spool gate. `none` is the absence of a sink while
 `some false` is a requested report that could not be completed. -/
 def Finalize (memory : Memory) (entry : World) (h : Handle) (i : Index) (command : SelectionProbe.Command) : Prop :=
-  ∀ live, SelectedAt i live →
-    ∀ s spool failed context t, CommandLock memory h entry s →
+  ∀ {live} s spool failed context t, SelectedLock memory entry h i command live s →
     Started s i.provider i.invocation [i.generation,i.revision] command spool failed context t →
     ∀ result u, TypedSelection.runSealed i.provider context spool failed i.run command t = .ok result u →
       ∃ output, FinishHost memory (handleCell h).mutex live context spool result.1 result.2 u output
@@ -167,30 +200,58 @@ theorem Finalize.noSink {entry} {memory h i command} (absent : i.sink = none)
       TypedSelection.runSealed i.provider context spool failed i.run command t = .ok result u →
       SpoolClose memory spool u ∧ memory.held (handleCell h).mutex u) :
     Finalize memory entry h i command := by
-  intro live selected s spool failed context t held started result u ran
-  have mode : live.sink = none := (congrArg Index.sink selected.1).symm.trans absent
-  obtain ⟨close,owns⟩ := cleanup s spool context failed t result u held started ran
+  intro live s spool failed context t lock started result u ran
+  have mode : live.sink = none := (congrArg Index.sink lock.selected.1).symm.trans absent
+  obtain ⟨close,owns⟩ := cleanup s spool context failed t result u lock.commandLock started ran
   exact ⟨none,⟨u,by simp [mode],close,owns⟩⟩
+
+/-- Temporary actor storage, presentation through the actual callback, and
+cleanup for one reached sealed command. No commitment is required. -/
+def SinkOutput (memory : Memory) (h : Handle) (live : RawLive)
+    (context : AttemptContext) (spool : Attempts) (step : SelectionProbe.Transition) (saved : Bool)
+    (sink : String → IO Unit) (complete : Bool) (u : World) : Prop :=
+  ∃ (ref : IO.Ref Actor) (a b v : World), IO.mkRef live.actor u = .mk ref a ∧
+    OutputPrimitives sink publicSnapshot ref live.actor context spool step saved complete a b ∧
+    (ref.get : IO Actor) b = .ok (finishActor live.actor context step saved (some complete)) v ∧
+    SpoolClose memory spool v ∧ memory.held (handleCell h).mutex v
+
+theorem SinkOutput.finish {memory h live context spool step saved sink complete u}
+    (service : SinkOutput memory h live context spool step saved sink complete u)
+    (configured : live.sink = some sink) :
+    FinishHost memory (handleCell h).mutex live context spool step saved u (some complete) := by
+  obtain ⟨ref,a,b,v,allocate,report,read,close,owns⟩ := service
+  refine ⟨v,?_,close,owns⟩
+  rw [configured]
+  exact ⟨ref,a,b,allocate,report,read⟩
+
+def SinkOutputHost (memory : Memory) (entry : World) (h : Handle) (i : Index)
+    (command : SelectionProbe.Command) (sink : String → IO Unit) (complete : Bool) : Prop :=
+  ∀ {live} s spool failed context t, SelectedLock memory entry h i command live s →
+    Started s i.provider i.invocation [i.generation,i.revision] command spool failed context t →
+    ∀ result u, TypedSelection.runSealed i.provider context spool failed i.run command t = .ok result u →
+      SinkOutput memory h live context spool result.1 result.2 sink complete u
+
+/-- It suffices to supply primitives for the single entry payload, without
+providing a reference store for other actors with the same observations. -/
+theorem SinkOutputHost.ofPayload {memory entry h i command sink complete payload}
+    (cell : memory.cell (handleCell h) (some payload) entry)
+    (supply : ∀ s spool failed context t, SelectedLock memory entry h i command payload s →
+      Started s i.provider i.invocation [i.generation,i.revision] command spool failed context t →
+      ∀ result u, TypedSelection.runSealed i.provider context spool failed i.run command t = .ok result u →
+        SinkOutput memory h payload context spool result.1 result.2 sink complete u) :
+    SinkOutputHost memory entry h i command sink complete := by
+  intro live s spool failed context t lock started result u ran
+  obtain rfl := lock.reached.payload_eq cell
+  exact supply s spool failed context t lock started result u ran
 
 /-- Returning sink service concerns exactly the configured callback. The
 caller can supply either complete output or a caught delivery failure. -/
 theorem Finalize.withSink {entry} {memory h i command sink} (configured : i.sink = some sink)
-    (complete : Bool)
-    (supply : ∀ live, SelectedAt i live →
-      ∀ s spool failed context t, CommandLock memory h entry s →
-      Started s i.provider i.invocation [i.generation,i.revision] command spool failed context t →
-      ∀ result u, TypedSelection.runSealed i.provider context spool failed i.run command t = .ok result u →
-      ∃ (ref : IO.Ref Actor) (a b v : World), IO.mkRef live.actor u = .mk ref a ∧
-        OutputPrimitives sink publicSnapshot ref live.actor context spool result.1 result.2 complete a b ∧
-        (ref.get : IO Actor) b = .ok (finishActor live.actor context result.1 result.2 (some complete)) v ∧
-        SpoolClose memory spool v ∧ memory.held (handleCell h).mutex v) :
+    (complete : Bool) (supply : SinkOutputHost memory entry h i command sink complete) :
     Finalize memory entry h i command := by
-  intro live selected s spool failed context t held started result u ran
-  have mode : live.sink = some sink := (congrArg Index.sink selected.1).symm.trans configured
-  obtain ⟨ref,a,b,v,allocate,report,read,close,owns⟩ := supply live selected s spool failed context t held started result u ran
-  refine ⟨some complete,⟨v,?_,close,owns⟩⟩
-  rw [mode]
-  exact ⟨ref,a,b,allocate,report,read⟩
+  intro live s spool failed context t lock started result u ran
+  have mode : live.sink = some sink := (congrArg Index.sink lock.selected.1).symm.trans configured
+  exact ⟨some complete, (supply s spool failed context t lock started result u ran).finish mode⟩
 
 /-- Capacity and physical append at the initial cursor of a command with
 no attempts. The required bytes are measured from its deterministic row. -/
@@ -531,8 +592,8 @@ theorem receive_framed_coordinates {memory sdk root h i s parent path input}
         simp [selectionEvidence, step, receiveDecision, receiveBook, Index.revision, bne]
       obtain ⟨w,ran⟩ := seal_decision storage atLock physical
         (receiveExec fresh below decode ctx spool failed t) required
-      obtain ⟨output,service⟩ := finalize live ⟨coordinates,session,controller⟩
-        v spool failed ctx t atLock physical (step,true) w ran
+      obtain ⟨output,service⟩ := finalize v spool failed ctx t
+        (SelectedLock.compared cell ⟨coordinates,session,controller⟩ lock key transfer) physical (step,true) w ran
       let after := finishCommand live cmd ctx step true output
       let j := indexOf after next
       have coords := finishCoordinates (command := cmd) (context := ctx) (output := output)
@@ -665,8 +726,8 @@ theorem receive_again_coordinates {memory sdk root h i s parent path input origi
       simp [selectionEvidence,receiveOp,step]
     obtain ⟨w,clear⟩ := flag v spool failed ctx t atLock physical
     have ran := seal_unchanged executed noRow clear
-    obtain ⟨output,service⟩ := finalize live ⟨coordinates,session,controller⟩
-      v spool failed ctx t atLock physical (step,true) w ran
+    obtain ⟨output,service⟩ := finalize v spool failed ctx t
+      (SelectedLock.compared cell ⟨coordinates,session,controller⟩ lock key transfer) physical (step,true) w ran
     let j := indexOf (finishCommand live cmd ctx step true output) i.run
     have coords := finishCoordinates (command := cmd) (context := ctx) (output := output)
       (acknowledgedSelection (live := live) (show step.next = some i.run from rfl))
@@ -866,11 +927,13 @@ theorem checkpoint_complete {memory sdk root h i s} (current : LiveAt memory sdk
     rw [eq]
     rfl
 
-/-- The host's allocator gives a distinct reference while an older owner
-key is still held by the caller. Only allocation under this cut's lock is
-required; this says nothing about a particular returned handle. -/
-def ReopenKeySupply (memory : Memory) (cut : CheckedCut) (old : Handle) : Prop :=
-  ∀ s key u, memory.held (cutCell cut).mutex s → memory.available s →
+/-- Freshness only at the allocation reached by opening this cut now.
+An allocation made earlier (including the one that issued `old`) imposes
+no obligation, even if the same mutex was held at the time. -/
+def ReopenKeySupply (memory : Memory) (cut : CheckedCut) (entry : World) (old : Handle) : Prop :=
+  ∀ t live s key u, (cutCell cut).mutex.lock entry = .mk () t →
+    ((mutexRef (cutCell cut)).get : BaseIO (Option RawLive)) t = .mk (some live) s →
+    memory.held (cutCell cut).mutex s → memory.available s →
     IO.mkRef () s = .mk key u → key ≠ handleKey old
 
 def SeparateOwners (new old : Handle) : Prop :=
@@ -882,13 +945,13 @@ the usual receive/validate path rather than assuming a reconstructed book. -/
 theorem openCut_complete {memory sdk root cut i s} (checked : CutAt memory sdk root cut i s) :
     At (openCut cut) s (fun out t => ∃ h,
       out = .ok h ∧ LiveAt memory sdk root h i t ∧ CutSpent memory cut t ∧
-      ∀ old, ReopenKeySupply memory cut old → SeparateOwners h old) := by
+      ∀ old, ReopenKeySupply memory cut s old → SeparateOwners h old) := by
   obtain ⟨live,cell,selected⟩ := checked.storage
   obtain ⟨u,v,lock,read,owns,ready⟩ := memory.enter cell
   obtain ⟨h,w,opened,stored,frame,fresh,keyWorld,keyAt⟩ := newHandle_at ready live (memory.admitted cell)
   obtain ⟨x,t,clear,unlock,spent,_,preserve⟩ := memory.leave cell (memory.held_of frame owns) none (by simp)
   refine ⟨.ok h,t,?_,h,rfl,⟨⟨live,preserve (fresh _ owns) stored,selected⟩,checked.selection,checked.registry⟩,
-    spent,fun _ distinct => distinct v _ keyWorld owns ready keyAt⟩
+    spent,fun _ distinct => distinct u live v _ keyWorld lock read owns ready keyAt⟩
   unfold openCut
   rw [mutexAtomic]
   apply finallyIO _ (lifted unlock)
@@ -918,12 +981,13 @@ theorem openCut_framed {memory sdk root cut i s inventory} (laws : memory.FrameL
     At (openCut cut) s (fun out t => ∃ h,
       out = .ok h ∧ LiveAt memory sdk root h i t ∧
       SpentInventory.Holds (.cut cut :: inventory) memory t ∧
-      ∀ old, ReopenKeySupply memory cut old → SeparateOwners h old) := by
+      ∀ old, ReopenKeySupply memory cut s old → SeparateOwners h old) := by
   refine (openCut_complete (checked.inInventory (laws := laws) inventoryAt)).weaken ?_
   rintro _ _ ⟨h,out,live,spent,fresh⟩
   obtain ⟨live,framed⟩ := live.outInventory
   exact ⟨h,out,live,framed.pushCut spent.1,
-    fun old distinct => fresh old (fun _ _ _ locked available => distinct _ _ _ locked.1 available.1)⟩
+    fun old distinct => fresh old (fun _ _ _ _ _ lock read locked available =>
+      distinct _ _ _ _ _ lock read locked.1 available.1)⟩
 
 /-- The consumed cut cannot allocate another owner. The unlock operates
 on the already empty cell and does not change it. -/
@@ -1089,8 +1153,8 @@ theorem nominate_complete_coordinates {memory sdk root h i s}
           (historicalOutcome ctx.invocation ctx.owner ctx.operation) step = some row := by
         simp [op, selectionEvidence]
       obtain ⟨w,sealed⟩ := seal_decision (decision ▸ storage) lock.direct physical executed required
-      obtain ⟨output,service⟩ := finalize live ⟨coordinates,session,controller⟩
-        u spool failed ctx t lock.direct physical (step,true) w sealed
+      obtain ⟨output,service⟩ := finalize u spool failed ctx t
+        (SelectedLock.direct cell ⟨coordinates,session,controller⟩ lock) physical (step,true) w sealed
       let after := finishCommand live .plan ctx step true output
       let j := indexOf after next
       have coords := finishCoordinates (command := .plan) (context := ctx) (output := output)
@@ -1177,7 +1241,8 @@ theorem nominate_refused_coordinates {memory sdk root h i s status}
           (historicalOutcome ctx.invocation ctx.owner ctx.operation) step = some row := by
         simp [op,selectionEvidence]
       obtain ⟨v,sealed⟩ := seal_decision (decision ▸ storage) lock.direct physical executed required
-      obtain ⟨output,service⟩ := finalize live old u spool failed ctx t lock.direct physical (step,true) v sealed
+      obtain ⟨output,service⟩ := finalize u spool failed ctx t
+        (SelectedLock.direct cell old lock) physical (step,true) v sealed
       let after := finishCommand live .plan ctx step true output
       let j := indexOf after next
       have index := finishCoordinates (command := .plan) (context := ctx) (output := output)

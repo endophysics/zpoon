@@ -20,7 +20,7 @@ Diagnostic text in an exact return is not a classification rule.
 | Undecodable bytes, repeated notice or already checked rank | No new notice or edge. A repeated notice uses its existing ordinal; checking an occupied rank is a duplicate. | `ReportOnly` keeps the selection session, rank and nomination; reported progress zero. |
 | Same bytes at an earlier time than the first receipt | The notice keeps its original time and ordinal; the check fails association, not consensus. | Reported stale, not the early stale-token exit. |
 | Fresh receipt, then successful validation | Register a notice; retain the exact child of its parent without installing it. A checked side tip can compete later. | Each fresh notice advances revision and invocation once, not generation. It makes older submissions stale. Validation reports no publication and zero replacement progress. |
-| Reached semantic refusal, time deferral, context failure, incompatible next-era deployment, tree job exhaustion or mismatch, or zero attempt quota | Keep incumbent, ranks, notices and limits. Record the reached cause at the submitted ordinal. Only the applicable semantic cases exclude an allowed successor. | `RefusedAt`: generation and revision each advance once; the saved slot may remain but old coordinates are stale. Zero progress. If mandatory recording fails, the storage result below takes precedence, including at zero quota. |
+| Reached semantic refusal (including an exactly framed empty block), time deferral, context failure, incompatible next-era deployment, tree job exhaustion or mismatch, or zero attempt quota | Keep incumbent, ranks, notices and limits. Record the reached cause at the submitted ordinal. Only the applicable semantic cases exclude an allowed successor. | `RefusedAt`: generation and revision each advance once; the saved slot may remain but old coordinates are stale. Zero progress. If mandatory recording fails, the storage result below takes precedence, including at zero quota. |
 | Mandatory receipt, election, configuration, rewind or validation storage refusal | Keep incumbent, tips, notices, limits and prior refusal history. No pending candidate becomes checked. A denied attempt and a denied final decision are distinct. | Generation advances once; revision unchanged. Clear the saved ticket. Report no commit and zero progress. |
 | Election or policy refusal | Compare only eligible retained paths. Election returns the greatest-work ticket; refusal leaves the book and clears the slot. A denied rewind does not install and preserves a saved nomination, including its ticket counter. | A new nomination replaces the old token even for the same winner. Policy refusal is not invalidity. |
 | Private replacement stopped after `k` successful blocks | Retain the old incumbent, tips and notices, including on failure of the next mandatory append. No suffix of the private replacement becomes active. | `InterruptedAt`: progress `k`, generation advances by `k + 1`, same revision, saved ticket cleared. |
@@ -43,12 +43,27 @@ cannot be sealed, `install_quota_decision_denied` reports mandatory storage
 failure. Neither case needs a successful replay of the unattempted suffix.
 `install_tree_job_interrupted` distinguishes a reached checker quota from
 failure of the attempt or decision row at positive remaining allowance.
-The interrupted replacement spends the ticket.
+`install_reached_interruption` separates the requested allowance from the
+reached gate: even with a positive explicit budget, an accepted private
+check can lose its mandatory row. The same theorem distinguishes a tree
+allocator mismatch from exhaustion and either from an unsealed stop.
+`install_decision_denied_with_allowance` covers final denial after the whole
+suffix under a sufficient explicit or default allowance. Each interruption
+spends the ticket.
 `install_torn_sufficient_allowance` covers a committed installation followed
 by incomplete output when the sink returns with a failure. `InstallActorReadback`
 requires the read of the temporary actor after this specific report’s
-terminal write, not a readback law for arbitrary higher-order contents. `install_returned_at` also gives a live index
-under the reached host laws.
+terminal write, not a readback law for arbitrary higher-order contents.
+`install_returned_at` also gives a live index under the reached host laws.
+`Finalize` and `TornOutputHost` bind the actor to the command’s actual
+locked entry read. A configured sink can fail on a noncommitting command
+without affecting selection or spending the previous nomination
+(`rewind_refused_withSink`).
+
+Missing count bytes fail framing at `receive`. Exactly zero transactions
+pass framing but fail admission on the represented supported deployment:
+`validate_empty_admission` gives `empty-block`, excludes every source
+successor, and retires the submitted notice without installing.
 
 `Session.Supply` includes positive check budgets and successful publication
 with the default, exact or surplus allowance. `RankCoordinates` tracks
@@ -59,7 +74,9 @@ The next `receive` need not perform a separate `retained` call. A failed read of
 spent cell preserves the other owner under the stated unlock frame.
 `Session.FramedReady` threads a growing inventory of retired handles and
 cuts. A probe of the old handle can follow reopening, then `observe` can
-still use the fresh owner. The storage and delivery premises start at this
+still use the fresh owner. Fresh-key separation for an old submission is
+required at the actual cut opening, not at every past or hypothetical
+allocation. The storage and delivery premises start at this
 command’s entry world and follow its lock, read and optional key comparison.
 The storage contract admits the startup payload and closed facade updates,
 not allocation of arbitrary predicates on the IO world.
@@ -76,10 +93,16 @@ supply and reached services. Without an allowed successor it identifies
 a failed commitment, funding or amount rule. It does not classify an
 arbitrary provider error as a bad block. `validate_rejection_original_source`
 reads back an actual public rejection on the original decision and Action
-representation domain. The Action branch identifies the original failing
-proof or signature. The covered authorizer cases identify the header
-commitment or original JoinSplit signature failure. Other dispatch cases
-record the reached gate, not an independent failed source rule. An exhausted
+representation domain. For a prepared original the certificate retains the
+attempt, backend, preparation and gate. The Action branch identifies the
+original failing proof or signature. The covered authorizer phases identify
+the header commitment or original JoinSplit proof or signature failure.
+Other dispatch cases record a reached gate, not an independent failed
+source rule. `validate_prepared_rejected_iff_no_allowed` is the stronger
+prepared equivalence: each failing pure component must be in its supported
+diagnostic domain, and host issue, capture and storage must be available
+on the reached prefix. It does not presume which gate fails or that the
+remaining authorization succeeds. An exhausted
 tree job counter gives checker quota; different allocated identifiers give
 provider failure. The latter is not a reachability claim from healthy clocks.
 

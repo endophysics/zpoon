@@ -95,6 +95,7 @@ def branchRuleCode : Branch.Failure → String
   | .localHeader .mutated => "mutated-merkle"
   | .prepare .transactionRoot => "transaction-root"
   | .prepare .headerCommitment => "header-commitment"
+  | .prepare (.staged (.commitment .empty)) | .prepare (.commitments .empty) => "empty-block"
   | .prepare (.prepare (.rejected _ .headerTime)) => "header-time"
   | .prepare (.prepare (.rejected _ .difficulty)) => "difficulty"
   | .finish (.scriptExecution (.script ..)) => "script"
@@ -206,6 +207,9 @@ def branchError (e : Branch.Failure) : Error :=
   match e with
   | .wire wire | .prepare (.staged (.projection (.wire wire)))
   | .prepare (.commitments (.projection (.wire wire))) => blockWireError wire
+  -- The complete frame has no coinbase transaction. The attempt still
+  -- carries its original preparation cause even if its selection status is blocked.
+  | .prepare (.staged (.commitment .empty)) | .prepare (.commitments .empty) => .rejected e
   | .stale => .stale
   | .record => .operational .association "source or receipt association"
   | .unavailable => .selection .pruned
@@ -279,6 +283,7 @@ theorem rejected_site {e cause : Branch.Failure} (kept : branchError e = .reject
   have same : cause = e := by
     unfold branchError at kept
     split at kept <;> try contradiction
+    all_goals try exact (Error.rejected.inj kept).symm
     all_goals try
       have cleared := congrArg Error.rejection kept
       change (blockWireError _).rejection = some cause at cleared

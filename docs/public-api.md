@@ -146,11 +146,15 @@ return and the still-installed incumbent. `validate_phgr` covers an original
 nonempty JoinSplit. `nominate_complete` and `install_complete` give the
 winner and fresh publication at the continuing handle. The checked cut can
 be transferred with `checkpoint_complete` and `openCut_complete`.
+Freshness of the replacement key is required only at the allocation reached
+under that cut’s lock, relative to still-held capabilities. `reopenTwice_refuses`
+uses this law to refuse an old submission and observe the second new owner.
 
 For the actual returned value, import `Zcash.Validator.Historical.Correspondence`.
 `validate_success_sound` binds the returned rank, retained parent, bytes,
-receipt time and state to an allowed successor. `validate_correspondence`
-relates a particular observed result to that successor under the reached
+receipt time and state to an allowed successor at the actual attempt budget.
+`validate_correspondence` relates a particular observed result to that
+successor at every positive budget under the reached measured capacity,
 service and source-read assumptions. Readback still requires applicable
 parent frontiers and history compatibility. The returned checks establish
 JoinSplit, Sapling and Action authorization at their original sites, including
@@ -170,8 +174,14 @@ For the wider original decision frame, `DecisionDomainReadback` gives
 `validate_decision_partition` and `validate_error_iff_no_allowed_dispatch`.
 Under parent readback and reached execution and capacity conditions, no
 allowed successor forces an actual error, including for a prepared block
-within the sigops limit. Only the classified cases imply a particular
-semantic reason. `validate_prepared_no_allowed_dispatch` recovers the reached
+within the sigops limit. `validate_prepared_rejected_iff_no_allowed`
+requires the prepared component domain (including Script success on woven
+rows, admitted pure diagnostics and completion support), the reached issue,
+capture, storage and cleanup services, and the independent positive supply.
+It yields a rejection on that domain, not a converse from every public error.
+`PreparedRejectionReadback` binds the actual failed attempt, backend,
+preparation and gate before projecting the original occurrence.
+`validate_prepared_no_allowed_dispatch` recovers the reached
 checker gate or caught IO exception. With the earlier source and authorization
 prefix, ordinary sigops, old-header finalization supply and reached services,
 `validate_prepared_ordinary_no_allowed` instead derives a commitment, funding
@@ -196,6 +206,9 @@ worker evidence independently of that case split. This does not classify
 every invalid input. `validate_zero_budget` and `validate_stale_generation`
 do not establish invalidity.
 
+`validate_empty_admission` distinguishes an exactly framed zero count
+(`empty-block`) from a missing count (`wire`); the former is a semantic
+refusal with no allowed successor on the selected deployment.
 `validate_reached_header` separates version rejection from deferral and
 wrong context. The late cases include computed commitment roots, the
 Heartwood sentinel, funding, ZIP 209 and reached amount bounds. Inspect
@@ -205,7 +218,10 @@ payload. `validate_zero_budget` returns attempt quota, not checker quota.
 `install_interrupted` covers an attempted suffix stopped by a private
 budget or a mandatory spool operation. `install_interrupted_stale` retires
 the old ticket; `retryAfterInterruption_complete` nominates the same winner
-on the returned actor under the stated healthy retry conditions. Finalization
+on the returned actor under the stated healthy retry conditions. For an
+explicit allowance of one and a two-block winner, `denyFirstAndObserve_stale`
+consumes the denied row, checks the spent ticket and re-elects the same
+winner on the returned owner before a healthy install. Finalization
 uses the sink configured on the handle, including after a cut transfer.
 `InstalledAt.opened` applies the actual replay to the stated monetary and
 Sprout opening assumptions, independently of output delivery.

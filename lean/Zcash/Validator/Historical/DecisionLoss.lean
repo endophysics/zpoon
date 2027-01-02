@@ -58,8 +58,9 @@ theorem receive_spool_denied {memory sdk root h i s parent path input}
         (historicalOutcome ctx.invocation ctx.owner ctx.operation) step = some row := by
     have revised : (step.next.map (·.book.revision)).getD 0 = i.run.book.revision + 1 := rfl
     simp [selectionEvidence,revised,bne]
-  refine (performDecision_at (answer := answer) (next := next) ⟨coordinates,session,controller⟩
-    (memory.available_of transfer available) (lock.compared key transfer) (saved := false)
+  have old : SelectedAt i live := ⟨coordinates,session,controller⟩
+  refine (performDecision_at (answer := answer) (next := next) old
+    (memory.available_of transfer available) (SelectedLock.compared cell old lock key transfer) (saved := false)
     host finalize rfl execute required).weaken ?_
   rintro ⟨after,out⟩ _ ⟨held,j,delivery,run,done,returned⟩
   have footprint := done.withheld run (show i.generation ≤ i.generation + 1 by omega) rfl

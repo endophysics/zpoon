@@ -1,4 +1,5 @@
 import Zcash.Validator.Historical.CorrespondenceReadback
+import Zcash.Validator.Historical.Capacity
 import Zcash.Runtime.Historical.LocalAuthorizedRead
 import Zcash.Runtime.Historical.LocalRepresentedRead
 
@@ -25,11 +26,11 @@ def ValidationSuccess (x : Submission) (child : State) (out : Except Error Retai
 returned retained child. Parent invariants are recovered from the received
 rank in the live registry; no successful source condition or `CheckHost`
 is needed to invert the operation. -/
-theorem validate_success_sound {memory sdk root h i s t x path r}
+theorem validate_success_sound {memory sdk root h i s t x path r budget}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (semantic : ParentRead path.state x.source)
-    (finish : Finalize memory s h i (checkCommand x))
-    (actual : validate h x 1 s = .ok (.ok r) t) :
+    (finish : Finalize memory s h i (checkWith x budget))
+    (actual : validate h x budget s = .ok (.ok r) t) :
     RetainedSuccessor x r.state r ∧ Valid sdk path.state x.source r.state := by
   obtain ⟨selected⟩ := current.selection
   obtain ⟨checked,ran,retained⟩ := validate_retained_readback current received finish actual
@@ -52,22 +53,22 @@ theorem validate_source_complete {memory sdk root h i s x path child}
   obtain ⟨_,_,rank,parent,original,state,_⟩ := ‹ValidatedAt _ _ _ _ _ _ _ _ _ _ _›
   exact ⟨r,j,out,⟨rank,parent,original,state⟩,success⟩
 
-/-- Two-sided correspondence at an arbitrary observed public return.
+/-- Two-sided correspondence at an arbitrary observed return with positive allowance.
 The resource/host contract is required only in the completeness direction,
 and describes primitive service at the reached sites under source validity.
 Neither supportedness nor success is a disjunction of source verdicts. -/
-theorem validate_correspondence {memory sdk root h i s t x path out child}
-    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+theorem validate_correspondence {memory sdk root h i s t x path out child budget}
+    (positive : 0 < budget) (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (semantic : ParentRead path.state x.source)
-    (host : ∀ source : Valid sdk path.state x.source child, CheckHost memory s sdk h i x path child source)
-    (finish : Finalize memory s h i (checkCommand x))
-    (actual : validate h x 1 s = .ok out t) :
+    (host : ∀ source : Valid sdk path.state x.source child, BudgetCheckHost memory s sdk h i x path child source budget)
+    (finish : Finalize memory s h i (checkWith x budget))
+    (actual : validate h x budget s = .ok out t) :
     ValidationSuccess x child out ↔ Valid sdk path.state x.source child := by
   constructor
   · rintro ⟨r,rfl,observed⟩
     exact observed.state ▸ (validate_success_sound current received semantic finish actual).2
   · intro source
-    obtain ⟨got,u,ran,r,j,rfl,retained,_⟩ := validate_source_complete current received source (host source) finish
-    exact ⟨r,(EST.Out.ok.inj (actual.symm.trans ran)).1,retained⟩
+    obtain ⟨_,u,ran,r,j,rfl,_,token⟩ := validate_positive_budget current received positive source (host source) finish
+    exact ⟨r,(EST.Out.ok.inj (actual.symm.trans ran)).1,token.rank,token.parent,token.bytes,token.state⟩
 
 end Zcash.Validator.Historical.Proofs

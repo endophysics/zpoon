@@ -85,7 +85,7 @@ theorem validate_checkAt_guard {memory sdk root h i s x status} (live : LiveAt m
       (fun pair w => WriteAt memory (handleCell h).mutex l pair.1 w ∧ ∃ j, SelectedAt j pair.1 ∧
         ReportOnly i j (checkWith x budget) ∧
         pair.2 = (historical% checkResult) h x budget i.run ⟨some i.run,status,found,0,false,none⟩) :=
-    (receptionPrivate% reportOnly_at) old (lock.compared key transfer)
+    (receptionPrivate% reportOnly_at) old (SelectedLock.compared cell old lock key transfer)
       (memory.available_of transfer ready) notPlanning execute flag finish
   refine done.weaken ?_
   rintro ⟨after,out⟩ _ ⟨held,j,selected,record,ret⟩

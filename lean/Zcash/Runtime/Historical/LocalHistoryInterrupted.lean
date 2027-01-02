@@ -56,34 +56,47 @@ inductive InterruptionWrites where
   | decisionDenied
   deriving DecidableEq
 
-/-- An attempt allowance is independent of the two tree allocators. A
-tree-job stop is reached with positive remaining allowance. -/
+inductive ReplayAllocatorFailure where
+  | exhausted
+  | mismatch
+
+def ReplayAllocatorFailure.cause : ReplayAllocatorFailure → Failure
+  | .exhausted => .resource
+  | .mismatch => .provider
+
+/-- An attempt allowance is independent of mandatory writes and both tree
+allocators. Stops after dispatch require positive remaining allowance. -/
 inductive InterruptionCase where
   | ordinary (stop : PrivateInterruption)
   | quotaRowDenied (ordinal : Nat)
   | quotaDecisionDenied (ordinal : Nat)
   | treeJob (ordinal allowance : Nat) (writes : InterruptionWrites)
+  | checkedRowDenied (ordinal : Nat) (allowance : Option Nat)
+  | treeAllocator (ordinal : Nat) (allowance : Option Nat)
+      (stop : ReplayAllocatorFailure) (writes : InterruptionWrites)
 
 def InterruptionCase.ordinal : InterruptionCase → Nat
   | .ordinary stop => stop.ordinal
-  | .quotaRowDenied n | .quotaDecisionDenied n | .treeJob n _ _ => n
+  | .quotaRowDenied n | .quotaDecisionDenied n | .treeJob n _ _
+  | .checkedRowDenied n _ | .treeAllocator n _ _ _ => n
 
 def InterruptionCase.budget : InterruptionCase → Option Nat
   | .ordinary stop => stop.budget
   | .quotaRowDenied n | .quotaDecisionDenied n => some n
   | .treeJob _ allowance _ => some allowance
+  | .checkedRowDenied _ allowance | .treeAllocator _ allowance _ _ => allowance
 
 def InterruptionCase.writes : InterruptionCase → InterruptionWrites
   | .ordinary (.quota _) => .sealed
-  | .ordinary (.spool _) | .quotaRowDenied _ => .attemptDenied
+  | .ordinary (.spool _) | .quotaRowDenied _ | .checkedRowDenied .. => .attemptDenied
   | .quotaDecisionDenied _ => .decisionDenied
-  | .treeJob _ _ writes => writes
+  | .treeJob _ _ writes | .treeAllocator _ _ _ writes => writes
 
 def InterruptionCase.saved (mode : InterruptionCase) : Bool :=
   decide (mode.writes = .sealed)
 
 def InterruptionCase.checkTerminal : InterruptionCase → Bool
-  | .ordinary (.spool _) => true
+  | .ordinary (.spool _) | .checkedRowDenied .. => true
   | _ => false
 
 def InterruptionCase.fuel (mode : InterruptionCase) : Nat :=
@@ -91,8 +104,12 @@ def InterruptionCase.fuel (mode : InterruptionCase) : Nat :=
 
 def InterruptionCase.gateCause : InterruptionCase → Failure
   | .treeJob .. => .resource
-  | .ordinary (.spool _) => .spool
+  | .treeAllocator _ _ stop _ => stop.cause
+  | .ordinary (.spool _) | .checkedRowDenied .. => .spool
   | _ => .attemptBudget
+
+def InterruptionCase.atAllocator (mode : InterruptionCase) : Prop :=
+  mode.gateCause = .resource ∨ mode.gateCause = .provider
 
 def InterruptionCase.cause (mode : InterruptionCase) : Failure :=
   if mode.writes = .attemptDenied then .spool else mode.gateCause
@@ -101,12 +118,13 @@ def InterruptionCase.limitAt (mode : InterruptionCase) (generation remaining lim
   if mode.gateCause = .attemptBudget then generation + remaining = limit else generation + remaining < limit
 
 def InterruptionCase.hasAllowance : InterruptionCase → Prop
-  | .treeJob n allowance _ => n < allowance
+  | .treeJob n allowance _ | .checkedRowDenied n (some allowance)
+  | .treeAllocator n (some allowance) _ _ => n < allowance
   | _ => True
 
 /-- The actual diagnostic written when an attempt cannot be acknowledged.
 It describes the failed storage occurrence, not a replayable accepted row. -/
-def deniedAttemptDocument (context : AttemptContext) (c : Controller) (x : Candidate)
+noncomputable def deniedAttemptDocument (context : AttemptContext) (c : Controller) (x : Candidate)
     (answer : Except Failure (Checked c x)) : Document :=
   object ((attemptIdentity context c x).map (fun r => (r.1,r.2.document)) ++
     [("incomplete", value "spool"), ("sourceBytes", value x.source.raw.size),
@@ -161,12 +179,15 @@ abbrev InterruptedPrefixStorage (context : AttemptContext) (spool : Attempts) (f
         ready (install ok) tail (job + 1) (charge bytes (attemptDocumentBytes trace)) t
 
 /-- Unlike a quota gate, a tree-allocation refusal first issues the actual
-worker job and its audit reference. The note allocator can fail directly,
-or the Sapling allocator can fail after a real note allocation. -/
-def ReplayTreeExhausted (providers : Providers) (job : Nat) (s : World) : Prop :=
+worker job and audit reference, then encounters allocator exhaustion or a
+mismatch between the two allocated identifiers. -/
+def ReplayTreeStopped (providers : Providers) (job : Nat) (s : World) (cause : Failure) : Prop :=
   job + 1 < HistoryStaged.jobBound ∧
   ∃ u v audit, advanceSequence providers s = .ok (job + 1) u ∧
-    IO.mkRef ([] : List Lean.Json) u = .mk audit v ∧ TreeJobStop providers v .resource
+    IO.mkRef ([] : List Lean.Json) u = .mk audit v ∧ TreeJobStop providers v cause
+
+abbrev ReplayTreeExhausted (providers : Providers) (job : Nat) (s : World) : Prop :=
+  ReplayTreeStopped providers job s .resource
 
 /-- Failed final decision append, reached after the terminal attempt row
 was acknowledged. The flag is still false when its append is attempted. -/
@@ -201,28 +222,33 @@ inductive RefusalRows (context : AttemptContext) (spool : Attempts) (failed : IO
 abbrev QuotaRows (context : AttemptContext) (spool : Attempts) (failed : IO.Ref Bool) (check : Checker IO) :=
   RefusalRows context spool failed check .attemptBudget
 
-/-- Reached resource-stop certificate, transported through only the
-acknowledged prefix. It identifies the actual failing original input,
-checker result, issuance, and exhausted allocator before any spool fault. -/
-inductive TreeStopPrefix (providers : Providers) (context : AttemptContext) (spool : Attempts)
-    (failed : IO.Ref Bool) (check : Checker IO) : Controller → List Candidate → Nat → World → Nat → Prop where
+/-- Reached allocator-stop certificate, transported through only the
+acknowledged prefix. It identifies the original input, worker issuance,
+allocator failure and checker result before any spool fault. -/
+inductive AllocatorStopPrefix (providers : Providers) (context : AttemptContext) (spool : Attempts)
+    (failed : IO.Ref Bool) (check : Checker IO) (cause : Failure) :
+    Controller → List Candidate → Nat → World → Nat → Prop where
   | stopped {c x tail job s u}
-      (stop : ReplayTreeExhausted providers job s)
-      (checked : check c x s = .ok (.error .resource) u) :
-      TreeStopPrefix providers context spool failed check c (x :: tail) job s 0
+      (stop : ReplayTreeStopped providers job s cause)
+      (checked : check c x s = .ok (.error cause) u) :
+      AllocatorStopPrefix providers context spool failed check cause c (x :: tail) job s 0
   | accepted {c x tail job s u v n} {ok : Checked c x}
       (checked : check c x s = .ok (.ok ok) u)
       (row : persistPublication spool failed (attemptDocument context c x (.ok ok)) u = .ok true v)
-      (rest : TreeStopPrefix providers context spool failed check (install ok) tail (job + 1) v n) :
-      TreeStopPrefix providers context spool failed check c (x :: tail) job s (n + 1)
+      (rest : AllocatorStopPrefix providers context spool failed check cause (install ok) tail (job + 1) v n) :
+      AllocatorStopPrefix providers context spool failed check cause c (x :: tail) job s (n + 1)
 
-/-- Locate the original refusing occurrence and the concrete number of its
-worker issuance: after `n` acknowledged checks, it issues `job + n + 1`. -/
-theorem TreeStopPrefix.exhausted {p context spool failed check c blocks job s n}
-    (stopped : TreeStopPrefix p context spool failed check c blocks job s n) :
+abbrev TreeStopPrefix (providers : Providers) (context : AttemptContext) (spool : Attempts)
+    (failed : IO.Ref Bool) (check : Checker IO) :=
+  AllocatorStopPrefix providers context spool failed check .resource
+
+/-- Locate the refusing original occurrence and its worker issuance:
+after `n` acknowledged checks, it issues `job + n + 1`. -/
+theorem AllocatorStopPrefix.reached {p context spool failed check cause c blocks job s n}
+    (stopped : AllocatorStopPrefix p context spool failed check cause c blocks job s n) :
     ∃ (terminal : Controller) (x : Candidate) (reached refused : World),
       blocks[n]? = some x ∧ terminal.generation = c.generation + n ∧
-      ReplayTreeExhausted p (job + n) reached ∧ check terminal x reached = .ok (.error .resource) refused := by
+      ReplayTreeStopped p (job + n) reached cause ∧ check terminal x reached = .ok (.error cause) refused := by
   induction stopped with
   | stopped exhausted checked => exact ⟨_,_,_,_,rfl,rfl,exhausted,checked⟩
   | @accepted c _ _ job _ _ _ n ok _ _ _ ih =>
@@ -230,6 +256,41 @@ theorem TreeStopPrefix.exhausted {p context spool failed check c blocks job s n}
     change terminal.generation = c.generation + 1 + n at clock
     refine ⟨terminal,x,reached,refused,occurrence,by omega,?_,checked⟩
     rwa [show job + (n + 1) = job + 1 + n by omega]
+
+theorem TreeStopPrefix.exhausted {p context spool failed check c blocks job s n}
+    (stopped : TreeStopPrefix p context spool failed check c blocks job s n) :
+    ∃ (terminal : Controller) (x : Candidate) (reached refused : World),
+      blocks[n]? = some x ∧ terminal.generation = c.generation + n ∧
+      ReplayTreeExhausted p (job + n) reached ∧ check terminal x reached = .ok (.error .resource) refused :=
+  AllocatorStopPrefix.reached stopped
+
+/-- The private checker succeeded at the denying occurrence. Only earlier
+acknowledged rows count towards public progress. -/
+inductive CheckedDenialPrefix (context : AttemptContext) (spool : Attempts) (failed : IO.Ref Bool)
+    (check : Checker IO) : Controller → List Candidate → World → Nat → World → Prop where
+  | denied {c x tail s u t} {ok : Checked c x}
+      (checked : check c x s = .ok (.ok ok) u)
+      (row : AttemptDenied context spool failed c x (.ok ok) u)
+      (returned : persistAttempt context spool failed check c x s = .ok (.error .spool) t) :
+      CheckedDenialPrefix context spool failed check c (x :: tail) s 0 t
+  | accepted {c x tail s u v n t} {ok : Checked c x}
+      (checked : check c x s = .ok (.ok ok) u)
+      (row : persistPublication spool failed (attemptDocument context c x (.ok ok)) u = .ok true v)
+      (rest : CheckedDenialPrefix context spool failed check (install ok) tail v n t) :
+      CheckedDenialPrefix context spool failed check c (x :: tail) s (n + 1) t
+
+theorem CheckedDenialPrefix.reached {context spool failed check c blocks s n t}
+    (stopped : CheckedDenialPrefix context spool failed check c blocks s n t) :
+    ∃ (terminal : Controller) (x : Candidate) (reached checked : World) (ok : Checked terminal x),
+      blocks[n]? = some x ∧ terminal.generation = c.generation + n ∧
+      check terminal x reached = .ok (.ok ok) checked ∧
+      AttemptDenied context spool failed terminal x (.ok ok) checked ∧
+      persistAttempt context spool failed check terminal x reached = .ok (.error .spool) t := by
+  induction stopped with
+  | denied checked row returned => exact ⟨_,_,_,_,_,rfl,rfl,checked,row,returned⟩
+  | accepted _ _ _ ih =>
+    obtain ⟨terminal,x,reached,checked,ok,occurrence,clock,ran,row,returned⟩ := ih
+    exact ⟨terminal,x,reached,checked,ok,occurrence,by change _ = _ + 1 + _ at clock; omega,ran,row,returned⟩
 
 /-- Services at actual reached cuts: only checked prefix rows, the first
 terminal attempt, and (if it was acknowledged) the final decision. -/
@@ -242,9 +303,9 @@ structure InterruptionServices (providers : Providers) (live : LocalPhase → Re
     InterruptedPrefixStorage context spool failed
       (InterruptedReady providers live run.book.current.generation mode.fuel)
       (InterruptedChecked providers live) capacity run.book.current.generation mode.ordinal
-  treeStop : mode.gateCause = .resource → ∀ c x tail job prior s,
+  treeStop : mode.atAllocator → ∀ c x tail job prior s,
     c.generation = run.book.current.generation + mode.ordinal → live .ready c (x :: tail) job prior s →
-    ReplayTreeExhausted providers job s
+    ReplayTreeStopped providers job s mode.gateCause
   attempted : ∀ c x tail job prior s u,
     c.generation = run.book.current.generation + mode.ordinal → live .ready c (x :: tail) job prior s →
     mode.checkTerminal = false →
@@ -354,11 +415,11 @@ set_option maxHeartbeats 600000 in
 /-- The actual replay wrapper reaches the allocator after the independently
 checked proof, signature, and state inputs. It does not use a capture or
 finish result, or the successful ordinary check as a premise. -/
-theorem replay_tree_job_exhausted_at {sdk p c x scope s job limit}
+theorem replay_tree_job_stop_at {sdk p c x scope s job limit cause}
     (selected : LocalSource.StartupSelection sdk p) (prior : LocalSource.TreeJobPrefix sdk p c.active.state x.source scope)
     (residual : replayReceipts p x.receipts = []) (room : c.generation < limit)
-    (host : ReplayTreeExhausted p job s) :
-    ∃ t, attemptWith p limit (configured p false true) c x s = .ok (.error .resource) t := by
+    (host : ReplayTreeStopped p job s cause) :
+    ∃ t, attemptWith p limit (configured p false true) c x s = .ok (.error cause) t := by
   obtain ⟨_,_,u,_,advance,audit,stop⟩ := host
   obtain ⟨b,issued,_⟩ := backend_issue_at advance audit
   have opened : Returned (backend p) b := ⟨s,u,issued⟩
@@ -375,7 +436,7 @@ theorem replay_tree_job_exhausted_at {sdk p c x scope s job limit}
   obtain ⟨t,refused⟩ := configured_tree_stop opened configuredAt enabled era
     (LocalState.Plan.produce_complete prior.state) (proofRows_from_source schedule.proofSchedule)
     schedule.signatureSchedule.complete stop
-  have replayed : ((configured p false true b).authorize scope x.receipts).run u = .ok (.error .resource) t := by
+  have replayed : ((configured p false true b).authorize scope x.receipts).run u = .ok (.error cause) t := by
     rw [configuredCall]
     change ((configured p false false b).authorize scope (replayReceipts p x.receipts)).run u = _
     rw [residual]
@@ -384,13 +445,21 @@ theorem replay_tree_job_exhausted_at {sdk p c x scope s job limit}
     prepared sprouted authorized replayed
   exact ⟨t,local_refusal_at room (selected_era_from_preparation prior.reached.preparation.prepare era) issued (.inl checked)⟩
 
+theorem replay_tree_job_exhausted_at {sdk p c x scope s job limit}
+    (selected : LocalSource.StartupSelection sdk p) (prior : LocalSource.TreeJobPrefix sdk p c.active.state x.source scope)
+    (residual : replayReceipts p x.receipts = []) (room : c.generation < limit)
+    (host : ReplayTreeExhausted p job s) :
+    ∃ t, attemptWith p limit (configured p false true) c x s = .ok (.error .resource) t :=
+  replay_tree_job_stop_at selected prior residual room host
+
 private def TerminalFootprint (p : Providers) (context : AttemptContext) (spool : Attempts) (failed : IO.Ref Bool)
     (checker : Checker IO) (mode : InterruptionCase) (c : Controller) (blocks : List Candidate)
     (job bytes : Nat) (s t : World) (remaining : Nat) : Prop :=
   (mode.writes ≠ .attemptDenied →
     ∃ endBytes, RefusalRows context spool failed checker mode.gateCause c blocks bytes s remaining endBytes t) ∧
   (mode.writes = .attemptDenied → ∃ u, (failed.get : IO Bool) t = .ok true u) ∧
-  (mode.gateCause = .resource → TreeStopPrefix p context spool failed checker c blocks job s remaining)
+  (mode.atAllocator → AllocatorStopPrefix p context spool failed checker mode.gateCause c blocks job s remaining) ∧
+  (mode.checkTerminal = true → CheckedDenialPrefix context spool failed checker c blocks s remaining t)
 
 private theorem checked_stop (mode : InterruptionCase) (h : mode.checkTerminal = true) :
     mode.writes = .attemptDenied ∧ mode.gateCause = .spool := by
@@ -399,17 +468,23 @@ private theorem checked_stop (mode : InterruptionCase) (h : mode.checkTerminal =
     cases stop
     · cases h
     · exact ⟨rfl,rfl⟩
-  | quotaRowDenied _ | quotaDecisionDenied _ | treeJob _ _ _ => cases h
+  | checkedRowDenied _ _ => exact ⟨rfl,rfl⟩
+  | quotaRowDenied _ | quotaDecisionDenied _ | treeJob _ _ _ | treeAllocator _ _ _ _ => cases h
 
 private theorem gate_range {mode : InterruptionCase} (h : mode.checkTerminal = false) :
-    mode.gateCause = .attemptBudget ∨ mode.gateCause = .resource := by
+    mode.gateCause = .attemptBudget ∨ mode.atAllocator := by
   cases mode with
   | ordinary stop =>
     cases stop
     · exact .inl rfl
     · cases h
   | quotaRowDenied _ | quotaDecisionDenied _ => exact .inl rfl
-  | treeJob _ _ _ => exact .inr rfl
+  | treeJob _ _ _ => exact .inr (.inl rfl)
+  | treeAllocator _ _ stop _ =>
+    cases stop
+    · exact .inr (.inl rfl)
+    · exact .inr (.inr rfl)
+  | checkedRowDenied _ _ => cases h
 
 private theorem interrupted_terminal {sdk p live context spool failed capacity mode run key base blocks bytes start}
     (selected : LocalSource.StartupSelection sdk p)
@@ -435,42 +510,41 @@ private theorem interrupted_terminal {sdk p live context spool failed capacity m
     have funded : c.generation < run.book.current.generation + mode.fuel := by
       rw [reached,InterruptionCase.fuel,terminal]; simp
     obtain ⟨ok,u,ran,phase,_⟩ := checked_reached selected (services.localHost positive) source ready funded room
-    obtain ⟨t,v,refused,flag⟩ := denied_return ran
-      (services.checkedDenied terminal c x tail job prior u ok reached phase)
-    refine ⟨t,?_,fun h => (h denied).elim,fun _ => ⟨v,flag⟩,?_⟩
+    have deniedRow := services.checkedDenied terminal c x tail job prior u ok reached phase
+    obtain ⟨t,v,refused,flag⟩ := denied_return ran deniedRow
+    refine ⟨t,?_,fun h => (h denied).elim,fun _ => ⟨v,flag⟩,?_,fun _ => .denied ran deniedRow refused⟩
     · simpa only [InterruptionCase.cause,denied,↓reduceIte] using refused
-    · intro resource
-      rw [cause] at resource
-      cases resource
+    · simp [InterruptionCase.atAllocator,cause]
   | false =>
     have actual :
         ∃ u, checker c x s = .ok (.error mode.gateCause) u ∧
-          (mode.gateCause = .resource → TreeStopPrefix p context spool failed checker c (x :: tail) job s 0) := by
-      rcases gate_range terminal with quota | resource
+          (mode.atAllocator → AllocatorStopPrefix p context spool failed checker mode.gateCause c (x :: tail) job s 0) := by
+      rcases gate_range terminal with quota | allocator
       · have atLimit : c.generation = limit := by simpa [InterruptionCase.limitAt,quota] using bound
         refine ⟨s,?_,?_⟩
         · simp only [checker,quota,← atLimit,attemptWith_budget_zero]
           rfl
-        · intro resource
-          rw [quota] at resource
-          cases resource
-      · have room : c.generation < limit := by simpa [InterruptionCase.limitAt,resource] using bound
-        have exhausted := services.treeStop resource c x tail job prior s reached ready.1
+        · simp [InterruptionCase.atAllocator,quota]
+      · have room : c.generation < limit := by
+          rcases allocator with resource | provider
+          · simpa [InterruptionCase.limitAt,resource] using bound
+          · simpa [InterruptionCase.limitAt,provider] using bound
+        have stopped := services.treeStop allocator c x tail job prior s reached ready.1
         obtain ⟨scope,priorSource⟩ := tree_prefix_of_allowed selected source.1
-        obtain ⟨u,ran⟩ := replay_tree_job_exhausted_at selected priorSource source.2 room exhausted
-        exact ⟨u,resource.symm ▸ ran,fun _ => .stopped exhausted ran⟩
+        obtain ⟨u,ran⟩ := replay_tree_job_stop_at selected priorSource source.2 room stopped
+        exact ⟨u,ran,fun _ => .stopped stopped ran⟩
     obtain ⟨u,ran,tree⟩ := actual
     have storage := services.attempted c x tail job prior s u reached ready.1 terminal ran
     by_cases deny : mode.writes = .attemptDenied
     · simp only [deny,↓reduceIte] at storage
       obtain ⟨t,v,refused,flag⟩ := denied_return ran storage
-      refine ⟨t,?_,fun h => (h deny).elim,fun _ => ⟨v,flag⟩,tree⟩
+      refine ⟨t,?_,fun h => (h deny).elim,fun _ => ⟨v,flag⟩,tree,fun h => by rw [terminal] at h; cases h⟩
       simpa only [InterruptionCase.cause,deny,↓reduceIte] using refused
     · simp only [deny,↓reduceIte] at storage
       obtain ⟨_,space⟩ := storage
       obtain ⟨t,record⟩ := space.record (fun w _ => attemptDocument_append
         (trace := AttemptTrace.canonical context c x (.error mode.gateCause)) w)
-      refine ⟨t,?_,fun _ => ⟨_,.refusal ran record⟩,fun h => (deny h).elim,tree⟩
+      refine ⟨t,?_,fun _ => ⟨_,.refusal ran record⟩,fun h => (deny h).elim,tree,fun h => by rw [terminal] at h; cases h⟩
       simpa only [InterruptionCase.cause,deny,↓reduceIte] using persistAttempt_at ran record
 
 private theorem rebuild_interrupted {p ready checked source checker limit c blocks final s job bytes context spool failed}
@@ -526,10 +600,11 @@ private theorem rebuild_interrupted {p ready checked source checker limit c bloc
           change mode.limitAt (c.generation + 1) k limit
           simpa only [InterruptionCase.limitAt, Nat.add_assoc, Nat.add_comm 1 k] using boundary) child
       refine later.weaken ?_
-      rintro result u ⟨stopped,⟨next,edges,suffix,originals⟩,rows,flag,tree⟩
+      rintro result u ⟨stopped,⟨next,edges,suffix,originals⟩,rows,flag,tree,checkedDenial⟩
       have one : Suffix c.active [recorded ok] (install ok).active := Suffix.next Suffix.here
       refine ⟨?_,⟨next,recorded ok :: edges,by simpa using suffix_join one suffix,?_⟩,
-        fun acknowledged => ?_,flag,fun resource => .accepted actual record (tree resource)⟩
+        fun acknowledged => ?_,flag,fun stop => .accepted actual record (tree stop),
+        fun checked => .accepted actual record (checkedDenial checked)⟩
       · simpa only [show (install ok).generation + k = c.generation + (k + 1) by
           change c.generation + 1 + k = _; omega] using stopped
       · simp [recorded,originals]
@@ -580,16 +655,32 @@ structure InterruptionExecution (p : Providers) (context : AttemptContext) (spoo
     (base : Path) (job bytes : Nat) (start finish : World) : Prop where
   sealed : TypedSelection.runSealed p context spool failed run (.publish (ticket run.book tip) mode.budget) start =
     .ok (publishTransition (ticket run.book tip) (mode.result run.book),mode.saved) finish
-  tree : mode.gateCause = .resource →
-    TreeStopPrefix p context spool failed
+  allocator : mode.atAllocator →
+    AllocatorStopPrefix p context spool failed
       (attemptWith p (run.book.current.generation + SelectionProbe.publishAllowance run.book (ticket run.book tip) mode.budget)
-        (configured p false true))
+        (configured p false true)) mode.gateCause
       ⟨base,run.book.current.generation⟩ (replacement run.book tip) job start mode.ordinal
   acknowledged : AcknowledgedInterruption p context spool failed run tip mode base bytes start finish
   decisionSkipped : mode.writes = .attemptDenied → ∃ reached,
     TypedSelection.execute p context spool failed run (.publish (ticket run.book tip) mode.budget) start =
       .ok (publishTransition (ticket run.book tip) (mode.result run.book)) reached ∧
     (failed.get : IO Bool) reached = .ok true finish
+  checkedRowDenied : mode.checkTerminal = true → ∃ reached,
+    TypedSelection.execute p context spool failed run (.publish (ticket run.book tip) mode.budget) start =
+      .ok (publishTransition (ticket run.book tip) (mode.result run.book)) reached ∧
+    CheckedDenialPrefix context spool failed
+      (attemptWith p (run.book.current.generation + SelectionProbe.publishAllowance run.book (ticket run.book tip) mode.budget)
+        (configured p false true))
+      ⟨base,run.book.current.generation⟩ (replacement run.book tip) start mode.ordinal reached
+
+theorem InterruptionExecution.tree {p context spool failed run tip mode base job bytes start finish}
+    (execution : InterruptionExecution p context spool failed run tip mode base job bytes start finish)
+    (resource : mode.gateCause = .resource) :
+    TreeStopPrefix p context spool failed
+      (attemptWith p (run.book.current.generation + SelectionProbe.publishAllowance run.book (ticket run.book tip) mode.budget)
+        (configured p false true))
+      ⟨base,run.book.current.generation⟩ (replacement run.book tip) job start mode.ordinal := by
+  simpa only [resource] using execution.allocator (.inl resource)
 
 private theorem sealDeniedAttempt {spool failed} {execute : IO α} {evidence : α → Option Document}
     {step row s t u}
@@ -652,7 +743,22 @@ theorem run_reached_interruption {sdk providers root run tip start context spool
     | treeJob n a _ =>
       change origin + n < origin + a
       exact Nat.add_lt_add_left allowed _
-  obtain ⟨_,u,rebuilt,equal,⟨next,edges,journal,originals⟩,rows,flag,tree⟩ :=
+    | checkedRowDenied n a =>
+      cases a with
+      | none =>
+        change origin + n < origin + SelectionProbe.publishAllowance run.book key none
+        rw [publishAllowance_default unique chosen]
+        exact Nat.add_lt_add_left short _
+      | some a => exact Nat.add_lt_add_left allowed _
+    | treeAllocator n a stop writes =>
+      have room : origin + n < origin + SelectionProbe.publishAllowance run.book key a := by
+        cases a with
+        | none =>
+          rw [publishAllowance_default unique chosen]
+          exact Nat.add_lt_add_left short _
+        | some a => exact Nat.add_lt_add_left allowed _
+      cases stop <;> exact room
+  obtain ⟨_,u,rebuilt,equal,⟨next,edges,journal,originals⟩,rows,flag,tree,checkedDenial⟩ :=
     rebuild_interrupted (progress := 0) quote.route delivery prefixRows
       (fun _ _ _ _ _ _ _ => interrupted_terminal selected services) initial rfl (Nat.zero_add _)
       short allowance
@@ -669,7 +775,8 @@ theorem run_reached_interruption {sdk providers root run tip start context spool
     · rfl
     · cases mode with
       | ordinary stop => cases stop <;> rfl
-      | quotaRowDenied _ | quotaDecisionDenied _ | treeJob _ _ _ => rfl
+      | quotaRowDenied _ | quotaDecisionDenied _ | treeJob _ _ _ | checkedRowDenied _ _ => rfl
+      | treeAllocator _ _ stop _ => cases stop <;> rfl
   have generations : (mode.result run.book).book.current.generation = origin + mode.ordinal + 1 := rfl
   have exactResult : finish run.book tip raw = mode.result run.book := by
     simp only [finish,raw,settle,branchStop,status,InterruptionCase.result,origin]
@@ -699,7 +806,7 @@ theorem run_reached_interruption {sdk providers root run tip start context spool
           ∃ base, rewind run.book.current.generation run.book.current.active (handles run.book tip) = .ok base ∧
             InterruptionExecution providers context spool failed run tip mode base job bytes start t) := by
     exact ⟨_,t,sealed,rfl,historyPrefix,quote.base,quote.restored,
-      ⟨sealed,tree,acknowledged,fun h => ⟨u,executed,skipped h⟩⟩⟩
+      ⟨sealed,tree,acknowledged,fun h => ⟨u,executed,skipped h⟩,fun h => ⟨u,executed,checkedDenial h⟩⟩⟩
   by_cases denyAttempt : mode.writes = .attemptDenied
   · obtain ⟨t,marked⟩ := flag denyAttempt
     have sealed := sealDeniedAttempt (spool := spool) executed need marked

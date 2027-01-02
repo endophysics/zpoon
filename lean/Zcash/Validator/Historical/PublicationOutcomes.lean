@@ -76,19 +76,22 @@ theorem NominatedAt.ofUnchangedSelection {h i ticket winner} {j : Index}
   · rw [book]; exact nomination.cut
   · rw [book]; exact nomination.suffix
 
-/-- A rejected same-owner rewind is a normal returned publication value,
-with no commit and no generation or revision retirement. It still reports
-this invocation, and a returning sink can mark the report incomplete. -/
-theorem rewind_refused {memory sdk root h i s target path status}
+private theorem rewind_refused_output {memory sdk root h i s target path status}
+    {delivery : Delivery → Prop}
     (current : LiveAt memory sdk root h i s) (targetAt : RetainedAt h i target path)
     (denial : RewindDenial i.book target.rank path status)
     (flag : FlagRead memory s h i (.rewind target.rank))
-    (finalize : Finalize memory s h i (.rewind target.rank)) :
+    (finalize : ∀ {live} start spool failed ctx prep, SelectedLock memory s h i (.rewind target.rank) live start →
+      Started start i.provider i.invocation [i.generation,i.revision] (.rewind target.rank) spool failed ctx prep →
+      ∀ result u, TypedSelection.runSealed i.provider ctx spool failed i.run (.rewind target.rank) prep = .ok result u →
+        ∃ output, FinishHost memory (handleCell h).mutex live ctx spool result.1 result.2 u output ∧
+          delivery (outputDelivery output)) :
     At (rewind h target) s (fun out t => ∃ result j,
       out = .ok result ∧ LiveAt memory sdk root h j t ∧ j.run = i.run ∧ j.rank = i.rank ∧
       j.nomination = i.nomination ∧ result.committed = false ∧
       result.refusal = some (refusal status) ∧ result.progress = 0 ∧
-      result.installed = j.observation ∧ ReportedAt i j (.rewind target.rank) false 0 result.delivery) := by
+      result.installed = j.observation ∧ ReportedAt i j (.rewind target.rank) false 0 result.delivery ∧
+      delivery result.delivery) := by
   obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
   have old : SelectedAt i live := ⟨coordinates,session,controller⟩
   let cmd : SelectionProbe.Command := .rewind target.rank
@@ -96,7 +99,7 @@ theorem rewind_refused {memory sdk root h i s target path status}
   let facts := fun (result : Publication) (j : Index) =>
     j.run = i.run ∧ j.rank = i.rank ∧ j.nomination = i.nomination ∧
       result.committed = false ∧ result.refusal = some (refusal status) ∧ result.progress = 0 ∧
-      result.installed = j.observation ∧ ReportedAt i j cmd false 0 result.delivery
+      result.installed = j.observation ∧ ReportedAt i j cmd false 0 result.delivery ∧ delivery result.delivery
   let post := fun (out : Except Error Publication) (t : World) => ∃ result j,
     out = .ok result ∧ LiveAt memory sdk root h j t ∧ facts result j
   change At _ s post
@@ -137,7 +140,8 @@ theorem rewind_refused {memory sdk root h i s target path status}
       simp [selectionEvidence,rewindOp,step]
     obtain ⟨w,clear⟩ := flag v spool failed ctx t atLock physical
     have sealed := seal_unchanged executed noRow clear
-    obtain ⟨output,service⟩ := finalize live old v spool failed ctx t atLock physical (step,true) w sealed
+    obtain ⟨output,service,delivered⟩ := finalize v spool failed ctx t
+      (SelectedLock.compared cell old lock key transfer) physical (step,true) w sealed
     let j := indexOf (finishCommand live cmd ctx step true output) i.run
     have coords := finishCoordinates (command := cmd) (context := ctx) (output := output)
       (acknowledgedSelection (live := live) (show step.next = some i.run from rfl))
@@ -145,7 +149,7 @@ theorem rewind_refused {memory sdk root h i s target path status}
     let result : Publication := ⟨false,some (refusal status),0,j.observation,outputDelivery output⟩
     have report := finishReported old coords op (congrArg AttemptContext.invocation contextEq)
     refine ⟨(step,true),w,?_,output,service,i.run,rfl,result,j,?_,coords,kept,
-      rfl,kept.rank,(congrArg Index.nomination coordinates).symm,rfl,rfl,rfl,rfl,report⟩
+      rfl,kept.rank,(congrArg Index.nomination coordinates).symm,rfl,rfl,rfl,rfl,report,delivered⟩
     · simpa only [provider] using sealed
     · have notChecked : status ≠ .checked := by
         cases denial with
@@ -153,6 +157,45 @@ theorem rewind_refused {memory sdk root h i s target path status}
         | _ => decide
       unfoldHistorical publicationResult
       cases status <;> first | contradiction | rfl
+
+/-- A rejected same-owner rewind is a normal returned publication value,
+with no commit and no generation or revision retirement. It still reports
+this invocation, and a returning sink can mark the report incomplete. -/
+theorem rewind_refused {memory sdk root h i s target path status}
+    (current : LiveAt memory sdk root h i s) (targetAt : RetainedAt h i target path)
+    (denial : RewindDenial i.book target.rank path status)
+    (flag : FlagRead memory s h i (.rewind target.rank))
+    (finalize : Finalize memory s h i (.rewind target.rank)) :
+    At (rewind h target) s (fun out t => ∃ result j,
+      out = .ok result ∧ LiveAt memory sdk root h j t ∧ j.run = i.run ∧ j.rank = i.rank ∧
+      j.nomination = i.nomination ∧ result.committed = false ∧
+      result.refusal = some (refusal status) ∧ result.progress = 0 ∧
+      result.installed = j.observation ∧ ReportedAt i j (.rewind target.rank) false 0 result.delivery) := by
+  refine (rewind_refused_output (delivery := fun _ => True) current targetAt denial flag ?_).weaken ?_
+  · intro live start spool failed ctx prep lock started result u ran
+    obtain ⟨output,service⟩ := finalize start spool failed ctx prep lock started result u ran
+    exact ⟨output,service,trivial⟩
+  · rintro _ _ ⟨result,j,ret,live,run,rank,nomination,commit,refused,progress,installed,report,_⟩
+    exact ⟨result,j,ret,live,run,rank,nomination,commit,refused,progress,installed,report⟩
+
+/-- A configured callback can finish or tear the report of a noncommitting
+rewind. Neither outcome changes its selection or spends the nomination. -/
+theorem rewind_refused_withSink {memory sdk root h i s target path status sink complete}
+    (current : LiveAt memory sdk root h i s) (targetAt : RetainedAt h i target path)
+    (denial : RewindDenial i.book target.rank path status)
+    (flag : FlagRead memory s h i (.rewind target.rank))
+    (configured : i.sink = some sink)
+    (output : SinkOutputHost memory s h i (.rewind target.rank) sink complete) :
+    At (rewind h target) s (fun out t => ∃ result j,
+      out = .ok result ∧ LiveAt memory sdk root h j t ∧ j.run = i.run ∧ j.rank = i.rank ∧
+      j.nomination = i.nomination ∧ result.committed = false ∧
+      result.refusal = some (refusal status) ∧ result.progress = 0 ∧
+      result.installed = j.observation ∧ ReportedAt i j (.rewind target.rank) false 0 result.delivery ∧
+      result.delivery = outputDelivery (some complete)) := by
+  refine rewind_refused_output (delivery := (· = outputDelivery (some complete))) current targetAt denial flag ?_
+  intro live start spool failed ctx prep lock started result u ran
+  have sinkEq : live.sink = some sink := (congrArg Index.sink lock.selected.1).symm.trans configured
+  exact ⟨some complete,(output start spool failed ctx prep lock started result u ran).finish sinkEq,rfl⟩
 
 /-- The spool was healthy up to the reached decision. Its mandatory storage
 operation reports a failed append or flush and the failure bit is written.
@@ -260,7 +303,8 @@ theorem install_spool_denied {memory sdk root h i s ticket winner}
         have deniedStep := (WorkerActor.late_refusal (actor := RawLive.actor live) (context := ctx) session executed
           (by simpa only [session,controller] using required) denied).1
         simpa only [TypedSelection.runSealed,session,controller] using deniedStep
-      obtain ⟨output,service⟩ := finalize live old v spool failed ctx t atLock physical (step,false) w stepAt
+      obtain ⟨output,service⟩ := finalize v spool failed ctx t
+        (SelectedLock.compared cell old lock keyAt transfer) physical (step,false) w stepAt
       let next : SelectionProbe.Session := ⟨{i.book with
         current := rollback i.book.current quote.result.book.current},none⟩
       let after := finishCommand live cmd ctx step false output

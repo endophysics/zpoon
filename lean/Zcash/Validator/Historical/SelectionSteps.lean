@@ -327,7 +327,7 @@ structure DecisionFinished (i j : Index) (after : RawLive) (command : SelectionP
 
 theorem performDecision_at {entry} {memory h i live s command step next saved}
     {answer : RawLive → SelectionProbe.Session → SelectionProbe.Transition → Bool → Delivery → Except Error α}
-    (old : SelectedAt i live) (available : memory.available s) (held : CommandLock memory h entry s)
+    (old : SelectedAt i live) (available : memory.available s) (held : SelectedLock memory entry h i command live s)
     (storage : DecisionService memory entry h i command step saved) (finalize : Finalize memory entry h i command)
     (proposed : step.next = some next)
     (execute : ∀ spool failed ctx t, TypedSelection.execute i.provider ctx spool failed i.run command t = .ok step t)
@@ -349,8 +349,8 @@ theorem performDecision_at {entry} {memory h i live s command step next saved}
     simpa only [provider,invocation] using started
   obtain ⟨_,_,_,_,_,_,contextEq⟩ := physical.allocated
   have op : ctx.operation = some command.name := congrArg AttemptContext.operation contextEq
-  obtain ⟨w,sealed⟩ := decision_seal storage held physical (execute spool failed ctx t) (required ctx op)
-  obtain ⟨output,services⟩ := finalize live old s spool failed ctx t held physical (step,saved) w sealed
+  obtain ⟨w,sealed⟩ := decision_seal storage held.commandLock physical (execute spool failed ctx t) (required ctx op)
+  obtain ⟨output,services⟩ := finalize s spool failed ctx t held physical (step,saved) w sealed
   let run := decisionSession i next saved
   let after := finishCommand live command ctx step saved output
   let j := indexOf after run
@@ -421,8 +421,9 @@ private theorem configure_at {memory sdk root h i s limits saved}
       ∃ row, selectionEvidence i.book.current (some i.run) ctx.operation
         (historicalOutcome ctx.invocation ctx.owner ctx.operation) step = some row := by
     simp [selectionEvidence,step,configureDecision,Selection.configure,bne]
-  refine (performDecision_at (answer := answer) (next := next) ⟨coordinates,session,controller⟩ available lock.direct
-    host finalize rfl execute required).weaken ?_
+  have old : SelectedAt i live := ⟨coordinates,session,controller⟩
+  refine (performDecision_at (answer := answer) (next := next) old available
+    (SelectedLock.direct cell old lock) host finalize rfl execute required).weaken ?_
   rintro ⟨after,out⟩ _ ⟨held,j,delivery,run,done,returned⟩
   refine ⟨held,fun _ stored _ => ?_⟩
   cases saved
@@ -509,8 +510,10 @@ private theorem rewind_at {memory sdk root h i s target path saved}
       ∃ row, selectionEvidence i.book.current (some i.run) ctx.operation
         (historicalOutcome ctx.invocation ctx.owner ctx.operation) step = some row := by
     simp [selectionEvidence,step,rewindDecision,rewindBook,bne]
-  refine (performDecision_at (answer := answer) (next := next) ⟨coordinates,session,controller⟩
-    (memory.available_of transfer available) (lock.compared key transfer) host finalize rfl execute required).weaken ?_
+  have old : SelectedAt i live := ⟨coordinates,session,controller⟩
+  refine (performDecision_at (answer := answer) (next := next) old
+    (memory.available_of transfer available) (SelectedLock.compared cell old lock key transfer)
+    host finalize rfl execute required).weaken ?_
   rintro ⟨after,out⟩ _ ⟨held,j,delivery,run,done,returned⟩
   let result := (historical% publicationResult) cmd after j.run step saved delivery
   have observation : result.installed = j.observation := by
@@ -779,7 +782,8 @@ theorem nominate_spool_denied {memory sdk root h i s}
       return (historical% Ticket.mk) (handleKey h) ((historical% Live.invocation) live) issued.generation
         issued.revision issued.rank issued.ancestor (SelectionProbe.publishAllowance selected.book issued none)
     else Except.error (α := Ticket) (.operational .spool "mandatory spool" : Error)
-  refine (performDecision_at (answer := answer) ⟨coordinates,session,controller⟩ available lock.direct
+  have old : SelectedAt i live := ⟨coordinates,session,controller⟩
+  refine (performDecision_at (answer := answer) old available (SelectedLock.direct cell old lock)
     (saved := false) host finalize nextEq execute required).weaken ?_
   rintro ⟨after,out⟩ _ ⟨held,j,delivery,run,done,returned⟩
   have footprint := done.withheld run gen zero
@@ -1034,14 +1038,7 @@ theorem install_returned_at {memory sdk root h i s t ticket winner result}
 cleanup return. This provides primitive services, not an install outcome. -/
 def TornOutputHost (memory : Memory) (entry : World) (h : Handle) (i : Index)
     (command : SelectionProbe.Command) (sink : String → IO Unit) : Prop :=
-  ∀ live, SelectedAt i live →
-    ∀ s spool failed context t, CommandLock memory h entry s →
-    Started s i.provider i.invocation [i.generation,i.revision] command spool failed context t →
-    ∀ result u, TypedSelection.runSealed i.provider context spool failed i.run command t = .ok result u →
-      ∃ (ref : IO.Ref Actor) (a b v : World), IO.mkRef live.actor u = .mk ref a ∧
-        OutputPrimitives sink publicSnapshot ref live.actor context spool result.1 result.2 false a b ∧
-        (ref.get : IO Actor) b = .ok (finishActor live.actor context result.1 result.2 (some false)) v ∧
-        SpoolClose memory spool v ∧ memory.held (handleCell h).mutex v
+  SinkOutputHost memory entry h i command sink false
 
 theorem TornOutputHost.finalize {memory entry h i command sink}
     (host : TornOutputHost memory entry h i command sink) (configured : i.sink = some sink) :
@@ -1107,8 +1104,9 @@ private theorem install_torn_delivery_of_return {memory sdk root h i s t ticket 
     rw [provider,execution] at sealed
     exact sealed
   obtain ⟨ref,a,b,done,allocate,report,read,_,_⟩ :=
-    output live ⟨coordinates,session,controller⟩ w spool failed ctx y
-      (locked.compared keyAt transfer) started (step,saved) z standard
+    output w spool failed ctx y
+      (SelectedLock.compared cell ⟨coordinates,session,controller⟩ locked keyAt transfer)
+      started (step,saved) z standard
   let actor := finishActor live.actor ctx step saved (some false)
   have torn : (historical% deliverSelection) live ctx spool step saved
       (selectedInstall live.actor.controller live.actor.selection step saved) z =

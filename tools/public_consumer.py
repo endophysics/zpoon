@@ -589,7 +589,8 @@ _VALIDATOR_ENTRIES = (
 _OUTCOME_ENTRIES = (
     _VALIDATOR_ENTRIES
     | _facade_entries(f"{_VALIDATOR}.Outcomes", "Historical.LocalHeaderRefusal", "Historical.LocalSourceChecked",
-                      "Historical.LocalSourceFailure", "Historical.LocalSourceLateFailure")
+                      "Historical.LocalSourceFailure", "Historical.LocalSourceLateFailure",
+                      "Historical.LocalEmptyAdmission")
     | _facade_entries(f"{_VALIDATOR}.Interrupted", "Historical.LocalHistoryInterrupted")
     | _facade_entries("Zcash.Validation.Historical.ActionFailureOrder", "Historical.WorkerCompletionLocalAuthorizationSource",
                       private_all=("Historical.WorkerCompletionLocalAuthorizationSource",))
@@ -597,9 +598,9 @@ _OUTCOME_ENTRIES = (
 )
 _DECISION_ENTRIES = _OUTCOME_ENTRIES | _facade_entries(
     f"{_VALIDATOR}.DecisionDomain", "Historical.LocalDecisionDomain", "Historical.LocalDecisionDomainSigops")
-_CORRESPONDENCE_ENTRIES = _OUTCOME_ENTRIES | _facade_entries(
+_CORRESPONDENCE_ENTRIES = _DECISION_ENTRIES | _facade_entries(
     f"{_VALIDATOR}.Correspondence", "Historical.LocalAuthorizedRead", "Historical.LocalRepresentedRead")
-_DISPATCH_ENTRIES = _DECISION_ENTRIES | _CORRESPONDENCE_ENTRIES | _facade_entries(
+_DISPATCH_ENTRIES = _CORRESPONDENCE_ENTRIES | _facade_entries(
     f"{_VALIDATOR}.DecisionDomainReadback", "Historical.LocalLateDispatch")
 _PROOF_FACADE_ENTRIES = {
     f"{_VALIDATOR}.Outcomes": _OUTCOME_ENTRIES,

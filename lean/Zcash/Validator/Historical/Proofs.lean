@@ -229,8 +229,9 @@ theorem validate_complete_coordinates {memory sdk root h i s x path child}
       let next : SelectionProbe.Session := {i.run with book := {i.book with
         current := Branch.retire i.book.current, revision := i.revision + 1,
         tips := ⟨x.rank,nextPath⟩ :: i.book.tips}}
-      obtain ⟨output,service⟩ := finalize live ⟨coordinates,session,controller⟩
-        v spool failed ctx t atLock physical (step,true) w sealed
+      obtain ⟨output,service⟩ := finalize v spool failed ctx t
+        (SelectedLock.compared cell ⟨coordinates,session,controller⟩ lock key transfer)
+        physical (step,true) w sealed
       let after := finishCommand live cmd ctx step true output
       let j := indexOf after next
       have sameProvider : j.provider = i.provider := provider.symm
@@ -508,8 +509,9 @@ theorem install_sufficient_allowance {memory sdk root h i s ticket winner} {budg
         (priorBytes := quote.rows.attempts.foldl rowCharge 0) unique picked checked retired ⟨cursor,fits,ops⟩
       let step := publishTransition key quote.result
       let next : SelectionProbe.Session := ⟨quote.result.book,none⟩
-      obtain ⟨output,service⟩ := finalize live ⟨coordinates,session,controller⟩
-        v spool failed ctx t atLock standard (step,true) w sealed
+      obtain ⟨output,service⟩ := finalize v spool failed ctx t
+        (SelectedLock.compared cell ⟨coordinates,session,controller⟩ lock keyAt transfer)
+        standard (step,true) w sealed
       let after := finishCommand live cmd ctx step true output
       let j := indexOf after next
       have sameProvider : j.provider = i.provider := provider.symm

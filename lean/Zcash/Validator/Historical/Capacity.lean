@@ -84,7 +84,8 @@ private theorem validateAt {memory sdk root h i s x path budget}
       simpa only [CheckStart,provider,invocation] using started
     have held := locked.compared key transfer
     obtain ⟨sealed,w,ran,next,chosen,result⟩ := reached live old v spool failed ctx t held physical
-    obtain ⟨output,service⟩ := finalize live old v spool failed ctx t held physical sealed w ran
+    obtain ⟨output,service⟩ := finalize v spool failed ctx t
+      (SelectedLock.compared cell old locked key transfer) physical sealed w ran
     have side := chosen
     rw [← controller,← session] at side
     exact ⟨sealed,w,by simpa only [provider] using ran,output,service,next,side,_,
