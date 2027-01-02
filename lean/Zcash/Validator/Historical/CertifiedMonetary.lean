@@ -123,47 +123,6 @@ def CertifiedMonetaryOpenings.fullLocal {fallback keys e}
   FullLocalOpeningSecurity.ofProducer era
     (Zcash.Pools.Orchard.Statement.Ironwood.poseidonCompatible fallback) h.sapling h.action
 
-section SproutReturns
-
-open Zcash.Pools.Sprout.Circuit Zcash.Pools.Sapling.Circuit.R1CS
-open Zcash.Primitives.Groth16 JoinSplitPlan
-
-/-- The extractor supplies data, not just existence. Its specification mentions
-only the certified setup, original proof equation, public ports and R1CS. -/
-structure CertifiedSproutReturn (c : CertifiedCircuit) (row : ProofCall) where
-  assignment : Assignment
-  knowledge : HistoricalSetup.Association c.key c.artifact →
-    SproutProofEquation c.key (groth16Scalars row.input.packed) row.input.proof →
-    assignment.publicInputs = 1 :: groth16Scalars row.input.packed ∧ Satisfied c.artifact.system assignment
-
-theorem CertifiedSproutReturn.toKnowledge {c row} (ret : CertifiedSproutReturn c row) :
-    row.Knowledge c.key c.artifact :=
-  fun association eq => ⟨ret.assignment, ret.knowledge association eq⟩
-
-/-- Equal statements do not identify two returns: the published path, both
-ordinals and the original call index the data. Inherited calls stay out. -/
-abbrev ReplaySproutReturns (p : Interpreters) (c : CertifiedCircuit) (book : Selection.Book) (key : Selection.Ticket)
-    (chosen : Selection.Result) :=
-  ∀ {i j} (call : SproutProofAt p.blake chosen.book.current.active i j),
-    ReplayScope book key chosen call.edge → CertifiedSproutReturn c call.row
-
-/-- Use the very assignment designated at this occurrence. The selected
-circuit and packing lemmas discharge correspondence, not extraction. -/
-def certifiedSproutExtract {p : Interpreters} {book key chosen} (c : CertifiedCircuit)
-    (returns : ReplaySproutReturns p c book key chosen)
-    {i j} (call : SproutProofAt p.blake chosen.book.current.active i j)
-    (member : ReplayScope book key chosen call.edge) : SproutExtractionReturn (selectedCircuit c.artifact) call.row where
-  assignment := (returns call member).assignment
-  satisfies := by
-    intro accepted
-    obtain ⟨actual, eq⟩ := accepted.equation
-    rw [actual.unique c.key] at eq
-    refine ⟨accepted.revision, accepted.keyIdentity, ?_, (returns call member).knowledge c.toFileCertificate.association eq⟩
-    rw [call.packed, accepted.revision, groth16Scalars_val]
-  correspondence := ProofCall.selectedCorrespondence c.recognized call.packed
-
-end SproutReturns
-
 /-- Residual monetary assumptions at the exact reached replay. The era
 is derived from the cut and installation. The origin laws apply to the
 single selected family. -/

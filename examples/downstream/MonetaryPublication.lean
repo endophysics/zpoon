@@ -256,48 +256,251 @@ theorem late_refusal_and_observe {memory : Memory} {sdk root h i s ticket winner
   rintro _ _ ⟨result, j, out, live, withheld, state, _, _, _, trace, assignments⟩
   exact ⟨result, j, out, live, withheld, withheld.committed, state, trace, assignments⟩
 
-/-- The selected common branch preserves both assignment families. A
-post-rewind ordinal is read from the fresh suffix, not from an old sibling
-with the same block or proof bytes. -/
+open Zcash.Validation.Historical.JoinSplitPlan (selectedCircuit)
+
+private theorem fresh_designation {p script native circuit sha512 book key chosen common removed fresh}
+    (replay : SproutReplayCut book key chosen common removed fresh)
+    (previous : SproutInventoryContext p script native circuit sha512 book.current.active)
+    (route : ReturnedSproutReplay p script circuit sha512 book key chosen)
+    {next : SproutInventoryContext p script native circuit sha512 chosen.book.current.active}
+    (context : next = replay.returnedLifecycle previous route) (start : next.start = previous.start)
+    {k r} (later : common.records.reverse.length ≤ k) (inScope : previous.start ≤ k)
+    (original : SproutOriginalAt chosen.book.current.active k r) :
+    let pick := next.assignments k r (start.symm ▸ inScope) original
+    ∃ member : ReplayScope book key chosen pick.call.edge,
+      pick.assignment = (route.extract pick.call member).assignment := by
+  subst next
+  let ctx := replay.returnedLifecycle previous route
+  let call := Classical.choice (ctx.history.proofAt original)
+  let member := replay.scope (SproutProofAt.fresh replay.new call later)
+  have picked : ctx.assignments k r inScope original = route.select call member :=
+    replay.returnedLifecycle_fresh previous route later inScope original
+  let Designated (entry : SproutAssignment native circuit sha512 p.blake chosen.book.current.active k r) :=
+    ∃ scope : ReplayScope book key chosen entry.call.edge,
+      entry.assignment = (route.extract entry.call scope).assignment
+  have reached : Designated (route.select call member) := ⟨member, rfl⟩
+  exact picked.symm ▸ reached
+
+/-- The committed rewind determines the retained monetary prefix and its
+openings. At fresh ordinals the winning family's choices and Sprout returns
+come from this installation's security supply, not the discarded sibling. -/
 theorem kept_prefix_and_fresh_sites {sdk : Deployment} {i j : Index} {boundary native circuit winner}
     {chosen : Selection.Result} {result : Publication}
     {previous : MonetaryHistory boundary i.provider.script native circuit i.book.current.active}
     {security : MonetarySupply sdk previous winner}
     {next : MonetaryHistory boundary i.provider.script native circuit chosen.book.current.active}
     (money : MonetaryInstalledAt (j := j) (result := result) security next) :
-    ∃ (common : Path) (prior removed fresh : List Edge),
-      ∃ replay : SproutReplayCut i.book (Selection.ticket i.book winner) chosen common removed fresh,
+    ∃ (selected : LocalSource.StartupSelection sdk i.provider) (common : Path) (prior removed fresh : List Edge),
+      ∃ (replay : SproutReplayCut i.book (Selection.ticket i.book winner) chosen common removed fresh)
+        (keeps : KeepsSproutAssignments previous.sproutContext next.sproutContext replay.old replay.new),
+      let supplied := security selected money.installed money.replay
+      rewind i.generation i.book.current.active (handles i.book winner) = .ok common ∧
+      common.records.reverse = boundary.base.records.reverse ++ prior ∧
+      previous.edges = prior ++ removed ∧ next.edges = prior ++ fresh ∧
+      fresh.map Edge.source = (replacement i.book winner).map Candidate.source ∧
       next.source.trace.take prior.length = previous.source.trace.take prior.length ∧
-      KeepsSproutAssignments previous.sproutContext next.sproutContext replay.old replay.new ∧
-      ∀ (k : Nat) (edge : Edge), common.records.reverse.length ≤ k →
+      (∀ k < common.records.length, next.source.openingAt k = previous.source.openingAt k) ∧
+      (∀ block ∈ next.source.trace.drop prior.length,
+        (FullLocalReplay.extractionChoice supplied.extract).Chosen block.selected) ∧
+      (∀ k edge, common.records.reverse.length ≤ k →
         chosen.book.current.active.records.reverse[k]? = some edge →
         fresh[k - common.records.reverse.length]? = some edge ∧
-        ReplayScope i.book (Selection.ticket i.book winner) chosen edge := by
-  obtain ⟨_, common, prior, removed, fresh, replay, _, _, _, _, _, trace, _, _, keeps, _⟩ := money.lineage
-  exact ⟨common, prior, removed, fresh, replay, trace, keeps, fun _ _ => replay.freshAt⟩
+        ReplayScope i.book (Selection.ticket i.book winner) chosen edge) ∧
+      (∀ k r (_later : common.records.reverse.length ≤ k) (inScope : previous.sproutContext.start ≤ k)
+        (original : SproutOriginalAt chosen.book.current.active k r),
+        let pick := next.sproutContext.assignments k r (keeps.start.symm ▸ inScope) original
+        ∃ member : ReplayScope i.book (Selection.ticket i.book winner) chosen pick.call.edge,
+          pick.assignment = (supplied.sproutExtract pick.call member).assignment) := by
+  obtain ⟨selected, common, prior, removed, fresh, replay, route, rewound, oldEdges, newEdges, sources,
+    trace, chosenFamily, context, keeps, returns⟩ := money.lineage
+  have prefixEdges : common.records.reverse = boundary.base.records.reverse ++ prior := by
+    have old := previous.source.history.suffix.sproutChronology
+    rw [oldEdges, ← List.append_assoc, replay.old.sproutChronology] at old
+    exact List.append_cancel_right old
+  have openings k (before : k < common.records.length) :
+      next.source.openingAt k = previous.source.openingAt k := by
+    have length := congrArg List.length prefixEdges
+    simp only [List.length_reverse, List.length_append] at length
+    by_cases atBase : boundary.base.records.length ≤ k
+    · have lt : k - boundary.base.records.length < prior.length := by omega
+      have read := congrArg (fun (t : List (OpenedBlock WorkerLocalExecution.interpretations boundary.primitives)) =>
+        t[k - boundary.base.records.length]?) trace
+      simp only [List.getElem?_take, ite_eq_left lt] at read
+      simp only [next.source.openingAt_trace, previous.source.openingAt_trace, ite_eq_left atBase, read]
+    · simp only [next.source.openingAt_trace, previous.source.openingAt_trace, ite_eq_right atBase]
+  refine ⟨selected, common, prior, removed, fresh, replay, keeps, rewound, prefixEdges, oldEdges,
+    newEdges, sources, trace, openings, chosenFamily, fun _ _ => replay.freshAt, ?_⟩
+  intro k r later inScope original
+  obtain ⟨member, picked⟩ := fresh_designation replay previous.sproutContext route context keeps.start later inScope original
+  exact ⟨member, picked.trans (congrArg SproutExtractionReturn.assignment (returns _ member))⟩
 
-/-- Modeled sibling replays may designate different private assignments for
-identical public inputs. Both sets of public ports are constrained, but
-neither a common statement nor proof irrelevance may merge the returns. -/
-theorem sibling_sprout_returns {p : Interpreters} {c book key₁ key₂ left right i j}
-    (first : ReplaySproutReturns p c book key₁ left)
-    (second : ReplaySproutReturns p c book key₂ right)
-    (a : SproutProofAt p.blake left.book.current.active i j)
-    (b : SproutProofAt p.blake right.book.current.active i j)
-    (ma : ReplayScope book key₁ left a.edge) (mb : ReplayScope book key₂ right b.edge)
-    (ok₁ : a.row.LocalGroth16) (ok₂ : b.row.LocalGroth16)
-    (same : a.row.input.packed = b.row.input.packed)
-    (different : (first a ma).assignment ≠ (second b mb).assignment) :
-    let x := certifiedSproutExtract (p := p) c first a ma
-    let y := certifiedSproutExtract (p := p) c second b mb
-    let u : Zcash.Pools.Sapling.Circuit.R1CS.Assignment := x.assignment
-    let v : Zcash.Pools.Sapling.Circuit.R1CS.Assignment := y.assignment
-    u.publicInputs = v.publicInputs ∧ u ≠ v := by
-  intro x y u v
-  have ports₁ := (x.satisfies ok₁).2.2.2.1
-  have ports₂ := (y.satisfies ok₂).2.2.2.1
+open Zcash.Pools.Sapling.Circuit.R1CS (Assignment)
+
+/-- Compare the incumbent's discarded original proof to the fresh proof at
+the same ordinal of the one committed winner. Equality of public ports
+does not allow the old assignment to replace the winner's designated one. -/
+theorem sibling_sprout_returns {sdk : Deployment} {i j : Index} {boundary native artifact winner}
+    {chosen : Selection.Result} {result : Publication}
+    {previous : MonetaryHistory boundary i.provider.script native (selectedCircuit artifact) i.book.current.active}
+    {security : MonetarySupply sdk previous winner}
+    {next : MonetaryHistory boundary i.provider.script native (selectedCircuit artifact) chosen.book.current.active}
+    (money : MonetaryInstalledAt (j := j) (result := result) security next) {common : Path} {r : Nat}
+    (rewound : rewind i.generation i.book.current.active (handles i.book winner) = .ok common)
+    (oldScope : previous.sproutContext.start ≤ common.records.reverse.length)
+    (newScope : next.sproutContext.start ≤ common.records.reverse.length)
+    (oldRow : SproutOriginalAt i.book.current.active common.records.reverse.length r)
+    (newRow : SproutOriginalAt chosen.book.current.active common.records.reverse.length r) :
+    let k := common.records.reverse.length
+    let old := previous.sproutContext.assignments k r oldScope oldRow
+    let fresh := next.sproutContext.assignments k r newScope newRow
+    let a : Assignment := old.assignment
+    let b : Assignment := fresh.assignment
+    old.call.row.input.packed = fresh.call.row.input.packed →
+    (∀ selected (member : ReplayScope i.book (Selection.ticket i.book winner) chosen fresh.call.edge),
+      a ≠ ((security selected money.installed money.replay).sproutExtract fresh.call member).assignment) →
+    a.publicInputs = b.publicInputs ∧ a ≠ b := by
+  intro k old fresh a b same distinct
+  obtain ⟨selected, actual, _, _, _, _, _, cut, _, _, _, _, _, _, _, _, designation⟩ :=
+    kept_prefix_and_fresh_sites money
+  have commonEq := Except.ok.inj (cut.symm.trans rewound)
+  subst actual
+  obtain ⟨member, assigned⟩ := designation k r (Nat.le_refl _) oldScope newRow
+  have ports₁ := old.satisfies.2.2.2.1
+  have ports₂ := fresh.satisfies.2.2.2.1
   rw [same] at ports₁
-  exact ⟨ports₁.trans ports₂.symm, different⟩
+  exact ⟨ports₁.trans ports₂.symm, fun swapped => distinct selected member (swapped.trans assigned)⟩
+
+private theorem first_suffix_edge {base tip first rest} (suffix : Suffix base (first :: rest) tip) :
+    tip.records.reverse[base.records.reverse.length]? = some first := by
+  rw [suffix.sproutChronology, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]
+  rfl
+
+/-- Proof-level regression with supplied accepted model edges: one
+nomination actually commits a different child of a nonempty post-cut
+prefix. Read an opening and a Sprout assignment on the shared model edge,
+and a separate designated assignment on the winning model edge. The typed
+commit and the extraction/origin assumptions are not fabricated. -/
+theorem divergent_winner_preserves_designated_sites
+    {memory sdk root h i j s ticket winner result boundary native circuit common}
+    {prefixEdge oldEdge newEdge : Edge} {prefixTail oldTail newTail : List Edge}
+    {retainedRow freshRow : Nat} {retainedSite freshSite}
+    (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
+    (installed : InstalledAt i j winner result)
+    (previous : MonetaryHistory boundary i.provider.script native circuit i.book.current.active)
+    (floor : boundary.base.records.length ≤ i.book.limits.retainedFrom)
+    (security : MonetarySupply sdk previous winner)
+    (keptModel : Suffix boundary.base (prefixEdge :: prefixTail) common)
+    (oldModel : Suffix common (oldEdge :: oldTail) i.book.current.active)
+    (newModel : Suffix common (newEdge :: newTail) j.book.current.active)
+    (ancestor : ticket.commonHeight = common.records.length)
+    (diverges : oldEdge.source.raw ≠ newEdge.source.raw)
+    (retained : prefixEdge.sproutSites[retainedRow]? = some retainedSite)
+    (fresh : newEdge.sproutSites[freshRow]? = some freshSite) :
+    ∃ (chosen : Selection.Result)
+      (next : MonetaryHistory boundary i.provider.script native circuit chosen.book.current.active)
+      (money : MonetaryInstalledAt (j := j) (result := result) security next)
+      (selected : LocalSource.StartupSelection sdk i.provider)
+      (replay : SproutReplayCut i.book (Selection.ticket i.book winner) chosen common
+        (oldEdge :: oldTail) (newEdge :: newTail))
+      (keeps : KeepsSproutAssignments previous.sproutContext next.sproutContext replay.old replay.new),
+      Selection.nominate i.book = .ok winner ∧ result.committed = true ∧
+      previous.edges = (prefixEdge :: prefixTail) ++ oldEdge :: oldTail ∧
+      next.edges = (prefixEdge :: prefixTail) ++ newEdge :: newTail ∧
+      (newEdge :: newTail).map Edge.source = (replacement i.book winner).map Candidate.source ∧
+      (∃ opened, opened.1 = prefixEdge ∧
+        previous.source.openingAt boundary.base.records.length = some opened ∧
+        next.source.openingAt boundary.base.records.length = some opened) ∧
+      (∃ block ∈ next.source.trace.drop (prefixEdge :: prefixTail).length,
+        block.edge = newEdge ∧
+          (FullLocalReplay.extractionChoice (security selected money.installed money.replay).extract).Chosen block.selected) ∧
+      ∃ (scope : previous.sproutContext.start ≤ boundary.base.records.reverse.length)
+        (original : SproutOriginalAt common boundary.base.records.reverse.length retainedRow)
+        (newRow : SproutOriginalAt chosen.book.current.active common.records.reverse.length freshRow),
+      let a := previous.sproutContext.assignments _ _ scope (replay.old.sproutOriginalInTip original)
+      let b := next.sproutContext.assignments _ _ (keeps.start.symm ▸ scope) (replay.new.sproutOriginalInTip original)
+      let c := next.sproutContext.assignments _ _
+        (keeps.start.symm ▸ scope.trans (by rw [keptModel.sproutLength]; omega)) newRow
+      a.call.edge = prefixEdge ∧ b.call.edge = prefixEdge ∧
+      b.call.row = a.call.row ∧ b.assignment = a.assignment ∧ b.witness = a.witness ∧
+      c.call.edge = newEdge ∧ c.call.edge.source.raw ≠ oldEdge.source.raw ∧
+      ∃ member : ReplayScope i.book (Selection.ticket i.book winner) chosen c.call.edge,
+        c.assignment = ((security selected money.installed money.replay).sproutExtract c.call member).assignment := by
+  obtain ⟨chosen, next, money⟩ := installed.monetary current previous floor security
+  obtain ⟨selected, actual, prior, removed, added, replay, keeps, rewound, priorEdges, oldEdges, newEdges, sources,
+    _, openings, families, _, designated⟩ := kept_prefix_and_fresh_sites money
+  have reversed := congrArg List.reverse oldModel.sproutChronology
+  simp only [List.reverse_reverse, List.reverse_append] at reversed
+  have handleList : handles i.book winner = (oldEdge :: oldTail).reverse.map (handle i.generation) := by
+    simp only [handles, nomination.cut.symm.trans ancestor, reversed, List.length_append,
+      Nat.add_sub_cancel, List.take_left, Index.generation]
+  have restored : rewind i.generation i.book.current.active (handles i.book winner) = .ok common := by
+    simpa only [handleList] using oldModel.restore_all i.generation
+  have sameCommon := Except.ok.inj (rewound.symm.trans restored)
+  subst actual
+  have samePrior := List.append_cancel_left (priorEdges.symm.trans keptModel.sproutChronology)
+  subst prior
+  have sameRemoved := List.append_cancel_left (replay.old.sproutChronology.symm.trans oldModel.sproutChronology)
+  subst removed
+  have model : Suffix common (newEdge :: newTail) chosen.book.current.active := by rw [money.book]; exact newModel
+  have sameAdded := List.append_cancel_left (replay.new.sproutChronology.symm.trans model.sproutChronology)
+  subst added
+  have between := keptModel.sproutLength
+  have strictly : boundary.base.records.length < common.records.length := by
+    simp only [List.length_reverse, List.length_cons] at between
+    omega
+  have oldLength := oldModel.sproutLength
+  obtain ⟨_, _, _, _, atBase, baseHistory⟩ := previous.sprout.at_length
+    (n := boundary.base.records.reverse.length) (Nat.le_refl _) (by omega)
+  have scope := baseHistory.inScope
+  rw [atBase] at scope
+  have prefixAt := first_suffix_edge keptModel
+  have freshAt := first_suffix_edge replay.new
+  have original : SproutOriginalAt common boundary.base.records.reverse.length retainedRow :=
+    ⟨prefixEdge, retainedSite, prefixAt, retained⟩
+  have newRow : SproutOriginalAt chosen.book.current.active common.records.reverse.length freshRow :=
+    ⟨newEdge, freshSite, freshAt, fresh⟩
+  have opening : ∃ opened, opened.1 = prefixEdge ∧
+      previous.source.openingAt boundary.base.records.length = some opened ∧
+      next.source.openingAt boundary.base.records.length = some opened := by
+    have heads := congrArg (fun (t : List Edge) => t[0]?) (previous.source.trace_edges.trans oldEdges)
+    rw [List.getElem?_map] at heads
+    change (previous.source.trace[0]?).map OpenedBlock.edge = some prefixEdge at heads
+    cases found : previous.source.trace[0]? with
+    | none => rw [found] at heads; contradiction
+    | some block =>
+      have read : previous.source.openingAt boundary.base.records.length = some ⟨block.edge, block.family⟩ := by
+        simp [previous.source.openingAt_trace, found]
+      rw [found] at heads
+      exact ⟨⟨block.edge, block.family⟩, Option.some.inj heads, read, (openings _ strictly).trans read⟩
+  have freshFamily : ∃ block ∈ next.source.trace.drop (prefixEdge :: prefixTail).length,
+      block.edge = newEdge ∧
+        (FullLocalReplay.extractionChoice (security selected money.installed money.replay).extract).Chosen block.selected := by
+    have edges : (next.source.trace.drop (prefixEdge :: prefixTail).length).map OpenedBlock.edge =
+        newEdge :: newTail := by
+      rw [List.map_drop, next.source.trace_edges, newEdges, List.drop_left]
+    have heads := congrArg (fun (t : List Edge) => t[0]?) edges
+    rw [List.getElem?_map] at heads
+    change ((next.source.trace.drop (prefixEdge :: prefixTail).length)[0]?).map OpenedBlock.edge =
+      some newEdge at heads
+    cases found : (next.source.trace.drop (prefixEdge :: prefixTail).length)[0]? with
+    | none => rw [found] at heads; contradiction
+    | some block =>
+      rw [found] at heads
+      have member := List.mem_of_getElem? found
+      exact ⟨block, member, Option.some.inj heads, families block member⟩
+  have oldPrefix := (replay.sharedAt prefixAt).1
+  have newPrefix := (replay.sharedAt prefixAt).2
+  have assigned := keeps.same _ _ scope original
+  have freshScope : previous.sproutContext.start ≤ common.records.reverse.length := scope.trans (by omega)
+  have assignedFresh := designated _ _ (Nat.le_refl _) freshScope newRow
+  have freshEdge := Option.some.inj
+    ((next.sproutContext.assignments _ _ (keeps.start.symm ▸ freshScope) newRow).call.edgeAt.symm.trans freshAt)
+  refine ⟨chosen, next, money, selected, replay, keeps, nomination.chosen, installed.committed,
+    oldEdges, newEdges, sources, opening, freshFamily, scope, original, newRow, ?_, ?_, assigned.1,
+    assigned.2.1, assigned.2.2, freshEdge, ?_, assignedFresh⟩
+  · exact Option.some.inj ((previous.sproutContext.assignments _ _ _ _).call.edgeAt.symm.trans oldPrefix)
+  · exact Option.some.inj ((next.sproutContext.assignments _ _ _ _).call.edgeAt.symm.trans newPrefix)
+  · simpa only [freshEdge] using diverges.symm
 
 /-- A local Action opening cannot be moved to another transaction. Matching
 bytes, public rows and balances would not establish the ordinal equality. -/

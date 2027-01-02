@@ -7,7 +7,8 @@ open Zcash.Chain.Historical.Monetary Zcash.Runtime.Historical.BranchProbe
 open Zcash.Runtime.Historical.BranchProbe.WorkerLocalExecution
 open Zcash.Runtime.Historical.BranchProbe.WorkerPublication (chooseRetained persistAttempt)
 open Zcash.Primitives
-open Zcash.Validation.Historical.JoinSplitPlan (selectedCircuit CertifiedCircuit)
+open Zcash.Validation.Historical.JoinSplitPlan
+  (selectedCircuit CertifiedCircuit ProofCall CircuitModel)
 open Zcash.Primitives.Pedersen.Protocol (tree)
 open Zcash.Network.Historical
 open Zcash.Validation.Historical Zcash.Validation.Historical.Ironwood
@@ -51,21 +52,57 @@ theorem original_equation_on_replay {p providers equihash limit book key result}
   exact (verified call.edge (fresh.on_suffix owned rewound suffix)).checked
     (by simpa only [hash] using call.checked) covered
 
+/-- The route returns the exact designated raw assignment at every reached
+call. It does not impose a new law on inherited sites. -/
+def UsesSproutReturns {p script c book key result}
+    (route : ReturnedSproutReplay p script (selectedCircuit c.artifact) Ed25519.concreteSha512 book key result)
+    (returns : ReplaySproutReturns p c book key result) : Prop :=
+  ∀ {i j} (call : SproutProofAt p.blake result.book.current.active i j)
+    (member : ReplayScope book key result call.edge),
+    (route.extract call member).assignment = (returns call member).assignment
+
+/-- The installed assignment at each in-scope original site on the fresh
+suffix is the designated return for its own call. -/
+def FreshSproutAssignments {p script native c book key result common discarded fresh}
+    (replay : SproutReplayCut book key result common discarded fresh)
+    (incumbent : SproutInventoryContext p script native (selectedCircuit c.artifact) Ed25519.concreteSha512 book.current.active)
+    (route : ReturnedSproutReplay p script (selectedCircuit c.artifact) Ed25519.concreteSha512 book key result)
+    (returns : ReplaySproutReturns p c book key result) : Prop :=
+  let installed := replay.returnedLifecycle incumbent route
+  ∀ {i j} (_later : common.records.reverse.length ≤ i) (inScope : incumbent.start ≤ i)
+    (original : SproutOriginalAt result.book.current.active i j),
+    let picked := installed.assignments i j inScope original
+    ∃ member : ReplayScope book key result picked.call.edge, picked.assignment = (returns picked.call member).assignment
+
+theorem fresh_assignments_eq_designated {p script native c book key result common discarded fresh}
+    (replay : SproutReplayCut book key result common discarded fresh)
+    (incumbent : SproutInventoryContext p script native (selectedCircuit c.artifact) Ed25519.concreteSha512 book.current.active)
+    {route : ReturnedSproutReplay p script (selectedCircuit c.artifact) Ed25519.concreteSha512 book key result}
+    {returns : ReplaySproutReturns p c book key result} (uses : UsesSproutReturns route returns) :
+    FreshSproutAssignments replay incumbent route returns := by
+  intro i j later inScope original
+  let installed := replay.returnedLifecycle incumbent route
+  let call := Classical.choice (installed.history.proofAt original)
+  let member := replay.scope (SproutProofAt.fresh replay.new call later)
+  change ∃ reached : ReplayScope book key result (installed.assignments i j inScope original).call.edge,
+    (installed.assignments i j inScope original).assignment =
+      (returns (installed.assignments i j inScope original).call reached).assignment
+  rw [show installed.assignments i j inScope original = route.select call member from
+    replay.returnedLifecycle_fresh incumbent route later inScope original]
+  exact ⟨member, uses call member⟩
+
 private noncomputable def certifiedReturns
     {p providers equihash limit book key result c} (localMode : WorkerLocalExecution.LocalSelection p providers)
     (trees : providers.localSprout = true) (proofs : providers.sproutGroth16.mode ≠ .native)
     (ran : Returned (publishRetained providers limit (worker providers equihash) book key) result)
     (success : result.status = .published) (domain : ∀ e, ReplayScope book key result e → ActionEra e.result.prepared)
     (signature : ReplaySproutSignature p Ed25519.concreteSha512 book key result)
-    (knowledge : ReplaySproutKnowledge p c book key result) :
+    (returns : ReplaySproutReturns p c book key result) :
     ReturnedSproutReplay p providers.script (selectedCircuit c.artifact) Ed25519.concreteSha512 book key result :=
   let laws := configuredLocalIO localMode equihash true
-  let checks := localReturnedSproutChecks ⟨laws.resources, laws.preparation, laws.completion⟩ trees
+  localReturnedSproutReplay ⟨laws.resources, laws.preparation, laws.completion⟩ trees
     (fun _ issued => workerProof equihash proofs issued)
-    localMode.blake ran success domain
-  ⟨checks.1, checks.2, signature, fun call member =>
-    let security := knowledge.extract call member
-    SproutExtractionReturn.ofKnowledge (checks.2 call member) security.groth16 security.correspondence⟩
+    localMode.blake ran success domain signature (certifiedSproutExtract c returns)
 
 private noncomputable def certifiedStreamedReturns
     {p providers equihash context spool failed limit book key result c mode}
@@ -74,22 +111,21 @@ private noncomputable def certifiedStreamedReturns
     (modeSelected : providers.joinSplitSignatures = some mode)
     (ran : Returned (chooseRetained providers (worker providers equihash) (persistAttempt context spool failed) limit book key) result)
     (published : result.status = .published) (domain : ∀ e, ReplayScope book key result e → ActionEra e.result.prepared)
-    (knowledge : ReplaySproutKnowledge p c book key result) :
+    (returns : ReplaySproutReturns p c book key result) :
     ReturnedSproutReplay p providers.script (selectedCircuit c.artifact) Ed25519.concreteSha512 book key result :=
   let laws := configuredLocalIO localMode equihash true
-  let checks := streamedReturnedSproutChecks (signatureMode := mode) ⟨laws.resources, laws.preparation, laws.completion⟩
+  streamedReturnedSproutReplay (signatureMode := mode) ⟨laws.resources, laws.preparation, laws.completion⟩
     trees (fun _ issued => replayBackend_sproutAuthorizer (workerProof equihash proofs issued))
     (fun _ issued => workerSignature equihash modeSelected issued) localMode.blake ran published domain
-  ⟨checks.1, checks.2.1, checks.2.2, fun call member =>
-    let security := knowledge.extract call member
-    SproutExtractionReturn.ofKnowledge (checks.2.1 call member) security.groth16 security.correspondence⟩
+    (certifiedSproutExtract c returns)
 
 /-- All five opened pool histories are about the actual retained worker.
 The worker's own signature and proof authorizers are used together with
 its local state decorator; no authorization meaning for a removed native
 job is supplied. The loaded circuit is used only for fresh proof knowledge;
-the incumbent assignments and cut openings stay fixed. Relative conservation
-needs no initial coverage or backing. -/
+the incumbent assignments and cut openings stay fixed, and the fresh
+assignments are exactly the designated returns. Relative conservation needs
+no initial coverage or backing. -/
 def Conservation (c : CertifiedCircuit) : Prop :=
   ∀ {p providers equihash limit book key result keys base primitives notes witnesses subsequent oldEdges oldInventory
       native initialSprout cutOpenings incumbentSprout mode}
@@ -110,16 +146,18 @@ def Conservation (c : CertifiedCircuit) : Prop :=
     {ctx : SproutInventoryContext p providers.script native (selectedCircuit c.artifact) Ed25519.concreteSha512 book.current.active}
     (sprout : SproutInventory.History ctx base initialSprout cutOpenings book.current.active incumbentSprout)
     (modeSelected : providers.joinSplitSignatures = some mode)
-    (sproutKnowledge : ReplaySproutKnowledge p c book key result)
-    (sproutSecurity :
-      let laws := configuredLocalIO localMode equihash true
-      ReturnedSproutSecurity ctx
-        (certifiedReturns localMode trees proofs ran success (fun e mem => (security e mem).era)
-          (localReplaySproutSignatureOfReturned ⟨laws.resources, laws.preparation, laws.completion⟩ modeSelected
-            (fun _ issued => workerSignature equihash modeSelected issued) ran success) sproutKnowledge)
-        base initialSprout cutOpenings),
-    ∃ (origin : Path) (atOrigin liveSprout : SproutInventory) (live : Inventory) (edges : List Edge),
-      ∃ (retained : SproutInventoryContext p providers.script native (selectedCircuit c.artifact) Ed25519.concreteSha512 result.book.current.active),
+    (sproutReturns : ReplaySproutReturns p c book key result),
+    let laws := configuredLocalIO localMode equihash true
+    let route := certifiedReturns localMode trees proofs ran success (fun e mem => (security e mem).era)
+      (localReplaySproutSignatureOfReturned ⟨laws.resources, laws.preparation, laws.completion⟩ modeSelected
+        (fun _ issued => workerSignature equihash modeSelected issued) ran success) sproutReturns
+    ∀ (_sproutSecurity : ReturnedSproutSecurity ctx route base initialSprout cutOpenings),
+    ∃ (origin : Path) (atOrigin liveSprout : SproutInventory) (live : Inventory) (prior discarded fresh : List Edge),
+      ∃ replay : SproutReplayCut book key result origin discarded fresh,
+        let retained := replay.returnedLifecycle ctx route
+        let edges := prior ++ fresh
+        KeepsSproutAssignments ctx retained replay.old replay.new ∧
+        FreshSproutAssignments replay ctx route sproutReturns ∧
         SproutInventory.History ctx base initialSprout cutOpenings origin atOrigin ∧
         SproutInventory.History retained base initialSprout cutOpenings origin atOrigin ∧
         OpenedHistory retained base (Inventory.initial notes) initialSprout cutOpenings edges live liveSprout ∧
@@ -137,17 +175,14 @@ def Conservation (c : CertifiedCircuit) : Prop :=
 theorem conservation_on_local_replay (c : CertifiedCircuit) : Conservation c := by
   intro p providers equihash limit book key result keys base primitives notes witnesses subsequent oldEdges oldInventory
     native initialSprout cutOpenings incumbentSprout mode localMode trees proofs keysSelected cut incumbent
-    old contenders withinCut ran success extract security ctx sprout modeSelected sproutKnowledge sproutSecurity
-  let laws := configuredLocalIO localMode equihash true
-  let returned := certifiedReturns localMode trees proofs ran success (fun e mem => (security e mem).era)
-    (localReplaySproutSignatureOfReturned ⟨laws.resources, laws.preparation, laws.completion⟩ modeSelected
-      (fun _ issued => workerSignature equihash modeSelected issued) ran success) sproutKnowledge
+    old contenders withinCut ran success extract security ctx sprout modeSelected sproutReturns laws returned sproutSecurity
   have monetary := fullLocalPublishedOfReturn (fun _ _ _ done => attemptWithLocalIronwood_observed laws done)
     keysSelected localMode.pedersen localMode.blake cut incumbent old contenders
     withinCut (publishRetained_returned.mp ran) success extract security
-  obtain ⟨_, origin, prior, _, fresh, _, live, held, liveSprout, _, _, replay,
-    _, _, _, _, _, _, _, _, _, atOld, atNew, history⟩ := monetary.openedFromReturns sprout returned sproutSecurity
-  exact ⟨origin, held, liveSprout, live, prior ++ fresh, replay.returnedLifecycle ctx returned, atOld, atNew, history,
+  obtain ⟨_, origin, prior, discarded, fresh, _, live, held, liveSprout, _, _, replay,
+    _, _, _, _, _, _, _, _, keeps, atOld, atNew, history⟩ := monetary.openedFromReturns sprout returned sproutSecurity
+  exact ⟨origin, held, liveSprout, live, prior, discarded, fresh, replay, keeps,
+    fresh_assignments_eq_designated replay ctx (fun _ _ => rfl), atOld, atNew, history,
     by simpa only [history.pools.loss_zero, Int.add_zero] using history.conservation cut.openings.valid,
     history.absoluteBound cut⟩
 
@@ -500,7 +535,9 @@ theorem reuse_cut_after_stream_refusal {p primitives authority script native cir
 
 /-- The selected source, its reached services and the storage supplied before
 publication determine the book first. Conditional openings then refer to that
-book and only its fresh suffix. No successful publication is an input. -/
+book and only its fresh suffix, where the route returns exactly the
+designated assignment for each original call. No successful publication is
+an input. -/
 theorem conservation_on_streamed_replay {p providers equihash live} {context : AttemptContext} {spool failed} {run : SelectionProbe.Session}
     {tip final s frame job} {actor : Actor} {ref : IO.Ref Actor} {sink snapshot} {line : String} {ceiling : Nat}
     (c : CertifiedCircuit)
@@ -577,12 +614,13 @@ theorem conservation_on_streamed_replay {p providers equihash live} {context : A
             {ctx : SproutInventoryContext p providers.script native (selectedCircuit c.artifact) Ed25519.concreteSha512 book.current.active}
             (sprout : SproutInventory.History ctx base initialSprout cutOpenings book.current.active incumbentSprout)
             (modeSelected : providers.joinSplitSignatures = some mode)
-            (sproutKnowledge : ReplaySproutKnowledge p c book key result)
+            (sproutReturns : ReplaySproutReturns p c book key result)
             (sproutSecurity : ReturnedSproutSecurity ctx
               (certifiedStreamedReturns localMode trees proofs modeSelected ran published
-                (fun e mem => (security e mem).era) sproutKnowledge) base initialSprout cutOpenings),
+                (fun e mem => (security e mem).era) sproutReturns) base initialSprout cutOpenings),
             ∃ route : ReturnedSproutReplay p providers.script
               (selectedCircuit c.artifact) Ed25519.concreteSha512 book key result,
+              UsesSproutReturns route sproutReturns ∧
               (∀ e, ReplayScope book key result e → LocalStateObserved p providers.state providers.receiptMode e) ∧
               PublishedOpenedFromReturns (initialSprout := initialSprout) (cutOpenings := cutOpenings)
                 key result incumbent ctx route (FullLocalReplay.extractionChoice extract).Chosen) := by
@@ -595,15 +633,15 @@ theorem conservation_on_streamed_replay {p providers equihash live} {context : A
   refine ⟨result,u,ran,published,matched,greatest,acknowledged,delivered,?_⟩
   intro book key keys base primitives notes witnesses subsequent oldEdges oldInventory native initialSprout cutOpenings
     incumbentSprout mode localMode trees proofs keysSelected cut incumbent old withinCut
-    extract security ctx sprout modeSelected sproutKnowledge sproutSecurity
+    extract security ctx sprout modeSelected sproutReturns sproutSecurity
   let laws := configuredLocalIO localMode equihash true
   let sproutRoute := certifiedStreamedReturns localMode trees proofs modeSelected ran published
-    (fun e mem => (security e mem).era) sproutKnowledge
+    (fun e mem => (security e mem).era) sproutReturns
   have monetary := streamedFullLocalPublished laws keysSelected localMode.pedersen localMode.blake cut incumbent old
     contenders withinCut ran published extract security
   obtain ⟨_, _, _, owned, _, _, rewound, suffix, _, _, seen⟩ :=
     configured_retained localMode trees contenders ran published
-  exact ⟨sproutRoute, (fun e fresh => (seen e (fresh.on_suffix owned rewound suffix)).2),
+  exact ⟨sproutRoute, (fun _ _ => rfl), (fun e fresh => (seen e (fresh.on_suffix owned rewound suffix)).2),
     monetary.openedFromReturns sprout sproutRoute sproutSecurity⟩
 
 open SaplingGroth16 SaplingCircuit in
@@ -690,7 +728,119 @@ theorem repeated_action_data_rejects_swapped_returns
   subst right
   exact distinct (extractedInventory_unique leftReturn rightReturn)
 
+section SproutModel
+
+open Zcash.Types (Hash32)
+open JoinSplitPlan (keySha256 pack PublicInputs logicalInputs)
+
+-- A model JoinSplit with zero-valued old notes. Their path positions can
+-- differ because membership is waived, without changing any hash preimage
+-- used by its public statement.
+private def modeledOld (slot : Slot) (path : Bool) : OldNote :=
+  ⟨⟨prfAddr 0 0, 0, BitVec.ofNat 256 slot.val, 0⟩, 0,
+    ⟨Vector.replicate _ Hash32.zero, if path then 1 else 0⟩, false⟩
+
+private def modeledHSig : Hash32 :=
+  Hash32.ofWireBytes32 Blake2b256.zero.val Blake2b256.zero.property
+
+private def modeledNew (slot : Slot) : Zcash.Pools.Sprout.Statement.Note :=
+  ⟨0, 0, prfRho 0 slot modeledHSig, 0⟩
+
+private def modeledWitness (path : Bool) : Witness :=
+  ⟨fun slot => modeledOld slot path, modeledNew, 0⟩
+
+private def modeledDescription (tx : Nat) : SproutSource.Description :=
+  .groth16 ⟨⟨0, 0, 0,
+    (prfNf 0 (modeledOld 0 false).note.rho, prfNf 0 (modeledOld 1 false).note.rho),
+    ((modeledNew 0).commitment, (modeledNew 1).commitment), 0, 0,
+    (prfMac 0 0 modeledHSig, prfMac 0 1 modeledHSig)⟩,
+    ⟨tx * 2048, tx * 2048 + Zcash.Pools.Sprout.Groth16Wire.wireBytes⟩⟩
+
+private def modeledInputs : PublicInputs := logicalInputs (modeledDescription 0) Blake2b256.zero
+
+private def modeledPacked : List Nat := pack .groth16 modeledInputs.packingBytes
+
+private theorem modeledHolds (path : Bool) : Holds modeledInputs (modeledWitness path) := by
+  constructor
+  · intro _ h
+    change false = true at h
+    contradiction
+  · intro _ h
+    exact (h rfl).elim
+  · refine ⟨rfl, ?_⟩
+    change 0 < 2 ^ 64
+    decide
+  · intro i
+    fin_cases i <;> rfl
+  · intro i
+    rfl
+  · intro i
+    fin_cases i <;> rfl
+  · intro i
+    rfl
+  · intro i
+    fin_cases i <;> rfl
+
+private def modeledCall (tx : Nat) : ProofCall :=
+  let description := modeledDescription tx
+  { job := ⟨.sproutGroth16, 1, 0, 0, 0, "", tx, 0, [], .empty, .empty, [], none, .empty, .empty⟩
+    site := ⟨tx, 0, description⟩
+    proofSpan := JoinSplitPlan.Description.proofSpan description
+    format := 4
+    branchId := 0
+    hSigMessage := .empty
+    hSig := Blake2b256.zero
+    publicBytes := modeledInputs.packingBytes
+    input := ⟨.groth16, keySha256 .groth16, .empty, modeledInputs, modeledPacked⟩ }
+
+private def modeledCircuit : CircuitModel where
+  Assignment := Bool
+  satisfies revision identity packed path :=
+    revision = .groth16 ∧ identity = keySha256 .groth16 ∧
+    packed = modeledPacked ∧ Holds modeledInputs (modeledWitness path)
+  witness path := some (modeledWitness path)
+
+private theorem modeledSatisfies (tx : Nat) (path : Bool) (meaning : Holds modeledInputs (modeledWitness path)) :
+    modeledCircuit.Satisfies (modeledCall tx).input path := by
+  simpa only [CircuitModel.Satisfies, modeledCircuit, modeledCall, true_and] using meaning
+
+private def modeledReturn (tx : Nat) : SproutExtractionReturn modeledCircuit (modeledCall tx) :=
+  let path := decide (tx = 1)
+  designatedSproutExtract (circuit := modeledCircuit) (row := modeledCall tx)
+    (Knowledge := fun path => Holds modeledInputs (modeledWitness path))
+    ⟨path, modeledHolds path⟩ (fun path meaning _ => modeledSatisfies tx path meaning)
+    (fun path sat => ⟨modeledWitness path, rfl, sat.2.2.2⟩)
+
+/-- The same designated-return adapter used for certified replay keeps two
+source-distinct transaction sites separate despite identical public proof
+inputs. Both model assignments satisfy their circuit relation and project
+to different valid semantic witnesses. This constructs neither Groth16
+acceptance nor a validator IO return. -/
+theorem modeled_sprout_sites_keep_designated_returns :
+    ∃ (circuit : CircuitModel) (left right : ProofCall)
+      (first : SproutExtractionReturn circuit left) (second : SproutExtractionReturn circuit right)
+      (a b : circuit.Assignment) (u v : Witness),
+      left.site ≠ right.site ∧ left.input = right.input ∧
+      first.assignment = a ∧ second.assignment = b ∧ a ≠ b ∧
+      circuit.Satisfies left.input first.assignment ∧ circuit.Satisfies right.input second.assignment ∧
+      circuit.witness first.assignment = some u ∧ circuit.witness second.assignment = some v ∧
+      u ≠ v ∧ Holds left.input.inputs u ∧ Holds right.input.inputs v := by
+  refine ⟨modeledCircuit, modeledCall 0, modeledCall 1, modeledReturn 0, modeledReturn 1,
+    false, true, modeledWitness false, modeledWitness true, ?_, rfl, rfl, rfl, ?_,
+    modeledSatisfies 0 false (modeledHolds false), modeledSatisfies 1 true (modeledHolds true),
+    rfl, rfl, ?_, modeledHolds false, modeledHolds true⟩
+  · intro same
+    exact Nat.zero_ne_one (congrArg SproutSource.Occurrence.txIndex same)
+  · intro same
+    cases same
+  · intro same
+    exact Nat.zero_ne_one (congrArg (fun w : Witness => (w.old 0).path.position.val) same)
+
+end SproutModel
+
+#print axioms conservation_on_local_replay
 #print axioms conservation_on_streamed_replay
+#print axioms modeled_sprout_sites_keep_designated_returns
 #print axioms repeated_action_data_rejects_swapped_returns
 
 end Downstream.ActiveSproutMonetary
