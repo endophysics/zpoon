@@ -843,34 +843,47 @@ theorem NominatedAt.identity {h i ticket winner sdk root} (nomination : Nominate
   simp only [Selection.replacement,List.length_map,List.length_drop,List.length_reverse]
   omega
 
-/-- Evidence from the actually reached private replay and the final seal,
-without assuming the host can run any future command. Returning publication
-alone does not supply these facts: its commitment bit must be true. -/
-structure CommittedReplayAt (i : Index) (winner : Selection.Tip) (result : Publication) : Prop where
+/-- An observed commitment ties the returned coordinates to the very book
+chosen by the reached replay and written before the actual final unlock. -/
+structure CommittedReplayAt (h : Handle) (i j : Index) (winner : Selection.Tip)
+    (budget : Option Nat) (result : Publication) (t : World) : Prop where
+  committed : result.committed = true
+  refusal : result.refusal = none
+  observation : result.installed = j.observation
+  rank : j.rank = winner.rank
+  progress : result.progress = (Selection.replacement i.book winner).length
+  report : ReportedAt i j (.publish (Selection.ticket i.book winner) budget) true result.progress result.delivery
+  released : ∃ after v, SelectedAt j after ∧ ReleasedAt h after v t
   greatest : Selection.Greatest i.book.tips i.book.limits i.book.current.active winner
-  replay : ∃ (ctx : AttemptContext) (spool : Attempts) (failed : IO.Ref Bool) (chosen : Selection.Result),
-    Returned (TypedSelection.runSealed i.provider ctx spool failed i.run (publicationCommand i winner))
-      (publishTransition (Selection.ticket i.book winner) chosen,true) ∧
-    Returned (chooseRetained i.provider (configured i.provider false false) (persistAttempt ctx spool failed)
-      (i.generation + (Selection.replacement i.book winner).length) i.book (Selection.ticket i.book winner)) chosen ∧
-    chosen.status = .published ∧ Selection.Matches chosen.book.current.active winner.path ∧
-    result.progress = chosen.progress ∧ chosen.progress = (Selection.replacement i.book winner).length ∧
-    ∃ base edges, Branch.rewind i.generation i.book.current.active (Selection.handles i.book winner) = .ok base ∧
-      Suffix base edges chosen.book.current.active ∧
-      edges.map Edge.source = (Selection.replacement i.book winner).map Candidate.source
+  matched : Selection.Matches j.book.current.active winner.path
+  book : j.book = { i.book with current := j.book.current }
+  replay : ∃ (ctx : AttemptContext) (spool : Attempts) (failed : IO.Ref Bool) (chosen : Selection.Result)
+      (entry picked sealed : World),
+    ctx.invocation = i.invocation ∧ chosen.status = .published ∧ chosen.book = j.book ∧
+    chosen.progress = result.progress ∧
+    chooseRetained i.provider (configured i.provider false false) (persistAttempt ctx spool failed)
+      (i.generation + SelectionProbe.publishAllowance i.book (Selection.ticket i.book winner) budget)
+      i.book (Selection.ticket i.book winner) entry = .ok chosen picked ∧
+    TypedSelection.runSealed i.provider ctx spool failed i.run (.publish (Selection.ticket i.book winner) budget)
+      entry = .ok (publishTransition (Selection.ticket i.book winner) chosen,true) sealed
+  fresh : ∃ base edges,
+    Branch.rewind i.generation i.book.current.active (Selection.handles i.book winner) = .ok base ∧
+    Suffix base edges j.book.current.active ∧
+    edges.map Edge.source = (Selection.replacement i.book winner).map Candidate.source
 
-/-- Invert a real committed return before making any separate adequacy
-assumption. The replay has the same nominated winner and ordered suffix.
-Neither sink delivery nor the `Except.ok` constructor is itself commitment. -/
-theorem install_committed_replay {memory sdk root h i s t ticket winner result}
+/-- Invert a real committed return for its actual allowance and final world.
+Only temporary reference readback is needed for a configured sink; no
+publisher adequacy, spool capacity or successful delivery is assumed. -/
+theorem install_committed_replay {memory sdk root h i s t ticket winner budget result}
     (current : LiveAt memory sdk root h i s) (nomination : NominatedAt h i ticket winner)
-    (actual : install h ticket none s = .ok (.ok result) t) (commit : result.committed = true) :
-    CommittedReplayAt i winner result := by
+    (reads : i.sink ≠ none → ActorReadAfterSet)
+    (actual : install h ticket budget s = .ok (.ok result) t) (commit : result.committed = true) :
+    ∃ j, CommittedReplayAt h i j winner budget result t := by
   obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
   let key := Selection.ticket i.book winner
-  let cmd := publicationCommand i winner
+  let cmd := SelectionProbe.Command.publish key budget
   unfold install at actual
-  obtain ⟨u,v,after,_,available,action⟩ := withLive_readback cell session actual
+  obtain ⟨u,v,after,_,available,action,released⟩ := withLive_released_readback cell session actual
   obtain ⟨w,keyAt,transfer⟩ := memory.sameKey (handleKey h) available
   have ptr : ((handleKey h).ptrEq ((historical% Ticket.key) ticket) : IO Bool) u = .ok true w := by
     rw [nomination.owner]; exact lifted keyAt
@@ -881,38 +894,80 @@ theorem install_committed_replay {memory sdk root h i s t ticket winner result}
   let answer := fun after selected (step : SelectionProbe.Transition) saved delivery =>
     Except.ok (ε := Error) ((historical% publicationResult) cmd after selected step saved delivery)
   change (historical% perform) live i.run cmd answer w = .ok (after,.ok result) v at action
-  obtain ⟨spool,failed,context,step,saved,selected,delivery,raw,callback⟩ :=
-    perform_success_readback (command := cmd) (answer := answer)
-      (memory.available_of transfer available) controller action
-  have returned : (historical% publicationResult) cmd after selected step saved delivery = result :=
+  have sink : i.sink = RawLive.sink live := congrArg Index.sink coordinates
+  have refLaw : RawLive.sink live ≠ none → ActorReadAfterSet := sink ▸ reads
+  obtain ⟨spool,failed,context,step,saved,selected,output,entry,sealed,inv,op,raw,selection,afterEq,callback⟩ :=
+    perform_finished_readback (command := cmd) (answer := answer)
+      (memory.available_of transfer available) controller refLaw action
+  have returned : (historical% publicationResult) cmd after selected step saved (outputDelivery output) = result :=
     Except.ok.inj callback
   have acknowledged : saved = true ∧ step.committed = true := by
     have both : (saved && step.committed) = true := (congrArg Publication.committed returned).trans commit
     simpa only [Bool.and_eq_true] using both
-  have progress : result.progress = step.progress := (congrArg Publication.progress returned).symm
+  obtain ⟨rfl,committed⟩ := acknowledged
   have provider : RawLive.provider live = i.provider := (congrArg Index.provider coordinates).symm
-  rw [provider,acknowledged.1] at raw
-  have rawStep := (sealSelected_readback raw).1
-  have greatest := (nomination.identity current.registry).2.2
-  have unique : ∀ a ∈ i.book.tips, a.rank = winner.rank → a = winner :=
-    fun a ha rank => current.registry.unique a ha winner greatest.1 rank
-  change Returned (TypedSelection.execute i.provider context spool failed i.run (.publish key none)) step at rawStep
-  rw [TypedSelection.execute_publish,publishAllowance_default unique nomination.chosen] at rawStep
-  obtain ⟨s₀,t₀,executed⟩ := rawStep
-  obtain ⟨chosen,v₀,replayed,tail⟩ := returned_bind executed
-  rw [pureIO] at tail
+  rw [provider] at raw
+  have trace := raw
+  unfold TypedSelection.runSealed sealSelected at trace
+  obtain ⟨privateStep,_,selectedStep,sealTail⟩ := returned_bind trace
+  have sameStep : privateStep = step := by
+    cases evidence : selectionEvidence i.run.book.current (some i.run) context.operation
+        (historicalOutcome context.invocation context.owner context.operation) privateStep with
+    | none =>
+      simp only [evidence] at sealTail
+      obtain ⟨_,_,_,done⟩ := returned_bind sealTail
+      exact (Prod.mk.inj (EST.Out.ok.inj done).1).1
+    | some row =>
+      simp only [evidence] at sealTail
+      obtain ⟨_,_,_,done⟩ := returned_bind sealTail
+      exact (Prod.mk.inj (EST.Out.ok.inj done).1).1
+  subst privateStep
+  change TypedSelection.execute i.provider context spool failed i.run (.publish key budget) entry = _
+    at selectedStep
+  rw [TypedSelection.execute_publish] at selectedStep
+  obtain ⟨chosen,pickedWorld,replayed,tail⟩ := returned_bind selectedStep
   have stepEq : publishTransition key chosen = step := (EST.Out.ok.inj tail).1
+  subst step
   have published : chosen.status = .published := by
-    have bit : (chosen.status == Selection.Status.published) = true := (congrArg SelectionProbe.Transition.committed stepEq).trans acknowledged.2
-    cases status : chosen.status <;> first | rfl | rw [status] at bit; cases bit
+    change (chosen.status == Selection.Status.published) = true at committed
+    cases status : chosen.status <;> first | rfl | rw [status] at committed; cases committed
   obtain ⟨tip,base,fresh,picked,_,matched,cut,suffix,sources,_,length⟩ :=
-    Selection.publishM_returned (observed := fun _ => True) (fun _ _ _ _ => trivial) ⟨s₀,v₀,replayed⟩ published
+    Selection.publishM_returned (observed := fun _ => True) (fun _ _ _ _ => trivial) ⟨entry,pickedWorld,replayed⟩ published
   have same := Except.ok.inj (picked.symm.trans nomination.chosen)
   subst tip
-  refine ⟨greatest,context,spool,failed,chosen,?_,⟨s₀,v₀,replayed⟩,published,matched,
-    ?_,length,base,fresh,cut,suffix,sources⟩
-  · rw [stepEq]; exact raw
-  · exact progress.trans (congrArg SelectionProbe.Transition.progress stepEq).symm
+  obtain ⟨failure,book⟩ := Selection.publishM_published_fields ⟨entry,pickedWorld,replayed⟩ published
+  let next : SelectionProbe.Session := ⟨chosen.book,none⟩
+  have selectedEq : next = selected := Option.some.inj selection
+  subst selected
+  let finished := finishCommand live cmd context (publishTransition key chosen) true output
+  have finishedAt : SelectedAt (indexOf finished next) finished :=
+    finishCoordinates (acknowledgedSelection rfl)
+  let j := indexOf after next
+  have selectedAt : SelectedAt j after := by
+    change SelectedAt (indexOf after next) after
+    rw [afterEq]
+    exact finishedAt
+  have progress : result.progress = chosen.progress := (congrArg Publication.progress returned).symm
+  have delivery : result.delivery = outputDelivery output := (congrArg Publication.delivery returned).symm
+  have observation : result.installed = j.observation := (congrArg Publication.installed returned).symm
+  have refusal : result.refusal = none := by
+    rw [← returned]
+    unfoldHistorical publicationResult
+    simp [cmd,publishTransition,published,failure]
+  have rank : j.rank = winner.rank := by
+    simp [j,indexOf,afterEq,finishCommand,RawLive.rank,RawLive.mk,selectedInstall,publishTransition,key,
+      Selection.ticket,published,show (Selection.Status.published == Selection.Status.published) = true by rfl]
+  have invocation : context.invocation = i.invocation := inv.trans (congrArg Index.invocation coordinates).symm
+  have report : ReportedAt i j cmd true result.progress result.delivery := by
+    change ReportedAt i (indexOf after next) cmd true result.progress result.delivery
+    rw [afterEq,progress,delivery]
+    have stepProgress : (publishTransition key chosen).progress = chosen.progress := rfl
+    simpa only [Bool.true_and, committed, stepProgress] using
+      finishReported ⟨coordinates,session,controller⟩ finishedAt op invocation
+  exact ⟨j,commit,refusal,observation,rank,progress.trans length,report,⟨after,v,selectedAt,released⟩,
+    (nomination.identity current.registry).2.2,matched,book,
+    ⟨context,spool,failed,chosen,entry,pickedWorld,sealed,invocation,published,rfl,progress.symm,replayed,raw⟩,
+    base,fresh,cut,suffix,sources⟩
 
 /-- With the existing physical adequacy premises, any actual return
 identifies the exact installed index, including on incomplete delivery. -/

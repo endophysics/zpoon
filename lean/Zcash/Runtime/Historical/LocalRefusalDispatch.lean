@@ -15,6 +15,7 @@ namespace Zcash.Runtime.Historical.BranchProbe
 
 open WorkerReplay WorkerPreparation WorkerAuthorization WorkerAttempt
 open Zcash.Chain.Historical.Branch Zcash.Validation.Historical
+open Zcash.Primitives.Historical (Receipt)
 
 private theorem bindIO (act : IO α) (next : α → IO β) (s : World) :
     (act >>= next) s = EST.bind act next s := rfl
@@ -169,6 +170,110 @@ theorem configured_signature_error {p b scope receipts reason world replay mode 
   simp only [withSelectedState, hasConfig, ↓reduceIte, withState, enabled, Bool.not_true, Bool.false_eq_true,
     withSproutGroth16, proofOwner, transportBind, ExceptT.run, ExceptT.mk, EST.bind, EST.pure, ExceptT.bindCont,
     checkEra, built, proved, Except.mapError, Function.comp_apply, pureIO, stopped]
+  rfl
+
+/-- Only the next-job reference read is needed to reach allocator exhaustion.
+The allocator attempts retirement but deliberately swallows retirement errors. -/
+def TreeExhausted (tree : NoteTree.Backend) (s : World) : Prop :=
+  ∃ job t, NoteTree.Wire.jobBound ≤ job ∧ (tree.nextJob.get : IO Nat) s = .ok job t
+
+theorem TreeExhausted.allocate {tree s} (full : TreeExhausted tree s) :
+    ∃ t, tree.allocateJob s = .ok (.error .requestLimit) t := by
+  obtain ⟨job,u,bound,read⟩ := full
+  unfold NoteTree.Backend.allocateJob
+  simp only [bindIO, EST.bind, read, bound, ↓reduceIte]
+  let refused : Except NoteTreeStaged.Error Nat := .error .requestLimit
+  change ∃ t, EST.bind (EST.tryCatch tree.stop (fun _ => pure ()))
+    (fun _ => pure refused) u = .ok refused t
+  cases stopped : tree.stop u with
+  | ok _ t => exact ⟨t,by simp only [EST.bind, EST.tryCatch, stopped]; rfl⟩
+  | error _ t => exact ⟨t,by simp only [EST.bind, EST.tryCatch, stopped]; rfl⟩
+
+/-- The ordered native job reference operations, up to the exact failed gate.
+Unlike the healthy paired allocation, the first reservation is not undone
+when the second allocator is exhausted or the identifiers disagree. -/
+inductive TreeJobStop (p : Providers) (s : World) : Failure → Prop where
+  | noteExhausted : TreeExhausted p.note s → TreeJobStop p s .resource
+  | saplingExhausted {job u} :
+      TreeAllocation p.note s job u → TreeExhausted p.sapling u → TreeJobStop p s .resource
+  | mismatch {note sapling u v} :
+      TreeAllocation p.note s note u → TreeAllocation p.sapling u sapling v →
+      note ≠ sapling → TreeJobStop p s .provider
+
+private theorem authorizeCore_tree_stop {p job blake scope proof signed s f}
+    (normalized : signedRows p scope proof = .ok signed) (stop : TreeJobStop p s f) :
+    ∃ t, (authorizeCore p job blake scope proof).run s = .ok (.error f) t := by
+  obtain ⟨bound,rows,_⟩ := signatureRows_at normalized
+  cases stop with
+  | noteExhausted full =>
+    obtain ⟨t,ran⟩ := full.allocate
+    have denied := liftIO_at ran
+    change (liftM p.note.allocateJob : Transport _) s = _ at denied
+    refine ⟨t,?_⟩
+    unfold authorizeCore
+    simp only [WorkerAuthorization.transport_bind_raw, ExceptT.bindCont, ExceptT.run, ExceptT.mk,
+      EST.bind, io_pure, rows, denied]
+    rfl
+  | saplingExhausted note full =>
+    obtain ⟨t,ran⟩ := full.allocate
+    have issued := liftIO_at note.allocate
+    have denied := liftIO_at ran
+    change (liftM p.note.allocateJob : Transport _) s = _ at issued
+    change (liftM p.sapling.allocateJob : Transport _) _ = _ at denied
+    refine ⟨t,?_⟩
+    unfold authorizeCore
+    simp only [WorkerAuthorization.transport_bind_raw, ExceptT.bindCont, ExceptT.run, ExceptT.mk,
+      EST.bind, io_pure, rows, issued, denied]
+    rfl
+  | @mismatch _ _ _ v note sapling different =>
+    have mismatch := beq_eq_false_iff_ne.mpr different
+    have first := liftIO_at note.allocate
+    have second := liftIO_at sapling.allocate
+    change (liftM p.note.allocateJob : Transport _) s = _ at first
+    change (liftM p.sapling.allocateJob : Transport _) _ = _ at second
+    refine ⟨v,?_⟩
+    unfold authorizeCore
+    simp only [WorkerAuthorization.transport_bind_raw, ExceptT.bindCont, ExceptT.run, ExceptT.mk,
+      EST.bind, io_pure, rows, first, second, mismatch,
+      Bool.false_eq_true, ↓reduceIte]
+    rfl
+
+/-- After state production and the original proof/signature schedule, the
+real selected authorizer stops at the job gate, before capture, materialization,
+or finishing. The only effectful premises are issuance and the tree cells. -/
+theorem configured_tree_stop {p b scope receipts proof signed s f}
+    (issued : Returned (backend p) b)
+    (configuredAt : p.config.isNone = false) (enabled : p.state.enabled = true)
+    (era : p.checkEra scope = .ok ())
+    (produced : ∃ plan, (LocalState.Plan.mk p.state p.receiptMode scope).produce = .ok plan)
+    (proofs : proofRows p scope receipts = .ok proof)
+    (signatures : signedRows p scope proof = .ok signed)
+    (stop : TreeJobStop p s f) :
+    ∃ t, ((configured p false false b).authorize scope receipts).run s = .ok (.error f) t := by
+  obtain ⟨plan,built⟩ := produced
+  obtain ⟨base,rfl,core⟩ := backend_core issued
+  obtain ⟨t,stopped⟩ := authorizeCore_tree_stop (job := base.job) (blake := base.blake) signatures stop
+  have terminal : (base.authorize scope proof).run s = .ok (.error f) t := by
+    rw [core]
+    change EST.bind (authorizeCore p base.job base.blake scope proof).run _ s = _
+    simp only [EST.bind, stopped]
+    rfl
+  have throughProofs : (withSproutGroth16 p base).authorize scope receipts s = .ok (.error f) t := by
+    change base.authorize scope proof s = _ at terminal
+    cases selected : p.proofRoute.enabled
+    · have eq : receipts = proof := by simpa [proofRows, selected] using proofs
+      simpa only [withSproutGroth16, selected, Bool.not_false, ↓reduceIte, eq] using terminal
+    · unfold proofRows at proofs
+      simp only [selected, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at proofs
+      simp only [withSproutGroth16, selected, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+        transportBind, ExceptT.run, ExceptT.mk, EST.bind, io_pure, ExceptT.bindCont, proofs, terminal]
+      rfl
+  refine ⟨t,?_⟩
+  rw [configuredCall]
+  change (withSelectedState p (withSproutGroth16 p base)).authorize scope receipts s = _
+  simp only [withSelectedState, configuredAt, ↓reduceIte, withState, enabled, Bool.not_true,
+    Bool.false_eq_true, transportBind, ExceptT.run, ExceptT.mk, EST.bind, io_pure, ExceptT.bindCont,
+    era, built, Except.mapError, throughProofs]
   rfl
 
 open Zcash.Chain.Historical.Selection WorkerPublication in

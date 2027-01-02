@@ -6,6 +6,7 @@ import Zcash.Runtime.Historical.LocalHistoryGenesis
 import Zcash.Runtime.Historical.LocalHistoryRetained
 import Zcash.Runtime.Historical.WorkerExperimentalReservation
 import Zcash.Runtime.Historical.RedJubjub.LocalCompleteness
+import Zcash.Runtime.Historical.BranchBudget
 
 namespace Zcash.Validator.Historical.Proofs
 
@@ -440,12 +441,12 @@ end Openings
 
 /-- `install` consumes the still-live nomination, revalidates the
 source-measured suffix and publishes the very book used for continuation.
-The readiness assumptions concern the real reached world and mandatory
-spool, rather than a successful prior private or public installation. -/
-theorem install_with_allowance {memory sdk root h i s ticket winner} {budget : Option Nat}
+An explicit allowance may include arbitrary surplus over the measured suffix.
+Readiness concerns the reached world and mandatory spool, not a prior success. -/
+theorem install_sufficient_allowance {memory sdk root h i s ticket winner} {budget : Option Nat}
     (current : LiveAt memory sdk root h i s)
     (nomination : NominatedAt h i ticket winner)
-    (sized : budget = none ∨ budget = some ticket.required)
+    (sized : ticket.required ≤ budget.getD ticket.required)
     (host : PublishHost memory s sdk root h i winner current.registry nomination.chosen)
     (finalize : Finalize memory s h i (publicationCommand i winner)) :
     At (install h ticket budget) s (fun out t => ∃ result j,
@@ -548,17 +549,21 @@ theorem install_with_allowance {memory sdk root h i s ticket winner} {budget : O
         exact current.registry.tips tip mem
       refine ⟨(step,true),w,?_,output,service,next,rfl,j,result,?_,coords,
         sameProvider.symm ▸ current.selection,inventory,?_,rfl,rfl⟩
-      · have fitsBudget : SelectionProbe.publishAllowance i.run.book key budget =
-            SelectionProbe.publishAllowance i.run.book key none := by
-          rcases sized with rfl | rfl
-          · rfl
-          · exact nomination.suffix.trans (publishAllowance_default (book := i.book) unique picked).symm
-        have same : TypedSelection.runSealed live.provider ctx spool failed i.run cmd =
-            TypedSelection.runSealed i.provider ctx spool failed i.run (publicationCommand i winner) := by
-          rw [← provider]
-          simp only [TypedSelection.runSealed, TypedSelection.execute, SelectionProbe.perform, cmd, fitsBudget]
-          rfl
-        rw [same]
+      · have execute : TypedSelection.execute i.provider ctx spool failed i.run cmd =
+            TypedSelection.execute i.provider ctx spool failed i.run (publicationCommand i winner) := by
+          change TypedSelection.execute i.provider ctx spool failed i.run (.publish key budget) =
+            TypedSelection.execute i.provider ctx spool failed i.run (.publish key none)
+          rw [TypedSelection.execute_publish, TypedSelection.execute_publish,
+            publishAllowance_default (book := i.book) unique picked]
+          cases budget with
+          | none => rw [publishAllowance_default (book := i.book) unique picked]
+          | some budget =>
+            rw [SelectionProbe.publishAllowance, chooseRetained_budget_eq picked
+              (nomination.suffix ▸ sized)]
+        change TypedSelection.runSealed live.provider ctx spool failed i.run cmd t = _
+        rw [← provider]
+        unfold TypedSelection.runSealed at sealed ⊢
+        rw [execute]
         exact sealed
       · unfoldHistorical publicationResult
         simp only [cmd,result,step,publishTransition,Bool.not_true,
@@ -575,6 +580,19 @@ theorem install_with_allowance {memory sdk root h i s ticket winner} {budget : O
   · rintro _ _ ⟨_,_,cert⟩
     exact cert
 
+/-- Default or explicitly measured allowance. -/
+theorem install_with_allowance {memory sdk root h i s ticket winner} {budget : Option Nat}
+    (current : LiveAt memory sdk root h i s)
+    (nomination : NominatedAt h i ticket winner)
+    (sized : budget = none ∨ budget = some ticket.required)
+    (host : PublishHost memory s sdk root h i winner current.registry nomination.chosen)
+    (finalize : Finalize memory s h i (publicationCommand i winner)) :
+    At (install h ticket budget) s (fun out t => ∃ result j,
+      out = .ok result ∧ LiveAt memory sdk root h j t ∧ InstalledAt i j winner result ∧
+      j.book.tips = i.book.tips ∧ j.book.notices = i.book.notices) := by
+  apply install_sufficient_allowance current nomination _ host finalize
+  rcases sized with rfl | rfl <;> exact Nat.le_refl _
+
 /-- Default allowance derives the measured suffix length from the retained winner. -/
 theorem install_complete {memory sdk root h i s ticket winner}
     (current : LiveAt memory sdk root h i s)
@@ -584,7 +602,7 @@ theorem install_complete {memory sdk root h i s ticket winner}
     At (install h ticket) s (fun out t => ∃ result j,
       out = .ok result ∧ LiveAt memory sdk root h j t ∧ InstalledAt i j winner result ∧
       j.book.tips = i.book.tips ∧ j.book.notices = i.book.notices) :=
-  install_with_allowance current nomination (.inl rfl) host finalize
+  install_sufficient_allowance current nomination (Nat.le_refl _) host finalize
 
 open Zcash.Primitives JoinSplitPlan
 

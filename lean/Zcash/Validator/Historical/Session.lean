@@ -1,3 +1,4 @@
+import Zcash.Validator.Historical.DecisionDomainReadback
 import Zcash.Validator.Historical.SessionGuards
 import Zcash.Validator.Historical.Capacity
 import Zcash.Validator.Historical.Coordinates
@@ -100,8 +101,20 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       Supply memory sdk s (.live root h i) (install h ticket (some ticket.required))
         (fun out next _ => ∃ result j, out = .ok result ∧ next = .live root h j ∧
           InstalledAt i j winner result ∧ j.book.tips = i.book.tips ∧ j.book.notices = i.book.notices)
+  | install_sufficient_allowance {root h i ticket winner budget}
+      (nomination : NominatedAt h i ticket winner)
+      (adequate : ticket.required ≤ budget)
+      (host : ∀ registry : Registry sdk root i,
+          PublishHost memory s sdk root h i winner registry nomination.chosen)
+      (finalize : Finalize memory s h i (publicationCommand i winner)) :
+      Supply memory sdk s (.live root h i) (install h ticket (some budget))
+        (fun out next _ => ∃ result j, out = .ok result ∧ next = .live root h j ∧
+          InstalledAt i j winner result ∧ j.book.tips = i.book.tips ∧ j.book.notices = i.book.notices)
   | observe_transferred {owner h} (spent : HandleSpent memory h s) (frame : HandleFrame memory h s) :
       Supply memory sdk s owner (observe h)
+        (fun out next t => out = .error .closed ∧ next = owner ∧ HandleSpent memory h t)
+  | current_transferred {owner h} (spent : HandleSpent memory h s) (frame : HandleFrame memory h s) :
+      Supply memory sdk s owner (current h)
         (fun out next t => out = .error .closed ∧ next = owner ∧ HandleSpent memory h t)
   | openCut_transferred {owner cut} (spent : CutSpent memory cut s) (frame : CutFrame memory cut s) :
       Supply memory sdk s owner (openCut cut)
@@ -229,6 +242,72 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       Supply memory sdk s (.live root h i) (validate h x budget)
         (fun out next _ => ∃ r j,
           out = .ok r ∧ next = .live root h j ∧ BudgetValidatedAt sdk h i j x path child budget r)
+  | validate_tree_job_stop_budget {root h i x path scope budget f}
+      (received : ReceivedAt h i x path)
+      (positive : 0 < budget) (prior : LocalSource.TreeJobPrefix sdk i.provider path.state x.source scope)
+      (host : TreeJobRefusalHost memory s h i x path budget f)
+      (finalize : Finalize memory s h i (checkWith x budget)) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => ∃ j, (f = .resource ∨ f = .provider) ∧ out = .error (checkError budget f) ∧
+          next = .live root h j ∧ RefusedAt i j x budget f)
+  | validate_unsupported_deployment {root h i x path budget}
+      (received : ReceivedAt h i x path)
+      (positive : 0 < budget) (unsupported : i.provider.rejectsNextEra path.state = true)
+      (storage : GuardRefusalStorage memory s h i x path budget .signatureDeployment)
+      (finalize : Finalize memory s h i (checkWith x budget)) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => ∃ j, out = .error (.unsupported .deployment "historical signature deployment") ∧
+          next = .live root h j ∧ RefusedAt i j x budget .signatureDeployment)
+  | validate_reached_header_budget {root h i x path f budget}
+      (received : ReceivedAt h i x path) (positive : 0 < budget)
+      (source : ReachedHeader sdk path.state x.source f)
+      (host : RefusalHost memory s h i x path f budget)
+      (finalize : Finalize memory s h i (checkWith x budget)) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => ∃ j, out = .error (checkError budget f) ∧
+          next = .live root h j ∧ RefusedAt i j x budget f)
+  | validate_refused_source_budget {root h i x path f budget}
+      (received : ReceivedAt h i x path) (positive : 0 < budget)
+      (source : RefusedSource sdk i.provider path.state x.source f)
+      (host : RefusedSource.Support memory s h i x path sdk f budget)
+      (finalize : Finalize memory s h i (checkWith x budget)) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => ∃ j, out = .error (.rejected f) ∧ next = .live root h j ∧ RefusedAt i j x budget f)
+  | validate_joinsplit_proof_budget {root h i x path budget}
+      (received : ReceivedAt h i x path) (positive : 0 < budget)
+      (source : JoinSplitProofSource sdk i.provider path.state x.source)
+      (host : JoinSplitRejectionHost memory s h i x path budget)
+      (finalize : Finalize memory s h i (checkWith x budget)) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => ∃ j f, out = .error (.rejected f) ∧
+          ApplicableRejection sdk i.provider path.state x.source f ∧
+          next = .live root h j ∧ RefusedAt i j x budget f)
+  | validate_no_allowed_budget {root h i x path era commitments budget}
+      (received : ReceivedAt h i x path) (positive : 0 < budget)
+      (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
+      (tail : LocalSource.SigopsDecisionSupply sdk i.provider path.state x.source)
+      (host : BudgetDecisionRefusalHost memory s h i x path budget)
+      (finalize : Finalize memory s h i (checkWith x budget))
+      (no : ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => ∃ j f, out = .error (.rejected f) ∧ DecisionRejection path.state x.source commitments f ∧
+          next = .live root h j ∧ RefusedAt i j x budget f)
+  | validate_tree_job_spool_denied {root h i x path scope budget f stage}
+      (received : ReceivedAt h i x path)
+      (positive : 0 < budget) (prior : LocalSource.TreeJobPrefix sdk i.provider path.state x.source scope)
+      (host : TreeJobDenialHost memory s h i x path budget f stage)
+      (finalize : Finalize memory s h i (checkWith x budget)) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
+          next = .live root h j ∧ BudgetWithheldAt i j x path budget stage (.error f))
+  | validate_unsupported_deployment_spool_denied {root h i x path budget stage}
+      (received : ReceivedAt h i x path)
+      (positive : 0 < budget) (unsupported : i.provider.rejectsNextEra path.state = true)
+      (host : DeploymentDenialHost memory s h i x path budget stage)
+      (finalize : Finalize memory s h i (checkWith x budget)) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
+          next = .live root h j ∧ BudgetWithheldAt i j x path budget stage (.error .signatureDeployment))
   | validate_zero_budget_spool_denied {root h i x path stage}
       (received : ReceivedAt h i x path)
       (host : ZeroCheckDenialHost memory s h i x path stage)
@@ -274,6 +353,20 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
         (fun out next _ => ∃ j f, out = .error (.operational .spool "mandatory spool") ∧
           next = .live root h j ∧ DecisionRejection path.state x.source commitments f ∧
           BudgetWithheldAt i j x path budget stage (.error f))
+  | validate_decision_partition {root h i x path era commitments}
+      (received : ReceivedAt h i x path)
+      (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
+      (parent : ParentRead path.state x.source)
+      (host : DecisionDispatchHost memory s h i x path)
+      (positive : ∀ child (source : LocalSource.Allowed sdk path.state x.source child),
+        CheckHost memory s sdk h i x path child source)
+      (finalize : Finalize memory s h i (checkCommand x)) :
+      Supply memory sdk s (.live root h i) (validate h x)
+        (fun out next t => ∃ j, next = .live root h j ∧
+          ((∃ child r, out = .ok r ∧ ValidatedAt memory sdk root h i j x path child r t) ∨
+           (¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) ∧
+             ∃ f, out = .error (checkError 1 f) ∧ RefusedAt i j x 1 f ∧
+               ReachedDecisionFailure sdk i.provider path.state x.source commitments f))
   | validate_complete {root h i x path child}
       (received : ReceivedAt h i x path)
       (source : Valid sdk path.state x.source child)
@@ -643,8 +736,17 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
       (host (LiveAt.registry owned)) finalize).weaken ?_
     rintro _ _ ⟨result,j,ret,cert,info⟩
     exact ⟨.live root h j,⟨result,j,ret,rfl,info⟩,cert⟩
+  | @install_sufficient_allowance root h i ticket winner budget nomination adequate host finalize =>
+    refine (Proofs.install_sufficient_allowance (budget := some budget) owned nomination adequate
+      (host (LiveAt.registry owned)) finalize).weaken ?_
+    rintro _ _ ⟨result,j,ret,cert,info⟩
+    exact ⟨.live root h j,⟨result,j,ret,rfl,info⟩,cert⟩
   | observe_transferred spent frame =>
     refine (Proofs.observe_transferred spent frame).weaken ?_
+    rintro _ _ ⟨ret,same⟩
+    exact ⟨_,⟨ret,rfl,memory.cell_of same spent⟩,Owns.frame owned same⟩
+  | current_transferred spent frame =>
+    refine (Proofs.current_transferred spent frame).weaken ?_
     rintro _ _ ⟨ret,same⟩
     exact ⟨_,⟨ret,rfl,memory.cell_of same spent⟩,Owns.frame owned same⟩
   | openCut_transferred spent frame =>
@@ -711,6 +813,40 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     refine (Proofs.validate_positive_budget owned received positive source host finalize).weaken ?_
     rintro _ _ ⟨r,j,ret,cert,info⟩
     exact ⟨.live root h j,⟨r,j,ret,rfl,info⟩,cert⟩
+  | @validate_tree_job_stop_budget root h i x path scope budget f received positive prior host finalize =>
+    refine (Proofs.validate_tree_job_stop owned received positive prior host finalize).weaken ?_
+    rintro _ _ ⟨j,kind,ret,cert,info⟩
+    exact ⟨.live root h j,⟨j,kind,ret,rfl,info⟩,cert⟩
+  | @validate_unsupported_deployment root h i x path budget received positive unsupported storage finalize =>
+    refine (Proofs.validate_unsupported_deployment owned received positive unsupported storage finalize).weaken ?_
+    rintro _ _ ⟨j,ret,cert,info⟩
+    exact ⟨.live root h j,⟨j,ret,rfl,info⟩,cert⟩
+  | @validate_reached_header_budget root h i x path f budget received positive source host finalize =>
+    refine (Proofs.validate_reached_header owned received source host finalize positive).weaken ?_
+    rintro _ _ ⟨j,ret,cert,info⟩
+    exact ⟨.live root h j,⟨j,ret,rfl,info⟩,cert⟩
+  | @validate_refused_source_budget root h i x path f budget received positive source host finalize =>
+    refine (Proofs.validate_refused_source owned received source host finalize positive).weaken ?_
+    rintro _ _ ⟨j,ret,cert,info⟩
+    exact ⟨.live root h j,⟨j,ret,rfl,info⟩,cert⟩
+  | @validate_joinsplit_proof_budget root h i x path budget received positive source host finalize =>
+    obtain ⟨selected,scope,reached,action,state,failed⟩ := source
+    refine (Proofs.validate_joinsplit_proof owned received selected reached action state failed host finalize positive).weaken ?_
+    rintro _ _ ⟨j,call,detail,ret,original,matching,cert,info⟩
+    exact ⟨.live root h j,⟨j,_,ret,.inr ⟨selected,scope,reached,action,state,call,detail,original,matching,rfl⟩,
+      rfl,info⟩,cert⟩
+  | @validate_no_allowed_budget root h i x path era commitments budget received positive domain tail host finalize no =>
+    refine (Proofs.validate_no_allowed_budget owned received positive domain tail host finalize no).weaken ?_
+    rintro _ _ ⟨j,f,ret,cause,cert,info⟩
+    exact ⟨.live root h j,⟨j,f,ret,cause,rfl,info⟩,cert⟩
+  | @validate_tree_job_spool_denied root h i x path scope budget f stage received positive prior host finalize =>
+    refine (Proofs.validate_tree_job_spool_denied owned received positive prior host finalize).weaken ?_
+    rintro _ _ ⟨j,ret,cert,info⟩
+    exact ⟨.live root h j,⟨j,ret,rfl,info⟩,cert⟩
+  | @validate_unsupported_deployment_spool_denied root h i x path budget stage received positive unsupported host finalize =>
+    refine (Proofs.validate_unsupported_deployment_spool_denied owned received positive unsupported host finalize).weaken ?_
+    rintro _ _ ⟨j,ret,cert,info⟩
+    exact ⟨.live root h j,⟨j,ret,rfl,info⟩,cert⟩
   | @validate_zero_budget_spool_denied root h i x path stage received host finalize =>
     refine (Proofs.validate_zero_budget_spool_denied owned received host finalize).weaken ?_
     rintro _ _ ⟨j,ret,cert,info⟩
@@ -731,6 +867,12 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     refine (Proofs.validate_no_allowed_spool_denied owned received positive domain tail host finalize no).weaken ?_
     rintro _ _ ⟨j,f,ret,cert,info⟩
     exact ⟨.live root h j,⟨j,f,ret,rfl,info⟩,cert⟩
+  | @validate_decision_partition root h i x path era commitments received domain parent host positive finalize =>
+    refine (Proofs.validate_decision_partition owned received domain parent host positive finalize).weaken ?_
+    rintro out t (⟨child,r,j,ret,checked⟩ | ⟨no,j,f,ret,live,refusal,reached⟩)
+    · have ⟨_,_,_,_,_,_,_,cert,_⟩ := checked
+      exact ⟨.live root h j,⟨j,rfl,.inl ⟨child,r,ret,checked⟩⟩,cert⟩
+    · exact ⟨.live root h j,⟨j,rfl,.inr ⟨no,f,ret,refusal,reached⟩⟩,live⟩
   | @validate_complete root h i x path child received source host finalize =>
     refine (Proofs.validate_complete_coordinates owned received source host finalize).weaken ?_
     rintro _ _ ⟨retained,j,p0,validated,rank⟩
@@ -982,5 +1124,198 @@ theorem oversized_trace (memory : Memory) (sdk : Deployment) (cfg : Config) (raw
       (.error (.malformed .caller "genesis bytes")) .start s := by
   obtain ⟨_,_,ran,rfl,rfl⟩ := Proofs.openGenesis_oversize cfg raw s large
   exact .step trivial (.openGenesis_oversize cfg raw large) ran ⟨rfl,rfl,rfl⟩ (.done trivial)
+
+/-- A live or cut owner can be used in a disjoint spent frame. Startup has
+no prior capabilities; closed owners are accessed through `SpentProbe`. -/
+inductive WorkingOwner : Owner → SpentInventory → Prop where
+  | live {root h i inventory} : WorkingOwner (.live root h i) inventory
+  | cut {root c i inventory} : WorkingOwner (.cut root c i) inventory
+  | start : WorkingOwner .start []
+
+private theorem WorkingOwner.enter {memory sdk inventory owner s} {laws : memory.FrameLaws}
+    (working : WorkingOwner owner inventory) (owned : Owns memory sdk owner s)
+    (framed : inventory.Holds memory s) : Owns (inventory.scope memory laws) sdk owner s := by
+  cases working with
+  | start => trivial
+  | live => exact LiveAt.inInventory owned framed
+  | cut => exact CutAt.inInventory owned framed
+
+private theorem WorkingOwner.initialInventory {owner inventory}
+    (working : WorkingOwner owner inventory) (start : owner = .start) : inventory = [] := by
+  cases start
+  cases working
+  rfl
+
+private theorem Owns.exitInventory {memory sdk inventory owner s} {laws : memory.FrameLaws}
+    (owned : Owns (SpentInventory.scope inventory memory laws) sdk owner s)
+    (initial : owner = .start → inventory = []) : Owns memory sdk owner s ∧ inventory.Holds memory s := by
+  cases owner with
+  | start =>
+    have empty := initial rfl
+    subst inventory
+    exact ⟨trivial,SpentInventory.Holds.empty⟩
+  | live => exact LiveAt.outInventory owned
+  | cut => exact CutAt.outInventory owned
+  | closed => exact ⟨owned.1,owned.2.1⟩
+  | disposed => exact ⟨owned.1,owned.2.1⟩
+
+private theorem Supply.start_of_start_result {memory sdk owner s α} {command : IO (Except Error α)}
+    {effect out t} (supply : Supply memory sdk s owner command effect)
+    (result : effect out .start t) : owner = .start := by
+  cases supply with
+  | observe_transferred | current_transferred | openCut_transferred => exact result.2.1.symm
+  | _ => first | rfl | simp at result
+
+private theorem Supply.retired_handle {memory sdk root h i nextRoot cut j s α} {command : IO (Except Error α)}
+    {effect out t} (supply : Supply memory sdk s (.live root h i) command effect)
+    (result : effect out (.cut nextRoot cut j) t) : HandleSpent memory h t := by
+  cases supply with
+  | checkpoint_complete =>
+    obtain ⟨_,_,_,_,_,_,_,spent,_,_⟩ := result
+    exact spent
+  | _ => simp at result
+
+private theorem Supply.retired_cut {memory sdk root cut i nextRoot h j s α} {command : IO (Except Error α)}
+    {effect out t} (supply : Supply memory sdk s (.cut root cut i) command effect)
+    (result : effect out (.live nextRoot h j) t) : CutSpent memory cut t := by
+  cases supply with
+  | openCut_complete => exact result.choose_spec.2.2.1
+  | _ => simp at result
+
+/-- Only capability-consuming commands extend the inventory; ordinary
+commands and rejected probes leave it unchanged. -/
+def retirement (inventory : SpentInventory) : Owner → Owner → SpentInventory
+  | .live _ h _, .cut .. | .live _ h _, .closed .. => .handle h :: inventory
+  | .cut _ c _, .live .. | .cut _ c _, .disposed .. => .cut c :: inventory
+  | _, _ => inventory
+
+private theorem retirement.extends (inventory : SpentInventory) (owner next : Owner) :
+    List.Sublist inventory (retirement inventory owner next) := by
+  cases owner <;> cases next <;>
+    first | exact List.Sublist.refl _ | exact .cons _ (List.Sublist.refl _)
+
+private theorem Supply.retirement_holds {memory sdk inventory owner next s α} {command : IO (Except Error α)}
+    {laws : memory.FrameLaws} {effect out t}
+    (supply : Supply (SpentInventory.scope inventory memory laws) sdk s owner command effect)
+    (result : effect out next t) (owned : Owns (inventory.scope memory laws) sdk next t)
+    (framed : inventory.Holds memory t) : (retirement inventory owner next).Holds memory t := by
+  cases owner <;> cases next
+  all_goals try exact framed
+  · exact framed.pushHandle (supply.retired_handle result).1
+  · cases supply with
+    | close_live =>
+      obtain ⟨_,_,same⟩ := result
+      cases same
+      exact framed.pushHandle owned.1
+    | _ => simp at result
+  · exact framed.pushCut (supply.retired_cut result).1
+  · cases supply with
+    | close_cut =>
+      obtain ⟨_,_,same⟩ := result
+      cases same
+      exact framed.pushCut owned.1
+    | _ => simp at result
+
+abbrev FramedEffect (α : Type) := Except Error α → Owner → SpentInventory → World → Prop
+
+/-- Supply for a working owner is the existing command supply instantiated
+in the scoped store. A spent probe exercises an inventory entry without
+substituting that entry for the current owner. -/
+inductive FramedSupply (memory : Memory) (sdk : Deployment) (laws : memory.FrameLaws)
+    (inventory : SpentInventory) (s : World) :
+    Owner → {α : Type} → IO (Except Error α) → FramedEffect α → Prop where
+  | command {owner α} {act : IO (Except Error α)} {effect}
+      (working : WorkingOwner owner inventory)
+      (supply : Supply (inventory.scope memory laws) sdk s owner act effect) :
+      FramedSupply memory sdk laws inventory s owner act
+        (fun out next after t => effect out next t ∧ after = retirement inventory owner next)
+  | probe {owner capability α} {act : IO (Except Error α)} {answer}
+      (member : capability ∈ inventory) (probe : SpentProbe capability act answer) :
+      FramedSupply memory sdk laws inventory s owner act
+        (fun out next after _ => out = answer ∧ next = owner ∧ after = inventory)
+
+theorem FramedSupply.run {memory sdk laws owner inventory s α} {act : IO (Except Error α)} {effect}
+    (supply : FramedSupply memory sdk laws inventory s owner act effect)
+    (owned : Owns memory sdk owner s) (framed : inventory.Holds memory s) :
+    At act s (fun out t => ∃ next after,
+      effect out next after t ∧ Owns memory sdk next t ∧ after.Holds memory t ∧ List.Sublist inventory after) := by
+  cases supply with
+  | command working supply =>
+    refine (supply.run (working.enter owned framed)).weaken ?_
+    rintro out t ⟨next,result,localOwned⟩
+    have initial : next = .start → inventory = [] := by
+      intro same
+      subst next
+      exact working.initialInventory (supply.start_of_start_result result)
+    obtain ⟨baseOwned,kept⟩ := localOwned.exitInventory initial
+    exact ⟨next,retirement inventory owner next,⟨result,rfl⟩,baseOwned,
+      supply.retirement_holds result localOwned kept,retirement.extends inventory owner next⟩
+  | probe member probe =>
+    refine (probe.run laws framed member).weaken ?_
+    rintro _ _ ⟨closed,same⟩
+    exact ⟨owner,inventory,⟨closed,rfl,rfl⟩,owned.frame same,framed.frame same,List.Sublist.refl _⟩
+
+/-- The suffix receives both certificates at the actual command return.
+The ledger never discards an entry and may grow across either transfer. -/
+inductive FramedReady (memory : Memory) (sdk : Deployment) (laws : memory.FrameLaws) {β : Type}
+    (post : β → Owner → SpentInventory → World → Prop) :
+    Owner → SpentInventory → World → IO β → Prop where
+  | done {owner inventory s a} (finish : post a owner inventory s) :
+      FramedReady memory sdk laws post owner inventory s (pure a)
+  | step {owner inventory s α} {act : IO (Except Error α)} {effect} {k : Except Error α → IO β}
+      (supply : FramedSupply memory sdk laws inventory s owner act effect)
+      (suffix : ∀ out next after t, act s = .ok out t → effect out next after t →
+        Owns memory sdk next t → after.Holds memory t → FramedReady memory sdk laws post next after t (k out)) :
+      FramedReady memory sdk laws post owner inventory s (act >>= k)
+
+/-- Each step records the exact return, the continuing owner, and both
+the old and the new inventory. -/
+inductive FramedTrace (memory : Memory) (sdk : Deployment) (laws : memory.FrameLaws) {β : Type} :
+    Owner → SpentInventory → World → IO β → β → Owner → SpentInventory → World → Prop where
+  | done {owner inventory s a} (owned : Owns memory sdk owner s) (framed : inventory.Holds memory s) :
+      FramedTrace memory sdk laws owner inventory s (pure a) a owner inventory s
+  | step {owner inventory s α} {act : IO (Except Error α)} {effect} {k : Except Error α → IO β}
+      {out next after t a final ledger u}
+      (owned : Owns memory sdk owner s) (framed : inventory.Holds memory s)
+      (supply : FramedSupply memory sdk laws inventory s owner act effect)
+      (ran : act s = .ok out t) (result : effect out next after t) (extendsFrame : List.Sublist inventory after)
+      (tail : FramedTrace memory sdk laws next after t (k out) a final ledger u) :
+      FramedTrace memory sdk laws owner inventory s (act >>= k) a final ledger u
+
+theorem FramedReady.run {memory sdk laws owner inventory s β} {program : IO β} {post}
+    (ready : FramedReady memory sdk laws post owner inventory s program)
+    (owned : Owns memory sdk owner s) (framed : inventory.Holds memory s) :
+    At program s (fun a t => ∃ final ledger, post a final ledger t ∧ Owns memory sdk final t ∧
+      ledger.Holds memory t ∧ List.Sublist inventory ledger ∧
+        FramedTrace memory sdk laws owner inventory s program a final ledger t) := by
+  induction ready with
+  | done finish => exact At.pure ⟨_,_,finish,owned,framed,List.Sublist.refl _,.done owned framed⟩
+  | step supply _ ih =>
+    obtain ⟨out,t,ran,next,after,result,ownsNext,kept,extendsFrame⟩ := supply.run owned framed
+    apply bind_at ran
+    refine (ih out next after t ran result ownsNext kept ownsNext kept).weaken ?_
+    rintro a u ⟨final,ledger,accepted,cert,inventoryAt,monotone,tail⟩
+    exact ⟨final,ledger,accepted,cert,inventoryAt,extendsFrame.trans monotone,
+      .step owned framed supply ran result extendsFrame tail⟩
+
+theorem FramedTrace.execution {memory sdk laws owner inventory s β} {program : IO β} {a final ledger t}
+    (trace : FramedTrace memory sdk laws owner inventory s program a final ledger t) :
+    program s = .ok a t ∧ Owns memory sdk final t ∧ ledger.Holds memory t ∧ List.Sublist inventory ledger := by
+  induction trace with
+  | done owned framed => exact ⟨rfl,owned,framed,List.Sublist.refl _⟩
+  | step _ _ _ ran _ extendsFrame _ ih =>
+    refine ⟨?_,ih.2.1,ih.2.2.1,extendsFrame.trans ih.2.2.2⟩
+    simp only [bindIO,EST.bind,ran]
+    exact ih.1
+
+theorem FramedReady.readback {memory sdk laws owner inventory s β} {program : IO β} {post a t}
+    (ready : FramedReady memory sdk laws post owner inventory s program)
+    (owned : Owns memory sdk owner s) (framed : inventory.Holds memory s) (observed : program s = .ok a t) :
+    ∃ final ledger, post a final ledger t ∧ Owns memory sdk final t ∧ ledger.Holds memory t ∧
+      List.Sublist inventory ledger ∧ FramedTrace memory sdk laws owner inventory s program a final ledger t := by
+  obtain ⟨_,_,ran,result⟩ := ready.run owned framed
+  rw [observed] at ran
+  cases ran
+  exact result
 
 end Zcash.Validator.Historical.Proofs.Session

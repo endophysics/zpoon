@@ -297,22 +297,22 @@ theorem checkAgain_complete {memory sdk root h i j s x path budget f parent inpu
 
 private def checkAfterDeferred (h : Handle) (first : Submission) (parent : Retained) (later : Input) :
     IO (Except Error Retained) := do
-  match ← validate h first with
+  match ← validate h first 2 with
   | .error (.deferred .time) => checkOriginal h parent later
   | other => return other
 
-/-- The actual public time deferral, followed by reception and validation
-from its returned world, checks the same registered bytes at the later clock. -/
+/-- A surplus budget does not bypass time deferral. Reception and validation
+from the returned world check the same registered bytes at the later clock. -/
 theorem checkAfterDeferred_complete {memory sdk root h i s x path parent input child}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (deferred : ReachedHeader sdk path.state x.source BranchProbe.LocalSource.headerClockCause)
-    (host : RefusalHost memory s h i x path BranchProbe.LocalSource.headerClockCause)
-    (finish : Finalize memory s h i (checkCommand x)) (rank : parent.rank = x.parent)
+    (host : RefusalHost memory s h i x path BranchProbe.LocalSource.headerClockCause 2)
+    (finish : Finalize memory s h i (checkWith x 2)) (rank : parent.rank = x.parent)
     (source : Valid sdk path.state input child) (bytes : input.raw = x.source.raw)
     (later : x.source.receivedAt ≤ input.receivedAt) (clock : input.receivedAt < 2 ^ 64)
     (supply : CheckSupply memory sdk root h path input child)
     (retry : ∀ j t, LiveAt memory sdk root h j t →
-      RefusedAt i j x 1 BranchProbe.LocalSource.headerClockCause →
+      RefusedAt i j x 2 BranchProbe.LocalSource.headerClockCause →
       RetainedAt h j parent path ∧ FlagRead memory t h j (.receive ⟨parent.rank,input⟩ wireRefusal) ∧
         Finalize memory t h j (.receive ⟨parent.rank,input⟩ wireRefusal)) :
     At (checkAfterDeferred h x parent input) s (fun out t => ∃ r k,
@@ -493,6 +493,38 @@ theorem registerRetry_complete {memory sdk root h i s parent path input child st
   rintro _ _ ⟨r,m,out,⟨_,_,ranked,_,sourceEq,state,_,cert,_⟩⟩
   exact ⟨r,m,out,ranked.trans (same.trans registered.rank),sourceEq.trans (congrArg some bytes),state,cert⟩
 
+private def checkThenObserve (h : Handle) (x : Submission) (budget : Nat) :
+    IO (Except Error Retained × Except Error Observation) := do
+  let checked ← validate h x budget
+  let seen ← observe h
+  return (checked,seen)
+
+/-- Modeled tree job failures at a positive budget: the actual public answer
+distinguishes checker quota from provider refusal, and the same handle can
+still read its unchanged incumbent at the new generation and revision. -/
+theorem treeJobStop_then_observe {memory sdk root h i s x path budget scope f}
+    (live : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (positive : 0 < budget) (prior : BranchProbe.LocalSource.TreeJobPrefix sdk i.provider path.state x.source scope)
+    (host : TreeJobRefusalHost memory s h i x path budget f)
+    (finish : Finalize memory s h i (checkWith x budget)) :
+    At (checkThenObserve h x budget) s (fun a t => ∃ final,
+      (∃ j, final = Session.Owner.live root h j ∧
+        ((f = .resource ∧ a.1 = .error (.quota {resource := .checkerBudget})) ∨
+         (f = .provider ∧ a.1 = .error (.operational .provider "historical provider"))) ∧
+        a.2 = .ok j.observation ∧ j.state = i.state ∧ RefusedAt i j x budget f) ∧
+      Session.Owns memory sdk final t ∧
+      Session.Trace memory sdk (.live root h i) s (checkThenObserve h x budget) a final t) := by
+  refine Session.Ready.run (owner := .live root h i) ?_ live
+  unfold checkThenObserve
+  refine .step (.validate_tree_job_stop_budget received positive prior host finish) ?_
+  rintro _ _ _ _ ⟨j,kind,ret,rfl,stopped⟩ _
+  refine .step .observe_complete ?_
+  rintro _ _ _ _ ⟨rfl,rfl⟩ _
+  refine .done ⟨j,rfl,?_,rfl,congrArg Path.state stopped.retained.active,stopped⟩
+  rcases kind with rfl | rfl
+  · exact .inl ⟨rfl,ret⟩
+  · exact .inr ⟨rfl,ret⟩
+
 /-- Transfer to a new owner, try a pre-transfer ticket, then read the live
 observation even after that expected refusal. No private projection. -/
 def transferThenObserve (h : Handle) (ticket : Ticket) :
@@ -537,12 +569,46 @@ theorem transferThenObserve_checked {memory sdk root h i s} (live : LiveAt memor
   rintro _ _ _ _ ⟨rfl,rfl⟩ _
   exact .done ⟨fresh,j,by rw [observation],rfl,book,rank⟩
 
-/-- An independent observation of a committed return determines the
-selected occurrence order without a successful worker or host hypothesis. -/
-theorem replayOfCommit {memory sdk root h i s t ticket winner result}
+/-- Probe the old owner only after reopen, then continue with the fresh
+handle without using or replacing its checked state. -/
+def reopenProbeAndObserve (old : Handle) : IO (Except Error (Handle × Except Error Retained × Observation)) := do
+  match ← checkpoint old with
+  | .error e => return .error e
+  | .ok cut =>
+    match ← openCut cut with
+    | .error e => return .error e
+    | .ok fresh =>
+      let previous ← current old
+      return (← observe fresh).map (fresh, previous, ·)
+
+theorem reopenProbeAndObserve_checked {memory sdk root old i s inventory}
+    (laws : memory.FrameLaws) (live : LiveAt memory sdk root old i s)
+    (framed : SpentInventory.Holds inventory memory s) :
+    At (reopenProbeAndObserve old) s (fun a t => ∃ (final : Session.Owner) (ledger : SpentInventory),
+      (∃ cut fresh j, a = .ok (fresh,.error .closed,i.observation) ∧
+        final = Session.Owner.live root fresh j ∧ j.book = i.book ∧ j.rank = i.rank ∧
+        ledger = .cut cut :: .handle old :: inventory) ∧
+      Session.Owns memory sdk final t ∧ ledger.Holds memory t ∧ List.Sublist inventory ledger ∧
+      Session.FramedTrace memory sdk laws (.live root old i) inventory s (reopenProbeAndObserve old) a final ledger t) := by
+  refine Session.FramedReady.run (owner := .live root old i) ?_ live framed
+  unfold reopenProbeAndObserve
+  refine .step (.command .live .checkpoint_complete) ?_
+  rintro _ _ _ _ _ ⟨⟨cut,j,rfl,book,rank,_,rfl,_,observation,_⟩,rfl⟩ _ _
+  refine .step (.command .cut .openCut_complete) ?_
+  rintro _ _ _ _ _ ⟨⟨fresh,rfl,rfl,_,_⟩,rfl⟩ _ _
+  refine .step (.probe (by simp [Session.retirement]) (.current old)) ?_
+  rintro _ _ _ _ _ ⟨rfl,rfl,rfl⟩ _ _
+  refine .step (.command .live .observe_complete) ?_
+  rintro _ _ _ _ _ ⟨⟨rfl,rfl⟩,rfl⟩ _ _
+  exact .done ⟨cut,fresh,j,by rw [observation]; rfl,rfl,book,rank,rfl⟩
+
+/-- A committed return identifies the installed observation and replay in
+the actual return world, even if a configured sink failed to finish. -/
+theorem replayOfCommit {memory sdk root h i s t ticket winner budget result}
     (live : LiveAt memory sdk root h i s) (chosen : NominatedAt h i ticket winner)
-    (ran : install h ticket none s = .ok (.ok result) t) (commit : result.committed = true) :
-    CommittedReplayAt i winner result :=
-  install_committed_replay live chosen ran commit
+    (reads : i.sink ≠ none → ActorReadAfterSet)
+    (ran : install h ticket budget s = .ok (.ok result) t) (commit : result.committed = true) :
+    ∃ j, CommittedReplayAt h i j winner budget result t :=
+  install_committed_replay live chosen reads ran commit
 
 end Downstream.HistoricalValidator

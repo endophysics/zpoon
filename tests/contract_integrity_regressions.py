@@ -226,6 +226,30 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
                 with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
                     integrity.merge_selected_environment(library, [("Zcash.Worker", other)])
 
+        # An eq_def can both select a different private splitter and be
+        # opaque in a narrower public import. Both checks still apply.
+        def equation(owner, exposed):
+            value = loaded(owner)
+            row = value["declarations"][1]
+            changed = declaration("Zcash.Spec.run.eq_def", "thm", constant("Prop"))
+            changed.update(visibility="generated", exported=True, exposed_body=exposed, meta=False,
+                           proof_dependencies=row["proof_dependencies"], proof_term_hash=row["proof_term_hash"])
+            value["declarations"][1] = changed
+            return value
+
+        narrower = equation("Zcash.Two", False)
+        library = equation("Zcash.One", True)
+        merged = integrity.merge_selected_environment(library, [("Zcash.Worker", narrower)])
+        saved = merged["worker_proof_occurrences"]["Zcash.Worker"]["Zcash.Spec.run.eq_def"]
+        self.assertIs(saved["exposed_body"], False)
+        self.assertEqual(saved["proof_dependencies"], narrower["declarations"][1]["proof_dependencies"])
+        for index in (-2, -1):
+            with self.subTest(index=index):
+                other = equation("Zcash.Two", False)
+                other["declarations"][index]["body"] = constant("False")
+                with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
+                    integrity.merge_selected_environment(library, [("Zcash.Worker", other)])
+
     def test_unexplained_same_owner_proof_substitution_is_not_load_order(self):
         first, second = export(), export()
         for data, proof in ((first, "1"), (second, "2")):

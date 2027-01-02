@@ -428,6 +428,25 @@ theorem validate_zero_budget_spool_denied {memory sdk root h i s x path stage}
   intro v spool failed ctx t held started
   exact ⟨t,by simp [attemptWith,parentController,pureIO],host v spool failed ctx t held started⟩
 
+/-- Mandatory row denial after the early signature-deployment guard. -/
+def DeploymentDenialHost (memory : Memory) (entry : World) (h : Handle) (i : Index) (x : Submission)
+    (path : Path) (budget : Nat) (stage : CheckSpoolStage) : Prop :=
+  ∀ s spool failed ctx t, CommandLock memory h entry s → CheckStart i x budget s spool failed ctx t →
+    CheckDeniedRows stage i x path (.error .signatureDeployment) ctx spool failed t
+
+theorem validate_unsupported_deployment_spool_denied {memory sdk root h i s x path budget stage}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (positive : 0 < budget) (unsupported : i.provider.rejectsNextEra path.state = true)
+    (host : DeploymentDenialHost memory s h i x path budget stage)
+    (finalize : Finalize memory s h i (checkWith x budget)) :
+    At (validate h x budget) s (fun out t => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
+      LiveAt memory sdk root h j t ∧ BudgetWithheldAt i j x path budget stage (.error .signatureDeployment)) := by
+  refine validateDenied current received (fun _ eq => by cases eq; exact ⟨by decide,by decide⟩) ?_ finalize
+  intro v spool failed ctx t held started
+  have room : (parentController i path).generation < i.generation + budget := Nat.lt_add_of_pos_right positive
+  have guard : i.provider.rejectsNextEra (parentController i path).active.state = true := unsupported
+  exact ⟨t,by unfold checker; rw [attemptWith_unsupportedEra room guard]; rfl,host v spool failed ctx t held started⟩
+
 /-- Source-measured checker capacity with a denied mandatory row. Only the
 attempt row is counted in the reservation; decision success is not assumed. -/
 def BudgetCheckDenialHost (memory : Memory) (entry : World) (sdk : Deployment) (h : Handle) (i : Index) (x : Submission)
@@ -517,21 +536,128 @@ theorem validate_late_invalid_spool_denied {memory sdk root h i s x path f budge
       (c := parentController i path) (input := x.source) selected source room issue
     exact ⟨u,ran,rows u ran⟩
 
-private theorem preparationClass {reason : MixedBlockValidation.Error}
+/-- Issuance, the ordered tree job cells, and mandatory append service at the
+actual refusal cut. The host does not supply the worker's answer. -/
+def TreeJobRefusalHost (memory : Memory) (entry : World) (h : Handle) (i : Index) (x : Submission)
+    (path : Path) (budget : Nat) (f : Failure) : Prop :=
+  ∀ s spool failed ctx t, CommandLock memory h entry s → CheckStart i x budget s spool failed ctx t →
+    LocalSource.TreeJobIssueAt i.provider t f ∧
+    ∀ u, checker i budget (parentController i path) (original x) t = .ok (.error f) u →
+      RefusalRows i x path f ctx spool failed u
+
+/-- Exhausting either tree allocator yields checker quota, while two
+different allocated identifiers yield a provider refusal. These are
+worker outcomes with a positive command budget, not consensus judgments. -/
+theorem validate_tree_job_stop {memory sdk root h i s x path budget scope f}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (positive : 0 < budget) (prior : LocalSource.TreeJobPrefix sdk i.provider path.state x.source scope)
+    (host : TreeJobRefusalHost memory s h i x path budget f)
+    (finalize : Finalize memory s h i (checkWith x budget)) :
+    At (validate h x budget) s (fun out t => ∃ j,
+      (f = .resource ∨ f = .provider) ∧ out = .error (checkError budget f) ∧
+      LiveAt memory sdk root h j t ∧ RefusedAt i j x budget f) := by
+  obtain ⟨selected⟩ := current.selection
+  refine (validatedStop (reason := fun e => e = f ∧ (e = .resource ∨ e = .provider))
+    current received ?_ finalize).weaken ?_
+  · intro v spool failed ctx t held started
+    obtain ⟨issue,rows⟩ := host v spool failed ctx t held started
+    have room : (parentController i path).generation < i.generation + budget := Nat.lt_add_of_pos_right positive
+    obtain ⟨u,ran⟩ := LocalSource.tree_job_stop_at (c := parentController i path) selected prior room issue
+    refine ⟨f,u,ran,rows u ran,⟨rfl,issue.classifies⟩,?_⟩
+    rcases issue.classifies with rfl | rfl <;> decide
+  · rintro _ _ ⟨j,_,ret,live,stopped,rfl,classified⟩
+    exact ⟨j,classified,ret,live,stopped⟩
+
+/-- The same primitive job stop with a denied mandatory row. -/
+def TreeJobDenialHost (memory : Memory) (entry : World) (h : Handle) (i : Index) (x : Submission)
+    (path : Path) (budget : Nat) (f : Failure) (stage : CheckSpoolStage) : Prop :=
+  ∀ s spool failed ctx t, CommandLock memory h entry s →
+    CheckStart i x budget s spool failed ctx t → LocalSource.TreeJobIssueAt i.provider t f ∧
+      ∀ u, checker i budget (parentController i path) (original x) t = .ok (.error f) u →
+        CheckDeniedRows stage i x path (.error f) ctx spool failed u
+
+/-- A mandatory append failure takes precedence over a privately reached
+tree quota or provider refusal; neither is added to the retained refusal log. -/
+theorem validate_tree_job_spool_denied {memory sdk root h i s x path budget scope f stage}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (positive : 0 < budget) (prior : LocalSource.TreeJobPrefix sdk i.provider path.state x.source scope)
+    (host : TreeJobDenialHost memory s h i x path budget f stage)
+    (finalize : Finalize memory s h i (checkWith x budget)) :
+    At (validate h x budget) s (fun out t => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
+      LiveAt memory sdk root h j t ∧ BudgetWithheldAt i j x path budget stage (.error f)) := by
+  obtain ⟨selected⟩ := current.selection
+  by_cases kind : f = .resource ∨ f = .provider
+  · refine validateDenied current received ?_ ?_ finalize
+    · rintro _ ⟨rfl⟩
+      rcases kind with rfl | rfl <;> decide
+    · intro v spool failed ctx t held started
+      obtain ⟨issue,rows⟩ := host v spool failed ctx t held started
+      have room : (parentController i path).generation < i.generation + budget := Nat.lt_add_of_pos_right positive
+      obtain ⟨u,ran⟩ := LocalSource.tree_job_stop_at (c := parentController i path) selected prior room issue
+      exact ⟨u,ran,rows u ran⟩
+  · refine (validateAt (post := fun _ _ => False) current received finalize ?_).weaken ?_
+    · intro _ _ v spool failed ctx t held started
+      exact (kind (host v spool failed ctx t held started).1.classifies).elim
+    · rintro _ _ ⟨_,_,impossible⟩
+      exact impossible.elim
+
+private theorem preparationError {budget : Nat} {reason : MixedBlockValidation.Error}
     (semantic : LocalSource.PreparationConsensus reason) :
-    Selection.classify (.prepare reason) = .rejected := by
+    Selection.classify (.prepare reason) = .rejected ∧
+      checkError budget (.prepare reason) = .rejected (.prepare reason) := by
   cases reason with
-  | transactionRoot => rfl
+  | transactionRoot => exact ⟨rfl,rfl⟩
   | prepare rule =>
     cases rule with
     | rejected stage r =>
       cases stage with
       | prepare =>
         obtain ⟨parent,profile,receipt⟩ := semantic
-        cases r <;> first | rfl | exact (parent rfl).elim | exact (profile rfl).elim | exact (receipt rfl).elim
+        cases r <;> first | exact ⟨rfl,rfl⟩ | exact (parent rfl).elim |
+          exact (profile rfl).elim | exact (receipt rfl).elim
       | _ => exact False.elim semantic
     | _ => exact False.elim semantic
   | _ => exact False.elim semantic
+
+/-- Reached primitive service for the two negative preparation/sigops
+branches, at the caller's actual attempt allowance. -/
+structure BudgetDecisionRefusalHost (memory : Memory) (entry : World) (h : Handle) (i : Index) (x : Submission)
+    (path : Path) (budget : Nat) : Prop where
+  preparation : JoinSplitRejectionHost memory entry h i x path budget
+  sigops : LateRefusalHost memory entry h i x path (.finish (.completion .sigops)) budget
+
+theorem validate_no_allowed_budget {memory sdk root h i s x path era commitments budget}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (positive : 0 < budget)
+    (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
+    (tail : LocalSource.SigopsDecisionSupply sdk i.provider path.state x.source)
+    (host : BudgetDecisionRefusalHost memory s h i x path budget)
+    (finalize : Finalize memory s h i (checkWith x budget))
+    (no : ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) :
+    At (validate h x budget) s (fun out t => ∃ j f, out = .error (.rejected f) ∧
+      DecisionRejection path.state x.source commitments f ∧
+      LiveAt memory sdk root h j t ∧ RefusedAt i j x budget f) := by
+  obtain ⟨selected⟩ := current.selection
+  rcases (domain.noAllowed_iff tail).mp no with unprepared | ⟨scope,prep,excess⟩
+  · have invariant := (current.registry.tips _ (findTip_member received.parent)).invariant current.registry.invariant
+    rcases domain.prepare_cases invariant with prepared | ⟨reason,semantic,stopped⟩
+    · exact (unprepared prepared).elim
+    have diagnostic := preparationError (budget := budget) semantic
+    refine (validatedStop (reason := (· = .prepare reason)) current received ?_ finalize).weaken ?_
+    · intro v spool failed ctx t held started
+      obtain ⟨⟨job,issue⟩,rows⟩ := host.preparation v spool failed ctx t held started
+      have room : (parentController i path).generation < i.generation + budget := Nat.lt_add_of_pos_right positive
+      obtain ⟨_,u,ran,rfl⟩ := domain.toDecisionFrame.stoppedAttempt
+        (c := parentController i path) selected invariant stopped room issue
+      refine ⟨_,u,ran,rows _ u ran,rfl,?_,?_⟩ <;> rw [diagnostic.1] <;> decide
+    · rintro _ _ ⟨j,_,ret,live,refused,rfl⟩
+      exact ⟨j,_,ret.trans (congrArg Except.error diagnostic.2),
+        .preparation semantic stopped unprepared,live,refused⟩
+  · obtain ⟨schedule,sprout,completed,child,parts⟩ := tail scope prep
+    refine (validate_late_invalid current received
+      (parts.reachedExcess prep domain.toDecisionFrame selected schedule excess) host.sigops finalize positive).weaken ?_
+    rintro _ _ ⟨j,ret,live,refused⟩
+    exact ⟨j,_,ret,.sigops prep excess,live,refused⟩
 
 /-- Only the issuance and denied append primitives for the independently
 supported preparation/sigops decision domain. -/
@@ -564,7 +690,7 @@ theorem validate_no_allowed_spool_denied {memory sdk root h i s x path era commi
     · exact (unprepared prepared).elim
     refine (validateDenied (stage := stage) (answer := .error (.prepare reason)) current received ?_ ?_ finalize).weaken ?_
     · rintro _ ⟨rfl⟩
-      rw [preparationClass semantic]
+      rw [(preparationError (budget := budget) semantic).1]
       decide
     · intro v spool failed ctx t held started
       obtain ⟨⟨job,issue⟩,rows⟩ := host.preparation reason semantic v spool failed ctx t held started

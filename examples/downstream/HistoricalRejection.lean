@@ -1,4 +1,4 @@
-import Zcash.Validator.Historical.DecisionDomain
+import Zcash.Validator.Historical.DecisionDomainReadback
 
 namespace Zcash.Examples.HistoricalRejection
 
@@ -65,5 +65,75 @@ theorem deferredReceipt {memory sdk root h i s x path era commitments}
     ⟨era,commitments,deployment,header,.deferred clock⟩ host finalize).weaken ?_
   rintro _ _ ⟨j,result,stillLive,refused⟩
   exact ⟨j,result,stillLive,congrArg Path.state refused.retained.active⟩
+
+/-- The broader negative theorem applies to a prepared candidate within
+the exact original sigops limit, without any positive semantic tail or
+a selected failure family in the hypotheses. -/
+theorem preparedOrdinaryNoSuccessor {memory sdk root h i s x path era commitments scope}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
+    (prepared : LocalSource.Preparation path.state x.source scope)
+    (ordinary : (LocalSource.sigopsPlan scope).total ≤ Zcash.Types.maxBlockSigops)
+    (parentRead : ParentRead path.state x.source)
+    (host : DecisionDispatchHost memory s h i x path)
+    (finalize : Finalize memory s h i (checkCommand x))
+    (noSuccessor : ¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) :
+    At (validate h x) s (fun out t => ∃ j f,
+      (LocalSource.sigopsPlan scope).total ≤ Zcash.Types.maxBlockSigops ∧
+      LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 f ∧
+      ((out = .error (.rejected f) ∧ LocalSource.LateInvalid sdk i.provider path.state x.source f) ∨
+        (out = .error (checkError 1 f) ∧ ¬ LocalSource.LateInvalid sdk i.provider path.state x.source f))) :=
+  (validate_prepared_no_allowed_dispatch current received domain prepared parentRead host finalize noSuccessor).weaken
+    (by rintro _ _ ⟨j,f,live,stopped,result⟩; exact ⟨j,f,ordinary,live,stopped,result⟩)
+
+/-- An ordinary-sigops candidate reaches the original old-history
+commitment rule. On the returned live handle the same retained parent
+accepts a fresh, healthy original; validation checks that extension but
+does not install it. All sequel services start in the actual returned
+worlds, not the pre-refusal snapshot. -/
+theorem lateCommitmentThenHealthy {memory sdk root h i s x path scope phgr groth keys expected parent healthy child}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (retained : RetainedAt h i parent path) (sameParent : parent.rank = x.parent)
+    (earlier : LocalSource.LatePrefix sdk i.provider path.state x.source scope phgr groth)
+    (selected : i.provider.localSapling = some keys) (sapling : SaplingGroth16.Source keys scope)
+    (schedule : LocalSource.BeforeCommitmentSchedule i.provider scope)
+    (ordinary : (LocalSource.sigopsPlan scope).total ≤ Zcash.Types.maxBlockSigops)
+    (target : LocalSource.RetainedCommitmentTarget scope.prepared expected)
+    (wrong : scope.prepared.block.commitment ≠ expected)
+    (host : LateRefusalHost memory s h i x path (.finish (.completion .commitment)))
+    (finalize : Finalize memory s h i (checkCommand x))
+    (source : Valid sdk path.state healthy child) (clock : healthy.receivedAt < 2 ^ 64)
+    (fresh : i.fresh parent.rank healthy)
+    (receiveStorage : ∀ j t, LiveAt memory sdk root h j t →
+      DecisionStorage memory t h j (.receive ⟨parent.rank,healthy⟩ wireRefusal)
+        (receiveDecision j parent.rank healthy))
+    (receiveFinalize : ∀ j t, LiveAt memory sdk root h j t →
+      Finalize memory t h j (.receive ⟨parent.rank,healthy⟩ wireRefusal))
+    (checkService : ∀ j t y, LiveAt memory sdk root h j t → ReceivedAt h j y path → y.source = healthy →
+      ∀ allowed : Valid sdk path.state y.source child,
+        CheckHost memory t sdk h j y path child allowed ∧ Finalize memory t h j (checkCommand y)) :
+    At (do
+      let failure ← validate h x
+      match ← receive h parent healthy with
+      | .error e => return (failure, .error e)
+      | .ok y => return (failure, ← validate h y)) s (fun out t => ∃ j k y r,
+        out = (.error (.rejected (.finish (.completion .commitment))), .ok r) ∧
+        (LocalSource.sigopsPlan scope).total ≤ Zcash.Types.maxBlockSigops ∧
+        (¬ ∃ successor, LocalSource.Allowed sdk path.state x.source successor) ∧
+        y.parent = x.parent ∧ y.source = healthy ∧ j.state = i.state ∧
+        ValidatedAt memory sdk root h j k y path child r t) := by
+  apply (validate_retained_commitment_mismatch current received earlier selected sapling schedule target wrong
+    host finalize).bind
+  rintro _ t ⟨j,rfl,no,live,stopped⟩
+  have kept := stopped.parent_retained retained
+  have nextFresh : j.fresh parent.rank healthy := by simpa only [Index.fresh,stopped.retained.notices] using fresh
+  apply (receive_complete live kept source clock nextFresh (receiveStorage j t live) (receiveFinalize j t live)).bind
+  rintro _ u ⟨y,k,rfl,original,parentAt,state,next,ready⟩
+  have allowed : Valid sdk path.state y.source child := original.symm ▸ source
+  obtain ⟨service,done⟩ := checkService k u y next ready original allowed
+  apply (validate_complete next ready allowed service done).bind
+  rintro out v ⟨r,l,rfl,checked⟩
+  exact At.pure ⟨k,l,y,r,rfl,ordinary,no,parentAt.trans sameParent,original,
+    state.trans (congrArg Path.state stopped.retained.active),checked⟩
 
 end Zcash.Examples.HistoricalRejection

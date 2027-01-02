@@ -160,6 +160,24 @@ theorem publishM_returned {check : Checker IO} {observed : Edge → Prop}
       · simp [finish, failure, matched, progress]
     · simp only [picked, own, ↓reduceIte] at ran; cases ran; cases success
 
+/-- A published replay replaces only the incumbent controller. It cannot
+carry a refusal or change the retained registration and comparison set. -/
+theorem publishM_published_fields {check : Checker IO} {s key result}
+    (ran : Returned (publishM check s key) result) (success : result.status = .published) :
+    result.failure = none ∧ result.book = { s with current := result.book.current } := by
+  obtain ⟨entry,exit,ran⟩ := ran
+  unfold publishM at ran
+  cases picked : nominate s with
+  | error e => simp only [picked] at ran; cases ran; cases success
+  | ok tip =>
+    by_cases own : key = ticket s tip
+    · simp only [picked, own, ↓reduceIte] at ran
+      obtain ⟨out,_,_,after⟩ := returned_bind ran
+      cases after
+      obtain ⟨failure,_,book⟩ := finish_success success
+      simp [failure, book]
+    · simp only [picked, own, ↓reduceIte] at ran; cases ran; cases success
+
 /-- Stale tickets, failed checks and mismatching replays do not publish;
 the incumbent and comparison set remain available to a later command. -/
 theorem publishM_refused {check : Checker IO} {s key result}

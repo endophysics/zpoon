@@ -288,14 +288,31 @@ private theorem emptyFrame_at {memory : Memory} {m : Std.Mutex (Option RawLive)}
   apply finallyIO _ (lifted unlock)
   simp only [bindIO, EST.bind, lifted lock, body v u read]
 
-theorem observe_transferred {memory h s} (spent : HandleSpent memory h s) (frame : HandleFrame memory h s) :
-    At (observe h) s (fun out t => out = .error .closed ∧ memory.unchanged s t) := by
-  unfold observe
+theorem HandleSpent.frameService {memory h s} (spent : HandleSpent memory h s)
+    (laws : memory.FrameLaws) : HandleFrame memory h s :=
+  fun _ _ lock read => laws.emptyUnlock spent lock read
+
+theorem CutSpent.frameService {memory cut s} (spent : CutSpent memory cut s)
+    (laws : memory.FrameLaws) : CutFrame memory cut s :=
+  fun _ _ lock read => laws.emptyUnlock spent lock read
+
+private theorem withLive_transferred {memory h s α}
+    (spent : HandleSpent memory h s) (frame : HandleFrame memory h s)
+    (action : RawLive → SelectionProbe.Session → IO (RawLive × Except Error α)) :
+    At ((historical% withLive) h action) s (fun out t => out = .error .closed ∧ memory.unchanged s t) := by
   unfoldHistorical withLive
   apply emptyFrame_at spent frame
   intro v u read
   have readIO : ((mutexRef (handleCell h)).get : IO (Option RawLive)) v = .ok none u := lifted read
   simp only [atomicBind, atomicGet, bindIO, EST.bind, readIO, atomicPure, pureIO]
+
+theorem observe_transferred {memory h s} (spent : HandleSpent memory h s) (frame : HandleFrame memory h s) :
+    At (observe h) s (fun out t => out = .error .closed ∧ memory.unchanged s t) :=
+  withLive_transferred spent frame _
+
+theorem current_transferred {memory h s} (spent : HandleSpent memory h s) (frame : HandleFrame memory h s) :
+    At (current h) s (fun out t => out = .error .closed ∧ memory.unchanged s t) :=
+  withLive_transferred spent frame _
 
 theorem openCut_transferred {memory cut s} (spent : CutSpent memory cut s) (frame : CutFrame memory cut s) :
     At (openCut cut) s (fun out t => out = .error .closed ∧ memory.unchanged s t) := by
@@ -304,6 +321,63 @@ theorem openCut_transferred {memory cut s} (spent : CutSpent memory cut s) (fram
   intro v u read
   have readIO : ((mutexRef (cutCell cut)).get : IO (Option RawLive)) v = .ok none u := lifted read
   simp only [atomicBind, atomicGet, bindIO, EST.bind, readIO, atomicPure, pureIO]
+
+/-- Operations on an already spent capability terminate on the empty
+read. `close` is idempotent while other commands report `closed`. -/
+inductive SpentProbe : {α : Type} → SpentCapability → IO (Except Error α) → Except Error α → Prop where
+  | observe (h : Handle) : SpentProbe (.handle h) (Historical.observe h) (.error .closed)
+  | current (h : Handle) : SpentProbe (.handle h) (Historical.current h) (.error .closed)
+  | retained (h : Handle) (rank : Nat) : SpentProbe (.handle h) (Historical.retained h rank) (.error .closed)
+  | receive (h : Handle) (parent : Retained) (input : Input) :
+      SpentProbe (.handle h) (Historical.receive h parent input) (.error .closed)
+  | residual (h : Handle) (x : Submission) : SpentProbe (.handle h) (Historical.residual h x) (.error .closed)
+  | validate (h : Handle) (x : Submission) (budget : Nat) :
+      SpentProbe (.handle h) (Historical.validate h x budget) (.error .closed)
+  | validateHybrid (h : Handle) (x : Submission) (receipts : List Receipt) (budget : Nat) :
+      SpentProbe (.handle h) (Historical.validateHybrid h x receipts budget) (.error .closed)
+  | nominate (h : Handle) : SpentProbe (.handle h) (Historical.nominate h) (.error .closed)
+  | install (h : Handle) (ticket : Ticket) (budget : Option Nat) :
+      SpentProbe (.handle h) (Historical.install h ticket budget) (.error .closed)
+  | rewind (h : Handle) (target : Retained) : SpentProbe (.handle h) (Historical.rewind h target) (.error .closed)
+  | configure (h : Handle) (limits : Limits) : SpentProbe (.handle h) (Historical.configure h limits) (.error .closed)
+  | checkpoint (h : Handle) : SpentProbe (.handle h) (Historical.checkpoint h) (.error .closed)
+  | openCut (cut : CheckedCut) : SpentProbe (.cut cut) (Historical.openCut cut) (.error .closed)
+  | closeHandle (h : Handle) : SpentProbe (.handle h) (Historical.close h) (.ok ())
+  | closeCut (cut : CheckedCut) : SpentProbe (.cut cut) (CheckedCut.close cut) (.ok ())
+
+private theorem dispose_transferred {memory : Memory} {m : Std.Mutex (Option RawLive)} {s}
+    (spent : memory.cell m none s) (frame : EmptyFrame memory m s) :
+    At ((historical% dispose) m) s (fun out t => out = .ok () ∧ memory.unchanged s t) := by
+  unfoldHistorical dispose
+  apply emptyFrame_at spent frame
+  intro v u read
+  have readIO : ((mutexRef m).get : IO (Option RawLive)) v = .ok none u := lifted read
+  simp only [atomicBind, atomicGet, bindIO, EST.bind, readIO, atomicPure, pureIO]
+
+theorem SpentProbe.run {memory : Memory} {inventory capability α} {command : IO (Except Error α)} {answer s}
+    (probe : SpentProbe capability command answer) (laws : memory.FrameLaws)
+    (held : SpentInventory.Holds inventory memory s) (member : capability ∈ inventory) :
+    At command s (fun out t => out = answer ∧ memory.unchanged s t) := by
+  cases probe with
+  | checkpoint h =>
+    have spent := held.handle member
+    unfold Historical.checkpoint
+    apply emptyFrame_at spent (spent.frameService laws)
+    intro v u read
+    have readIO : ((mutexRef (handleCell h)).get : IO (Option RawLive)) v = .ok none u := lifted read
+    simp only [atomicBind, atomicGet, bindIO, EST.bind, readIO, atomicPure, pureIO]
+  | openCut c =>
+    have spent := held.cut member
+    exact openCut_transferred spent (spent.frameService laws)
+  | closeHandle h =>
+    have spent := held.handle member
+    exact dispose_transferred spent (spent.frameService laws)
+  | closeCut c =>
+    have spent := held.cut member
+    exact dispose_transferred spent (spent.frameService laws)
+  | _ =>
+    have spent := held.handle member
+    exact withLive_transferred spent (spent.frameService laws) _
 
 theorem LiveAt.frame {memory sdk root h i s t} (before : LiveAt memory sdk root h i s)
     (same : memory.unchanged s t) : LiveAt memory sdk root h i t := by
@@ -555,5 +629,23 @@ theorem close_cut {memory sdk root cut i s} (checked : CutAt memory sdk root cut
     (host : CutCloseHost memory cut i s) :
     At (CheckedCut.close cut) s (fun out t => ∃ result, ClosedWith result out ∧ CutSpent memory cut t) :=
   (close_cut_of checked host).weaken fun _ _ ⟨result,returned,spent,_⟩ => ⟨result,returned,spent⟩
+
+/-- A provider stop may fail, but cleanup must preserve the frame and the
+closed handle becomes another spent capability in that frame. -/
+theorem close_live_framed {memory sdk root h i s inventory} {laws : memory.FrameLaws}
+    (liveAt : LiveAt memory sdk root h i s) (inventoryAt : SpentInventory.Holds inventory memory s)
+    (host : HandleCloseHost (inventory.scope memory laws) h i s) :
+    At (close h) s (fun out t => ∃ result, ClosedWith result out ∧
+      SpentInventory.Holds (.handle h :: inventory) memory t) :=
+  (close_live (liveAt.inInventory inventoryAt) host).weaken
+    fun _ _ ⟨result,closed,spent⟩ => ⟨result,closed,SpentInventory.Holds.pushHandle spent.2.1 spent.1⟩
+
+theorem close_cut_framed {memory sdk root cut i s inventory} {laws : memory.FrameLaws}
+    (checked : CutAt memory sdk root cut i s) (inventoryAt : SpentInventory.Holds inventory memory s)
+    (host : CutCloseHost (inventory.scope memory laws) cut i s) :
+    At (CheckedCut.close cut) s (fun out t => ∃ result, ClosedWith result out ∧
+      SpentInventory.Holds (.cut cut :: inventory) memory t) :=
+  (close_cut (checked.inInventory inventoryAt) host).weaken
+    fun _ _ ⟨result,closed,spent⟩ => ⟨result,closed,SpentInventory.Holds.pushCut spent.2.1 spent.1⟩
 
 end Zcash.Validator.Historical.Proofs

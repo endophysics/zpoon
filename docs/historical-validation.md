@@ -14,13 +14,13 @@ Diagnostic text in an exact return is not a classification rule.
 
 | Reached case | Installed state and retained data | Counters, ownership and delivery |
 |---|---|---|
-| Oversize, configuration or genesis refusal | No handle allocated; same entry world. | No invocation or delivery. |
+| Oversize, configuration, genesis or empty-tree cache refusal | No handle allocated; same entry world. | No invocation or delivery. |
 | Raw genesis | Original genesis at rank zero | Live owner; generation zero. The selected keys are fixed in the canonical specialization. |
 | Read, missing rank, local residual, stale token, wrong receipt mode or caller bounds | Same index. A ready local residual is empty; a nonempty external receipt list is not a local verdict. | No command report. In particular a foreign or stale capability is not a negative consensus result. |
 | Undecodable bytes, repeated notice or already checked rank | No new notice or edge. A repeated notice uses its existing ordinal; checking an occupied rank is a duplicate. | `ReportOnly` keeps the selection session, rank and nomination; reported progress zero. |
 | Same bytes at an earlier time than the first receipt | The notice keeps its original time and ordinal; the check fails association, not consensus. | Reported stale, not the early stale-token exit. |
-| Fresh receipt, then successful validation | Register a notice; retain the exact child of its parent without installing it. A checked side tip can compete later. | Reacquire current coordinates after book changes. Validation reports no publication and zero replacement progress. |
-| Reached semantic refusal, time deferral, context failure or zero attempt quota | Keep incumbent, ranks, notices and limits. Record the reached cause at the submitted ordinal. Only the applicable semantic cases exclude an allowed successor. | `RefusedAt`: generation and revision each advance once; the saved slot may remain but old coordinates are stale. Zero progress. If mandatory recording fails, the storage result below takes precedence, including at zero quota. |
+| Fresh receipt, then successful validation | Register a notice; retain the exact child of its parent without installing it. A checked side tip can compete later. | Each fresh notice advances revision and invocation once, not generation. It makes older submissions stale. Validation reports no publication and zero replacement progress. |
+| Reached semantic refusal, time deferral, context failure, incompatible next-era deployment, tree job exhaustion or mismatch, or zero attempt quota | Keep incumbent, ranks, notices and limits. Record the reached cause at the submitted ordinal. Only the applicable semantic cases exclude an allowed successor. | `RefusedAt`: generation and revision each advance once; the saved slot may remain but old coordinates are stale. Zero progress. If mandatory recording fails, the storage result below takes precedence, including at zero quota. |
 | Mandatory receipt, election, configuration, rewind or validation storage refusal | Keep incumbent, tips, notices, limits and prior refusal history. No pending candidate becomes checked. A denied attempt and a denied final decision are distinct. | Generation advances once; revision unchanged. Clear the saved ticket. Report no commit and zero progress. |
 | Election or policy refusal | Compare only eligible retained paths. Election returns the greatest-work ticket; refusal leaves the book and clears the slot. A denied rewind does not install. | A new nomination replaces the old token even for the same winner. Policy refusal is not invalidity. |
 | Private replacement stopped after `k` successful blocks | Retain the old incumbent, tips and notices, including on failure of the next mandatory append. No suffix of the private replacement becomes active. | `InterruptedAt`: progress `k`, generation advances by `k + 1`, same revision, saved ticket cleared. |
@@ -34,16 +34,31 @@ Diagnostic text in an exact return is not a classification rule.
 generation, commit bit, progress and delivery, and preserves the previous
 incomplete marker unless this delivery is itself incomplete. A checked
 prefix, a returned error and a committed state with missing output have
-different continuation certificates. `install_committed_replay` identifies
-the winning comparison and replay from the actual committed return;
-`install_returned_at` ties it to a live index under the reached host laws.
+different continuation certificates. `install_committed_replay` reads back the
+winner, replay, installed observation, report, final write and unlock for
+the actual allowance. A configured sink requires immediate read-after-write
+of the temporary actor. `install_returned_at` also gives a live index
+under the reached host laws.
 
-`Session.Supply` includes positive check budgets and publication with
-`some ticket.required` as well as the default. `RankCoordinates` tracks
+`Session.Supply` includes positive check budgets and successful publication
+with the default, exact or surplus allowance. `RankCoordinates` tracks
 active ancestors across checks, installation and rewind. A failed read of a
-spent cell preserves the other owner under the stated unlock frame. The
-storage contract admits the startup payload and closed facade updates,
+spent cell preserves the other owner under the stated unlock frame.
+`Session.FramedReady` threads a growing inventory of retired handles and
+cuts. A probe of the old handle can follow reopening, then `observe` can
+still use the fresh owner. The storage and delivery premises start at this
+command’s entry world and follow its lock, read and optional key comparison.
+The storage contract admits the startup payload and closed facade updates,
 not allocation of arbitrary predicates on the IO world.
+
+`validate_decision_partition` starts from the original decision frame, not
+an assumed positive or negative verdict. On the prepared path it reads back
+a successful check or retains the actual typed stop. A public error is not
+in general a semantic rejection: the latter requires a source reason. The
+preparation/sigops equivalence still needs its other gates, and the original
+history commitment mismatch needs only the earlier prefix. An exhausted
+tree job counter gives checker quota; different allocated identifiers give
+provider failure. The latter is not a reachability claim from healthy clocks.
 
 Sequential memory, allocation, reference identity, mutex operations,
 private work budgets, reached storage, report and cleanup services remain

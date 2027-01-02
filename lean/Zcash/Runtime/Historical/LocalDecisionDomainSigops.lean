@@ -138,4 +138,110 @@ theorem LocalDecisionDomain.noAllowed_iff {sdk providers parent input era commit
       exact unprepared ⟨scope,passed⟩
     · exact prep.noAllowed_of_excess_sigops excess
 
+/-- The two old history rules compare the original header to the
+activation sentinel or the retained parent's root. Neither depends on
+which valid note-tree result or final completion is used. Missing parent
+history is intentionally not a mismatch. -/
+inductive RetainedCommitmentMismatch (prepared : Zcash.Validation.Historical.Prepared) : Prop where
+  | activation : prepared.effective.headerRoot = .activationZero →
+      prepared.block.commitment ≠ Zcash.Types.Hash32.zero → RetainedCommitmentMismatch prepared
+  | retained {history} : prepared.effective.headerRoot = .parentHistory →
+      prepared.before.history = some history → prepared.block.commitment ≠ history.root →
+      RetainedCommitmentMismatch prepared
+
+/-- The expected value of a supported old history rule, without claiming
+that the submitted header agrees with it. -/
+inductive RetainedCommitmentTarget (prepared : Zcash.Validation.Historical.Prepared) : Zcash.Types.Hash32 → Prop where
+  | activation : prepared.effective.headerRoot = .activationZero →
+      RetainedCommitmentTarget prepared Zcash.Types.Hash32.zero
+  | retained {history} : prepared.effective.headerRoot = .parentHistory →
+      prepared.before.history = some history → RetainedCommitmentTarget prepared history.root
+
+theorem RetainedCommitmentTarget.check {prepared root}
+    (target : RetainedCommitmentTarget prepared root) (sapling combined) :
+    expectedCommitment prepared sapling combined = decide (prepared.block.commitment = root) := by
+  cases target with
+  | activation rule => simp [expectedCommitment, rule, Zcash.Commitments.Historical.HeaderRoot.accepts]
+  | retained rule kept => simp [expectedCommitment, rule, Zcash.Commitments.Historical.HeaderRoot.accepts, kept]
+
+theorem RetainedCommitmentTarget.cases_of_original {prepared root}
+    (target : RetainedCommitmentTarget prepared root) :
+    (∀ sapling combined, expectedCommitment prepared sapling combined = true) ∨
+      RetainedCommitmentMismatch prepared := by
+  by_cases same : prepared.block.commitment = root
+  · exact .inl (fun sapling combined => by rw [target.check]; exact decide_eq_true same)
+  · right
+    cases target with
+    | activation rule => exact .activation rule same
+    | retained rule kept => exact .retained rule kept same
+
+theorem RetainedCommitmentMismatch.mismatch {prepared} (bad : RetainedCommitmentMismatch prepared) (root) :
+    WorkerCompletion.OriginalCommitmentMismatch prepared root := by
+  apply WorkerCompletion.OriginalCommitmentMismatch.of_check (combined := none)
+  · cases bad with
+    | activation rule _ | retained rule _ _ => rw [rule]; decide
+  · intro rule
+    cases bad with
+    | activation selected _ => rw [selected] at rule; cases rule
+    | retained _ kept _ => simp [kept]
+  · cases bad with
+    | activation rule wrong => simp [expectedCommitment, rule, Zcash.Commitments.Historical.HeaderRoot.accepts, wrong]
+    | retained rule kept wrong =>
+      simp [expectedCommitment, rule, Zcash.Commitments.Historical.HeaderRoot.accepts, kept, wrong]
+
+/-- Every allowed completion must satisfy the original commitment, even if
+its Sapling frontier or recovered outputs are left existential. -/
+theorem Preparation.noAllowed_of_retained_commitment {sdk parent input scope}
+    (prep : Preparation parent input scope) (bad : RetainedCommitmentMismatch scope.prepared) :
+    ¬ ∃ child, Allowed sdk parent input child := by
+  rintro ⟨child,other,sprout,completed,edge⟩
+  cases prep.eq edge.preparation
+  have passed := edge.installed.2.2.2.1.checked
+  rw [(bad.mismatch completed.sapling.root).check.1] at passed
+  cases passed
+
+/-- Only the stages strictly prior to the original commitment comparison
+are needed. History hashing and all installation, funding, and balance
+rules are absent. The exact prefix count is kept rather than replaced by
+a zero-count completion. -/
+def BeforeCommitmentSchedule (p : Providers) (scope : MixedBlockValidation.Prepared) : Prop :=
+  ∀ (rows : LocalOriginalRows.Realization p scope) (ready : MixedBlockValidation.SproutReady scope)
+    (job noteJob : Nat), MixedBlockValidation.prepareSprout scope = .ok ready →
+    job < HistoryStaged.jobBound → noteJob < NoteTree.Wire.jobBound →
+    ∃ (completed : Completion) (prior : WorkerCompletion.BeforeHistory Concrete p.receiptMode job noteJob
+        scope rows.finishedRows ready completed),
+      completed.sigops = (sigopsPlan scope).total ∧
+        prior.header.combined.all (fun value => completed.blockCommitment == some value) = true
+
+/-- The selected original comparison rejects before either history or
+installer work, even with an ordinary sigops count. No completion or
+authorization after that guard is postulated. -/
+theorem BeforeCommitmentSchedule.retainedMismatch {sdk p parent input scope phgr groth keys}
+    (schedule : BeforeCommitmentSchedule p scope)
+    (earlier : LatePrefix sdk p parent input scope phgr groth)
+    (selected : p.localSapling = some keys) (sapling : SaplingGroth16.Source keys scope)
+    (bad : RetainedCommitmentMismatch scope.prepared) :
+    LateInvalid sdk p parent input (.finish (.completion .commitment)) := by
+  refine .finalization earlier selected sapling ⟨.inl rfl, ?_⟩
+  intro rows ready job noteJob sprouted historyABI noteABI
+  obtain ⟨completed,prior,_,agreement⟩ := schedule rows ready job noteJob sprouted historyABI noteABI
+  exact ⟨completed,prior,.commitment agreement (bad.mismatch completed.sapling.root)⟩
+
+/-- Decide this reached, independently selected late gate. Passing it is
+not a valid/invalid classification for the rest of the block. The rejecting
+side identifies the original failure and independently excludes all
+possible source successors. -/
+theorem BeforeCommitmentSchedule.retainedCases {sdk p parent input scope phgr groth keys root}
+    (schedule : BeforeCommitmentSchedule p scope)
+    (earlier : LatePrefix sdk p parent input scope phgr groth)
+    (selected : p.localSapling = some keys) (sapling : SaplingGroth16.Source keys scope)
+    (target : RetainedCommitmentTarget scope.prepared root) :
+    (∀ saplingRoot combined, expectedCommitment scope.prepared saplingRoot combined = true) ∨
+      (LateInvalid sdk p parent input (.finish (.completion .commitment)) ∧
+        ¬ ∃ child, Allowed sdk parent input child) := by
+  rcases target.cases_of_original with passed | bad
+  · exact .inl passed
+  · exact .inr ⟨schedule.retainedMismatch earlier selected sapling bad,
+      earlier.prior.preparation.noAllowed_of_retained_commitment bad⟩
+
 end Zcash.Runtime.Historical.BranchProbe.LocalSource

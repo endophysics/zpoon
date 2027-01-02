@@ -220,10 +220,10 @@ theorem openGenesis_cache_refused {cfg : Config} {raw : ByteArray} {s : World} {
   cases bad with
   | sprout fail =>
     apply openGenesis_startup_refused (cause := .sproutProfile) size
-    simp [initializeLocal, selected, genesis, fail, Except.mapError, bind, Except.bind] <;> rfl
+    simp [initializeLocal, selected, genesis, fail, Except.mapError, bind, Except.bind]; rfl
   | sapling ok fail =>
     apply openGenesis_startup_refused (cause := .saplingProfile) size
-    simp [initializeLocal, selected, genesis, ok, fail, Except.mapError, bind, Except.bind] <;> rfl
+    simp [initializeLocal, selected, genesis, ok, fail, Except.mapError, bind, Except.bind]; rfl
 
 /-- The selected execution policy does not cover the configured genesis
 era. No provider or handle is opened, regardless of the raw genesis. -/

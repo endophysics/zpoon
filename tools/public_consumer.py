@@ -583,7 +583,7 @@ _VALIDATOR_ENTRIES = (
     | _facade_entries(f"{_VALIDATOR}.Physical", "Historical.WorkerWorld", "Report", private_all=("Report",))
     | _facade_entries(f"{_VALIDATOR}.Proofs", "Historical.LocalHistoryAssurance", "Historical.LocalHistoryGenesis",
                       "Historical.LocalHistoryRetained", "Historical.RedJubjub.LocalCompleteness",
-                      "Historical.WorkerExperimentalReservation")
+                      "Historical.WorkerExperimentalReservation", "Historical.BranchBudget")
     | _facade_entries(f"{_VALIDATOR}.PublicationOutcomes", "Historical.WorkerActor")
 )
 _OUTCOME_ENTRIES = (
@@ -597,13 +597,16 @@ _OUTCOME_ENTRIES = (
 )
 _DECISION_ENTRIES = _OUTCOME_ENTRIES | _facade_entries(
     f"{_VALIDATOR}.DecisionDomain", "Historical.LocalDecisionDomain", "Historical.LocalDecisionDomainSigops")
+_CORRESPONDENCE_ENTRIES = _OUTCOME_ENTRIES | _facade_entries(
+    f"{_VALIDATOR}.Correspondence", "Historical.LocalAuthorizedRead", "Historical.LocalRepresentedRead")
+_DISPATCH_ENTRIES = _DECISION_ENTRIES | _CORRESPONDENCE_ENTRIES | _facade_entries(
+    f"{_VALIDATOR}.DecisionDomainReadback", "Historical.LocalLateDispatch")
 _PROOF_FACADE_ENTRIES = {
     f"{_VALIDATOR}.Outcomes": _OUTCOME_ENTRIES,
-    f"{_VALIDATOR}.Canonical": _DECISION_ENTRIES | _facade_entries(
+    f"{_VALIDATOR}.Canonical": _DISPATCH_ENTRIES | _facade_entries(
         f"{_VALIDATOR}.Canonical", "Historical.CanonicalKeys"),
-    f"{_VALIDATOR}.Correspondence": _OUTCOME_ENTRIES | _facade_entries(
-        f"{_VALIDATOR}.Correspondence", "Historical.LocalAuthorizedRead", "Historical.LocalRepresentedRead"),
-    f"{_VALIDATOR}.DecisionDomain": _DECISION_ENTRIES,
+    f"{_VALIDATOR}.Correspondence": _CORRESPONDENCE_ENTRIES,
+    f"{_VALIDATOR}.DecisionDomainReadback": _DISPATCH_ENTRIES,
     f"{_VALIDATOR}.CertifiedMonetary": _VALIDATOR_ENTRIES | _facade_entries(
         f"{_VALIDATOR}.MonetaryPublication", "Historical.ReturnedOpeningFamily"),
 }

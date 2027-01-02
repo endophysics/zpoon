@@ -721,6 +721,74 @@ def HandleSpent (memory : Memory) (h : Handle) (s : World) : Prop :=
 def CutSpent (memory : Memory) (cut : CheckedCut) (s : World) : Prop :=
   memory.cell (cutCell cut) none s
 
+/-- A spent capability retains its public identity; its reference and lock
+are not exposed to a client of the inventory. -/
+inductive SpentCapability where
+  | handle (h : Handle)
+  | cut (cut : CheckedCut)
+
+private def SpentCapability.cell : SpentCapability → Std.Mutex (Option RawLive)
+  | .handle h => handleCell h
+  | .cut c => cutCell c
+
+abbrev SpentInventory := List SpentCapability
+
+def SpentInventory.Holds (inventory : SpentInventory) (memory : Memory) (s : World) : Prop :=
+  memory.Spent (inventory.map SpentCapability.cell) s
+
+def SpentInventory.scope (inventory : SpentInventory) (memory : Memory) (laws : memory.FrameLaws) : Memory :=
+  memory.withFrame laws (inventory.map SpentCapability.cell)
+
+theorem SpentInventory.Holds.empty {memory : Memory} {s : World} :
+    SpentInventory.Holds [] memory s := by
+  intro _ member
+  simp at member
+
+theorem SpentInventory.Holds.frame {inventory memory s t}
+    (inventoryAt : SpentInventory.Holds inventory memory s) (same : memory.unchanged s t) :
+    SpentInventory.Holds inventory memory t :=
+  Store.Spent.transport inventoryAt same
+
+theorem SpentInventory.Holds.handle {inventory memory s h}
+    (inventoryAt : SpentInventory.Holds inventory memory s) (member : SpentCapability.handle h ∈ inventory) :
+    HandleSpent memory h s :=
+  inventoryAt _ (List.mem_map_of_mem (f := SpentCapability.cell) member)
+
+theorem SpentInventory.Holds.cut {inventory memory s cut}
+    (inventoryAt : SpentInventory.Holds inventory memory s) (member : SpentCapability.cut cut ∈ inventory) :
+    CutSpent memory cut s :=
+  inventoryAt _ (List.mem_map_of_mem (f := SpentCapability.cell) member)
+
+theorem SpentInventory.Holds.pushHandle {inventory memory s h}
+    (inventoryAt : SpentInventory.Holds inventory memory s) (spent : HandleSpent memory h s) :
+    SpentInventory.Holds (.handle h :: inventory) memory s := by
+  intro m member
+  change m ∈ SpentCapability.cell (.handle h) :: _ at member
+  rcases List.mem_cons.mp member with rfl | earlier
+  · exact spent
+  · exact inventoryAt m earlier
+
+theorem SpentInventory.Holds.pushCut {inventory memory s cut}
+    (inventoryAt : SpentInventory.Holds inventory memory s) (spent : CutSpent memory cut s) :
+    SpentInventory.Holds (.cut cut :: inventory) memory s := by
+  intro m member
+  change m ∈ SpentCapability.cell (.cut cut) :: _ at member
+  rcases List.mem_cons.mp member with rfl | earlier
+  · exact spent
+  · exact inventoryAt m earlier
+
+theorem LiveAt.inInventory {memory sdk root h i s inventory} {laws : memory.FrameLaws}
+    (liveAt : LiveAt memory sdk root h i s) (inventoryAt : SpentInventory.Holds inventory memory s) :
+    LiveAt (inventory.scope memory laws) sdk root h i s := by
+  obtain ⟨live,stored,selected⟩ := liveAt.storage
+  exact ⟨⟨live,Store.scoped_live stored inventoryAt,selected⟩,liveAt.selection,liveAt.registry⟩
+
+theorem LiveAt.outInventory {memory sdk root h i s inventory} {laws : memory.FrameLaws}
+    (liveAt : LiveAt (SpentInventory.scope inventory memory laws) sdk root h i s) :
+    LiveAt memory sdk root h i s ∧ inventory.Holds memory s := by
+  obtain ⟨live,stored,selected⟩ := liveAt.storage
+  exact ⟨⟨⟨live,stored.1,selected⟩,liveAt.selection,liveAt.registry⟩,stored.2.1⟩
+
 /-- Snapshot of the same checked collection in the linear cut's mutex.
 An outstanding nomination is deliberately absent. -/
 structure CutAt (memory : Memory) (sdk : Deployment) (root : State)
@@ -730,6 +798,18 @@ structure CutAt (memory : Memory) (sdk : Deployment) (root : State)
   selection : Nonempty (BranchProbe.LocalSource.StartupSelection sdk i.provider)
   registry : Registry sdk root i
   noTicket : i.run.saved = none
+
+theorem CutAt.inInventory {memory sdk root cut i s inventory} {laws : memory.FrameLaws}
+    (checked : CutAt memory sdk root cut i s) (inventoryAt : SpentInventory.Holds inventory memory s) :
+    CutAt (inventory.scope memory laws) sdk root cut i s := by
+  obtain ⟨live,stored,selected⟩ := checked.storage
+  exact ⟨⟨live,Store.scoped_live stored inventoryAt,selected⟩,checked.selection,checked.registry,checked.noTicket⟩
+
+theorem CutAt.outInventory {memory sdk root cut i s inventory} {laws : memory.FrameLaws}
+    (checked : CutAt (SpentInventory.scope inventory memory laws) sdk root cut i s) :
+    CutAt memory sdk root cut i s ∧ inventory.Holds memory s := by
+  obtain ⟨live,stored,selected⟩ := checked.storage
+  exact ⟨⟨⟨live,stored.1,selected⟩,checked.selection,checked.registry,checked.noTicket⟩,stored.2.1⟩
 
 /-- The actual transfer clears the old handle's cell, preserving all the
 represented ranks, exact old records and evidence in the checked cut. -/
@@ -817,6 +897,33 @@ theorem openCut_complete {memory sdk root cut i s} (checked : CutAt memory sdk r
   change ((liftM (cutCell cut).mutex.lock : IO Unit) >>= _) s = _
   simp only [bindIO, EST.bind, lifted lock, atomicBind, atomicGet, readIO, atomicLift, opened,
     atomicSet, clearIO, atomicPure, pureIO]
+
+/-- Checkpoint retires the handle and extends, rather than replaces, the
+frame. The same allocation and release witnesses construct the checked cut. -/
+theorem checkpoint_framed {memory sdk root h i s inventory} (laws : memory.FrameLaws)
+    (current : LiveAt memory sdk root h i s) (inventoryAt : SpentInventory.Holds inventory memory s) :
+    At (checkpoint h) s (fun out t => ∃ cut j,
+      out = .ok cut ∧ j.book = i.book ∧ j.rank = i.rank ∧ j.provider = i.provider ∧
+      CutAt memory sdk root cut j t ∧ SpentInventory.Holds (.handle h :: inventory) memory t ∧
+      j.observation = i.observation ∧ j.sink = i.sink) := by
+  refine (checkpoint_complete (current.inInventory (laws := laws) inventoryAt)).weaken ?_
+  rintro _ _ ⟨cut,j,out,book,rank,provider,checked,spent,observation,sink⟩
+  obtain ⟨checked,framed⟩ := checked.outInventory
+  exact ⟨cut,j,out,book,rank,provider,checked,framed.pushHandle spent.1,observation,sink⟩
+
+/-- Reopen consumes the cut and preserves the earlier retired cells, even
+when they belonged to a different handle than the one about to be issued. -/
+theorem openCut_framed {memory sdk root cut i s inventory} (laws : memory.FrameLaws)
+    (checked : CutAt memory sdk root cut i s) (inventoryAt : SpentInventory.Holds inventory memory s) :
+    At (openCut cut) s (fun out t => ∃ h,
+      out = .ok h ∧ LiveAt memory sdk root h i t ∧
+      SpentInventory.Holds (.cut cut :: inventory) memory t ∧
+      ∀ old, ReopenKeySupply memory cut old → SeparateOwners h old) := by
+  refine (openCut_complete (checked.inInventory (laws := laws) inventoryAt)).weaken ?_
+  rintro _ _ ⟨h,out,live,spent,fresh⟩
+  obtain ⟨live,framed⟩ := live.outInventory
+  exact ⟨h,out,live,framed.pushCut spent.1,
+    fun old distinct => fresh old (fun _ _ _ locked available => distinct _ _ _ locked.1 available.1)⟩
 
 /-- The consumed cut cannot allocate another owner. The unlock operates
 on the already empty cell and does not change it. -/

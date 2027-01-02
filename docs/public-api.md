@@ -166,6 +166,15 @@ See [HistoricalCorrespondence](../examples/downstream/HistoricalCorrespondence.l
 and [HistoricalRejection](../examples/downstream/HistoricalRejection.lean).
 
 Import `Zcash.Validator.Historical.Outcomes` for the broader case-based contract.
+For the wider original decision frame, `DecisionDomainReadback` gives
+`validate_decision_partition` and `validate_error_iff_no_allowed_dispatch`.
+Under parent readback and reached execution and capacity conditions, no
+allowed successor forces an actual error, including for a prepared block
+within the sigops limit. Only the classified cases imply a particular
+semantic reason. [HistoricalRejection](../examples/downstream/HistoricalRejection.lean)
+checks the old-history commitment failure followed by a healthy check
+at the same retained parent.
+
 `Proofs.validate_iff_source` relates each returned child or `rejected` cause
 to the same original submission on `SourceJudgment`: either a valid source
 or an independently reached negative site after its successful prefix.
@@ -216,8 +225,11 @@ programs. Use `Session.Ready.step` with a supplied command case, then use its
 returned value, postcondition and `Owns` certificate in the continuation.
 `Ready.run` constructs a trace; `Ready.readback` identifies an independently
 observed return. [HistoricalValidator](../examples/downstream/HistoricalValidator.lean)
-checks a quota retry, probes the spent handle and consumed cut across
-transfer, tries the old ticket and observes the still-installed state. See [command effects](historical-validation.md#typed-local-command-effects).
+checks a quota retry, a denied write and retry, and stale use after a new
+notice. `Session.FramedReady` additionally keeps previously spent handles
+and cuts across subsequent commands, subject to primitive frame laws. The
+consumer reopens a cut, probes the old handle, then observes the fresh one.
+See [command effects](historical-validation.md#typed-local-command-effects).
 
 `Zcash.Validator.Historical.MonetaryPublication` provides
 `install_monetary_observe` and `install_spool_denied_monetary_observe`.
@@ -239,7 +251,9 @@ laws remain hypotheses.
 
 The [represented Action producer](../examples/downstream/ActionProducer.lean)
 relates its ordered statement, proof bytes and parsed output to the same
-local proof site. At a returned active job, `producerAlternativesAt` keeps
+local proof site. The accepted bytes establish the writer’s encoding
+conditions. They do not prove that the private producer ran.
+At a returned active job, `producerAlternativesAt` keeps
 the classified failure branch. `producerExtractAt` requires all five
 pointwise exclusions. This is neither verification of an external prover
 nor a probability bound. [ActiveSproutMonetary](../examples/downstream/ActiveSproutMonetary.lean)

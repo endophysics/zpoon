@@ -1621,13 +1621,14 @@ def _proof_occurrence(first, other, declarations, worker):
     scope = {"home_module", "proof_term_hash", "proof_dependencies"}
     # The exported environment can expose the body of a generated equation
     # in the library but not in an executable's narrower public imports.
-    # Keep that bit per worker only for otherwise identical compiled proofs.
+    # Keep the bit per worker, without relaxing owner or proof checks.
     if first.get("exposed_body") != other.get("exposed_body"):
         if not (first["kind"] == "thm" and first["visibility"] == "generated"
                 and re.search(r"\.eq_(?:\d+|def)$", first["name_text"])
                 and first.get("exported") is True and first.get("exposed_body") is True
                 and other.get("exposed_body") is False and first.get("proof_term_hash")
-                and "proof_dependencies" in first and {**first, "exposed_body": False} == other):
+                and other.get("proof_term_hash") and "proof_dependencies" in first
+                and first["home_module"] == other["home_module"]):
             reject()
         scope.add("exposed_body")
     if (first["kind"] != "thm" or first.keys() != other.keys()

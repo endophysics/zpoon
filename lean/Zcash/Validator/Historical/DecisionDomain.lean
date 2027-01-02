@@ -199,4 +199,60 @@ theorem validate_rejected_source {memory sdk root h i s t x path era commitments
   cases fEq
   exact ⟨j,source,live,refused⟩
 
+/-- A defined source-late failure is not reclassified as a provider or
+capacity diagnostic by the public check adapter. -/
+theorem late_decision_public_error {sdk providers parent input f}
+    (cause : LocalSource.LateInvalid sdk providers parent input f) :
+    checkError 1 f = .rejected f := by
+  cases cause with
+  | sigops => rfl
+  | finalization _ _ _ bad =>
+    rcases bad.rule with rfl | rfl | rfl | rfl <;> rfl
+  | @sapling scope keys phgr groth job error _ _ reached =>
+    have consensus := reached.consensus
+    cases error with
+    | signature failure =>
+      cases failure with
+      | fields _ issue => cases issue <;> first | rfl | cases consensus
+      | _ => first | rfl | cases consensus
+    | shape => cases consensus
+    | proof _ _ failure => cases failure <;> first | rfl | cases consensus
+
+/-- The selected old history commitment is rejected in the actual worker,
+before any history-append or final installation check. The original source
+excludes every successor, independently of resourcing and the worker's
+answer. A normal sigops count poses no restriction on this failure. -/
+theorem validate_retained_commitment_mismatch {memory sdk root h i s x path scope phgr groth keys expected}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (earlier : LocalSource.LatePrefix sdk i.provider path.state x.source scope phgr groth)
+    (selected : i.provider.localSapling = some keys) (sapling : SaplingGroth16.Source keys scope)
+    (schedule : LocalSource.BeforeCommitmentSchedule i.provider scope)
+    (target : LocalSource.RetainedCommitmentTarget scope.prepared expected)
+    (wrong : scope.prepared.block.commitment ≠ expected)
+    (host : LateRefusalHost memory s h i x path (.finish (.completion .commitment)))
+    (finalize : Finalize memory s h i (checkCommand x)) :
+    At (validate h x) s (fun out t => ∃ j,
+      out = .error (.rejected (.finish (.completion .commitment))) ∧
+      (¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) ∧
+      LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 (.finish (.completion .commitment))) := by
+  rcases schedule.retainedCases earlier selected sapling target with passed | ⟨bad,noSuccessor⟩
+  · have conflict := passed Zcash.Types.Hash32.zero none
+    rw [target.check] at conflict
+    exact (wrong (of_decide_eq_true conflict)).elim
+  · exact (validate_late_invalid current received bad host finalize).weaken
+      (by rintro _ _ ⟨j,out,live,refusal⟩; exact ⟨j,out,noSuccessor,live,refusal⟩)
+
+open Zcash.Chain.Historical in
+/-- A sealed refusal preserves each previously retained parent token, not
+just the incumbent. Its immutable source and notice are unchanged. -/
+theorem RefusedAt.parent_retained {h i j x budget f value path}
+    (refused : RefusedAt i j x budget f) (parent : RetainedAt h i value path) :
+    RetainedAt h j value path := by
+  constructor
+  · exact parent.key
+  · simpa only [Selection.findTip, refused.retained.tips] using parent.hit
+  · exact parent.child
+  · exact parent.source
+  · simpa only [refused.retained.notices] using parent.parent
+
 end Zcash.Validator.Historical.Proofs

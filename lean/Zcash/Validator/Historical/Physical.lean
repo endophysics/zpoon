@@ -84,6 +84,80 @@ structure Store (V : Type) (update : V → V → Prop) where
 
 variable {V : Type} {update : V → V → Prop}
 
+namespace Store
+
+abbrev Cells (V : Type) := List (Std.Mutex (Option V))
+
+/-- The issued, already empty cells that must survive this scope. -/
+def Spent (memory : Store V update) (cells : Cells V) (s : World) : Prop :=
+  ∀ m ∈ cells, memory.cell m none s
+
+/-- Held or issued cells in the working store do not alias the frame. -/
+def Apart (cells : Cells V) (mutex : Std.BaseMutex) : Prop :=
+  ∀ m ∈ cells, m.mutex ≠ mutex
+
+theorem Spent.transport {memory : Store V update} {cells s t}
+    (spent : memory.Spent cells s) (same : memory.unchanged s t) : memory.Spent cells t :=
+  fun m member => memory.cell_of same (spent m member)
+
+/-- Native facts about issued cells and the reached lock/read prefix.
+The no-write release law is used for probes of a framed empty cell;
+it does not say what any validator action returns. -/
+structure FrameLaws (memory : Store V update) : Prop where
+  separate : ∀ {m n x s}, memory.cell m none s → memory.cell n (some x) s → m.mutex ≠ n.mutex
+  enter : ∀ {m x s r u}, memory.cell m x s →
+    m.mutex.lock s = .mk () r → ((mutexRef m).get : BaseIO (Option V)) r = .mk x u →
+    ∀ {other y}, memory.cell other y s → memory.cell other y u
+  emptyUnlock : ∀ {m s r u}, memory.cell m none s →
+    m.mutex.lock s = .mk () r → ((mutexRef m).get : BaseIO (Option V)) r = .mk none u →
+    ∃ t, m.mutex.unlock u = .mk () t ∧ memory.unchanged s t
+
+/-- A view of the same store with a disjoint, read-only spent frame.
+Callback services in this view certify at their own reached boundaries
+that they respect the frame. They are not granted access to its cells. -/
+def withFrame (memory : Store V update) (laws : memory.FrameLaws) (cells : Cells V) : Store V update where
+  available s := memory.available s ∧ memory.Spent cells s
+  admits := memory.admits
+  advance := memory.advance
+  cell m x s := memory.cell m x s ∧ memory.Spent cells s ∧ Apart cells m.mutex
+  admitted atCell := memory.admitted atCell.1
+  held m s := memory.held m s ∧ memory.Spent cells s ∧ Apart cells m
+  unchanged := memory.unchanged
+  refl := memory.refl
+  trans := memory.trans
+  available_of same ready := ⟨memory.available_of same ready.1, ready.2.transport same⟩
+  cell_of same atCell := ⟨memory.cell_of same atCell.1, atCell.2.1.transport same, atCell.2.2⟩
+  held_of same locked := ⟨memory.held_of same locked.1, locked.2.1.transport same, locked.2.2⟩
+  allocate ready := memory.allocate ready.1
+  mutex write ready ok := by
+    obtain ⟨r,t,alloc,first⟩ := memory.allocate ready.1 _ (.live ok)
+    rw [write] at alloc
+    cases alloc
+    obtain ⟨m,u,opened,stored,last⟩ := memory.mutex write ready.1 ok
+    have kept := ready.2.transport (memory.trans first last)
+    exact ⟨m,u,opened,⟨stored,kept,fun other member => laws.separate (kept other member) stored⟩,last⟩
+  enter atCell := by
+    obtain ⟨r,u,lock,read,owns,ready⟩ := memory.enter atCell.1
+    have kept : memory.Spent cells u :=
+      fun other member => laws.enter atCell.1 lock read (atCell.2.1 other member)
+    exact ⟨r,u,lock,read,⟨owns,kept,atCell.2.2⟩,ready,kept⟩
+  leave old locked x ok := by
+    obtain ⟨r,u,write,unlock,stored,ready,frame⟩ := memory.leave old.1 locked.1 x ok
+    have kept : memory.Spent cells u :=
+      fun other member => frame (locked.2.2 other member) (locked.2.1 other member)
+    exact ⟨r,u,write,unlock,⟨stored,kept,old.2.2⟩,⟨ready,kept⟩,
+      fun different other => ⟨frame different other.1,kept,other.2.2⟩⟩
+  freshMutex alloc opened locked := memory.freshMutex alloc opened locked.1
+  sameKey key ready := memory.sameKey key ready.1
+  differentKey different ready := memory.differentKey different ready.1
+
+theorem scoped_live {memory : Store V update} {laws cells m x s}
+    (live : memory.cell m (some x) s) (frame : memory.Spent cells s) :
+    (memory.withFrame laws cells).cell m (some x) s :=
+  ⟨live,frame,fun other member => laws.separate (frame other member) live⟩
+
+end Store
+
 /-- Primitive cleanup of this particular spool at its reached exit. The
 optional file is read and detached by the production `swap`; if present it
 is removed at that returned world. -/
@@ -112,9 +186,9 @@ theorem finallyIO {α β} {act : IO α} {finish : IO β} {s a t b u}
   change (EST.bind (MonadFinally.tryFinally' act (fun _ => finish)) _) s = _
   simp [EST.bind, MonadFinally.tryFinally', run, cleanup, EST.pure]
 
-theorem finallyIO_readback {α β} {act : IO α} {finish : IO β} {s a t}
+theorem finallyIO_trace {α β} {act : IO α} {finish : IO β} {s a t}
     (ran : (try act finally finish) s = .ok a t) :
-    ∃ u, act s = .ok a u := by
+    ∃ u b, act s = .ok a u ∧ finish u = .ok b t := by
   change (EST.bind (MonadFinally.tryFinally' act (fun _ => finish)) _) s = _ at ran
   cases h : act s with
   | error e u =>
@@ -126,8 +200,14 @@ theorem finallyIO_readback {α β} {act : IO α} {finish : IO β} {s a t}
     | ok b v =>
       have actual : (EST.Out.ok r v : EST.Out IO.Error IO.RealWorld α) = EST.Out.ok a t := by
         simpa [EST.bind,MonadFinally.tryFinally',h,cleanup,EST.pure] using ran
-      exact ⟨u,congrArg (fun x => (EST.Out.ok x u : EST.Out IO.Error IO.RealWorld α))
-        (EST.Out.ok.inj actual).1⟩
+      obtain ⟨rfl,rfl⟩ := EST.Out.ok.inj actual
+      exact ⟨u,b,rfl,cleanup⟩
+
+theorem finallyIO_readback {α β} {act : IO α} {finish : IO β} {s a t}
+    (ran : (try act finally finish) s = .ok a t) :
+    ∃ u, act s = .ok a u := by
+  obtain ⟨u,_,body,_⟩ := finallyIO_trace ran
+  exact ⟨u,body⟩
 
 theorem Store.new_at {memory : Store V update} {s} (ready : memory.available s) (x : V) (ok : memory.admits x) :
     ∃ m t, (Std.Mutex.new (some x) : BaseIO (Std.Mutex (Option V))) s = .mk m t ∧ memory.cell m (some x) t ∧

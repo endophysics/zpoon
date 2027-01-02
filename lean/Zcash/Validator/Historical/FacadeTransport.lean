@@ -288,19 +288,40 @@ theorem withLive_at {memory : Memory} {h : Handle} {live : RawLive} {run s}
       memory.cell (handleCell h) (some next) t ∧ post out next t) :=
   withLive_entry current session fun u start => body u start.held
 
-/-- Read the exact action return from a successful call through the public
-mutex, including the entry world of its body. -/
-theorem withLive_readback {memory : Memory} {h : Handle} {live : RawLive} {run s t}
+/-- Run any live operation in a scoped store, exposing the same framed
+cells at the body boundary and at the actual public return. -/
+theorem withLive_framed_at {memory : Memory} {laws : memory.FrameLaws} {cells h live run s}
+    {action : RawLive → SelectionProbe.Session → IO (RawLive × Except Error α)}
+    {post : Except Error α → RawLive → World → Prop}
+    (current : memory.cell (handleCell h) (some live) s) (session : live.actor.selection = some run)
+    (framed : memory.Spent cells s)
+    (body : ∀ u, (memory.withFrame laws cells).held (handleCell h).mutex u →
+      (memory.withFrame laws cells).available u →
+      At (action live run) u (fun out v => WriteAt (memory.withFrame laws cells) (handleCell h).mutex live out.1 v ∧
+        ∀ w, (memory.withFrame laws cells).cell (handleCell h) (some out.1) w →
+          (memory.withFrame laws cells).available w → post out.2 out.1 w)) :
+    At ((historical% withLive) h action) s (fun out t => ∃ next,
+      memory.cell (handleCell h) (some next) t ∧ memory.Spent cells t ∧ post out next t) :=
+  (withLive_at (Store.scoped_live current framed) session body).weaken
+    fun _ _ ⟨next, stored, result⟩ => ⟨next, stored.1, stored.2.1, result⟩
+
+/-- The actual final write and unlock, from the action's return world to
+the world returned by the public call. -/
+def ReleasedAt (h : Handle) (after : RawLive) (s t : World) : Prop :=
+  ∃ w, ((mutexRef (handleCell h)).set (some after) : IO Unit) s = .ok () w ∧
+    (liftM (handleCell h).mutex.unlock : IO Unit) w = .ok () t
+
+theorem withLive_released_readback {memory : Memory} {h : Handle} {live : RawLive} {run s t}
     {action : RawLive → SelectionProbe.Session → IO (RawLive × Except Error α)}
     {out : Except Error α}
     (current : memory.cell (handleCell h) (some live) s) (session : live.actor.selection = some run)
     (ran : ((historical% withLive) h action) s = .ok out t) :
     ∃ u v after, ReadLock memory h s u ∧ memory.available u ∧
-      action live run u = .ok (after,out) v := by
+      action live run u = .ok (after,out) v ∧ ReleasedAt h after v t := by
   obtain ⟨r,u,lock,read,owns,ready⟩ := memory.enter current
   unfoldHistoricalAt withLive at ran
   rw [mutexAtomic] at ran
-  obtain ⟨v,entered⟩ := finallyIO_readback ran
+  obtain ⟨v,_,entered,released⟩ := finallyIO_trace ran
   have readIO : ((mutexRef (handleCell h)).get : IO (Option RawLive)) r = .ok (some live) u := lifted read
   change ((liftM (handleCell h).mutex.lock : IO Unit) >>= _) s = _ at entered
   simp only [bindIO,EST.bind,lifted lock,atomicBind,atomicGet,readIO,session,atomicLift] at entered
@@ -311,19 +332,75 @@ theorem withLive_readback {memory : Memory} {h : Handle} {live : RawLive} {run s
   have body : (action live run >>= keep) u = .ok out v := by
     simpa only [keep,bindIO,EST.bind,atomicSet,atomicPure] using entered
   obtain ⟨⟨after,answer⟩,w,acted,stored⟩ := returned_bind body
-  obtain ⟨_,z,_,done⟩ := returned_bind (show (((mutexRef (handleCell h)).set (some after) : IO Unit) >>=
+  obtain ⟨⟨⟩,z,written,done⟩ := returned_bind (show (((mutexRef (handleCell h)).set (some after) : IO Unit) >>=
     fun _ => (pure answer : IO (Except Error α))) w = .ok out v from stored)
-  have same := (EST.Out.ok.inj (show EST.Out.ok answer z = EST.Out.ok out v from done)).1
-  exact ⟨u,w,after,⟨owns,r,live,lock,read⟩,ready,same ▸ acted⟩
+  obtain ⟨rfl,rfl⟩ := EST.Out.ok.inj (show EST.Out.ok answer z = EST.Out.ok out v from done)
+  exact ⟨u,w,after,⟨owns,r,live,lock,read⟩,ready,acted,z,written,released⟩
 
-/-- A successful public callback witnesses the actual sealed selection.
-There is no assumption about arbitrary report success in this direction. -/
-theorem perform_success_readback {memory : Memory} {live : RawLive} {run s t command after out}
+/-- Read the exact action return and its entry world through the public mutex. -/
+theorem withLive_readback {memory : Memory} {h : Handle} {live : RawLive} {run s t}
+    {action : RawLive → SelectionProbe.Session → IO (RawLive × Except Error α)}
+    {out : Except Error α}
+    (current : memory.cell (handleCell h) (some live) s) (session : live.actor.selection = some run)
+    (ran : ((historical% withLive) h action) s = .ok out t) :
+    ∃ u v after, ReadLock memory h s u ∧ memory.available u ∧
+      action live run u = .ok (after,out) v := by
+  obtain ⟨u,v,after,held,ready,body,_⟩ := withLive_released_readback current session ran
+  exact ⟨u,v,after,held,ready,body⟩
+
+/-- The delivery callback reads its fresh temporary actor immediately after
+the report's terminal write. This law asserts only the read value, not that
+either primitive (or the sink, spool or checker) will succeed. -/
+def ActorReadAfterSet : Prop :=
+  ∀ (ref : IO.Ref Actor) {s t u expected read},
+    (ref.set expected : IO Unit) s = .ok () t →
+    (ref.get : IO Actor) t = .ok read u → read = expected
+
+private theorem deliverSelection_readback {live : RawLive} {context spool step saved s t actor delivery}
+    (reads : live.sink ≠ none → ActorReadAfterSet)
+    (ran : (historical% deliverSelection) live context spool step saved
+      (selectedInstall live.actor.controller live.actor.selection step saved) s = .ok (actor,delivery) t) :
+    ∃ output, actor = finishActor live.actor context step saved output ∧ delivery = outputDelivery output := by
+  unfoldHistoricalAt deliverSelection at ran
+  cases mode : live.sink with
+  | none =>
+    simp only [RawLive.sink] at mode
+    rw [mode] at ran
+    have pair := Prod.mk.inj (EST.Out.ok.inj ran).1
+    exact ⟨none,pair.1.symm,pair.2.symm⟩
+  | some sink =>
+    simp only [RawLive.sink] at mode
+    rw [mode] at ran
+    obtain ⟨ref,_,_,body⟩ := returned_bind ran
+    obtain ⟨⟨⟩,_,presented,rest⟩ := returned_bind body
+    obtain ⟨chosen,_,read,returned⟩ := returned_bind rest
+    unfold presentSelected at presented
+    obtain ⟨_,_,_,shown⟩ := returned_bind presented
+    unfold present at shown
+    obtain ⟨complete,_,_,written⟩ := returned_bind shown
+    have chosenEq : chosen = finishActor live.actor context step saved (some complete) :=
+      reads (by rw [RawLive.sink, mode]; exact Option.some_ne_none _) ref written read
+    have pair := Prod.mk.inj (EST.Out.ok.inj returned).1
+    refine ⟨some complete,pair.1.symm.trans chosenEq,pair.2.symm.trans ?_⟩
+    rw [chosenEq, finishActor_has_delivery]
+    cases complete <;> rfl
+
+private theorem perform_callback_readback {memory : Memory} {live : RawLive} {run s t command after out}
     {answer : RawLive → SelectionProbe.Session → SelectionProbe.Transition → Bool → Historical.Delivery → Except Error α}
     (ready : memory.available s) (controller : live.actor.controller = run.book.current)
     (ran : ((historical% perform) live run command answer) s = .ok (after,.ok out) t) :
-    ∃ spool failed context step saved chosen delivery,
-      Returned (TypedSelection.runSealed live.provider context spool failed run command) (step,saved) ∧
+    ∃ spool failed context step saved chosen delivery actor entry sealed done,
+      context.invocation = live.invocation ∧ context.operation = some command.name ∧
+      TypedSelection.runSealed live.provider context spool failed run command entry = .ok (step,saved) sealed ∧
+      (historical% deliverSelection) live context spool step saved
+        (selectedInstall live.actor.controller live.actor.selection step saved) sealed = .ok (actor,delivery) done ∧
+      actor.selection = some chosen ∧
+      after = RawLive.mk live.provider actor
+        (if (selectedInstall live.actor.controller live.actor.selection step saved).committed
+          then step.rank.getD live.rank else live.rank) (live.invocation + 1)
+        (match command with | .plan => live.invocation | _ => live.nomination) live.sink
+        (some ⟨live.invocation,context.operation,actor.controller.generation,saved && step.committed,
+          step.progress,delivery⟩) ∧
       answer after chosen step saved delivery = .ok out := by
   unfoldHistoricalAt perform at ran
   obtain ⟨spool,u,v,_,available,body⟩ := withAttempts_readback ready ran
@@ -336,13 +413,50 @@ theorem perform_success_readback {memory : Memory} {live : RawLive} {run s t com
   obtain ⟨⟨step,saved⟩,w,chosen,delivered⟩ := returned_bind body
   change ((historical% deliverSelection) live ctx spool step saved
     (selectedInstall run.book.current live.actor.selection step saved) >>= _) w = _ at delivered
-  obtain ⟨⟨actor,delivery⟩,_,_,callback⟩ := returned_bind delivered
+  obtain ⟨⟨actor,delivery⟩,done,presented,callback⟩ := returned_bind delivered
   cases selected : actor.selection with
   | none => simp only [selected,pureIO] at callback
             cases (Prod.mk.inj (EST.Out.ok.inj callback).1).2
   | some run' =>
     simp only [selected,pureIO] at callback
     obtain ⟨same,result⟩ := Prod.mk.inj (EST.Out.ok.inj callback).1
-    exact ⟨spool,failed,ctx,step,saved,run',delivery,⟨z,w,chosen⟩,same ▸ result⟩
+    refine ⟨spool,failed,ctx,step,saved,run',delivery,actor,z,w,done,rfl,rfl,chosen,
+      (controller ▸ presented),selected,?_,same ▸ result⟩
+    rw [← controller] at same
+    cases command <;> exact same.symm
+
+/-- A successful public callback witnesses the actual sealed selection.
+There is no assumption about arbitrary report success in this direction. -/
+theorem perform_success_readback {memory : Memory} {live : RawLive} {run s t command after out}
+    {answer : RawLive → SelectionProbe.Session → SelectionProbe.Transition → Bool → Historical.Delivery → Except Error α}
+    (ready : memory.available s) (controller : live.actor.controller = run.book.current)
+    (ran : ((historical% perform) live run command answer) s = .ok (after,.ok out) t) :
+    ∃ spool failed context step saved chosen delivery,
+      Returned (TypedSelection.runSealed live.provider context spool failed run command) (step,saved) ∧
+      answer after chosen step saved delivery = .ok out := by
+  obtain ⟨spool,failed,ctx,step,saved,chosen,delivery,_,entry,sealed,_,_,_,raw,_,_,_,callback⟩ :=
+    perform_callback_readback ready controller ran
+  exact ⟨spool,failed,ctx,step,saved,chosen,delivery,⟨entry,sealed,raw⟩,callback⟩
+
+/-- Bind the returned value and actor to the same actual sealed decision.
+The only extra law is readback of the terminal temporary-reference write;
+it also works when the requested sink was unable to finish delivery. -/
+theorem perform_finished_readback {memory : Memory} {live : RawLive} {run s t command after out}
+    {answer : RawLive → SelectionProbe.Session → SelectionProbe.Transition → Bool → Historical.Delivery → Except Error α}
+    (ready : memory.available s) (controller : live.actor.controller = run.book.current)
+    (reads : live.sink ≠ none → ActorReadAfterSet)
+    (ran : ((historical% perform) live run command answer) s = .ok (after,.ok out) t) :
+    ∃ spool failed context step saved chosen output entry sealed,
+      context.invocation = live.invocation ∧ context.operation = some command.name ∧
+      TypedSelection.runSealed live.provider context spool failed run command entry = .ok (step,saved) sealed ∧
+      (selectedInstall live.actor.controller live.actor.selection step saved).selection = some chosen ∧
+      after = finishCommand live command context step saved output ∧
+      answer after chosen step saved (outputDelivery output) = .ok out := by
+  obtain ⟨spool,failed,ctx,step,saved,chosen,delivery,actor,entry,sealed,done,inv,op,raw,
+    presented,selected,afterEq,callback⟩ := perform_callback_readback ready controller ran
+  obtain ⟨output,rfl,rfl⟩ := deliverSelection_readback reads presented
+  have selection := (finishActor_coordinates live.actor ctx step saved output).2.symm.trans selected
+  refine ⟨spool,failed,ctx,step,saved,chosen,output,entry,sealed,inv,op,raw,selection,?_,callback⟩
+  cases command <;> exact afterEq
 
 end Zcash.Validator.Historical.Proofs

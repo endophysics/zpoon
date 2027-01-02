@@ -128,6 +128,54 @@ private theorem state_at {sdk providers b scope receipts error reason world repl
 
 private abbrev Concrete := WorkerLocalExecution.interpretations
 
+/-- Only the original checks that precede tree job allocation. In
+particular, no capture, inspection, materialization, final Sapling check,
+or allowed successor is required. -/
+structure TreeJobPrefix (sdk : Ed25519Deployment) (p : Providers)
+    (parent : State) (input : Input) (scope : MixedBlockValidation.Prepared) : Prop where
+  reached : AuthorizationPrefix sdk parent input scope
+  action : LocalOriginalGates.ActionSource scope
+  state : (LocalOriginalRows.selectedPlan p scope).InputSource
+  schedule : Nonempty (LocalOriginalRows.Schedules p scope)
+
+/-- The issuance and actual tree-reference operations reached by the original check. -/
+structure TreeJobIssueAt (p : Providers) (s : World) (f : Failure) : Prop where
+  issue : ∃ job u v audit, advanceSequence p s = .ok (job + 1) u ∧
+    IO.mkRef ([] : List Lean.Json) u = .mk audit v ∧ TreeJobStop p v f
+
+theorem TreeJobIssueAt.classifies {p s f} (atJob : TreeJobIssueAt p s f) :
+    f = .resource ∨ f = .provider := by
+  obtain ⟨_,_,_,_,_,_,stop⟩ := atJob.issue
+  cases stop
+  · exact .inl rfl
+  · exact .inl rfl
+  · exact .inr rfl
+
+set_option maxHeartbeats 600000 in
+theorem tree_job_stop_at {sdk p c input scope s f limit}
+    (selected : StartupSelection sdk p) (prior : TreeJobPrefix sdk p c.active.state input scope)
+    (room : c.generation < limit) (host : TreeJobIssueAt p s f) :
+    ∃ t, attemptWith p limit (configured p false false) c (candidate input) s = .ok (.error f) t := by
+  obtain ⟨_,_,u,_,advance,audit,stop⟩ := host.issue
+  obtain ⟨b,issued,_⟩ := backend_issue_at advance audit
+  have opened : Returned (backend p) b := ⟨s,u,issued⟩
+  have laws := (issuedLocalDigests (p := Concrete) selected.startup.localHash rfl rfl opened).configured p false false
+  let x := candidate input
+  have prepared := prepare_at_local (p := Concrete) (b := configured p false false b) (s := u)
+    (c := c) (x := x.source) prior.reached.preparation.prepare prior.reached.preparation.rawSize laws
+  have era := prior.reached.eraCheck selected
+  obtain ⟨_,sprouted⟩ := prior.reached.sproutCheck
+  obtain ⟨_,authorized⟩ := action_at selected prior.reached prior.action
+  obtain ⟨schedule⟩ := prior.schedule
+  have stateEnabled : p.state.enabled = true := by rw [selected.startup.state]; rfl
+  have configuredAt : p.config.isNone = false := by simp [selected.startup.selected]
+  obtain ⟨t,refused⟩ := configured_tree_stop opened configuredAt stateEnabled era
+    (LocalState.Plan.produce_complete prior.state) (proofRows_from_source schedule.proofSchedule)
+    schedule.signatureSchedule.complete stop
+  have checked := selected_authorizer_refusal_at (x := x) selected.startup.action selected.startup.sprout
+    prepared sprouted authorized refused
+  exact ⟨t,local_refusal_at room (selected_era_from_preparation prior.reached.preparation.prepare era) issued (.inl checked)⟩
+
 set_option maxHeartbeats 1000000 in
 /-- Before the residual authorizer is invoked, replayed rows are irrelevant.
 The same source rejection reaches the actual retained-replay wrapper. -/

@@ -135,7 +135,7 @@ NU8_IRONWOOD_LEGACY = frozenset({
 LEGACY_PROOF_CLIENTS = {
     'ActionProducer': 'Zcash.Validation.Historical.Ironwood.Producer',
     'HistoricalCorrespondence': 'Zcash.Validator.Historical.Correspondence',
-    'HistoricalRejection': 'Zcash.Validator.Historical.DecisionDomain',
+    'HistoricalRejection': 'Zcash.Validator.Historical.DecisionDomainReadback',
     'HistoricalValidator': 'Zcash.Validator.Historical.Canonical',
     'NativeScriptCapacity': 'Zcash.Runtime.Historical.ScriptTraceCapacity',
     'LocalStatePublication': 'Zcash.Runtime.Historical.StateRecoveryPublication',
