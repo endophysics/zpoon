@@ -172,6 +172,25 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
             integrity.merge_selected_environment(worker, [("Zcash.Worker", library)])
 
+    def test_public_match_congruence_requires_its_original_matcher(self):
+        parent = "Zcash.Spec.run.match_1"
+        name = parent + ".congr_eq_1"
+
+        def load(exposed, dependency=parent):
+            data = export()
+            data["axiom_modules"] = {}
+            matcher = declaration(parent, "defn", constant("Prop"), body=constant("True"))
+            row = declaration(name, "thm", constant("Prop"), dependencies=(dependency,))
+            row.update(exported=True, exposed_body=exposed, meta=False,
+                       proof_dependencies=["True.intro"], proof_term_hash="12")
+            data["declarations"].extend([matcher, row])
+            return data
+
+        merged = integrity.merge_selected_environment(load(True), [("Zcash.Worker", load(False))])
+        self.assertIs(merged["worker_proof_occurrences"]["Zcash.Worker"][name]["exposed_body"], False)
+        with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
+            integrity.merge_selected_environment(load(True, "True"), [("Zcash.Worker", load(False, "True"))])
+
     def test_load_order_only_accepts_identical_private_match_equations(self):
         def loaded(owner, suffix="f.match_1.eq_3"):
             data = export()
@@ -231,8 +250,9 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         def equation(owner, exposed):
             value = loaded(owner)
             row = value["declarations"][1]
-            changed = declaration("Zcash.Spec.run.eq_def", "thm", constant("Prop"))
-            changed.update(visibility="generated", exported=True, exposed_body=exposed, meta=False,
+            changed = declaration("Zcash.Spec.semanticGuard.eq_def", "thm", constant("Prop"),
+                                  dependencies=("Zcash.Spec.semanticGuard",))
+            changed.update(exported=True, exposed_body=exposed, meta=False,
                            proof_dependencies=row["proof_dependencies"], proof_term_hash=row["proof_term_hash"])
             value["declarations"][1] = changed
             return value
@@ -240,9 +260,13 @@ class ElaboratedIntegrityContractRegression(unittest.TestCase):
         narrower = equation("Zcash.Two", False)
         library = equation("Zcash.One", True)
         merged = integrity.merge_selected_environment(library, [("Zcash.Worker", narrower)])
-        saved = merged["worker_proof_occurrences"]["Zcash.Worker"]["Zcash.Spec.run.eq_def"]
+        saved = merged["worker_proof_occurrences"]["Zcash.Worker"]["Zcash.Spec.semanticGuard.eq_def"]
         self.assertIs(saved["exposed_body"], False)
         self.assertEqual(saved["proof_dependencies"], narrower["declarations"][1]["proof_dependencies"])
+        missing = equation("Zcash.Two", False)
+        del missing["declarations"][0]
+        with self.assertRaisesRegex(integrity.IntegrityError, "contradictory duplicate"):
+            integrity.merge_selected_environment(library, [("Zcash.Worker", missing)])
         for index in (-2, -1):
             with self.subTest(index=index):
                 other = equation("Zcash.Two", False)

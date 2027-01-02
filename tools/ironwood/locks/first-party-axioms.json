@@ -17,6 +17,9 @@
   "Zcash.Chain.Historical.Lifecycle.composePoseidon": [
     "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
   ],
+  "Zcash.Chain.Historical.Monetary.FullLocalReplay.available": [
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
   "Zcash.Chain.Historical.Monetary.actionOpened_of_fullLocal": [
     "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
   ],
@@ -26,13 +29,25 @@
   "Zcash.Chain.Historical.Monetary.blockOpenings_of_fullLocal": [
     "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
   ],
+  "Zcash.Chain.Historical.Monetary.fullLocalPublishedOfReturn": [
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
   "Zcash.Chain.Historical.Monetary.publishFullLocal": [
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.publishFullLocalGroth16Opened": [
     "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
   ],
   "Zcash.Chain.Historical.Monetary.publishFullLocalState": [
     "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
   ],
   "Zcash.Chain.Historical.Monetary.publishFullLocalState_of_authorizer": [
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.streamedFullLocalOpened": [
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Chain.Historical.Monetary.streamedFullLocalPublished": [
     "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
   ],
   "Zcash.Primitives.Ironwood.Deployment.Matches.accepts": [
@@ -53,6 +68,15 @@
   "Zcash.Primitives.Ironwood.Deployment.key": [
     "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
   ],
+  "Zcash.Runtime.Historical.BranchProbe.LocalHistory.opened_of_publication": [
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validation.Historical.Ironwood.Finished.Source.producerAlternativesAt": [
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validation.Historical.Ironwood.Finished.Source.producerExtractAt": [
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
   "Zcash.Validation.Historical.Ironwood.FormalUse.alternatives": [
     "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
   ],
@@ -60,6 +84,24 @@
     "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
   ],
   "Zcash.Validation.Historical.Ironwood.FormalUse.poseidonAlternatives": [
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.producerAlternatives": [
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validation.Historical.Ironwood.LocalAuthorization.Site.producerExtract": [
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validator.Historical.Proofs.InstalledAt.monetary": [
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validator.Historical.Proofs.InstalledAt.opened": [
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validator.Historical.Proofs.install_certified_monetary_bound": [
+    "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
+  ],
+  "Zcash.Validator.Historical.Proofs.install_monetary_observe": [
     "Zcash.Snark.Keygen.certificate._native.native_decide.ax_1_1"
   ],
   "_private.Zcash.Primitives.Ironwood.Deployment.Knowledge.0.Zcash.Primitives.Ironwood.Deployment.failed": [

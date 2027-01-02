@@ -1623,8 +1623,19 @@ def _proof_occurrence(first, other, declarations, worker):
     # in the library but not in an executable's narrower public imports.
     # Keep the bit per worker, without relaxing owner or proof checks.
     if first.get("exposed_body") != other.get("exposed_body"):
-        if not (first["kind"] == "thm" and first["visibility"] == "generated"
-                and re.search(r"\.eq_(?:\d+|def)$", first["name_text"])
+        # Lean also emits public defining equations and match congruences.
+        # For those, require the same parent definition in both environments
+        # and a direct type dependency on it.
+        parent, _, suffix = first["name_text"].rpartition(".")
+        congruence = re.search(r"\.match_\d+\.congr_eq_\d+$", first["name_text"])
+        if first["visibility"] == "public" and (suffix == "eq_def" or congruence):
+            definition = declarations.get(parent)
+            if (not definition or definition["kind"] != "defn" or definition != worker.get(parent)
+                    or parent not in first["dependencies"]["type"]):
+                reject()
+        elif first["visibility"] != "generated" or not re.fullmatch(r"eq_(?:\d+|def)", suffix):
+            reject()
+        if not (first["kind"] == "thm"
                 and first.get("exported") is True and first.get("exposed_body") is True
                 and other.get("exposed_body") is False and first.get("proof_term_hash")
                 and other.get("proof_term_hash") and "proof_dependencies" in first
