@@ -716,7 +716,10 @@ def _validate_route_scope(root, scope, operations, obligations, primitives, theo
         choice_ids = set()
         choice_jobs = {}
         for choice in choices:
-            if (not isinstance(choice, dict) or set(choice) != {"selector", "external_jobs"}
+            fields = {"selector", "external_jobs"}
+            if route == "comparison":
+                fields.add("native_authority")
+            if (not isinstance(choice, dict) or set(choice) != fields
                     or not isinstance(choice["selector"], str)):
                 errors.append(f"{where} has a malformed selector choice")
                 continue
@@ -734,7 +737,12 @@ def _validate_route_scope(root, scope, operations, obligations, primitives, theo
                      f"{where} cannot consume a per-input external verdict", errors)
             _require(route != "hybrid" or jobs in ([], ["job:phgr"]),
                      f"{where} can consume only original PHGR jobs", errors)
-            _require(route != "comparison" or bool(jobs), f"{label} lacks a comparison reference", errors)
+            if route == "comparison":
+                _require(bool(jobs), f"{label} lacks a comparison reference", errors)
+                authority = choice["native_authority"]
+                _require(isinstance(authority, list) and all(isinstance(role, str) and role.strip() for role in authority)
+                         and len(set(authority)) == len(authority),
+                         f"{label} needs the remaining native validation roles", errors)
         used_selectors.update(choice_ids)
         formal_link = use.get("formal_link")
         _require(formal_link in ("operation", "component-only", "not-registered"),
@@ -1997,8 +2005,8 @@ def view(
         operations = [operation for operation in operations if operation["id"] in exact_operation_ids]
     if upgrade is not None or operation is not None:
         by_rule = defaultdict(list)
-        for operation in operations:
-            by_rule[operation["rule"]].append(operation)
+        for row in operations:
+            by_rule[row["rule"]].append(row)
         scenario_ids = {scenario["id"] for scenario in scenarios}
         rules = [{**rule, "operations": by_rule[rule["id"]],
                   "operation_ids": [operation["id"] for operation in by_rule[rule["id"]]],
@@ -2023,13 +2031,14 @@ def view(
     if missing:
         gaps = missing_coverage(catalog)
         obligation_ids = {row["id"] for row in obligations}
+        operation_ids = {row["id"] for row in operations}
         result["missing"] = {
             key: [
                 item for item in values
                 if (not isinstance(item, dict)
                     or item.get("rule") in rule_ids
                     or item.get("obligation") in obligation_ids)
-                and (operation is None or key != "operation_gaps" or item["operation"] == operation)
+                and (key != "operation_gaps" or item["operation"] in operation_ids)
             ]
             for key, values in gaps.items()
         }

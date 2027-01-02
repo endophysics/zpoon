@@ -1782,10 +1782,8 @@ def check(
     return _comparison(selected, expected_digest, diff, list(candidate["integrity"]["violations"]))
 
 
-def consistency(catalog: dict[str, Any], selected_contract: Path,
-                expected_digest: str | None = None) -> ContractCheck:
-    """Compare registrations, route policy and measured pins; no elaboration or writes."""
-    selected = read_contract(selected_contract)
+def selected_requirements_drift(selected: dict[str, Any], catalog: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Compare catalog registrations, operations and routes to an already verified selection."""
     requirements = selected["requirements"]
     before, current = _registrations(requirements["rules"]), _registrations(catalog["rules"])
     diff = _registration_differences(before, current)
@@ -1816,7 +1814,14 @@ def consistency(catalog: dict[str, Any], selected_contract: Path,
                 {field: row.get(field) for field in _CLAIM_FIELDS},
                 {field: registration[field] for field in _CLAIM_FIELDS},
             ))
+    return diff, violations
 
+
+def consistency(catalog: dict[str, Any], selected_contract: Path,
+                expected_digest: str | None = None) -> ContractCheck:
+    """Compare registrations, route policy and measured pins; no elaboration or writes."""
+    selected = read_contract(selected_contract)
+    diff, violations = selected_requirements_drift(selected, catalog)
     pins = _normalise_configuration_inputs(catalog)
     policy: dict[str, Any] = {"configuration": {"inputs": pins or {}}}
     # Without an explicit catalog policy these allowances are observed by

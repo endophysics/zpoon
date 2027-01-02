@@ -353,8 +353,11 @@ def _discrepancy_line(entry: dict) -> str:
 
 
 def _coverage_observations(model: dict, report: Path, contract: str) -> tuple[dict, list[dict]]:
-    from execution import (CONTROL_GATES, historical_counts, load_json, native_counts, observed_families,
-                           profiles, require, scenario_receipts)
+    from execution import (
+        CONTROL_GATES, HISTORICAL_IDENTITY_FILES, HISTORY_BACKEND_ENV, check_historical_workers,
+        check_offline_workers, historical_counts, invocation_executable, load_json, native_counts,
+        observed_families, profiles, require, runner_workers, scenario_receipts,
+    )
 
     rows = {}
     for row in offline_config.strict_json(report.read_bytes(), report)["observations"]:
@@ -402,6 +405,7 @@ def _coverage_observations(model: dict, report: Path, contract: str) -> tuple[di
         mode = spec["mode"]
         profile = ROOT / spec["document"]
         inputs = {item["path"]: item for item in run["inputs"]}
+        executables = {item["path"]: item for item in run["executables"]}
         require(str(ROOT / "profiles/execution.json") in inputs and str(profile) in inputs,
                 "receipt selected a different execution profile")
         profile_hash = inputs[str(profile)]["sha256"]
@@ -412,6 +416,11 @@ def _coverage_observations(model: dict, report: Path, contract: str) -> tuple[di
                     and receipt["profileId"] == deployment["profileId"]
                     and receipt["profileSha256"] == profile_hash,
                     "historical receipt is for a different profile or invocation")
+            supporting.extend(evidence[str(runtime / name)] for name in HISTORICAL_IDENTITY_FILES)
+            action = ("history-verify" if workload == "bounded-verification" and spec.get("qualification") == "full"
+                      else "history-replay")
+            check_historical_workers(runtime, receipt, argv, executables, command=action, canopy=spec["canopyOracle"],
+                                     history_backend=run.get("environment", {}).get(HISTORY_BACKEND_ENV))
             if workload != "historical-replay":
                 require("--work-root" not in argv, "bounded observation references a supervised replay")
                 # The runner receipt has no inventory of the Python qualification's derived families.
@@ -440,15 +449,18 @@ def _coverage_observations(model: dict, report: Path, contract: str) -> tuple[di
             return {}, detail
 
         require(workload == "bounded-verification", "only historical profiles support replay")
+        invocation_executable(argv[0], executables)
         if mode == "offline":
-            require(path.name == "runtime.json" and argv[1] == str(profile) and argv[-1] == str(runtime),
-                    "receipt is not from the selected offline invocation")
+            require(path.name == "runtime.json" and len(argv) == 5 and argv[1] == str(profile)
+                    and argv[-1] == str(runtime), "receipt is not from the selected offline invocation")
         else:
             require(path.name == "result.json" and argv[1:] == [mode + "-check", "--output", str(runtime)],
                     "receipt is not from the selected bounded invocation")
         executed, receipt = native_counts(path, mode)
         require(executed == row["executions"], "reported execution count differs from the native receipt")
         if mode == "offline":
+            check_offline_workers(receipt, invocation_executable(argv[2], executables),
+                                  invocation_executable(argv[3], executables))
             require(receipt["configuration"]["selected_profile"] == {
                 "path": str(profile), "sha256": profile_hash, "profile_id": load_json(profile)["profile_id"],
             }, "native receipt selected a different offline profile")
@@ -459,6 +471,8 @@ def _coverage_observations(model: dict, report: Path, contract: str) -> tuple[di
         elif mode == "seeded":
             require(receipt["metadata"]["profile_digest"] == profile_hash,
                     "native receipt selected a different seeded profile")
+        if mode != "offline":
+            runner_workers(receipt, {item["path"]: item for item in row["executables"]})
         families = observed_families(mode, receipt)
         for item in evidence.values():
             tested = Path(item["path"])
@@ -777,9 +791,9 @@ def main() -> int:
                 if expected is not None and expected != digest:
                     raise ValueError("selected contract disagrees with the independent expected digest")
                 if selected is not None:
-                    drift = integrity.route_scope_differences(selected["requirements"], model)
-                    if drift:
-                        raise ValueError("selected contract route policy drift:\n- " + "\n- ".join(drift))
+                    drift, violations = integrity.selected_requirements_drift(selected, model)
+                    if drift or violations:
+                        raise ValueError("selected contract requirement drift:\n- " + "\n- ".join(drift + violations))
                 if args.observations and digest is None:
                     raise ValueError("an observation needs a selected contract")
                 claims = {row["id"]: row for row in selected["claims"]} if selected is not None else None

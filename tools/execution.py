@@ -603,6 +603,65 @@ def native_counts(path: Path, mode: str) -> tuple[int, dict]:
     return completed, row
 
 
+def invocation_executable(path: str, executables: dict[str, dict]) -> dict:
+    resolved = str(Path(path).resolve(strict=True))
+    require(resolved in executables and os.access(resolved, os.X_OK),
+            f"missing bound invocation executable: {resolved}")
+    return executables[resolved]
+
+
+def runner_workers(receipt: dict, executables: dict[str, dict] | None = None) -> dict[str, dict]:
+    """Collect actual launches; if reading back, require them in the verified outer roster."""
+    invoked = {}
+    for worker in receipt["artifacts"]["worker_process_counts"].values():
+        launches = worker["invocations"]
+        require(type(launches) is int and launches >= 0, "invalid worker invocation count")
+        if launches == 0:
+            continue
+        path, digest = worker["executable"], worker["executable_sha256"]
+        require(worker["changed_identity"] is False and digest, f"missing or changing executable identity: {path}")
+        actual = (identity(Path(path), executable=True) if executables is None
+                  else invocation_executable(path, executables))
+        require(actual["sha256"] == digest, f"runtime artifact differs from its observation: {actual['path']}")
+        invoked[actual["path"]] = actual
+    require(len(invoked) >= 2, "runner did not record both actual candidate and provider launches")
+    return invoked
+
+
+def check_offline_workers(receipt: dict, worker: dict, probe: dict) -> None:
+    for role, bound in (("offline_worker", worker), ("offline_context_probe", probe)):
+        observed = receipt["workers"][role]
+        require(observed["path"] == bound["path"] and observed["sha256"] == bound["sha256"],
+                f"offline runtime used a different {role}")
+
+
+HISTORICAL_IDENTITY_FILES = ("identities.json", "identities-after.json")
+
+
+def check_historical_workers(runtime: Path, receipt: dict, argv: list[str], executables: dict[str, dict],
+                             *, command: str, canopy: bool, history_backend: str | None) -> None:
+    observed = receipt["identities"]
+    require(all(load_json(runtime / name) == observed for name in HISTORICAL_IDENTITY_FILES)
+            and all(observed[key] == receipt[key] for key in ("profileId", "profileSha256")),
+            "historical executable or deployment identity changed during execution")
+    position = argv.index(command)
+    require(position > 0, "missing historical runner in invocation")
+    arguments = argv[position + 1:]
+    paths = {"runner": argv[position - 1]}
+    roles = {"worker": "--worker", "era": "--adapter", "legacy": "--legacy-adapter"}
+    if canopy:
+        roles["canopy"] = "--canopy-adapter"
+    paths.update((role, arguments[arguments.index(flag) + 1]) for role, flag in roles.items())
+    if history_backend is not None:
+        paths["historyBlake2b"] = history_backend
+    binaries = observed["binaries"]
+    require(binaries.keys() == paths.keys(), "historical receipt omitted or introduced an executable role")
+    for role, path in paths.items():
+        bound = invocation_executable(path, executables)
+        require(binaries[role] == {key: bound[key] for key in ("sha256", "bytes")},
+                f"historical receipt used a different {role}")
+
+
 def bound_profile(root: Path, path: Path) -> list[dict]:
     document = load_json(path)
     inputs = [identity(path)]
@@ -1617,7 +1676,8 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
             if spec.get("corpus") == "nu7" and full:
                 observer = worker_dir / "historical_policy_observer"
                 binaries.append(identity(observer, executable=True))
-            argv = [str(runner), "history-verify" if full else "history-replay", "--root", str(root), "--profile", str(profile),
+            history_command = "history-verify" if full else "history-replay"
+            argv = [str(runner), history_command, "--root", str(root), "--profile", str(profile),
                     "--corpus", str(corpus), "--adapter", str(adapter), "--legacy-adapter", str(legacy), "--worker", str(worker),
                     "--params", str(params), "--source-archives", str(archives), "--output", str(work / "runtime"),
                     "--deadline-secs", str(replay.seconds if replay else 3600),
@@ -1648,6 +1708,7 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
             json.dump({"argv": argv, "inputs": inputs, "executables": binaries, "sourceSha256": source,
                        "contractSha256": contract, "toolchains": toolchains,
                        **({"environment": history_env} if history_env else {})}, stream, indent=2)
+        evidence.append(identity(invocation))
         started = time.monotonic()
         with (work / "stdout.log").open("xb") as out, (work / "stderr.log").open("xb") as err:
             if replay is not None:
@@ -1692,8 +1753,12 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
                 history_activations=activations if history_backend is not None else None,
                 history_document=profile_data if history_backend is not None and full else None,
             )
+            check_historical_workers(runtime, details["exactReport"], argv, {item["path"]: item for item in binaries},
+                                     command=history_command, canopy=spec["canopyOracle"],
+                                     history_backend=history_env.get(HISTORY_BACKEND_ENV))
             receipt = identity(runtime / "qualification.json")
-            evidence.extend(identity(runtime / path) for path in ("events.jsonl", "input-files.jsonl", "retained-case.json", "identities.json", "identities-after.json"))
+            evidence.extend(identity(runtime / path) for path in
+                            ("events.jsonl", "input-files.jsonl", "retained-case.json", *HISTORICAL_IDENTITY_FILES))
             if full and name in utxo_history.PROFILES:
                 evidence.extend(item for item in utxo_history.capture_inputs(runtime, name) if item not in evidence)
             if spec.get("corpus") in ("nu6", "nu62", "nu63", "nu7", "nu7-funding") and full:
@@ -1782,26 +1847,12 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
         elif module == "offline":
             executed, details = native_counts(runtime / "runtime.json", module)
             receipt = identity(runtime / "runtime.json")
-            for role, bound in zip(("offline_worker", "offline_context_probe"), binaries[1:], strict=True):
-                observed = details["workers"][role]
-                require(observed["path"] == bound["path"] and observed["sha256"] == bound["sha256"],
-                        f"offline runtime used a different {role}")
+            check_offline_workers(details, binaries[1], binaries[2])
             evidence.extend(offline_configuration_receipt(profile, runtime, details, binaries[2]))
         else:
             executed, details = native_counts(runtime / "result.json", module)
             receipt = identity(runtime / "result.json")
-            observed = details["artifacts"]["worker_process_counts"]
-            invoked = {}
-            for worker in observed.values():
-                if worker["invocations"]:
-                    require(not worker["changed_identity"] and worker["executable_sha256"],
-                            f"missing or changing executable identity: {worker['executable']}")
-                    actual = identity(Path(worker["executable"]), executable=True)
-                    require(actual["sha256"] == worker["executable_sha256"],
-                            f"runtime artifact differs from its observation: {actual['path']}")
-                    invoked[actual["path"]] = actual
-            require(len(invoked) >= 2, "runner did not record both actual candidate and provider launches")
-            binaries.extend(invoked.values())
+            binaries.extend(runner_workers(details).values())
             if module == "context":
                 for gate in details["metadata"]["gates"]:
                     bound = identity(Path(gate["evidence_path"]))
@@ -1828,7 +1879,7 @@ def stage(root: Path, work: Path, name: str, spec: dict, *, runner: Path, offlin
             require(identity(Path(info["path"])) == info, f"input changed during execution: {info['path']}")
     except (FileNotFoundError, BuildBlocked) as error:
         failure = str(error)
-    except (ValueError, KeyError, TypeError, OSError) as error:
+    except (ValueError, KeyError, TypeError, OSError, IndexError, AttributeError) as error:
         failure = str(error)
         if exit_code is None and argv:
             exit_code = 126

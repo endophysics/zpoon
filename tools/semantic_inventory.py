@@ -47,6 +47,13 @@ def _definition(operation: dict, rule: dict) -> dict:
     return result
 
 
+def _scenario_observation(scenario: dict, observations: Mapping[str, dict]) -> dict:
+    observed = observations.get(scenario["id"])
+    if observed is not None:
+        return observed
+    return {"status": "not-executed-here" if scenario.get("selector") or scenario.get("gate") else "unselected"}
+
+
 def _evidence(scenarios: list[dict], assurance: dict, observations: Mapping[str, dict]) -> dict:
     registered = defaultdict(list)
     for scenario in scenarios:
@@ -54,8 +61,7 @@ def _evidence(scenarios: list[dict], assurance: dict, observations: Mapping[str,
                  "control": "control"}.get(scenario["mode"], "component" if scenario.get("selector") else "unselected")
         if scenario.get("gate") == "historical-adversarial":
             level = "component_and_countermodel_gate"
-        selector = scenario.get("selector") or scenario.get("gate")
-        observed = observations.get(scenario["id"], {"status": "not-executed-here" if selector else "unselected"})
+        observed = _scenario_observation(scenario, observations)
         if "counts" in observed:
             observed = {**observed, "counts": {key: value for key, value in observed["counts"].items()
                                                if key in scenario["required_families"]}}
@@ -134,8 +140,12 @@ def role_ref(role: dict) -> str:
     return f"{role['claim']}#{role['direction']}"
 
 
+def _native_premises(assumptions: dict) -> dict:
+    return {"correctness": [assumptions["native-truth"]], "realizability": [assumptions["completeness"]]}
+
+
 def _route_indexes(model: dict, operations: list[dict], route_filter: str | None,
-                   upgrade: str | None, labels: list[str]) -> tuple[dict, dict]:
+                   upgrade: str | None, labels: list[str], native_premises: dict) -> tuple[dict, dict]:
     route_scope = model["route_scope"]
     routes = {route["id"]: route for route in route_scope["routes"]}
     if route_filter is not None and route_filter not in routes:
@@ -164,7 +174,7 @@ def _route_indexes(model: dict, operations: list[dict], route_filter: str | None
                 upgrades = [upgrade] if upgrade in upgrades else []
             choices = []
             all_job_eras = defaultdict(set)
-            owner = "comparison-reference" if route_id == "comparison" else "validation-provider"
+            owners = defaultdict(set)
             for choice in use["choices"]:
                 selector_id = choice["selector"]
                 selector = route["selectors"][selector_id]
@@ -178,10 +188,16 @@ def _route_indexes(model: dict, operations: list[dict], route_filter: str | None
                     eras = [era for era in eras if any(era in applicable for applicable in job_eras.values())]
                     if not eras:
                         continue
+                # A combined receipt may compare one primitive and still decide another.
+                authority = choice.get("native_authority")
+                owner = "validation-provider"
+                if route_id == "comparison":
+                    owner = "comparison-and-validation-provider" if authority else "comparison-reference"
                 external = []
                 for job, applicable in job_eras.items():
                     if applicable:
                         all_job_eras[job].update(applicable)
+                        owners[job].add(owner)
                         external.append({**jobs[job], "era_labels": applicable, "residual_owner": owner})
                 choice_id = f"{route_id}:{selector_id}"
                 role_eras = defaultdict(set)
@@ -196,6 +212,8 @@ def _route_indexes(model: dict, operations: list[dict], route_filter: str | None
                     "id": selector_id, "selector": selector["selector"], "era_labels": eras,
                     "entrypoints": [route["entrypoints"][point] for point in selector["entrypoints"]],
                     "external_per_input_jobs": external,
+                    **({"native_authority": authority} if authority is not None else {}),
+                    "primitive_premises": native_premises if external and owner != "comparison-reference" else {},
                     "role_applicability": {ref: [era for era in eras if era in applicable]
                                            for ref, applicable in role_eras.items()},
                 })
@@ -212,9 +230,11 @@ def _route_indexes(model: dict, operations: list[dict], route_filter: str | None
                 "choices": choices,
                 "boundary": {
                     "external_per_input_jobs": [
-                        {**jobs[job], "era_labels": [era for era in upgrades if era in eras], "residual_owner": owner}
+                        {**jobs[job], "era_labels": [era for era in upgrades if era in eras],
+                         "residual_owner": next(iter(owners[job])) if len(owners[job]) == 1 else "selector-dependent"}
                         for job, eras in all_job_eras.items()
                     ],
+                    "primitive_premises": native_premises if any(c["primitive_premises"] for c in choices) else {},
                     "offline_ffi": route["ffi"],
                     "compiled_host": route["host"],
                 },
@@ -261,6 +281,9 @@ def _route_claims(uses: list[dict], claims: list[dict], selected_route: str | No
         selected = [row for ref, row in by_ref.items() if ref in refs]
         use["formal_link"] = use["formal_link"] if selected else "not-registered"
         use["missing_directions"] = _direction_gaps(selected)
+        # Component iff proofs do not establish correspondence of the route operation.
+        use["missing_operation_directions"] = (use["missing_directions"] if use["formal_link"] == "operation"
+                                                else ["forward", "converse"])
         use["boundary"]["selected_claim_axioms"] = _claim_axioms(selected)
         if use["route"] == selected_route:
             result = selected
@@ -311,7 +334,6 @@ def view(
     observations = {} if observations is None else observations
     labels = [row["label"] for row in model["upgrade_identities"]]
     upgrade = scope.get("selected_upgrade")
-    route_profiles, by_operation = _route_indexes(model, scope["operations"], route, upgrade, labels)
     provision_index = {
         (row["id"], provision["locator"]): provision
         for row in model["obligations"] for provision in row["provisions"]
@@ -327,6 +349,8 @@ def view(
         for assumption in model["historical_primitives"]["shared"]["assumptions"]
     }
 
+    native_premises = _native_premises(primitive_assumptions)
+    route_profiles, by_operation = _route_indexes(model, scope["operations"], route, upgrade, labels, native_premises)
     roles_by_operation = defaultdict(list)
     for role in model["theorem_roles"]:
         roles_by_operation[role["operation"]].append(role)
@@ -397,7 +421,7 @@ def view(
                 execution = {"scope": "selected-route", "entrypoints": use["adoption"]["entrypoints"], "gap": None}
                 projected_claims = selected_for_route
                 has_native_jobs = bool(use["boundary"]["external_per_input_jobs"])
-                consumes_native_verdict = has_native_jobs and route != "comparison"
+                consumes_native_verdict = bool(use["boundary"]["primitive_premises"])
                 needs_native_projection = False
         refinement = {direction: _claims(projected_claims, direction, "route use" if route else "operation")
                       for direction in ("forward", "converse")}
@@ -433,12 +457,7 @@ def view(
                 "application_assumption_refs": (
                     [primitive_assumptions["projection"]] if needs_native_projection else []
                 ),
-                "primitive": (
-                    {
-                        "correctness": [primitive_assumptions["native-truth"]],
-                        "realizability": [primitive_assumptions["completeness"]],
-                    } if consumes_native_verdict else {}
-                ),
+                "primitive": native_premises if consumes_native_verdict else {},
                 "authored_assumptions": [*assurance.get("remaining_assumptions", []),
                                          *operation.get("remaining_assumptions", [])],
                 "owner_navigation": rule["native_premises"],
@@ -502,6 +521,14 @@ def view(
         })
     result = {
         "operations": operations, "obligations": obligations,
+        # Profile and gate observations are independent of operation and route filtering.
+        "scenarios": {
+            row["id"]: {"mode": row["mode"], "upgrades": row["upgrades"],
+                        "selector": row.get("selector"), "gate": row.get("gate"),
+                        "required_families": row["required_families"],
+                        "observation": _scenario_observation(row, observations)}
+            for row in model["scenarios"]
+        },
         "route_profiles": {route: route_profiles[route]} if route is not None else route_profiles,
         "selected_route": route,
         "selected_upgrade": upgrade,
@@ -546,9 +573,10 @@ def _missing_directions(operations: list[dict], route: str | None) -> list[dict]
         for use in row["routes"]:
             choice_gaps = {choice["id"]: choice["missing_direction_eras"] for choice in use["choices"]
                            if any(choice["missing_direction_eras"].values())}
-            if choice_gaps:
+            if choice_gaps or use["missing_operation_directions"]:
                 gaps.append({"operation": row["id"], "route": use["route"], "formal_link": use["formal_link"],
-                             "not_registered": use["missing_directions"], "choices": choice_gaps})
+                             "not_registered": use["missing_directions"], "choices": choice_gaps,
+                             "missing_operation_directions": use["missing_operation_directions"]})
     return gaps
 
 
@@ -584,6 +612,7 @@ def report(inventory: dict, topic: str, *, delivery: list[dict] = ()) -> dict:
             selected = {
                 "route": route, "formal_link": use["formal_link"], "scope": use["scope"],
                 "missing_directions": use["missing_directions"], "choices": use["choices"],
+                "missing_operation_directions": use["missing_operation_directions"],
                 "selected_claim_axioms": use["boundary"]["selected_claim_axioms"],
                 "operation_only": row["operation_only"],
             }
@@ -623,6 +652,7 @@ def report(inventory: dict, topic: str, *, delivery: list[dict] = ()) -> dict:
                                            "owner_scenarios": row["owner_scenarios"],
                                            "route_evidence": {use["route"]: use["evidence"] for use in row["routes"]}}
                                for row in operations},
+                "scenarios": inventory["scenarios"],
                 "retained_delivery_metadata": delivery}
     if topic != "gaps":
         raise ValueError(f"unknown coverage report {topic}")
@@ -681,7 +711,8 @@ def render(model: dict) -> list[str]:
              "This is a route inventory, not a passing execution report. Use `query --operation ID --route ROUTE "
              "--report routes`, and `--report directions`, `availability`, `adoption`, `exclusions`, `evidence` "
              "or `gaps` to inspect separate dimensions. The table shows a union across alternative selectors; "
-             "availability identifies the exact entrypoint, selector, era and residual owner. "
+             "availability identifies the exact entrypoint, selector, era and residual owner. A combined comparison "
+             "may still depend on native proof or signature validity; inspect each choice’s native authority. "
              "Selected-claim axiom roots are reported separately from per-input jobs and offline FFI.", "",
              "| Route | Public adoption and applicability | External per-input job types | Offline FFI (not proof roots) |",
              "|---|---|---|---|"]

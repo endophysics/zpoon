@@ -36,7 +36,10 @@ scoped equivalence, state preservation and session composition. A theorem
 scoped to an operation or component cannot establish a sibling route's
 whole-validator correspondence. Only matching source and executable
 endpoints on the same registered claim and operation count as an
-equivalence. Use `--route` to distinguish applicable roles from material
+equivalence. A component equivalence, such as the pre-Canopy sodium or
+post-activation ZIP 215 verifier, leaves the encompassing operation's
+`missing_operation_directions` open. Use `--route` to distinguish
+applicable roles from material
 registered only at the operation level. `--report adoption` identifies public
 entrypoints and the scope in which they consume a result. Selected theorem
 axioms are formal dependencies, not runtime receipts. `--report gaps` keeps
@@ -50,19 +53,30 @@ offline setup checker) is not itself a normative transaction rule.
 
 `--report availability` respects both the selected entrypoint and the
 upgrade. Hybrid PHGR receipts apply in Sprout and Overwinter, not Sapling.
-The sequential Sapling comparison flags are not retained-worker selectors.
+The sequential Sapling comparisons are not retained-worker selectors.
+`--local-groth16` compares V4 and modern proofs and signatures. The
+signature-only `--local-redjubjub` checks V5/V6, not V4; proofs still
+depend on the combined reply. `--compare-ironwood` checks proofs but
+leaves signature authority native. See each choice's `native_authority`
+and `primitive_premises`: comparison alone is not replacement. A receipt
+with different roles on different paths is marked `selector-dependent`.
+The positional ancestry initializer consumes one native genesis header;
+the dedicated local genesis opener does not.
 The local and SDK paths for [Sapling V1 recovery](historical-validation.md)
 require agreement on the ephemeral-key check to yield the same verdict.
 The selected contract binds the per-operation route choices as well as
-the registered claims. Pass `--expected-contract-digest` before `query`
-when an independent selection is required.
+the registered claims, operations and theorem roles. Pass
+`--expected-contract-digest` before `query` when an independent selection
+is required. A changed role is not a selected direction.
 
 ### Evidence freshness
 
 A required scenario or coverage plan is not a recorded execution.
 `query --report evidence --observations REPORT` checks the existing
 observation format against the selected contract, source closure, toolchain,
-actual input/executable/receipt files, and required scenario families.
+actual inputs, invocation, worker identities, receipt files and required
+scenario families. Scenario-level status is separate from application to
+any selected operation or route.
 A count must match its receipt; a replay endpoint must agree with the
 accepted-block ledger. A passed summary with no supported receipt
 projection is `reported`, not `fresh`. Only explicitly associated families
