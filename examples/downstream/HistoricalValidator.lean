@@ -114,7 +114,7 @@ theorem firstOriginal_complete {memory : Memory} {sdk} {cfg : Config} {genesis} 
       r.state = child ∧ r.source = some input ∧ LiveAt memory sdk root h j t) := by
   unfold firstOriginal
   apply (openGenesis_canonical genesisSource execution refs physical allocation).bind
-  rintro _ u ⟨h,i,root,rfl,_,_,_,opened,_,represented,fresh,_,live⟩
+  rintro _ u ⟨h,i,root,rfl,_,_,_,opened,_,represented,fresh,_,_,live⟩
   obtain ⟨wire,cleanup,spool⟩ := services h i root u live
   have edge := source root opened
   have checked : At (atRank h 0 input) u (fun out t => ∃ r k,
@@ -134,6 +134,87 @@ theorem firstOriginal_complete {memory : Memory} {sdk} {cfg : Config} {genesis} 
   apply checked.bind
   rintro _ _ ⟨r,k,rfl,state,raw,after⟩
   exact At.pure ⟨h,r,k,root,rfl,opened,state,raw,after⟩
+
+private def openThenNominate (cfg : Config) (genesis : ByteArray) : IO (Except Error (Handle × Ticket)) := do
+  match ← openGenesis cfg genesis with
+  | .error e => return .error e
+  | .ok h => return (← nominate h).map (h, ·)
+
+/-- With the same genesis and no prefix pruned, research mode can nominate
+the incumbent; a missing required anchor rejects nomination with no winner.
+The only service after opening is the ordinary nomination row and cleanup. -/
+theorem openingPolicy_then_nominate {memory : Memory} {sdk cfg genesis s}
+    (genesisSource : Opening sdk cfg.profile genesis) (execution : cfg.execution = .local sdk)
+    (refs : StartHost) (physical : refs.live 9 s)
+    (allocation : ∀ p root t, BranchProbe.RawLocalOpening.Opened refs BranchProbe.RawLocalOpening.canonicalKeys
+      sdk cfg.profile genesis p root t → ReadyToOpen memory cfg p root t)
+    (anchor : cfg.limits.anchor = .research ∨ cfg.limits.anchor = .missing)
+    (floor : cfg.limits.retainedFrom = 0)
+    (services : ∀ h i root t, LiveAt memory sdk root h i t →
+      DecisionStorage memory t h i .plan (nominationDecision i) ∧ Finalize memory t h i .plan) :
+    At (openThenNominate cfg genesis) s (fun out t => ∃ final,
+      (∃ h j root, final = Session.Owner.live root h j ∧ j.book.limits = cfg.limits ∧
+        LocalHeader.GenesisSource cfg.profile genesis root ∧
+        ((cfg.limits.anchor = .research ∧ ∃ ticket winner, out = .ok (h,ticket) ∧ NominatedAt h j ticket winner) ∨
+         (cfg.limits.anchor = .missing ∧ out = .error (.selection .noWinner) ∧ j.run.saved = none))) ∧
+      Session.Owns memory sdk final t ∧
+      Session.Trace memory sdk .start s (openThenNominate cfg genesis) out final t) := by
+  refine Session.Ready.run (owner := .start) ?_ trivial
+  unfold openThenNominate
+  refine .step (Session.Supply.openGenesis_canonical genesisSource execution refs physical allocation) ?_
+  rintro _ _ u _ ⟨h,i,root,rfl,_,_,_,opened,_,_,_,_,limits,rfl,ranks⟩ live
+  obtain ⟨storage,finish⟩ := services h i root u live
+  rcases anchor with research | missing
+  · have ready := ranks.active.researchReady (limits.symm ▸ research)
+      (by rw [limits, floor]; exact Nat.zero_le _)
+    refine .step (.nominate_complete ready storage finish) ?_
+    rintro _ _ _ _ ⟨ticket,j,winner,rfl,book,rfl,picked,_,_,_,_⟩ _
+    exact .done ⟨h,j,root,rfl,(congrArg Selection.Book.limits book).trans limits,
+      opened,.inl ⟨research,ticket,winner,rfl,picked⟩⟩
+  · have refused := nominationPlan_missing (i := i) (limits.symm ▸ missing)
+    refine .step (.nominate_refused refused storage finish) ?_
+    rintro _ _ _ _ ⟨j,rfl,rfl,book,none,_,_⟩ _
+    exact .done ⟨h,j,root,rfl,(congrArg Selection.Book.limits book).trans limits,
+      opened,.inr ⟨missing,rfl,none⟩⟩
+
+private def validateThenCurrent (h : Handle) (x : Submission) : IO (Except Error (Retained × Retained)) := do
+  match ← validate h x with
+  | .error e => return .error e
+  | .ok candidate => return (← current h).map (candidate, ·)
+
+/-- A successful decision retains the candidate without installing it. The
+actual `current` return is still a usable parent, without a second lookup
+or a caller-supplied equality about the active rank. -/
+theorem decisionPartition_then_current {memory sdk root h i s x path era commitments}
+    (live : LiveAt memory sdk root h i s) (ranks : RankCoordinates i)
+    (received : ReceivedAt h i x path)
+    (domain : BranchProbe.LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
+    (parent : ParentRead path.state x.source)
+    (host : DecisionDispatchHost memory s h i x path)
+    (positive : ∀ child (source : Valid sdk path.state x.source child),
+      CheckHost memory s sdk h i x path child source)
+    (finalize : Finalize memory s h i (checkCommand x)) :
+    At (validateThenCurrent h x) s (fun out t => ∃ final,
+      (∃ j, final = Session.Owner.live root h j ∧
+        ((∃ child candidate incumbent activePath, out = .ok (candidate,incumbent) ∧
+           BudgetValidatedAt sdk h i j x path child 1 candidate ∧ incumbent.rank = i.rank ∧
+           RetainedAt h j incumbent activePath ∧ Selection.Matches j.book.current.active activePath) ∨
+         (¬ ∃ child, Valid sdk path.state x.source child) ∧
+           ∃ f, out = .error (checkError 1 f) ∧ RefusedAt i j x 1 f ∧
+             ReachedDecisionFailure sdk i.provider path.state x.source commitments f)) ∧
+      Session.Owns memory sdk final t ∧
+      Session.Trace memory sdk (.live root h i) s (validateThenCurrent h x) out final t) := by
+  refine Session.Ready.run (owner := .live root h i) ?_ live
+  unfold validateThenCurrent
+  refine .step (.validate_decision_partition received domain parent host positive finalize) ?_
+  rintro _ _ _ _ ⟨j,rfl,⟨child,candidate,rfl,checked,budget⟩ | ⟨no,f,rfl,refused,reached⟩⟩ _
+  · have nextRanks := ranks.ofValidated received checked budget.activeRank
+    refine .step .current_complete ?_
+    rintro _ _ _ _ ⟨incumbent,rfl,here,rfl⟩ after
+    obtain ⟨activePath,known,matched⟩ := here.atActiveRank after nextRanks.active
+    exact .done ⟨j,rfl,.inl ⟨child,candidate,incumbent,activePath,rfl,budget,
+      here.rank.trans budget.activeRank,known,matched⟩⟩
+  · exact .done ⟨j,rfl,.inr ⟨no,f,rfl,refused,reached⟩⟩
 
 private def publishAndResume (h : Handle) : IO (Except Error (Publication × Handle)) := do
   match ← nominate h with
@@ -786,6 +867,60 @@ theorem registerRetry_complete {memory sdk root h i s parent path input child st
   refine (validate_complete active issued edge host finalize).weaken ?_
   rintro _ _ ⟨r,m,out,⟨_,_,ranked,_,sourceEq,state,_,cert,_⟩⟩
   exact ⟨r,m,out,ranked.trans (same.trans registered.rank),sourceEq.trans (congrArg some bytes),state,cert⟩
+
+private def emptyThenHealthy (h : Handle) (x : Submission) (input : Input) :
+    IO (Except Error Retained × Except Error Retained) := do
+  let first ← validate h x 2
+  match ← retained h x.parent with
+  | .error e => return (first, .error e)
+  | .ok parent =>
+    match ← receive h parent input with
+    | .error e => return (first, .error e)
+    | .ok next =>
+      let answer ← validate h next
+      return (first, answer)
+
+/-- Neither the parent nor freshness of the distinct healthy bytes needs
+recertifying after the mandatory attempt or decision row was denied. -/
+theorem emptyDenied_then_healthy {memory sdk root h i s x path stage input child}
+    (live : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (empty : BranchProbe.LocalSource.EmptyAdmission sdk path.state x.source)
+    (deny : NegativeCheckDenialHost memory s h i x path 2 BranchProbe.LocalSource.emptyAdmissionCause stage
+      (BranchProbe.LocalSource.IssueAt i.provider)) (finish : Finalize memory s h i (checkWith x 2))
+    (valid : Valid sdk path.state input child) (clock : input.receivedAt < 2 ^ 64) (fresh : i.fresh x.parent input)
+    (recovered : ∀ j u, LiveAt memory sdk root h j u →
+      BudgetWithheldAt i j x path 2 stage (.error BranchProbe.LocalSource.emptyAdmissionCause) →
+      DecisionStorage memory u h j (.receive ⟨x.parent,input⟩ wireRefusal) (receiveDecision j x.parent input) ∧
+      Finalize memory u h j (.receive ⟨x.parent,input⟩ wireRefusal))
+    (supply : CheckSupply memory sdk root h path input child) :
+    At (emptyThenHealthy h x input) s (fun a t => ∃ final,
+      (∃ j r k, final = Session.Owner.live root h k ∧
+        a = (.error (.operational .spool "mandatory spool"), .ok r) ∧
+        BudgetWithheldAt i j x path 2 stage (.error BranchProbe.LocalSource.emptyAdmissionCause) ∧
+        r.parent = some x.parent ∧ r.source = some input ∧ r.state = child ∧ k.state = i.state) ∧
+      Session.Owns memory sdk final t ∧
+      Session.Trace memory sdk (.live root h i) s (emptyThenHealthy h x input) a final t) := by
+  refine Session.Ready.run (owner := .live root h i) ?_ live
+  unfold emptyThenHealthy
+  refine .step (.validate_empty_admission_spool_denied received (by decide : 0 < 2) empty deny finish) ?_
+  rintro _ _ _ _ ⟨j,rfl,_,rfl,stopped⟩ _
+  refine .step (.retained_complete stopped.parent) ?_
+  rintro _ _ u _ ⟨parent,rfl,rank,found,rfl⟩ after
+  have pending : j.fresh parent.rank input := by
+    unfold Index.fresh
+    rw [rank, stopped.retained.notices]
+    exact fresh
+  obtain ⟨storage,cleanup⟩ := recovered j u after stopped
+  refine .step (.receive_framed found (frameOfSource valid) clock pending (rank.symm ▸ storage)
+    (rank.symm ▸ cleanup)) ?_
+  rintro _ _ v _ ⟨next,l,rfl,raw,fromParent,unchanged,rfl,issued,_⟩ ready
+  have edge : Valid sdk path.state next.source child := raw.symm ▸ valid
+  obtain ⟨host,finishCheck⟩ := supply next l v raw ready issued edge
+  refine .step (.validate_complete issued edge host finishCheck) ?_
+  rintro _ _ _ _ ⟨r,k,rfl,rfl,⟨_,_,_,parentEq,sourceEq,stateEq,active,_⟩,_⟩ _
+  exact .done ⟨j,r,k,rfl,rfl,stopped,parentEq.trans (congrArg some (fromParent.trans rank)),
+    sourceEq.trans (congrArg some raw),stateEq,
+    active.trans (unchanged.trans (congrArg Path.state stopped.retained.active))⟩
 
 private def checkThenObserve (h : Handle) (x : Submission) (budget : Nat) :
     IO (Except Error Retained × Except Error Observation) := do

@@ -600,8 +600,13 @@ _DECISION_ENTRIES = _OUTCOME_ENTRIES | _facade_entries(
     f"{_VALIDATOR}.DecisionDomain", "Historical.LocalDecisionDomain", "Historical.LocalDecisionDomainSigops")
 _CORRESPONDENCE_ENTRIES = _DECISION_ENTRIES | _facade_entries(
     f"{_VALIDATOR}.Correspondence", "Historical.LocalAuthorizedRead", "Historical.LocalRepresentedRead")
-_DISPATCH_ENTRIES = _CORRESPONDENCE_ENTRIES | _facade_entries(
-    f"{_VALIDATOR}.DecisionDomainReadback", "Historical.LocalLateDispatch")
+_DISPATCH_ENTRIES = (
+    _CORRESPONDENCE_ENTRIES
+    | _facade_entries(f"{_VALIDATOR}.DecisionDomainReadback", "Historical.LocalLateDispatch")
+    | _facade_entries(f"{_VALIDATOR}.PreparedSaplingProofs", "Historical.LocalOriginalFailuresSapling",
+                      "Historical.LocalOriginalGatesSapling", private_all=(
+                          "Historical.WorkerCompletionLocalAuthorizationSource", "Historical.LocalOriginalGatesSapling"))
+)
 _PROOF_FACADE_ENTRIES = {
     f"{_VALIDATOR}.Outcomes": _OUTCOME_ENTRIES,
     f"{_VALIDATOR}.Canonical": _DISPATCH_ENTRIES | _facade_entries(

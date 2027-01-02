@@ -172,6 +172,10 @@ and [HistoricalRejection](../examples/downstream/HistoricalRejection.lean).
 Import `Zcash.Validator.Historical.Outcomes` for the broader case-based contract.
 For the wider original decision frame, `DecisionDomainReadback` gives
 `validate_decision_partition` and `validate_error_iff_no_allowed_dispatch`.
+The successful partition retains `BudgetValidatedAt`, including the active
+rank and limits. [HistoricalValidator](../examples/downstream/HistoricalValidator.lean)
+uses these coordinates for `current` and distinguishes `.research` nomination
+from `.missing` refusal using the limits installed by `openGenesis`.
 Under parent readback and reached execution and capacity conditions, no
 allowed successor forces an actual error, including for a prepared block
 within the sigops limit. `validate_prepared_rejected_iff_no_allowed`
@@ -179,8 +183,16 @@ requires the prepared component domain (including Script success on woven
 rows, admitted pure diagnostics and completion support), the reached issue,
 capture, storage and cleanup services, and the independent positive supply.
 It yields a rejection on that domain, not a converse from every public error.
-`PreparedRejectionReadback` binds the actual failed attempt, backend,
-preparation and gate before projecting the original occurrence.
+For V4 Sapling proofs there is a separate source-based alternative:
+`validate_prepared_v4_sapling_rejected_iff_no_allowed`. It requires the
+non-proof conditions and signature equations but leaves the V4 proofs
+open. Valid modern Sapling authorizations remain a premise in mixed
+blocks. A failed check identifies the ordered original occurrence, circuit
+and proof ordinal.
+
+`validate_rejection_original_source_at` keeps the actual retained-parent
+controller and reached attempt with the rejected original. Only the gates
+with source inverses establish a more specific cause than the failed phase.
 `validate_prepared_no_allowed_dispatch` recovers the reached
 checker gate or caught IO exception. With the earlier source and authorization
 prefix, ordinary sigops, old-header finalization supply and reached services,

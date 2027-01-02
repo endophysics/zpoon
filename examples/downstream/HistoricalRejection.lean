@@ -141,11 +141,10 @@ theorem lateCommitmentThenHealthy {memory sdk root h i s x path scope phgr groth
   exact At.pure ⟨k,l,y,r,rfl,ordinary,no,parentAt.trans sameParent,original,
     state.trans (congrArg Path.state stopped.retained.active),checked⟩
 
-/-- Start with the actual public rejection, not a supplied invalidity
-certificate or selected rule. The prepared branch returns the original
-occurrence and failed proof/RedPallas equation for an Action stop, or the
-original commitment/JoinSplit signature for the covered authorizer stops.
-Uncovered diagnostics retain their reached gate without a source claim. -/
+/-- Start with the actual rejection, not an invalidity certificate or a
+selected rule. The issued check names the retained parent controller.
+Its Sprout stop identifies the reported original JoinSplit and rules out
+both its retained root and every earlier output in the same transaction. -/
 theorem observedRejectionReadsOriginal {memory sdk root h i s t x path era commitments failure}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (domain : LocalSource.LocalDecisionDomain sdk path.state x.source era commitments)
@@ -156,35 +155,52 @@ theorem observedRejectionReadsOriginal {memory sdk root h i s t x path era commi
     (finalize : Finalize memory s h i (checkCommand x))
     (actual : validate h x 1 s = .ok (.error (.rejected failure)) t) :
     (¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) ∧
-      ∃ j, LiveAt memory sdk root h j t ∧ j.state = i.state ∧ j.book.tips = i.book.tips ∧
+      ∃ j entry stop, LiveAt memory sdk root h j t ∧ j.state = i.state ∧ j.book.tips = i.book.tips ∧
         j.generation = i.generation + 1 ∧ j.revision = i.revision + 1 ∧
+        DecisionAttemptPrefix memory s h i x path entry stop failure ∧
         ((∃ reason, failure = .prepare reason ∧ LocalSource.PreparationConsensus reason ∧
           MixedBlockValidation.prepareFromResult path.state commitments x.source.receivedAt = .error reason) ∨
         ∃ scope stage, LocalSource.Preparation path.state x.source scope ∧
-          PreparedRejectionReadback sdk i.provider path.state x.source scope stage failure ∧
+          PreparedRejectionReadbackAt sdk i.provider (parentController i path) x.source scope entry stop stage failure ∧
+          (stage = .sprout → ∃ tx js, failure = .finish (.sproutConstruction (.unknownAnchor tx js)) ∧
+            OriginalSproutAnchor path.state scope tx js ∧
+            (∀ otherTx otherJs, LocalSource.UnknownSproutAnchor scope otherTx otherJs →
+              tx = otherTx ∧ js = otherJs)) ∧
+          (∀ reason, failure = .finish (.completion reason) →
+            LocalSource.FinalRefusal i.provider scope reason ∨
+              ¬ LocalSource.LateInvalid sdk i.provider path.state x.source failure) ∧
           (stage = .action → ∃ error site plan, failure = .localAction error ∧
             site.Original scope.prepared scope.commitments.projection x.source.raw ∧
             LocalOriginalFailuresAction.AtPlan site plan error) ∧
           (stage = .authorize → ∃ phase, LocalSource.AuthorizerStop i.provider scope [] phase failure ∧
+            (phase = .state → ∀ tx input cause, failure = .finish (.scriptExecution (.script tx input cause)) →
+              LocalSource.StateScriptFailure ⟨i.provider.state,i.provider.receiptMode,scope⟩ tx input cause) ∧
             (phase = .signature → ∀ tx label bytes,
               failure = .finish (.joinSplitInputs (.localSignatureInvalid tx label bytes)) →
               OriginalJoinSplitSignature sdk scope x.source.raw (.localSignatureInvalid tx label bytes)) ∧
             (phase = .proof → ∀ reason, failure = .finish (.joinSplitInputs reason) →
               LocalSource.joinSplitProofFault reason = true →
               OriginalJoinSplitProof i.provider scope x.source.raw reason))) := by
-  obtain ⟨no,j,live,refused,_,meaning⟩ :=
-    validate_rejection_original_source current received domain fields parent host healthy finalize actual
-  refine ⟨no,j,live,congrArg Path.state refused.retained.active,refused.retained.tips,
-    refused.generation,refused.revision,?_⟩
+  obtain ⟨no,j,entry,stop,live,refused,execution,reached,meaning⟩ :=
+    validate_rejection_original_source_at current received domain fields parent host healthy finalize actual
+  refine ⟨no,j,entry,stop,live,congrArg Path.state refused.retained.active,refused.retained.tips,
+    refused.generation,refused.revision,execution,?_⟩
   rcases meaning with preparation | ⟨scope,stage,prepared,source⟩
   · exact .inl preparation
-  · refine .inr ⟨scope,stage,prepared,source,?_,?_⟩
+  · refine .inr ⟨scope,stage,prepared,source,?_,?_,?_,?_⟩
     · rintro rfl
-      obtain ⟨error,same,_,site,plan,_,original,_,failed⟩ := source.action
+      obtain ⟨tx,js,diag,missing⟩ := source.readback.sprout
+      exact ⟨tx,js,diag,missing,fun _ _ alternate => missing.missing.unique alternate⟩
+    · intro reason diag
+      subst failure
+      exact reached.finalization prepared
+    · rintro rfl
+      obtain ⟨error,same,_,site,plan,_,original,_,failed⟩ := source.readback.action
       exact ⟨error,site,plan,same,original,failed⟩
     · rintro rfl
-      obtain ⟨phase,stop,original⟩ := source.authorizer
-      exact ⟨phase,stop,fun same _ _ _ diag => by subst phase; subst failure; exact original,
+      obtain ⟨phase,authorizer,original⟩ := source.readback.authorizer
+      exact ⟨phase,authorizer,fun same _ _ _ diag => by subst phase; subst failure; exact original,
+        fun same _ _ _ diag => by subst phase; subst failure; exact original,
         fun same _ diag failed => by subst phase; subst failure; exact original failed⟩
 
 /-- Healthy physical services and pure component support suffice for a
@@ -207,5 +223,61 @@ theorem preparedNoSuccessorRejects {memory sdk root h i s x path era commitments
   rintro _ _ ⟨j,f,stage,out,live,refused,reached⟩
   exact ⟨j,f,stage,out,live,congrArg Path.state refused.retained.active,refused.retained.tips,
     refused.generation,refused.revision,reached⟩
+
+open Zcash.Primitives
+
+/-- A bad equation at a represented original V4 occurrence rules out every
+successor. The first reached proof failure is read from the actual rejection,
+not chosen by the caller. In particular it cannot be a key or inventory
+fault, and the original parent and side branches remain registered. -/
+theorem preparedV4ProofFaultRejects {memory sdk root h i s x path scope sprout completion child keys plan}
+    {site : SaplingV4.Occurrence}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (domain : PreparedV4SaplingDomain sdk path.state x.source scope sprout completion child)
+    (original : site.Original scope.prepared scope.commitments.projection x.source.raw)
+    (fields : SaplingV4.SourcePlan RedJubjub.group Blake2b256.hash site plan)
+    (bad : ¬ SaplingGroth16.V4ProofEquations keys site plan)
+    (host : PreparedV4SaplingHost memory s sdk h i x path)
+    (finalize : Finalize memory s h i (checkCommand x)) :
+    At (validate h x) s (fun out t => ∃ j selected job circuit index error,
+      out = .error (.rejected (.localSapling job (.proof circuit index error))) ∧
+      i.provider.localSapling = some selected ∧
+      SaplingGroth16.V4ProofRefusal selected scope x.source.raw job circuit index error ∧
+      ((∃ decode, error = .proof decode) ∨ error = .equation) ∧
+      (¬ ∃ successor, LocalSource.Allowed sdk path.state x.source successor) ∧
+      LiveAt memory sdk root h j t ∧ j.state = i.state ∧ j.book.tips = i.book.tips ∧
+      j.generation = i.generation + 1 ∧ j.revision = i.revision + 1) := by
+  have no := v4_bad_proof_excludes_allowed (sdk := sdk) domain.preparation original fields bad
+  refine (validate_prepared_v4_sapling current received domain host finalize).weaken ?_
+  rintro _ _ (accepted | ⟨selected,job,circuit,index,error,j,keysAt,source,_,out,live,refused⟩)
+  · obtain ⟨r,j,_,valid,_⟩ := accepted
+    obtain ⟨edge,nextPath,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,allowed,_⟩ := valid
+    exact (no ⟨child,allowed⟩).elim
+  · exact ⟨j,selected,job,circuit,index,error,out,keysAt,source,source.proofError,no,live,
+      congrArg Path.state refused.retained.active,refused.retained.tips,refused.generation,refused.revision⟩
+
+/-- On the very same domain, good original proof equations retain the
+specified source successor without installing it. A public rejection of
+this invocation is impossible under the same reached-host contract. -/
+theorem preparedV4ProofsRetain {memory sdk root h i s x path scope sprout completion child keys}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (domain : PreparedV4SaplingDomain sdk path.state x.source scope sprout completion child)
+    (proofs : ∀ (site : SaplingV4.Occurrence) raw, site.Original scope.prepared scope.commitments.projection raw →
+      ∀ plan, SaplingV4.SourcePlan RedJubjub.group Blake2b256.hash site plan →
+        SaplingGroth16.V4ProofEquations keys site plan)
+    (host : PreparedV4SaplingHost memory s sdk h i x path)
+    (finalize : Finalize memory s h i (checkCommand x)) :
+    (¬ ∃ f t, validate h x 1 s = .ok (.error (.rejected f)) t) ∧
+    At (validate h x) s (fun out t => ∃ retained j, out = .ok retained ∧
+      ValidatedAt memory sdk root h i j x path child retained t ∧ j.rank = i.rank) := by
+  have allowed := domain.allowed_of_proofs proofs
+  constructor
+  · intro rejected
+    exact ((validate_prepared_v4_sapling_rejected_iff_no_allowed current received domain host finalize).mp rejected)
+      ⟨child,allowed⟩
+  · refine (validate_prepared_v4_sapling current received domain host finalize).weaken ?_
+    rintro _ _ (passed | ⟨_,_,_,_,_,_,_,_,no,_⟩)
+    · exact passed
+    · exact (no ⟨child,allowed⟩).elim
 
 end Zcash.Examples.HistoricalRejection

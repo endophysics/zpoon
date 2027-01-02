@@ -495,6 +495,79 @@ def NegativeCheckDenialHost (memory : Memory) (entry : World) (h : Handle) (i : 
     ∀ u, checker i budget (parentController i path) (original x) t = .ok (.error f) u →
       CheckDeniedRows stage i x path (.error f) ctx spool failed u
 
+/-- Lift a reached negative checker result to the public storage refusal.
+Attempt denial records the failed-attempt diagnostic and skips the decision
+append; decision denial preserves the acknowledged attempt row. Neither
+stage commits the candidate or records the checker cause as a refusal. -/
+theorem validate_reached_failure_spool_denied
+    {memory sdk root h i s x path budget f stage} {issue : Nat → World → Prop}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (notStale : Selection.classify f ≠ .stale) (notChecked : Selection.classify f ≠ .checked)
+    (reach : BranchProbe.LocalSource.StartupSelection sdk i.provider → StateInvariant path.state →
+      ∀ job t, issue job t →
+        At (attemptWith i.provider (i.generation + budget) (configured i.provider false false)
+          (parentController i path) (BranchProbe.LocalSource.candidate x.source)) t
+          (fun answer _ => answer = .error f))
+    (host : NegativeCheckDenialHost memory s h i x path budget f stage issue)
+    (finalize : Finalize memory s h i (checkWith x budget)) :
+    At (validate h x budget) s (fun out t => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
+      LiveAt memory sdk root h j t ∧ BudgetWithheldAt i j x path budget stage (.error f)) := by
+  obtain ⟨selected⟩ := current.selection
+  have invariant := (current.registry.tips _ (findTip_member received.parent)).invariant current.registry.invariant
+  refine validateDenied current received (fun _ eq => by cases eq; exact ⟨notStale,notChecked⟩) ?_ finalize
+  intro v spool failed ctx t held started
+  obtain ⟨⟨job,issued⟩,rows⟩ := host v spool failed ctx t held started
+  obtain ⟨_,u,ran,rfl⟩ := reach selected invariant job t issued
+  exact ⟨u,ran,rows u ran⟩
+
+/-- An exactly framed zero-count input still reaches its admission failure
+at positive allowance. Denying either mandatory row masks the rejection
+without making an allowed successor possible. -/
+theorem validate_empty_admission_spool_denied {memory sdk root h i s x path budget stage}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (positive : 0 < budget) (source : LocalSource.EmptyAdmission sdk path.state x.source)
+    (host : NegativeCheckDenialHost memory s h i x path budget LocalSource.emptyAdmissionCause stage
+      (LocalSource.IssueAt i.provider))
+    (finalize : Finalize memory s h i (checkWith x budget)) :
+    At (validate h x budget) s (fun out t => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
+      (¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) ∧
+      LiveAt memory sdk root h j t ∧ BudgetWithheldAt i j x path budget stage (.error LocalSource.emptyAdmissionCause)) := by
+  refine (validate_reached_failure_spool_denied current received (by decide) (by decide)
+    (fun selected invariant _ _ issued => source.attemptAt (c := parentController i path) (replay := false)
+      selected invariant (Nat.lt_add_of_pos_right positive) issued) host finalize).weaken ?_
+  rintro _ _ ⟨j,out,live,withheld⟩
+  exact ⟨j,out,source.frame.noAllowed,live,withheld⟩
+
+/-- The selected original header reaches its refusal even when mandatory
+storage denies the attempt or decision row. -/
+theorem validate_reached_header_spool_denied {memory sdk root h i s x path f budget stage}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (positive : 0 < budget) (source : ReachedHeader sdk path.state x.source f)
+    (host : NegativeCheckDenialHost memory s h i x path budget f stage (LocalSource.IssueAt i.provider))
+    (finalize : Finalize memory s h i (checkWith x budget)) :
+    At (validate h x budget) s (fun out t => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
+      LiveAt memory sdk root h j t ∧ BudgetWithheldAt i j x path budget stage (.error f)) := by
+  obtain ⟨era,commitments,deployment,reached,cause⟩ := source
+  exact validate_reached_failure_spool_denied current received cause.notStale cause.notChecked
+    (fun selected invariant _ _ issued => LocalSource.header_attempt_at
+      (c := parentController i path) (x := LocalSource.candidate x.source) (replay := false)
+      selected invariant deployment reached cause (Nat.lt_add_of_pos_right positive) issued) host finalize
+
+/-- A reached receipt-time deferral masked by storage loss makes no
+consensus-invalidity claim. The original parent and pending rank survive. -/
+theorem validate_clock_deferral_spool_denied {memory sdk root h i s x path era commitments budget stage}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (positive : 0 < budget) (deployment : LocalSource.SupportedDeployment sdk path.state era)
+    (reached : LocalSource.HeaderPrefix path.state x.source era commitments)
+    (clock : LocalSource.DeferredClock path.state x.source commitments.projection.block)
+    (host : NegativeCheckDenialHost memory s h i x path budget LocalSource.headerClockCause stage
+      (LocalSource.IssueAt i.provider))
+    (finalize : Finalize memory s h i (checkWith x budget)) :
+    At (validate h x budget) s (fun out t => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
+      LiveAt memory sdk root h j t ∧ BudgetWithheldAt i j x path budget stage (.error LocalSource.headerClockCause)) :=
+  validate_reached_header_spool_denied current received positive
+    ⟨era,commitments,deployment,reached,.deferred clock⟩ host finalize
+
 /-- An independent early source failure is reached, but storage loss
 prevents it from becoming a public or retained consensus refusal. -/
 theorem validate_invalid_budget_spool_denied {memory sdk root h i s x path f budget stage}
@@ -504,17 +577,12 @@ theorem validate_invalid_budget_spool_denied {memory sdk root h i s x path f bud
     (finalize : Finalize memory s h i (checkWith x budget)) :
     At (validate h x budget) s (fun out t => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
       LiveAt memory sdk root h j t ∧ BudgetWithheldAt i j x path budget stage (.error f)) := by
-  obtain ⟨selected⟩ := current.selection
-  refine validateDenied current received ?_ ?_ finalize
-  · rintro _ ⟨rfl⟩
-    rw [source.consensus]
-    decide
-  · intro v spool failed ctx t held started
-    obtain ⟨⟨job,issue⟩,rows⟩ := host v spool failed ctx t held started
-    have room : (parentController i path).generation < i.generation + budget := Nat.lt_add_of_pos_right positive
-    obtain ⟨_,u,ran,rfl,_⟩ := BranchProbe.LocalSource.invalid_attempt_at
-      (c := parentController i path) (input := x.source) selected source room issue
-    exact ⟨u,ran,rows u ran⟩
+  refine validate_reached_failure_spool_denied current received ?_ ?_ ?_ host finalize
+  · rw [source.consensus]; decide
+  · rw [source.consensus]; decide
+  · intro selected _ job t issued
+    exact (BranchProbe.LocalSource.invalid_attempt_at (c := parentController i path) (input := x.source)
+      selected source (Nat.lt_add_of_pos_right positive) issued).weaken (fun _ _ result => result.1)
 
 /-- A reached late Sapling or final-state failure likewise cannot become a
 stored refusal if either mandatory append is denied. -/
@@ -525,17 +593,12 @@ theorem validate_late_invalid_spool_denied {memory sdk root h i s x path f budge
     (finalize : Finalize memory s h i (checkWith x budget)) :
     At (validate h x budget) s (fun out t => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
       LiveAt memory sdk root h j t ∧ BudgetWithheldAt i j x path budget stage (.error f)) := by
-  obtain ⟨selected⟩ := current.selection
-  refine validateDenied current received ?_ ?_ finalize
-  · rintro _ ⟨rfl⟩
-    rw [source.consensus]
-    decide
-  · intro v spool failed ctx t held started
-    obtain ⟨⟨job,issue⟩,rows⟩ := host v spool failed ctx t held started
-    have room : (parentController i path).generation < i.generation + budget := Nat.lt_add_of_pos_right positive
-    obtain ⟨_,u,ran,rfl,_⟩ := BranchProbe.LocalSource.late_invalid_attempt_at
-      (c := parentController i path) (input := x.source) selected source room issue
-    exact ⟨u,ran,rows u ran⟩
+  refine validate_reached_failure_spool_denied current received ?_ ?_ ?_ host finalize
+  · rw [source.consensus]; decide
+  · rw [source.consensus]; decide
+  · intro selected _ job t issued
+    exact (BranchProbe.LocalSource.late_invalid_attempt_at (c := parentController i path) (input := x.source)
+      selected source (Nat.lt_add_of_pos_right positive) issued).weaken (fun _ _ result => result.1)
 
 /-- Issuance, the ordered tree job cells, and mandatory append service at the
 actual refusal cut. The host does not supply the worker's answer. -/

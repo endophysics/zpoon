@@ -59,8 +59,10 @@ theorem openGenesis_canonical {memory : Memory} {sdk cfg raw s}
       out = .ok h ∧ i.state = root ∧ i.rank = 0 ∧ i.generation = 0 ∧
       LocalHeader.GenesisSource cfg.profile raw root ∧ GenesisDerived cfg.profile root ∧
       Selection.findTip i.book 0 = some ⟨0,⟨root,[]⟩⟩ ∧ (∀ input, i.fresh 0 input) ∧
-      i.sink = cfg.sink ∧ LiveAt memory sdk root h i t) :=
-  openGenesis_complete source execution RawLocalOpening.canonicalKeys refs physical allocation
+      i.sink = cfg.sink ∧ i.book.limits = cfg.limits ∧ LiveAt memory sdk root h i t) :=
+  (openGenesis_complete_coordinates source execution RawLocalOpening.canonicalKeys refs physical allocation).weaken
+    (by rintro _ _ ⟨h,i,root,out,state,rank,gen,opened,derived,hit,fresh,sink,limits,live,_⟩
+        exact ⟨h,i,root,out,state,rank,gen,opened,derived,hit,fresh,sink,limits,live⟩)
 
 namespace Session
 
@@ -77,7 +79,7 @@ theorem Supply.openGenesis_canonical {memory : Memory} {sdk cfg raw s}
         out = .ok h ∧ i.state = root ∧ i.rank = 0 ∧ i.generation = 0 ∧
         LocalHeader.GenesisSource cfg.profile raw root ∧ GenesisDerived cfg.profile root ∧
         Selection.findTip i.book 0 = some ⟨0,⟨root,[]⟩⟩ ∧
-        (∀ input, i.fresh 0 input) ∧ i.sink = cfg.sink ∧
+        (∀ input, i.fresh 0 input) ∧ i.sink = cfg.sink ∧ i.book.limits = cfg.limits ∧
         next = .live root h i ∧ RankCoordinates i) :=
   .openGenesis_complete source execution RawLocalOpening.canonicalKeys refs physical allocation
 

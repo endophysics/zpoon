@@ -19,6 +19,30 @@ theorem RankCoordinates.genesis {memory sdk root h i s} (live : LiveAt memory sd
     simp [Selection.findTip,singleton]
   exact ⟨live.genesisActiveRank rank state hit,PrefixRanks.genesis singleton⟩
 
+/-- In research mode the represented incumbent is an eligible contender
+when its tip is within the retention floor: it removes no edges. -/
+theorem ActiveRank.researchReady {i} (active : ActiveRank i)
+    (anchor : i.book.limits.anchor = .research)
+    (floor : i.book.limits.retainedFrom ≤ i.book.current.active.records.length) :
+    SelectionReady i := by
+  let path := i.book.current.active
+  have length : path.records.length ≤ Selection.cut path path :=
+    Selection.cut_greatest path path _ (Nat.le_refl _) (Nat.le_refl _) rfl
+  apply active.ready
+  refine ⟨?_, floor.trans length, fun n _ => ?_⟩
+  · rw [anchor]; trivial
+  · rw [Nat.sub_eq_zero_of_le length]; exact Nat.zero_le n
+
+/-- A missing required anchor excludes every tip, including the incumbent;
+the public nomination has no winner rather than a consensus rejection. -/
+theorem nominationPlan_missing {i : Index} (anchor : i.book.limits.anchor = .missing) :
+    Selection.plan i.book = .error .empty := by
+  have empty : Selection.winner i.book = none := Selection.empty_iff.mpr (by
+    intro tip _ permitted
+    have := permitted.1
+    rwa [anchor] at this)
+  simp [Selection.plan, Selection.nominate, empty, Except.map]
+
 theorem RankCoordinates.of_same {i j} (before : RankCoordinates i) (tips : j.book.tips = i.book.tips)
     (rank : j.rank = i.rank) (active : j.book.current.active = i.book.current.active) : RankCoordinates j :=
   ⟨before.active.of_same tips rank active,before.prefixes.of_same tips⟩

@@ -18,6 +18,8 @@ import all Zcash.Validation.Historical.LocalStateSchedule
 import all Zcash.Validation.Historical.LocalStateExec
 import Zcash.Validation.Historical.SourceFailureOrder
 import all Zcash.Validation.Historical.JoinSplitPlan.ProofSchedule
+import all Zcash.Validation.Historical.SproutConstructionProofs
+public import Zcash.Validation.Historical.LocalScriptFailure
 import all Zcash.Primitives.PHGR.Verifier
 public import Zcash.Runtime.Historical.LocalOriginalFailuresJoinSplit
 import all Init.System.ST
@@ -241,6 +243,209 @@ theorem reportAttempt_returns {p c x} (ok : Checked c x) (s : World) :
 namespace LocalSource
 
 open Zcash.Primitives Zcash.Primitives.Historical
+
+section SproutAnchor
+
+open SproutConstruction
+open SproutSource (Occurrence)
+
+private theorem orderedSproutTransactions (projection : MixedBlockProjection.Projection) :
+    (SproutSource.fromOriginal projection).Pairwise (fun a b => a.txIndex ≤ b.txIndex) := by
+  rw [SproutSource.fromOriginal_ordered, SproutSource.orderedSource, List.pairwise_flatMap]
+  constructor
+  · intro a _
+    rw [List.pairwise_map]
+    exact List.pairwise_of_forall (fun _ _ => Nat.le_refl _)
+  · have ordered :
+        projection.view.transactions.zipIdx.Pairwise (fun a b => a.2 ≤ b.2) := by
+      rw [List.pairwise_iff_getElem]
+      intro i j _ _ lt
+      simp only [List.getElem_zipIdx, Nat.zero_add]
+      exact Nat.le_of_lt lt
+    apply ordered.imp
+    intro a b le x hx y hy
+    obtain ⟨_,_,rfl⟩ := List.mem_map.mp hx
+    obtain ⟨_,_,rfl⟩ := List.mem_map.mp hy
+    exact le
+
+private theorem absentAfterInsert {saved : Intermediates} {row : TraceRow} {root}
+    (absent : (saved.insert row.output.state.root (row.source.joinSplitIndex,row.output))[root]? = none) :
+    row.output.state.root ≠ root ∧ saved[root]? = none := by
+  rw [Std.TreeMap.getElem?_insert] at absent
+  split at absent
+  · contradiction
+  · rename_i different
+    refine ⟨fun eq => different ?_,absent⟩
+    simp [eq]
+
+attribute [local simp] bind pure Functor.map Except.bind Except.map Except.pure Except.mapError
+  throw throwThe MonadExceptOf.throw in
+private theorem trace_unknown {parent : SproutState} {tx saved sources wanted ordinal}
+    (read : Intermediates.Readback saved)
+    (ordered : sources.Pairwise (fun a b : Occurrence => a.txIndex ≤ b.txIndex))
+    (lower : ∀ i, tx = some i → ∀ source ∈ sources, i ≤ source.txIndex)
+    (failed : traceGo parent tx saved sources = .error (.unknownAnchor wanted ordinal)) :
+    ∃ before site after rows, sources = before ++ site :: after ∧ site.txIndex = wanted ∧
+      site.joinSplitIndex = ordinal ∧ TraceSource parent tx saved before rows ∧
+      parent.anchors[site.description.scalars.anchor]? = none ∧
+      (tx = some wanted → saved[site.description.scalars.anchor]? = none) ∧
+      ∀ row ∈ rows, row.source.txIndex = wanted → row.output.state.root ≠ site.description.scalars.anchor := by
+  induction sources generalizing tx saved with
+  | nil => cases failed
+  | cons head tail ih =>
+    let active := activeFor tx head.txIndex saved
+    have readActive : active.Readback := active_readback read
+    cases selected : selectInput parent active head with
+    | error e =>
+      have same : e = .unknownAnchor wanted ordinal := by
+        simpa [traceGo, ← show active = activeFor tx head.txIndex saved from rfl, selected] using failed
+      subst e
+      have index : head.txIndex = wanted ∧ head.joinSplitIndex = ordinal := by
+        cases found : active[head.description.scalars.anchor]? with
+        | some entry => cases entry; simp [selectInput,found] at selected
+        | none =>
+          cases prior : parent.anchors[head.description.scalars.anchor]? with
+          | none => simpa [selectInput,found,prior] using selected
+          | some state =>
+            by_cases root : state.root = head.description.scalars.anchor
+            · cases decoded : readTree state <;> simp [selectInput,found,prior,root,decoded] at selected
+            · simp [selectInput,found,prior,root] at selected
+      have absent := (select_unknown_iff (parent := parent) (active := active) (source := head)).mp
+        (by simpa only [index.1,index.2] using selected)
+      exact ⟨[],head,tail,[],rfl,index.1,index.2,.nil,absent.2,
+        fun eq => by simpa [active, activeFor, index.1, eq] using absent.1,by simp⟩
+    | ok chosen =>
+      obtain ⟨origin,input⟩ := chosen
+      have eligible := select_sound readActive selected
+      have inputRead : input.Readback := by cases eligible <;> assumption
+      cases written : Zcash.Pools.Sprout.NoteTree.append input.tree head.leaves with
+      | error e =>
+        simp [traceGo, ← show active = activeFor tx head.txIndex saved from rfl, selected, written] at failed
+      | ok next =>
+        let output : TreeValue := ⟨treeState next,next⟩
+        let first : TraceRow := ⟨head,origin,input,output⟩
+        let inserted := active.insert output.state.root (head.joinSplitIndex,output)
+        have tailFailed : traceGo parent (some head.txIndex) inserted tail =
+            .error (.unknownAnchor wanted ordinal) := by
+          simp [traceGo, ← show active = activeFor tx head.txIndex saved from rfl, selected, written] at failed
+          cases h : traceGo parent (some head.txIndex) inserted tail <;>
+            simp only [inserted,output] at h <;> rw [h] at failed
+          · exact failed
+          · cases failed
+        have ord := List.pairwise_cons.mp ordered
+        obtain ⟨before,site,after,rows,splitAt,txAt,ordinalAt,trace,prior,incoming,noOutput⟩ :=
+          ih (insert_readback readActive (encoded_readback next)) ord.2
+            (fun _ eq source mem => (Option.some.inj eq) ▸ ord.1 source mem) tailFailed
+        have inTail : site ∈ tail := by rw [splitAt]; simp
+        have firstOut (same : head.txIndex = wanted) :=
+          absentAfterInsert (row := first) (saved := active) (incoming (congrArg some same))
+        refine ⟨head :: before,site,after,first :: rows,congrArg (head :: ·) splitAt,txAt,ordinalAt,
+          .cons eligible (extend_sound inputRead written) trace,prior,?_,?_⟩
+        · intro eq
+          have same : head.txIndex = wanted := by
+            have low := lower _ eq head List.mem_cons_self
+            have high := ord.1 site inTail
+            omega
+          simpa [active,activeFor,same,eq] using (firstOut same).2
+        · intro row mem same
+          rcases List.mem_cons.mp mem with rfl | inRows
+          · exact (firstOut same).1
+          · exact noOutput row inRows same
+
+/-- The selected original JoinSplit has no earlier-block anchor and no
+matching output among the reached earlier JoinSplits of that transaction.
+`trace` binds those outputs by local tree extension, not by reported roots.
+Other transactions' interstitial roots are deliberately ineligible. -/
+def UnknownSproutAnchor (scope : MixedBlockValidation.Prepared) (tx ordinal : Nat) : Prop :=
+  ∃ (before : List Occurrence) (site : Occurrence) (after : List Occurrence) (rows : List TraceRow),
+    SproutSource.fromOriginal scope.commitments.projection = before ++ site :: after ∧
+    site.txIndex = tx ∧ site.joinSplitIndex = ordinal ∧
+    SproutSource.SourceSite scope.commitments.projection.view site ∧
+    TraceSource scope.prepared.before.sprout none ∅ before rows ∧
+    scope.prepared.before.sprout.anchors[site.description.scalars.anchor]? = none ∧
+    ∀ row ∈ rows, row.source.txIndex = tx → row.output.state.root ≠ site.description.scalars.anchor
+
+attribute [local simp] bind pure Functor.map Except.bind Except.map Except.pure Except.mapError
+  throw throwThe MonadExceptOf.throw in
+theorem UnknownSproutAnchor.of_prepare {scope tx ordinal}
+    (failed : MixedBlockValidation.prepareSprout scope = .error (.sproutConstruction (.unknownAnchor tx ordinal))) :
+    UnknownSproutAnchor scope tx ordinal := by
+  have constructed : plan scope = .error (.unknownAnchor tx ordinal) := by
+    unfold MixedBlockValidation.prepareSprout ConcreteSprout.prepare at failed
+    split at failed <;> simp_all
+  have traced : traceGo scope.prepared.before.sprout none ∅ (SproutSource.fromOriginal scope.commitments.projection) =
+      .error (.unknownAnchor tx ordinal) := by
+    unfold plan construct at constructed
+    dsimp only at constructed
+    generalize SproutSource.fromOriginal scope.commitments.projection = sources at constructed ⊢
+    have currentNotAnchor : appendCurrent scope.prepared.before.sprout.current sources ≠
+        .error (.unknownAnchor tx ordinal) := by
+      intro h
+      cases sources with
+      | nil => cases h
+      | cons first tail =>
+        cases read : readTree scope.prepared.before.sprout.current with
+        | error e => simp [appendCurrent,read] at h
+        | ok tree =>
+          cases appended : Zcash.Pools.Sprout.NoteTree.append tree
+              (SproutSource.leaves (first :: tail)) <;> simp [appendCurrent,read,appended] at h
+    by_cases fields : SproutSource.fieldsAgree scope.commitments.projection.view.transactions
+        scope.prepared.block.transactions = true
+    · by_cases size : scope.prepared.sproutCommitments = sources.length * 2
+      · cases h : appendCurrent scope.prepared.before.sprout.current sources with
+        | error e => exact (currentNotAnchor (h.trans (by simpa [fields,size,h] using constructed))).elim
+        | ok current =>
+          cases done : traceGo scope.prepared.before.sprout none ∅ sources <;>
+            simp [fields,size,h,done] at constructed ⊢
+          exact constructed
+      · simp [fields,size] at constructed
+    · simp [fields] at constructed
+  obtain ⟨before,site,after,rows,splitAt,txAt,ordinalAt,trace,prior,_,noOutput⟩ := trace_unknown
+    (by intro key index value found; simp at found) (orderedSproutTransactions _) (by simp) traced
+  have mem : site ∈ SproutSource.fromOriginal scope.commitments.projection := by rw [splitAt]; simp
+  exact ⟨before,site,after,rows,splitAt,txAt,ordinalAt,SproutSource.mem_fromOriginal_iff.mp mem,trace,prior,noOutput⟩
+
+attribute [local simp] bind pure Functor.map Except.bind Except.map Except.pure Except.mapError in
+private theorem trace_refuses {parent tx saved before rows site after priorRows}
+    (trace : TraceSource parent tx saved before rows) (earlier : Earlier tx saved priorRows)
+    (prior : parent.anchors[site.description.scalars.anchor]? = none)
+    (noOutput : ∀ row ∈ priorRows ++ rows, row.source.txIndex = site.txIndex →
+      row.output.state.root ≠ site.description.scalars.anchor) :
+    traceGo parent tx saved (before ++ site :: after) = .error (.unknownAnchor site.txIndex site.joinSplitIndex) := by
+  induction trace generalizing priorRows with
+  | @nil tx saved =>
+    have absent : (activeFor tx site.txIndex saved)[site.description.scalars.anchor]? = none := by
+      cases found : (activeFor tx site.txIndex saved)[site.description.scalars.anchor]? with
+      | none => rfl
+      | some entry =>
+        obtain ⟨index,value⟩ := entry
+        obtain ⟨row,mem,txAt,_,root,_⟩ := earlier.active site.txIndex _ _ _ found
+        exact (noOutput row (by simpa using mem) (Option.some.inj txAt).symm root).elim
+    have rejected := (select_unknown_iff (source := site)).mpr ⟨absent,prior⟩
+    simp [traceGo,rejected]
+  | @cons tx saved source sources input origin output rows selected step tail ih =>
+    let row : TraceRow := ⟨source,origin,input,output⟩
+    have earlier' := (earlier.active source.txIndex).insert row rfl
+    have stopped := ih earlier' (by simpa only [List.append_assoc,List.singleton_append,row] using noOutput)
+    simp [traceGo,selected.execute,step.append,← step.encoded,stopped]
+
+/-- Independently reconstructed successful rows and both absence facts
+force the trace to fail at this occurrence, not at another ordinal. -/
+theorem UnknownSproutAnchor.traceError {scope tx ordinal}
+    (source : UnknownSproutAnchor scope tx ordinal) :
+    traceGo scope.prepared.before.sprout none ∅ (SproutSource.fromOriginal scope.commitments.projection) =
+      .error (.unknownAnchor tx ordinal) := by
+  obtain ⟨before,site,after,rows,ordered,txAt,ordinalAt,_,trace,prior,noOutput⟩ := source
+  rw [ordered, ← txAt, ← ordinalAt]
+  exact trace_refuses trace (priorRows := []) (by intro key index value found; simp at found) prior
+    (by simpa [txAt] using noOutput)
+
+theorem UnknownSproutAnchor.unique {scope tx ordinal tx' ordinal'}
+    (first : UnknownSproutAnchor scope tx ordinal) (second : UnknownSproutAnchor scope tx' ordinal') :
+    tx = tx' ∧ ordinal = ordinal' :=
+  Error.unknownAnchor.inj (Except.error.inj (first.traceError.symm.trans second.traceError))
+
+end SproutAnchor
 
 inductive AuthorizerStage where
   | state | proof | signature | residual
@@ -541,6 +746,90 @@ theorem StateCommitmentFailure.of_produce {p job}
     cases trees : LocalTrees.produce p.scope with
     | error e => simp [build, trees, bind, Except.bind] at actual
     | ok value => exact reached (some value) (by simpa [build, trees, bind, Except.bind] using actual)
+
+/-- The exact Script job in the local state schedule. Earlier jobs reached
+their source-bound slots; the failed input spent the coin at its original
+ordinal and the concrete VM failed under the source signing digests. -/
+def StateScriptFailure (p : LocalState.Plan) (tx input : Nat)
+    (cause : Zcash.Pools.Transparent.Script.VM.Failure) : Prop :=
+  ∃ (trees : Option (LocalTrees.Result p.scope)) (before : List Job) (job : Job) (after : List Job),
+    p.jobs = before ++ job :: after ∧
+    (∀ earlier ∈ before, ∃ slot, LocalState.Slot.Source p trees earlier slot) ∧
+    job.txIndex = tx ∧ p.mode.owner job.kind = .scripts ∧ LocalScript.FailsAt p.scope job input cause
+
+private theorem produceFailure_script {reason : LocalState.Error} {tx input cause}
+    (mapped : produceFailure reason = .finish (.scriptExecution (.script tx input cause))) :
+    ∃ job row, reason = .scripts job (.script tx cause row) ∧ row.index = input := by
+  cases reason with
+  | tree error => cases error <;> cases mapped
+  | sapling job error => cases error <;> cases mapped
+  | orchard job error => cases error <;> cases mapped
+  | ironwood job error => cases error <;> cases mapped
+  | header job error =>
+    cases error with
+    | equihash e => cases e <;> cases mapped
+    | _ => cases mapped
+  | commitment job error => cases error <;> cases mapped
+  | localAssociation | residualAssociation => cases mapped
+  | scripts job error =>
+    cases error with
+    | script tx' cause' row =>
+      simp only [produceFailure, LocalState.Error.validation, LocalScript.Error.toHistorical,
+        Failure.finish.injEq, MixedBlockValidation.Error.scriptExecution.injEq, ScriptExecution.Error.script.injEq] at mapped
+      obtain ⟨rfl,atInput,rfl⟩ := mapped
+      exact ⟨job,row,rfl,atInput⟩
+    | _ => cases mapped
+
+private theorem script_of_slot {p trees job failed tx cause row}
+    (ran : LocalState.produceSlot p trees job = .error (.scripts failed (.script tx cause row))) :
+    p.mode.owner job.kind = .scripts ∧ LocalScript.produce p.scope job = .error (.script tx cause row) := by
+  unfold LocalState.produceSlot at ran
+  cases owner : p.mode.owner job.kind
+  case native => simp [owner,bind,Except.bind,pure,Except.pure] at ran
+  case tree =>
+    cases found : trees.bind (·.receipt job) <;>
+      simp [owner,found,throw,throwThe,MonadExceptOf.throw,bind,Except.bind,pure,Except.pure] at ran
+  case saplingRecovery =>
+    cases LocalSaplingRecovery.produce p.scope.commitments.projection p.scope.prepared job <;> simp [owner] at ran
+  case orchardRecovery => cases LocalOrchardRecovery.produce p.scope job <;> simp [owner] at ran
+  case ironwoodRecovery => cases LocalIronwoodRecovery.produce p.scope job <;> simp [owner] at ran
+  case header => cases LocalHeader.produce p.scope job <;> simp [owner] at ran
+  case commitment => cases LocalCommitment.produce p.scope job <;> simp [owner] at ran
+  case scripts =>
+    cases h : LocalScript.produce p.scope job with
+    | ok w => simp [owner,h] at ran
+    | error e =>
+      obtain ⟨_,rfl⟩ : job = failed ∧ e = .script tx cause row := by simpa [owner,h] using ran
+      exact ⟨rfl,rfl⟩
+
+theorem StateScriptFailure.of_produce {p reason tx input cause sha blake parent raw time}
+    (source : MixedBlockValidation.PreparedSource sha blake parent raw time p.scope)
+    (actual : p.produce = .error reason)
+    (mapped : produceFailure reason = .finish (.scriptExecution (.script tx input cause))) :
+    StateScriptFailure p tx input cause := by
+  obtain ⟨faultJob,row,rfl,rfl⟩ := produceFailure_script mapped
+  have reached (trees : Option (LocalTrees.Result p.scope))
+      (ran : (do let slots ← p.jobs.mapM (LocalState.produceSlot p trees); pure (LocalState.Produced.mk trees slots)) =
+        .error (.scripts faultJob (.script tx cause row))) : StateScriptFailure p tx row.index cause := by
+    cases out : p.jobs.mapM (LocalState.produceSlot p trees) with
+    | ok slots => simp [out] at ran
+    | error e =>
+      have eq : e = .scripts faultJob (.script tx cause row) := by simpa [out] using ran
+      subst e
+      obtain ⟨site,before,after,ordered,earlier,owner,bad⟩ := SourceFailureOrder.of_mapM_error
+        (positive := fun j => ∃ slot, LocalState.Slot.Source p trees j slot)
+        (negative := fun j (_ : LocalState.Error) =>
+          p.mode.owner j.kind = .scripts ∧ LocalScript.produce p.scope j = .error (.script tx cause row))
+        (fun _ slot h => ⟨slot,LocalState.produceSlot_source h⟩) (fun _ h => script_of_slot h) out
+      obtain ⟨atTx,failed⟩ := LocalScript.FailsAt.of_produce source bad
+      exact ⟨trees,before,site,after,ordered,earlier,atTx.symm,owner,failed⟩
+  unfold LocalState.Plan.produce at actual
+  cases build : p.mode.trees with
+  | false => exact reached none (by simpa [build] using actual)
+  | true =>
+    cases trees : LocalTrees.produce p.scope with
+    | error e => simp [build,trees,bind,Except.bind] at actual
+    | ok value => exact reached (some value) (by simpa [build,trees,bind,Except.bind] using actual)
 
 /-- The selected finisher returns an ordinary validation diagnostic only
 after inspection of that result. A typed inspection failure supersedes it. -/

@@ -131,7 +131,7 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
           out = .ok h ∧ i.state = root ∧ i.rank = 0 ∧ i.generation = 0 ∧
           LocalHeader.GenesisSource cfg.profile raw root ∧ GenesisDerived cfg.profile root ∧
           Selection.findTip i.book 0 = some ⟨0,⟨root,[]⟩⟩ ∧
-          (∀ input, i.fresh 0 input) ∧ i.sink = cfg.sink ∧
+          (∀ input, i.fresh 0 input) ∧ i.sink = cfg.sink ∧ i.book.limits = cfg.limits ∧
           next = .live root h i ∧ RankCoordinates i)
   | observe_complete {root h i} :
       Supply memory sdk s (.live root h i) (observe h)
@@ -267,6 +267,27 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
         (fun out next _ => ∃ j, out = .error (.rejected LocalSource.emptyAdmissionCause) ∧
           (¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) ∧
           next = .live root h j ∧ RefusedAt i j x budget LocalSource.emptyAdmissionCause)
+  | validate_empty_admission_spool_denied {root h i x path budget stage}
+      (received : ReceivedAt h i x path) (positive : 0 < budget)
+      (source : LocalSource.EmptyAdmission sdk path.state x.source)
+      (host : NegativeCheckDenialHost memory s h i x path budget LocalSource.emptyAdmissionCause stage
+        (LocalSource.IssueAt i.provider))
+      (finalize : Finalize memory s h i (checkWith x budget)) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
+          (¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) ∧
+          next = .live root h j ∧ BudgetWithheldAt i j x path budget stage (.error LocalSource.emptyAdmissionCause))
+  | validate_clock_deferral_spool_denied {root h i x path era commitments budget stage}
+      (received : ReceivedAt h i x path) (positive : 0 < budget)
+      (deployment : LocalSource.SupportedDeployment sdk path.state era)
+      (reached : LocalSource.HeaderPrefix path.state x.source era commitments)
+      (clock : LocalSource.DeferredClock path.state x.source commitments.projection.block)
+      (host : NegativeCheckDenialHost memory s h i x path budget LocalSource.headerClockCause stage
+        (LocalSource.IssueAt i.provider))
+      (finalize : Finalize memory s h i (checkWith x budget)) :
+      Supply memory sdk s (.live root h i) (validate h x budget)
+        (fun out next _ => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
+          next = .live root h j ∧ BudgetWithheldAt i j x path budget stage (.error LocalSource.headerClockCause))
   | validate_reached_header_budget {root h i x path f budget}
       (received : ReceivedAt h i x path) (positive : 0 < budget)
       (source : ReachedHeader sdk path.state x.source f)
@@ -385,7 +406,8 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
       (finalize : Finalize memory s h i (checkCommand x)) :
       Supply memory sdk s (.live root h i) (validate h x)
         (fun out next t => ∃ j, next = .live root h j ∧
-          ((∃ child r, out = .ok r ∧ ValidatedAt memory sdk root h i j x path child r t) ∨
+          ((∃ child r, out = .ok r ∧ ValidatedAt memory sdk root h i j x path child r t ∧
+               BudgetValidatedAt sdk h i j x path child 1 r) ∨
            (¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) ∧
              ∃ f, out = .error (checkError 1 f) ∧ RefusedAt i j x 1 f ∧
                ReachedDecisionFailure sdk i.provider path.state x.source commitments f))
@@ -833,8 +855,9 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     exact ⟨_,⟨ret,rfl,memory.cell_of same spent⟩,Owns.frame owned same⟩
   | @openGenesis_complete cfg raw source execution keys refs physical allocation =>
     refine (Proofs.openGenesis_complete_coordinates source execution keys refs physical allocation).weaken ?_
-    rintro _ _ ⟨h,i,root,p0,p1,p2,p3,p4,p5,p6,p7,p8,cert,tips⟩
-    exact ⟨.live root h i,⟨h,i,root,p0,p1,p2,p3,p4,p5,p6,p7,p8,rfl,RankCoordinates.genesis cert p2 p1 tips⟩,cert⟩
+    rintro _ _ ⟨h,i,root,out,state,rank,generation,source,derived,hit,fresh,sink,limits,cert,tips⟩
+    exact ⟨.live root h i,⟨h,i,root,out,state,rank,generation,source,derived,hit,fresh,sink,limits,
+      rfl,RankCoordinates.genesis cert rank state tips⟩,cert⟩
   | @observe_complete root h i =>
     refine (Proofs.observe_complete owned).weaken ?_
     rintro _ _ ⟨p0,cert⟩
@@ -903,6 +926,14 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     refine (Proofs.validate_empty_admission owned received source host finalize positive).weaken ?_
     rintro _ _ ⟨j,reported,excluded,cert,refused⟩
     exact ⟨.live root h j,⟨j,reported,excluded,rfl,refused⟩,cert⟩
+  | @validate_empty_admission_spool_denied root h i x path budget stage received positive source host finalize =>
+    refine (Proofs.validate_empty_admission_spool_denied owned received positive source host finalize).weaken ?_
+    rintro _ _ ⟨j,reported,excluded,cert,withheld⟩
+    exact ⟨.live root h j,⟨j,reported,excluded,rfl,withheld⟩,cert⟩
+  | @validate_clock_deferral_spool_denied root h i x path era commitments budget stage received positive deployment reached clock host finalize =>
+    refine (Proofs.validate_clock_deferral_spool_denied owned received positive deployment reached clock host finalize).weaken ?_
+    rintro _ _ ⟨j,reported,cert,withheld⟩
+    exact ⟨.live root h j,⟨j,reported,rfl,withheld⟩,cert⟩
   | @validate_reached_header_budget root h i x path f budget received positive source host finalize =>
     refine (Proofs.validate_reached_header owned received source host finalize positive).weaken ?_
     rintro _ _ ⟨j,ret,cert,info⟩
@@ -955,9 +986,9 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     exact ⟨.live root h j,⟨j,f,stage,rejected,rfl,refusal,reached⟩,live⟩
   | @validate_decision_partition root h i x path era commitments received domain parent host positive finalize =>
     refine (Proofs.validate_decision_partition owned received domain parent host positive finalize).weaken ?_
-    rintro out t (⟨child,r,j,ret,checked⟩ | ⟨no,j,f,ret,live,refusal,reached⟩)
+    rintro out t (⟨child,r,j,ret,checked,budget⟩ | ⟨no,j,f,ret,live,refusal,reached⟩)
     · have ⟨_,_,_,_,_,_,_,cert,_⟩ := checked
-      exact ⟨.live root h j,⟨j,rfl,.inl ⟨child,r,ret,checked⟩⟩,cert⟩
+      exact ⟨.live root h j,⟨j,rfl,.inl ⟨child,r,ret,checked,budget⟩⟩,cert⟩
     · exact ⟨.live root h j,⟨j,rfl,.inr ⟨no,f,ret,refusal,reached⟩⟩,live⟩
   | @validate_complete root h i x path child received source host finalize =>
     refine (Proofs.validate_complete_coordinates owned received source host finalize).weaken ?_

@@ -63,11 +63,20 @@ without affecting selection or spending the previous nomination
 Missing count bytes fail framing at `receive`. Exactly zero transactions
 pass framing but fail admission on the represented supported deployment:
 `validate_empty_admission` gives `empty-block`, excludes every source
-successor, and retires the submitted notice without installing.
+successor, and retires the submitted notice without installing. With a
+positive allowance and mandatory storage denial, however,
+`validate_empty_admission_spool_denied` and `validate_clock_deferral_spool_denied`
+return the spool error. The generation advances and any saved ticket is
+cleared, but the incumbent, revision, pending notice and old refusal log
+survive. Retry with a new submission at that rank. An earlier deferral is
+not evidence of an invalid transition.
 
 `Session.Supply` includes positive check budgets and successful publication
 with the default, exact or surplus allowance. `RankCoordinates` tracks
-active ancestors across checks, installation and rewind. After replay,
+active ancestors across checks, installation and rewind. The opening
+certificate retains the caller’s selection limits. The successful decision
+partition carries active rank and policy coordinates, so a client does not
+need to supply rank equality after the check. After replay,
 `CurrentAt.atActiveRank` recovers the retained parent of the actual `current`
 return from the matching original sequence, not equal issuance journals.
 The next `receive` need not perform a separate `retained` call. A failed read of a
@@ -96,14 +105,23 @@ reads back an actual public rejection on the original decision and Action
 representation domain. For a prepared original the certificate retains the
 attempt, backend, preparation and gate. The Action branch identifies the
 original failing proof or signature. The covered authorizer phases identify
-the header commitment or original JoinSplit proof or signature failure.
-Other dispatch cases record a reached gate, not an independent failed
+the header commitment, original JoinSplit proof or signature failure, or
+an original Script input and failed VM obligation. At the Sprout construction
+stop, `OriginalSproutAnchor.atOriginal` excludes both a prior retained root
+and an eligible earlier output in the same transaction at the reported wire
+ordinal. `validate_rejection_original_source_at` also preserves the exact
+parent controller and issuance and attempt worlds. Other dispatch cases
+record a reached gate, not an independent failed
 source rule. `validate_prepared_rejected_iff_no_allowed` is the stronger
 prepared equivalence: each failing pure component must be in its supported
-diagnostic domain, and host issue, capture and storage must be available
-on the reached prefix. It does not presume which gate fails or that the
-remaining authorization succeeds. An exhausted
-tree job counter gives checker quota; different allocated identifiers give
+diagnostic domain, Script must succeed on the woven completion rows,
+and issue, capture and storage must be available on the reached prefix.
+It does not presume which gate fails. For original V4 Sapling uses,
+`validate_prepared_v4_sapling_rejected_iff_no_allowed` instead derives the
+proof decision from the represented transactions, original signatures
+and other source conditions. The mixed-block case still needs the modern
+Sapling authorizations. An exhausted tree job counter gives checker
+quota; different allocated identifiers give
 provider failure. The latter is not a reachability claim from healthy clocks.
 
 Sequential memory, allocation, reference identity, mutex operations,

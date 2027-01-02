@@ -286,8 +286,8 @@ private theorem emptyRegistry {sdk p root limits sink} (valid : StateInvariant r
     exact (List.mem_singleton.mp ha).trans (List.mem_singleton.mp hb).symm
 
 /-- Independent configured genesis and the selected embedded key artifacts
-produce the actual public handle. The witness stores the original checked
-state and the exact opening profile, not a separately opened worker. -/
+produce the actual public handle. Its witness carries the original checked
+state, the exact opening profile, and the configured selection limits. -/
 theorem openGenesis_complete_coordinates {memory : Memory} {sdk cfg raw s}
     (source : Opening sdk cfg.profile raw) (execution : cfg.execution = .local sdk)
     (keys : Parameters) (refs : StartHost) (physical : refs.live 9 s)
@@ -296,7 +296,7 @@ theorem openGenesis_complete_coordinates {memory : Memory} {sdk cfg raw s}
       out = .ok h ∧ i.state = root ∧ i.rank = 0 ∧ i.generation = 0 ∧
       LocalHeader.GenesisSource cfg.profile raw root ∧ GenesisDerived cfg.profile root ∧
       Selection.findTip i.book 0 = some ⟨0,⟨root,[]⟩⟩ ∧ (∀ input, i.fresh 0 input) ∧
-      i.sink = cfg.sink ∧ LiveAt memory sdk root h i t ∧
+      i.sink = cfg.sink ∧ i.book.limits = cfg.limits ∧ LiveAt memory sdk root h i t ∧
       i.book.tips = [⟨0,⟨root,[]⟩⟩]) := by
   obtain ⟨p,root,u,opened,capability⟩ := RawLocalOpening.startLocal_complete source keys refs physical
   let c : Controller := ⟨⟨root,[]⟩,0⟩
@@ -305,7 +305,7 @@ theorem openGenesis_complete_coordinates {memory : Memory} {sdk cfg raw s}
   let live := RawLive.mk p actor 0 1 0 cfg.sink none
   obtain ⟨h,t,new,stored,_,_⟩ := newHandle_at (allocation p root u capability).1 live (allocation p root u capability).2
   refine ⟨.ok h,t,?_,h,indexOf live run,root,rfl,rfl,rfl,rfl,capability.genesis,capability.derived,
-    rfl,(fun _ _ impossible => False.elim (List.not_mem_nil impossible)),rfl,
+    rfl,(fun _ _ impossible => False.elim (List.not_mem_nil impossible)),rfl,rfl,
     ⟨⟨live,stored,rfl,rfl,rfl⟩,⟨BranchProbe.LocalSource.StartupSelection.ofCapability capability.toCapability⟩,
       emptyRegistry capability.invariant capability.work⟩,rfl⟩
   have started : (liftM (BranchProbe.startLocal LocalDecision.check (.local sdk) cfg.profile raw).toBaseIO :
@@ -330,7 +330,7 @@ theorem openGenesis_complete {memory : Memory} {sdk cfg raw s}
       Selection.findTip i.book 0 = some ⟨0,⟨root,[]⟩⟩ ∧ (∀ input, i.fresh 0 input) ∧
       i.sink = cfg.sink ∧ LiveAt memory sdk root h i t) :=
   (openGenesis_complete_coordinates source execution keys refs physical allocation).weaken
-    (by rintro _ _ ⟨h,i,root,out,state,rank,gen,opened,derived,hit,fresh,sink,live,_⟩
+    (by rintro _ _ ⟨h,i,root,out,state,rank,gen,opened,derived,hit,fresh,sink,_,live,_⟩
         exact ⟨h,i,root,out,state,rank,gen,opened,derived,hit,fresh,sink,live⟩)
 
 /-- Re-acquire a retained parent from its checked rank. The returned parent
