@@ -1360,15 +1360,14 @@ theorem validate_prepared_rejected_iff_no_allowed {memory sdk root h i s x path 
 
 open Zcash.Primitives Zcash.Primitives.Historical
 open LocalSource (Allowed Preparation StartupSelection)
-open SaplingGroth16 (V4ProofEquations V4ProofRefusal V4ProofScope)
+open Zcash.Pools.Sapling (SaplingCircuitKind)
+open SaplingGroth16 (V4ProofEquations V4ProofRefusal V4ProofScope ModernProofEquations OriginalProofRefusal ProofScope)
 
-/-- The ordinary prepared source domain in which V4 Sapling proof validity
-is still open. Preparation fixes the actual original, deployment and
-transaction contexts. The other source rules (including Script, recovery,
-funding and the ordinary sigops bound) and state interpretations do not
-depend on the proof bytes verifying. No receipt, woven Script result,
-finisher result or diagnostic exclusion belongs to this domain. -/
-structure PreparedV4SaplingDomain (sdk : Deployment) (parent : State) (input : Input)
+/-- The supported ordinary prepared source rules other than Sapling
+authorization. Preparation fixes the original, deployment and transaction
+contexts. Script, recovery, funding, the ordinary sigops bound and the
+state interpretations are all independent of Sapling proof validity. -/
+structure PreparedSaplingContext (sdk : Deployment) (parent : State) (input : Input)
     (scope : MixedBlockValidation.Prepared) (sprout : SproutConstruction.Result)
     (completion : Completion) (child : State) : Prop
     extends LocalSource.TransitionCore sdk parent input scope sprout completion child where
@@ -1377,6 +1376,21 @@ structure PreparedV4SaplingDomain (sdk : Deployment) (parent : State) (input : I
   rows : ∀ (phgr : PHGR.SelectedKey) (groth : Groth16.SelectedSproutKey),
     LocalOriginalRows.Source sdk phgr groth scope
   action : LocalOriginalGates.ActionSource scope
+
+/-- All original V4/V5/V6 Sapling representations and signature obligations
+are supported; the proof equations for both circuits remain open. No
+receipt, finisher result or diagnostic exclusion belongs to this domain. -/
+structure PreparedSaplingProofDomain (sdk : Deployment) (parent : State) (input : Input)
+    (scope : MixedBlockValidation.Prepared) (sprout : SproutConstruction.Result)
+    (completion : Completion) (child : State) : Prop
+    extends PreparedSaplingContext sdk parent input scope sprout completion child where
+  saplingProofs : ProofScope scope
+
+/-- V4 specialization, with source-valid modern Sapling authorizations. -/
+structure PreparedV4SaplingDomain (sdk : Deployment) (parent : State) (input : Input)
+    (scope : MixedBlockValidation.Prepared) (sprout : SproutConstruction.Result)
+    (completion : Completion) (child : State) : Prop
+    extends PreparedSaplingContext sdk parent input scope sprout completion child where
   saplingProofs : ∀ keys : SaplingGroth16.Keys, V4ProofScope keys scope
 
 private theorem saplingKeys_eq (left right : SaplingGroth16.Keys) : left = right := by
@@ -1386,8 +1400,8 @@ private theorem saplingKeys_eq (left right : SaplingGroth16.Keys) : left = right
     | mk otherSpend otherOutput =>
       rw [Groth16.selectedKey_unique spend otherSpend,Groth16.selectedKey_unique output otherOutput]
 
-private theorem PreparedV4SaplingDomain.allowed_of_authorization {sdk parent input scope sprout completion child keys}
-    (domain : PreparedV4SaplingDomain sdk parent input scope sprout completion child)
+private theorem PreparedSaplingContext.allowed_of_authorization {sdk parent input scope sprout completion child keys}
+    (domain : PreparedSaplingContext sdk parent input scope sprout completion child)
     (source : LocalOriginalGates.SaplingSource keys scope) : Allowed sdk parent input child :=
   ⟨scope,sprout,completion,domain.toTransitionCore,domain.recovered,domain.rows,
     fun actual => ⟨saplingKeys_eq keys actual ▸ source,domain.action⟩⟩
@@ -1399,7 +1413,21 @@ theorem PreparedV4SaplingDomain.allowed_of_proofs {sdk parent input scope sprout
     (proofs : ∀ (site : SaplingV4.Occurrence) raw, site.Original scope.prepared scope.commitments.projection raw →
       ∀ plan, SaplingV4.SourcePlan RedJubjub.group Blake2b256.hash site plan → V4ProofEquations keys site plan) :
     Allowed sdk parent input child :=
-  domain.allowed_of_authorization ((domain.saplingProofs keys).authorized proofs)
+  domain.toPreparedSaplingContext.allowed_of_authorization ((domain.saplingProofs keys).authorized proofs)
+
+/-- Validity for both circuits at each original V4/V5/V6 occurrence
+completes the source edge on the mixed prepared domain. -/
+theorem PreparedSaplingProofDomain.allowed_of_proofs {sdk parent input scope sprout completion child keys}
+    (domain : PreparedSaplingProofDomain sdk parent input scope sprout completion child)
+    (legacy : ∀ (site : SaplingV4.Occurrence) raw,
+      site.Original scope.prepared scope.commitments.projection raw →
+      ∀ plan, SaplingV4.SourcePlan RedJubjub.group Blake2b256.hash site plan → V4ProofEquations keys site plan)
+    (modern : ∀ (site : SaplingAuthorization.Occurrence) raw,
+      site.Original scope.prepared scope.commitments.projection raw →
+      ∀ plan, SaplingAuthorization.SourcePlan RedJubjub.group Blake2b256.hash site plan →
+        ModernProofEquations keys site plan) :
+    Allowed sdk parent input child :=
+  domain.toPreparedSaplingContext.allowed_of_authorization (domain.saplingProofs.authorized legacy modern)
 
 /-- A bad equation at any original V4 occurrence excludes every source
 successor. This does not claim that this particular proof failed first. -/
@@ -1412,17 +1440,50 @@ theorem v4_bad_proof_excludes_allowed {sdk parent input scope keys plan} {site :
   cases prep.eq edge.preparation
   exact bad (SaplingGroth16.v4ProofEquations_of_source (edge.authorization keys).sapling original fields)
 
-/-- A reached original proof fault excludes every source successor, not just the
-one whose other fields are supported by the ordinary prepared domain. -/
-theorem v4_proof_refusal_excludes_allowed {sdk parent input scope keys job circuit index error}
+/-- A bad equation at any original V5/V6 occurrence excludes every source
+successor, even if a different original proof stopped the block first. -/
+theorem modern_bad_proof_excludes_allowed {sdk parent input scope keys plan} {site : SaplingAuthorization.Occurrence}
     (prep : Preparation parent input scope)
-    (bad : V4ProofRefusal keys scope input.raw job circuit index error) :
+    (original : site.Original scope.prepared scope.commitments.projection input.raw)
+    (fields : SaplingAuthorization.SourcePlan RedJubjub.group Blake2b256.hash site plan)
+    (bad : ¬ ModernProofEquations keys site plan) : ¬ ∃ child, Allowed sdk parent input child := by
+  rintro ⟨child,other,sprout,completed,edge⟩
+  cases prep.eq edge.preparation
+  exact bad (SaplingGroth16.modernProofEquations_of_source (edge.authorization keys).sapling original fields)
+
+private theorem sapling_reached_proof_excludes_allowed {sdk parent input scope keys job circuit index error}
+    (prep : Preparation parent input scope)
+    (bad : SaplingGroth16.ReachedRefusal keys scope job (.proof circuit index error)) :
     ¬ ∃ child, Allowed sdk parent input child := by
   rintro ⟨child,other,sprout,completed,edge⟩
   cases prep.eq edge.preparation
   have authorized := (edge.authorization keys).sapling.realize prep.original prep.fold prep.transactions
   obtain ⟨_,passed⟩ := authorized.complete
-  cases passed.symm.trans bad.reached.checkLocal
+  cases passed.symm.trans bad.checkLocal
+
+/-- A reached original proof fault excludes every source successor, not just the
+one whose other fields are supported by the ordinary prepared domain. -/
+theorem v4_proof_refusal_excludes_allowed {sdk parent input scope keys job circuit index error}
+    (prep : Preparation parent input scope)
+    (bad : V4ProofRefusal keys scope input.raw job circuit index error) :
+    ¬ ∃ child, Allowed sdk parent input child :=
+  sapling_reached_proof_excludes_allowed prep bad.reached
+
+theorem sapling_proof_refusal_excludes_allowed {sdk parent input scope keys job circuit index error}
+    (prep : Preparation parent input scope)
+    (bad : OriginalProofRefusal keys scope input.raw job circuit index error) :
+    ¬ ∃ child, Allowed sdk parent input child :=
+  sapling_reached_proof_excludes_allowed prep bad.reached
+
+/-- Authorize all original bundles or derive the first proof refusal in the
+single prepared Sapling job order, across both legacy and modern routes. -/
+theorem PreparedSaplingProofDomain.source_cases {sdk parent input scope sprout completion child}
+    (domain : PreparedSaplingProofDomain sdk parent input scope sprout completion child) (keys : SaplingGroth16.Keys) :
+    Allowed sdk parent input child ∨ ∃ job circuit index error, OriginalProofRefusal keys scope input.raw job circuit index error := by
+  rcases domain.saplingProofs.cases_of_preparation domain.preparation.original
+    domain.preparation.fold domain.preparation.transactions with good | bad
+  · exact .inl (domain.toPreparedSaplingContext.allowed_of_authorization good)
+  · exact .inr bad
 
 /-- Decide only the original proof equations, after supporting the
 independently specified rest of the block. The rejecting case retains the
@@ -1432,11 +1493,11 @@ theorem PreparedV4SaplingDomain.source_cases {sdk parent input scope sprout comp
     Allowed sdk parent input child ∨ ∃ job circuit index error, V4ProofRefusal keys scope input.raw job circuit index error := by
   rcases (domain.saplingProofs keys).cases_of_preparation domain.preparation.original
     domain.preparation.fold domain.preparation.transactions with good | bad
-  · exact .inl (domain.allowed_of_authorization good)
+  · exact .inl (domain.toPreparedSaplingContext.allowed_of_authorization good)
   · exact .inr bad
 
-private theorem PreparedV4SaplingDomain.latePrefix {sdk p parent input scope sprout completion child}
-    (domain : PreparedV4SaplingDomain sdk parent input scope sprout completion child)
+private theorem PreparedSaplingContext.latePrefix {sdk p parent input scope sprout completion child}
+    (domain : PreparedSaplingContext sdk parent input scope sprout completion child)
     (selected : StartupSelection sdk p) : LocalSource.LatePrefix sdk p parent input scope selected.phgr selected.groth16 :=
   ⟨⟨domain.preparation,domain.era,⟨sprout,domain.sproutFrontiers⟩⟩,domain.action,
     domain.toTransitionCore.trees.1,domain.rows selected.phgr selected.groth16,selected.proofRoute⟩
@@ -1445,7 +1506,7 @@ private theorem PreparedV4SaplingDomain.latePrefix {sdk p parent input scope spr
 capacity and storage for a valid candidate, or actual issuance, capture
 and mandatory storage for the reached refusal. No returned error or success
 is provided by the host. -/
-structure PreparedV4SaplingHost (memory : Memory) (entry : WorkerReplay.World) (sdk : Deployment)
+structure PreparedSaplingProofHost (memory : Memory) (entry : WorkerReplay.World) (sdk : Deployment)
     (h : Handle) (i : Index) (x : Submission) (path : Path) : Prop where
   positive : ∀ child (source : Allowed sdk path.state x.source child),
     CheckHost memory entry sdk h i x path child source
@@ -1458,29 +1519,29 @@ structure PreparedV4SaplingHost (memory : Memory) (entry : WorkerReplay.World) (
         (parentController i path) (LocalSource.candidate x.source) t = .ok (.error f) u →
       RefusalRows i x path f context spool failed u
 
-/-- For an independently supported ordinary prepared original, `validate`
-retains the source successor or rejects at the original V4 Sapling proof.
-In particular an operational error cannot replace the mathematical
-rejection on this host contract. -/
-theorem validate_prepared_v4_sapling {memory sdk root h i s x path scope sprout completion child}
+private theorem validate_prepared_proof_cases {memory sdk root h i s x path scope sprout completion child}
+    {fault : SaplingGroth16.Keys → Job → SaplingCircuitKind → Nat → Groth16.CheckError → Prop}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
-    (domain : PreparedV4SaplingDomain sdk path.state x.source scope sprout completion child)
-    (host : PreparedV4SaplingHost memory s sdk h i x path)
+    (domain : PreparedSaplingContext sdk path.state x.source scope sprout completion child)
+    (sourceCases : ∀ keys, Allowed sdk path.state x.source child ∨ ∃ job circuit index error, fault keys job circuit index error)
+    (reached : ∀ {keys job circuit index error}, fault keys job circuit index error →
+      SaplingGroth16.ReachedRefusal keys scope job (.proof circuit index error))
+    (host : PreparedSaplingProofHost memory s sdk h i x path)
     (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t =>
       (∃ retained j, out = .ok retained ∧ ValidatedAt memory sdk root h i j x path child retained t ∧ j.rank = i.rank) ∨
       ∃ keys job circuit index error j, i.provider.localSapling = some keys ∧
-        V4ProofRefusal keys scope x.source.raw job circuit index error ∧
+        fault keys job circuit index error ∧
         (¬ ∃ successor, Allowed sdk path.state x.source successor) ∧
         out = .error (.rejected (.localSapling job (.proof circuit index error))) ∧
         LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 (.localSapling job (.proof circuit index error))) := by
   obtain ⟨selected⟩ := current.selection
-  rcases domain.source_cases selected.saplingKey with good | ⟨job,circuit,index,error,bad⟩
+  rcases sourceCases selected.saplingKey with good | ⟨job,circuit,index,error,bad⟩
   · exact (validate_complete_coordinates current received good (host.positive child good) finalize).weaken
       (fun _ _ ok => .inl ok)
   · have invalid : LocalSource.LateInvalid sdk i.provider path.state x.source
         (.localSapling job (.proof circuit index error)) :=
-      .sapling (domain.latePrefix selected) selected.sapling bad.reached
+      .sapling (domain.latePrefix selected) selected.sapling (reached bad)
     have service : LateRefusalHost memory s h i x path (.localSapling job (.proof circuit index error)) := by
       intro u spool failed context t lock started
       exact ⟨host.issue u spool failed context t lock started,
@@ -1488,28 +1549,90 @@ theorem validate_prepared_v4_sapling {memory sdk root h i s x path scope sprout 
     refine (validate_late_invalid current received invalid service finalize).weaken ?_
     rintro _ _ ⟨j,out,live,refused⟩
     exact .inr ⟨_,job,circuit,index,error,j,selected.sapling,bad,
-      v4_proof_refusal_excludes_allowed domain.preparation bad,out,live,refused⟩
+      sapling_reached_proof_excludes_allowed domain.preparation (reached bad),out,live,refused⟩
 
-/-- The issued ordinary prepared validation rejects if and only if there
-is no allowed original successor. Both directions use the same domain;
-neither requires a successful checker result on woven rows. -/
-theorem validate_prepared_v4_sapling_rejected_iff_no_allowed
-    {memory sdk root h i s x path scope sprout completion child}
+/-- On the independent mixed proof domain, `validate` retains the source
+successor or reports the first original Sapling proof refusal. Both formats
+use the same host contract and the same prepared job order. -/
+theorem validate_prepared_sapling_proofs {memory sdk root h i s x path scope sprout completion child}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (domain : PreparedSaplingProofDomain sdk path.state x.source scope sprout completion child)
+    (host : PreparedSaplingProofHost memory s sdk h i x path)
+    (finalize : Finalize memory s h i (checkCommand x)) :
+    At (validate h x) s (fun out t =>
+      (∃ retained j, out = .ok retained ∧ ValidatedAt memory sdk root h i j x path child retained t ∧ j.rank = i.rank) ∨
+      ∃ keys job circuit index error j, i.provider.localSapling = some keys ∧
+        OriginalProofRefusal keys scope x.source.raw job circuit index error ∧
+        (¬ ∃ successor, Allowed sdk path.state x.source successor) ∧
+        out = .error (.rejected (.localSapling job (.proof circuit index error))) ∧
+        LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 (.localSapling job (.proof circuit index error))) :=
+  validate_prepared_proof_cases current received domain.toPreparedSaplingContext domain.source_cases
+    OriginalProofRefusal.reached host finalize
+
+/-- The same decision on the V4 specialization retains the legacy-only
+refusal certificate. -/
+theorem validate_prepared_v4_sapling {memory sdk root h i s x path scope sprout completion child}
     (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
     (domain : PreparedV4SaplingDomain sdk path.state x.source scope sprout completion child)
-    (host : PreparedV4SaplingHost memory s sdk h i x path)
+    (host : PreparedSaplingProofHost memory s sdk h i x path)
     (finalize : Finalize memory s h i (checkCommand x)) :
+    At (validate h x) s (fun out t =>
+      (∃ retained j, out = .ok retained ∧ ValidatedAt memory sdk root h i j x path child retained t ∧ j.rank = i.rank) ∨
+      ∃ keys job circuit index error j, i.provider.localSapling = some keys ∧
+        V4ProofRefusal keys scope x.source.raw job circuit index error ∧
+        (¬ ∃ successor, Allowed sdk path.state x.source successor) ∧
+        out = .error (.rejected (.localSapling job (.proof circuit index error))) ∧
+        LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 (.localSapling job (.proof circuit index error))) :=
+  validate_prepared_proof_cases current received domain.toPreparedSaplingContext domain.source_cases
+    V4ProofRefusal.reached host finalize
+
+private theorem prepared_proofs_rejected_iff_no_allowed {memory sdk root h i s x path child}
+    {fault : SaplingGroth16.Keys → Job → SaplingCircuitKind → Nat → Groth16.CheckError → Prop}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (host : PreparedSaplingProofHost memory s sdk h i x path)
+    (finalize : Finalize memory s h i (checkCommand x))
+    (decided : At (validate h x) s (fun out t =>
+      (∃ retained j, out = .ok retained ∧ ValidatedAt memory sdk root h i j x path child retained t ∧ j.rank = i.rank) ∨
+      ∃ keys job circuit index error j, i.provider.localSapling = some keys ∧
+        fault keys job circuit index error ∧
+        (¬ ∃ successor, Allowed sdk path.state x.source successor) ∧
+        out = .error (.rejected (.localSapling job (.proof circuit index error))) ∧
+        LiveAt memory sdk root h j t ∧ RefusedAt i j x 1 (.localSapling job (.proof circuit index error)))) :
     (∃ f t, validate h x 1 s = .ok (.error (.rejected f)) t) ↔
       (¬ ∃ successor, Allowed sdk path.state x.source successor) := by
   constructor
   · rintro ⟨f,t,ran⟩
     exact rejected_excludes_allowed current received ran host.positive finalize
   · intro no
-    obtain ⟨_,t,ran,accepted | ⟨keys,job,circuit,index,error,j,selected,bad,_,rfl,live,refused⟩⟩ :=
-      validate_prepared_v4_sapling current received domain host finalize
+    obtain ⟨_,t,ran,accepted | ⟨_,_,_,_,_,_,_,_,_,rfl,_,_⟩⟩ := decided
     · obtain ⟨r,j,_,valid,_⟩ := accepted
       obtain ⟨edge,nextPath,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,good,_⟩ := valid
       exact (no ⟨child,good⟩).elim
     · exact ⟨_,t,ran⟩
+
+/-- On the same independently supported mixed domain, a public rejection
+occurs if and only if there is no allowed original successor. -/
+theorem validate_prepared_sapling_proofs_rejected_iff_no_allowed
+    {memory sdk root h i s x path scope sprout completion child}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (domain : PreparedSaplingProofDomain sdk path.state x.source scope sprout completion child)
+    (host : PreparedSaplingProofHost memory s sdk h i x path)
+    (finalize : Finalize memory s h i (checkCommand x)) :
+    (∃ f t, validate h x 1 s = .ok (.error (.rejected f)) t) ↔
+      (¬ ∃ successor, Allowed sdk path.state x.source successor) :=
+  prepared_proofs_rejected_iff_no_allowed current received host finalize
+    (validate_prepared_sapling_proofs current received domain host finalize)
+
+/-- The same two-sided decision on the V4 specialization. -/
+theorem validate_prepared_v4_sapling_rejected_iff_no_allowed
+    {memory sdk root h i s x path scope sprout completion child}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (domain : PreparedV4SaplingDomain sdk path.state x.source scope sprout completion child)
+    (host : PreparedSaplingProofHost memory s sdk h i x path)
+    (finalize : Finalize memory s h i (checkCommand x)) :
+    (∃ f t, validate h x 1 s = .ok (.error (.rejected f)) t) ↔
+      (¬ ∃ successor, Allowed sdk path.state x.source successor) :=
+  prepared_proofs_rejected_iff_no_allowed current received host finalize
+    (validate_prepared_v4_sapling current received domain host finalize)
 
 end Zcash.Validator.Historical.Proofs

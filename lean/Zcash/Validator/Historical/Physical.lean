@@ -102,12 +102,13 @@ theorem Spent.transport {memory : Store V update} {cells s t}
 
 /-- Native facts about issued cells and the reached lock/read prefix.
 The no-write release law is used for probes of a framed empty cell;
-it does not say what any validator action returns. -/
+it does not say what any validator action returns. Only disjoint mutexes
+remain enterable while the selected cell is held. -/
 structure FrameLaws (memory : Store V update) : Prop where
   separate : ∀ {m n x s}, memory.cell m none s → memory.cell n (some x) s → m.mutex ≠ n.mutex
   enter : ∀ {m x s r u}, memory.cell m x s →
     m.mutex.lock s = .mk () r → ((mutexRef m).get : BaseIO (Option V)) r = .mk x u →
-    ∀ {other y}, memory.cell other y s → memory.cell other y u
+    ∀ {other : Std.Mutex (Option V)} {y}, other.mutex ≠ m.mutex → memory.cell other y s → memory.cell other y u
   emptyUnlock : ∀ {m s r u}, memory.cell m none s →
     m.mutex.lock s = .mk () r → ((mutexRef m).get : BaseIO (Option V)) r = .mk none u →
     ∃ t, m.mutex.unlock u = .mk () t ∧ memory.unchanged s t
@@ -139,7 +140,7 @@ def withFrame (memory : Store V update) (laws : memory.FrameLaws) (cells : Cells
   enter atCell := by
     obtain ⟨r,u,lock,read,owns,ready⟩ := memory.enter atCell.1
     have kept : memory.Spent cells u :=
-      fun other member => laws.enter atCell.1 lock read (atCell.2.1 other member)
+      fun other member => laws.enter atCell.1 lock read (atCell.2.2 other member) (atCell.2.1 other member)
     exact ⟨r,u,lock,read,⟨owns,kept,atCell.2.2⟩,ready,kept⟩
   leave old locked x ok := by
     obtain ⟨r,u,write,unlock,stored,ready,frame⟩ := memory.leave old.1 locked.1 x ok

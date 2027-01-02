@@ -252,7 +252,7 @@ theorem publishAndResume_complete {memory sdk root h i s}
   rintro _ v ⟨result,k,rfl,after,installed,_,_⟩
   simp only [installed.refusal]
   apply (checkpoint_complete after).bind
-  rintro _ w ⟨cut,l,rfl,book,rank,_,cutAt,_,_,_⟩
+  rintro _ w ⟨cut,l,rfl,book,rank,_,cutAt,_,_,_,_⟩
   apply (openCut_complete cutAt).bind
   rintro _ _ ⟨h',rfl,resumed,_,_⟩
   exact At.pure ⟨result,h',l,k,j,winner,rfl,resumed,book,
@@ -693,7 +693,7 @@ theorem moveAndTryOld_refuses {memory sdk root h i s previous path}
       out = .ok (h',.error .stale) ∧ SeparateOwners h' h ∧ j.book = i.book ∧ j.sink = i.sink ∧
       LiveAt memory sdk root h' j t) := by
   unfold moveAndTryOld
-  obtain ⟨_,u,moved,cut,j,rfl,book,_,_,sealed,_,_,sameSink⟩ := checkpoint_complete current
+  obtain ⟨_,u,moved,cut,j,rfl,book,_,_,sealed,_,_,sameSink,_⟩ := checkpoint_complete current
   apply bind_at moved
   apply (openCut_complete sealed).bind
   rintro _ v ⟨h',rfl,live,_,fresh⟩
@@ -736,11 +736,11 @@ theorem reopenTwice_refuses {memory sdk root h i s x path}
   refine Session.Ready.run (owner := .live root h i) ?_ live
   unfold reopenTwice
   refine .step .checkpoint_complete ?_
-  rintro _ _ u made ⟨first,j,rfl,book,_,_,rfl,_,observation,_⟩ _
+  rintro _ _ u made ⟨first,j,rfl,book,_,_,rfl,_,observation,_,_⟩ _
   refine .step .openCut_complete ?_
   rintro _ _ v opened ⟨middle,rfl,rfl,_,_⟩ _
   refine .step .checkpoint_complete ?_
-  rintro _ _ w moved ⟨second,k,rfl,book',_,_,rfl,_,seen,_⟩ _
+  rintro _ _ w moved ⟨second,k,rfl,book',_,_,rfl,_,seen,_,_⟩ _
   refine .step .openCut_complete ?_
   rintro _ _ _ _ ⟨next,rfl,rfl,_,distinct⟩ _
   have apart := distinct h (allocator first u made middle v opened second w moved)
@@ -922,6 +922,63 @@ theorem emptyDenied_then_healthy {memory sdk root h i s x path stage input child
     sourceEq.trans (congrArg some raw),stateEq,
     active.trans (unchanged.trans (congrArg Path.state stopped.retained.active))⟩
 
+private def headerRetry (h : Handle) (x : Submission) (budget : Nat) :
+    IO (Except Error Retained × Except Error Observation × Except Error Retained) := do
+  let first ← validate h x budget
+  let seen ← observe h
+  match ← retained h x.parent with
+  | .error e => return (first, seen, .error e)
+  | .ok parent =>
+    match ← receive h parent x.source with
+    | .error e => return (first, seen, .error e)
+    | .ok next =>
+      let answer ← validate h next budget
+      return (first, seen, answer)
+
+/-- An attempt-row or decision-row denial takes priority over a reached
+header stop. Observe the surviving owner, reacquire the parent, and retry
+that ordinal after storage recovers. No new notice or rank is assumed. -/
+theorem headerDenied_observe_retry {memory sdk root h i s x path budget stage f}
+    (live : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (positive : 0 < budget) (source : ReachedHeader sdk path.state x.source f) (framed : Framed x.source)
+    (deny : NegativeCheckDenialHost memory s h i x path budget f stage (BranchProbe.LocalSource.IssueAt i.provider))
+    (finish : Finalize memory s h i (checkWith x budget))
+    (read : ∀ j u, LiveAt memory sdk root h j u → BudgetWithheldAt i j x path budget stage (.error f) →
+      FlagRead memory u h j (.receive ⟨x.parent,x.source⟩ wireRefusal) ∧
+      Finalize memory u h j (.receive ⟨x.parent,x.source⟩ wireRefusal))
+    (recovered : ∀ (y : Submission) k u, y.source = x.source → y.rank = x.rank →
+      LiveAt memory sdk root h k u → ReceivedAt h k y path →
+      RefusalHost memory u h k y path f budget ∧ Finalize memory u h k (checkWith y budget)) :
+    At (headerRetry h x budget) s (fun a t => ∃ final,
+      (∃ (j k : Index) (y : Submission) (l : Index), final = Session.Owner.live root h l ∧
+        a = (.error (.operational .spool "mandatory spool"), .ok j.observation, .error (checkError budget f)) ∧
+        BudgetWithheldAt i j x path budget stage (.error f) ∧ j.state = i.state ∧
+        ReceivedAt h k y path ∧ y.rank = x.rank ∧ y.source = x.source ∧ RefusedAt k l y budget f) ∧
+      Session.Owns memory sdk final t ∧
+      Session.Trace memory sdk (.live root h i) s (headerRetry h x budget) a final t) := by
+  refine Session.Ready.run (owner := .live root h i) ?_ live
+  unfold headerRetry
+  refine .step (.validate_reached_header_spool_denied received positive source deny finish) ?_
+  rintro _ _ _ _ ⟨j,rfl,rfl,stopped⟩ _
+  refine .step .observe_complete ?_
+  rintro _ _ _ _ ⟨rfl,rfl⟩ _
+  refine .step (.retained_complete stopped.parent) ?_
+  rintro _ _ u _ ⟨parent,rfl,rank,found,rfl⟩ after
+  obtain ⟨flag,cleanup⟩ := read j u after stopped
+  obtain ⟨raw,stored,associated⟩ := received.registered
+  have notice : j.book.notices.lookup x.rank = some ⟨parent.rank,raw⟩ := by
+    rw [stopped.retained.notices,rank,stored]
+  have first : Selection.first j.book ⟨parent.rank,x.source⟩ = some x.rank := by
+    rw [rank,Selection.first,stopped.retained.notices]; exact received.identity
+  have bound : x.rank ≤ j.book.notices.length := stopped.retained.notices.symm ▸ received.position
+  refine .step (.receive_again found framed associated first notice stopped.pending bound
+    (rank.symm ▸ flag) (rank.symm ▸ cleanup)) ?_
+  rintro _ _ v _ ⟨y,k,rfl,bytes,_,same,_,rfl,issued,_⟩ ready
+  obtain ⟨rows,release⟩ := recovered y k v bytes same ready issued
+  refine .step (.validate_reached_header_budget issued positive (bytes.symm ▸ source) rows release) ?_
+  rintro _ _ _ _ ⟨l,rfl,rfl,refused⟩ _
+  exact .done ⟨j,k,y,l,rfl,rfl,stopped,congrArg Path.state stopped.retained.active,issued,same,bytes,refused⟩
+
 private def checkThenObserve (h : Handle) (x : Submission) (budget : Nat) :
     IO (Except Error Retained × Except Error Observation) := do
   let checked ← validate h x budget
@@ -984,7 +1041,7 @@ theorem transferThenObserve_checked {memory sdk root h i s} (live : LiveAt memor
   refine Session.Ready.run (owner := .live root h i) ?_ live
   unfold transferThenObserve
   refine .step .checkpoint_complete ?_
-  rintro _ _ _ _ ⟨cut,j,rfl,book,rank,_,rfl,spent,observation,_⟩ checked
+  rintro _ _ _ _ ⟨cut,j,rfl,book,rank,_,rfl,spent,observation,_,_⟩ checked
   have retired := CutAt.noTicket checked
   refine .step (.observe_transferred spent (oldFrame _ spent)) ?_
   rintro _ _ _ _ ⟨rfl,rfl,_⟩ _
@@ -1022,7 +1079,7 @@ theorem reopenProbeAndObserve_checked {memory sdk root old i s inventory}
   refine Session.FramedReady.run (owner := .live root old i) ?_ live framed
   unfold reopenProbeAndObserve
   refine .step (.command .live .checkpoint_complete) ?_
-  rintro _ _ _ _ _ ⟨⟨cut,j,rfl,book,rank,_,rfl,_,observation,_⟩,rfl⟩ _ _
+  rintro _ _ _ _ _ ⟨⟨cut,j,rfl,book,rank,_,rfl,_,observation,_,_⟩,rfl⟩ _ _
   refine .step (.command .cut .openCut_complete) ?_
   rintro _ _ _ _ _ ⟨⟨fresh,rfl,rfl,_,_⟩,rfl⟩ _ _
   refine .step (.probe (by simp [Session.retirement]) (.current old)) ?_
@@ -1030,6 +1087,47 @@ theorem reopenProbeAndObserve_checked {memory sdk root old i s inventory}
   refine .step (.command .live .observe_complete) ?_
   rintro _ _ _ _ _ ⟨⟨rfl,rfl⟩,rfl⟩ _ _
   exact .done ⟨cut,fresh,j,by rw [observation]; rfl,rfl,book,rank,rfl⟩
+
+def configureAfterReopen (old : Handle) (limits : Limits) : IO (Except Error (Handle × Observation)) := do
+  match ← checkpoint old with
+  | .error e => return .error e
+  | .ok cut =>
+    match ← openCut cut with
+    | .error e => return .error e
+    | .ok fresh =>
+      match ← configure fresh limits with
+      | .error e => return .error e
+      | .ok () => return (← observe fresh).map (fresh, ·)
+
+/-- The first report after reopen uses the original next invocation, and
+the following observation exposes that report at the advanced index. -/
+theorem configureAfterReopen_reported {memory sdk root old i s limits}
+    (live : LiveAt memory sdk root old i s)
+    (services : ∀ fresh j t, LiveAt memory sdk root fresh j t →
+      j.book = i.book → j.invocation = i.invocation →
+      DecisionStorage memory t fresh j (.configure limits) (configureDecision j limits) ∧
+      Finalize memory t fresh j (.configure limits)) :
+    At (configureAfterReopen old limits) s (fun a t => ∃ final,
+      (∃ h j delivery, a = .ok (h,j.observation) ∧ final = Session.Owner.live root h j ∧
+        j.invocation = i.invocation + 1 ∧
+        j.observation.last = some ⟨i.invocation,some (SelectionProbe.Command.name (.configure limits)),
+          j.generation,false,0,delivery⟩) ∧
+      Session.Owns memory sdk final t ∧
+      Session.Trace memory sdk (.live root old i) s (configureAfterReopen old limits) a final t) := by
+  refine Session.Ready.run (owner := .live root old i) ?_ live
+  unfold configureAfterReopen
+  refine .step .checkpoint_complete ?_
+  rintro _ _ _ _ ⟨cut,j,rfl,book,_,_,rfl,_,_,_,invocation⟩ _
+  refine .step .openCut_complete ?_
+  rintro _ _ t _ ⟨fresh,rfl,rfl,_,_⟩ reopened
+  obtain ⟨storage,finish⟩ := services fresh j t reopened book invocation
+  refine .step (.configure_complete storage finish) ?_
+  rintro _ _ _ _ ⟨k,rfl,rfl,configured⟩ _
+  obtain ⟨delivery,reported⟩ := configured.report
+  refine .step .observe_complete ?_
+  rintro _ _ _ _ ⟨rfl,rfl⟩ _
+  exact .done ⟨fresh,k,delivery,rfl,rfl,reported.invocation.trans (congrArg (· + 1) invocation),
+    by simpa only [Index.observation,invocation] using reported.last⟩
 
 /-- A committed return identifies the installed observation and replay in
 the actual return world, even if a configured sink failed to finish. -/

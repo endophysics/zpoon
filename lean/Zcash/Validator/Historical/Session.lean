@@ -277,17 +277,14 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
         (fun out next _ => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
           (¬ ∃ child, LocalSource.Allowed sdk path.state x.source child) ∧
           next = .live root h j ∧ BudgetWithheldAt i j x path budget stage (.error LocalSource.emptyAdmissionCause))
-  | validate_clock_deferral_spool_denied {root h i x path era commitments budget stage}
+  | validate_reached_header_spool_denied {root h i x path f budget stage}
       (received : ReceivedAt h i x path) (positive : 0 < budget)
-      (deployment : LocalSource.SupportedDeployment sdk path.state era)
-      (reached : LocalSource.HeaderPrefix path.state x.source era commitments)
-      (clock : LocalSource.DeferredClock path.state x.source commitments.projection.block)
-      (host : NegativeCheckDenialHost memory s h i x path budget LocalSource.headerClockCause stage
-        (LocalSource.IssueAt i.provider))
+      (source : ReachedHeader sdk path.state x.source f)
+      (host : NegativeCheckDenialHost memory s h i x path budget f stage (LocalSource.IssueAt i.provider))
       (finalize : Finalize memory s h i (checkWith x budget)) :
       Supply memory sdk s (.live root h i) (validate h x budget)
         (fun out next _ => ∃ j, out = .error (.operational .spool "mandatory spool") ∧
-          next = .live root h j ∧ BudgetWithheldAt i j x path budget stage (.error LocalSource.headerClockCause))
+          next = .live root h j ∧ BudgetWithheldAt i j x path budget stage (.error f))
   | validate_reached_header_budget {root h i x path f budget}
       (received : ReceivedAt h i x path) (positive : 0 < budget)
       (source : ReachedHeader sdk path.state x.source f)
@@ -720,7 +717,7 @@ inductive Supply (memory : Memory) (sdk : Deployment) (s : World) :
           j.rank = i.rank ∧
           j.provider = i.provider ∧
           next = .cut root cut j ∧ HandleSpent memory h t ∧ j.observation = i.observation ∧
-          j.sink = i.sink)
+          j.sink = i.sink ∧ j.invocation = i.invocation)
   | openCut_complete {root cut i} :
       Supply memory sdk s (.cut root cut i) (openCut cut)
         (fun out next t => ∃ h,
@@ -930,8 +927,8 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     refine (Proofs.validate_empty_admission_spool_denied owned received positive source host finalize).weaken ?_
     rintro _ _ ⟨j,reported,excluded,cert,withheld⟩
     exact ⟨.live root h j,⟨j,reported,excluded,rfl,withheld⟩,cert⟩
-  | @validate_clock_deferral_spool_denied root h i x path era commitments budget stage received positive deployment reached clock host finalize =>
-    refine (Proofs.validate_clock_deferral_spool_denied owned received positive deployment reached clock host finalize).weaken ?_
+  | @validate_reached_header_spool_denied root h i x path f budget stage received positive source host finalize =>
+    refine (Proofs.validate_reached_header_spool_denied owned received positive source host finalize).weaken ?_
     rintro _ _ ⟨j,reported,cert,withheld⟩
     exact ⟨.live root h j,⟨j,reported,rfl,withheld⟩,cert⟩
   | @validate_reached_header_budget root h i x path f budget received positive source host finalize =>
@@ -1125,8 +1122,8 @@ theorem Supply.run {memory sdk s owner α} {command : IO (Except Error α)} {eff
     exact ⟨.live root h j,⟨j,rfl,p1,p2⟩,cert⟩
   | @checkpoint_complete root h i =>
     refine (Proofs.checkpoint_complete owned).weaken ?_
-    rintro _ _ ⟨cut,j,p0,p1,p2,p3,cert,p5,p6,p7⟩
-    exact ⟨.cut root cut j,⟨cut,j,p0,p1,p2,p3,rfl,p5,p6,p7⟩,cert⟩
+    rintro _ _ ⟨cut,j,p0,p1,p2,p3,cert,p5,p6,p7,invocation⟩
+    exact ⟨.cut root cut j,⟨cut,j,p0,p1,p2,p3,rfl,p5,p6,p7,invocation⟩,cert⟩
   | @openCut_complete root cut i =>
     refine (Proofs.openCut_complete owned).weaken ?_
     rintro _ _ ⟨h,p0,cert,p2,p3⟩
@@ -1315,7 +1312,7 @@ private theorem Supply.retired_handle {memory sdk root h i nextRoot cut j s α} 
     (result : effect out (.cut nextRoot cut j) t) : HandleSpent memory h t := by
   cases supply with
   | checkpoint_complete =>
-    obtain ⟨_,_,_,_,_,_,_,spent,_,_⟩ := result
+    obtain ⟨_,_,_,_,_,_,_,spent,_,_,_⟩ := result
     exact spent
   | _ => simp at result
 

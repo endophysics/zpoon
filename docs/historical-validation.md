@@ -27,7 +27,7 @@ Diagnostic text in an exact return is not a classification rule.
 | Final publication decision not sealed | Entire replacement withheld even after every private check. | `WithheldAt`: progress is the full suffix length. Retire the generation past the old one and by at least the private progress, same revision, no ticket. |
 | Committed publication, including optional sink failure | Install the nominated winner at its actual cut, with the original ordered suffix. Retained comparison data survives. `current` and `observe` read this state. | New generation and exact installed rank/revision. Full progress. Incomplete delivery records the report without rollback. |
 | Configuration or permitted rewind | Configuration changes limits, not the incumbent. Rewind restores the selected ancestor, keeping retained tips. Equal height does not commit a change. | Configuration increments revision. Rewind increments generation even at equal height and keeps revision. |
-| Checkpoint and reopen | Move the book, provider, rank, observation and sink through a checked cut. Do not copy a caller snapshot. | Old handle and then cut are spent. The new owner has no saved ticket; fresh-key separation prevents old submissions being used. |
+| Checkpoint and reopen | Move the book, provider, rank, observation and sink through a checked cut. Do not copy a caller snapshot. | Old handle and then cut are spent. The next invocation is preserved. The new owner has no saved ticket; fresh-key separation prevents old submissions being used. |
 | Handle or cut close | Release the owned cell even when a modeled cleanup fails. | Repeated close succeeds; using a spent cell fails closed under the primitive release contract. |
 
 `ReportedAt` advances the invocation once, records the actual command,
@@ -65,10 +65,11 @@ pass framing but fail admission on the represented supported deployment:
 `validate_empty_admission` gives `empty-block`, excludes every source
 successor, and retires the submitted notice without installing. With a
 positive allowance and mandatory storage denial, however,
-`validate_empty_admission_spool_denied` and `validate_clock_deferral_spool_denied`
+`validate_empty_admission_spool_denied` and `validate_reached_header_spool_denied`
 return the spool error. The generation advances and any saved ticket is
 cleared, but the incumbent, revision, pending notice and old refusal log
-survive. Retry with a new submission at that rank. An earlier deferral is
+survive. This includes both wrong-parent and deferred-clock stops. Retry
+with a new submission at that rank. An earlier deferral is
 not evidence of an invalid transition.
 
 `Session.Supply` includes positive check budgets and successful publication
@@ -82,7 +83,8 @@ return from the matching original sequence, not equal issuance journals.
 The next `receive` need not perform a separate `retained` call. A failed read of a
 spent cell preserves the other owner under the stated unlock frame.
 `Session.FramedReady` threads a growing inventory of retired handles and
-cuts. A probe of the old handle can follow reopening, then `observe` can
+cuts. The lock-entry frame preserves only cells with other mutexes; it
+never authorizes a second lock of the held cell. A probe of the old handle can follow reopening, then `observe` can
 still use the fresh owner. Fresh-key separation for an old submission is
 required at the actual cut opening, not at every past or hypothetical
 allocation. The storage and delivery premises start at this
@@ -119,8 +121,10 @@ and issue, capture and storage must be available on the reached prefix.
 It does not presume which gate fails. For original V4 Sapling uses,
 `validate_prepared_v4_sapling_rejected_iff_no_allowed` instead derives the
 proof decision from the represented transactions, original signatures
-and other source conditions. The mixed-block case still needs the modern
-Sapling authorizations. An exhausted tree job counter gives checker
+and other source conditions. That theorem still needs valid modern
+Sapling authorizations. `validate_prepared_sapling_proofs` instead keeps
+both proof families open while requiring the original non-proof fields
+and signature equations. It checks occurrences in their mixed order. An exhausted tree job counter gives checker
 quota; different allocated identifiers give
 provider failure. The latter is not a reachability claim from healthy clocks.
 

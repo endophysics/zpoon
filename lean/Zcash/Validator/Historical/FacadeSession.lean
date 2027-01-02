@@ -873,12 +873,12 @@ theorem CutAt.outInventory {memory sdk root cut i s inventory} {laws : memory.Fr
   exact ⟨⟨⟨live,stored.1,selected⟩,checked.selection,checked.registry,checked.noTicket⟩,stored.2.1⟩
 
 /-- The actual transfer clears the old handle's cell, preserving all the
-represented ranks, exact old records and evidence in the checked cut. -/
+represented ranks, exact old records and the next invocation in the checked cut. -/
 theorem checkpoint_complete {memory sdk root h i s} (current : LiveAt memory sdk root h i s) :
     At (checkpoint h) s (fun out t => ∃ cut j,
       out = .ok cut ∧ j.book = i.book ∧ j.rank = i.rank ∧ j.provider = i.provider ∧
       CutAt memory sdk root cut j t ∧ HandleSpent memory h t ∧
-        j.observation = i.observation ∧ j.sink = i.sink) := by
+        j.observation = i.observation ∧ j.sink = i.sink ∧ j.invocation = i.invocation) := by
   obtain ⟨live,cell,coordinates,session,controller⟩ := current.storage
   obtain ⟨u,v,lock,read,owns,ready⟩ := memory.enter cell
   let next : SelectionProbe.Session := ⟨i.book,none⟩
@@ -895,7 +895,8 @@ theorem checkpoint_complete {memory sdk root h i s} (current : LiveAt memory sdk
   have pEq : RawLive.provider live = i.provider := (congrArg Index.provider coordinates).symm
   have rEq : RawLive.rank live = i.rank := (congrArg Index.rank coordinates).symm
   refine ⟨.ok cut,t,?_,cut,indexOf after next,rfl,rfl,rEq,pEq,
-    ⟨⟨after,kept,rfl,rfl,controller⟩,?_,?_,rfl⟩,spent,?_,(congrArg Index.sink coordinates).symm⟩
+    ⟨⟨after,kept,rfl,rfl,controller⟩,?_,?_,rfl⟩,spent,?_,
+    (congrArg Index.sink coordinates).symm,(congrArg Index.invocation coordinates).symm⟩
   · unfold checkpoint
     rw [mutexAtomic]
     apply finallyIO _ (lifted unlock)
@@ -968,11 +969,11 @@ theorem checkpoint_framed {memory sdk root h i s inventory} (laws : memory.Frame
     At (checkpoint h) s (fun out t => ∃ cut j,
       out = .ok cut ∧ j.book = i.book ∧ j.rank = i.rank ∧ j.provider = i.provider ∧
       CutAt memory sdk root cut j t ∧ SpentInventory.Holds (.handle h :: inventory) memory t ∧
-      j.observation = i.observation ∧ j.sink = i.sink) := by
+      j.observation = i.observation ∧ j.sink = i.sink ∧ j.invocation = i.invocation) := by
   refine (checkpoint_complete (current.inInventory (laws := laws) inventoryAt)).weaken ?_
-  rintro _ _ ⟨cut,j,out,book,rank,provider,checked,spent,observation,sink⟩
+  rintro _ _ ⟨cut,j,out,book,rank,provider,checked,spent,observation,sink,invocation⟩
   obtain ⟨checked,framed⟩ := checked.outInventory
-  exact ⟨cut,j,out,book,rank,provider,checked,framed.pushHandle spent.1,observation,sink⟩
+  exact ⟨cut,j,out,book,rank,provider,checked,framed.pushHandle spent.1,observation,sink,invocation⟩
 
 /-- Reopen consumes the cut and preserves the earlier retired cells, even
 when they belonged to a different handle than the one about to be issued. -/

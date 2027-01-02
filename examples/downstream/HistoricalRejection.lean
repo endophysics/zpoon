@@ -237,7 +237,7 @@ theorem preparedV4ProofFaultRejects {memory sdk root h i s x path scope sprout c
     (original : site.Original scope.prepared scope.commitments.projection x.source.raw)
     (fields : SaplingV4.SourcePlan RedJubjub.group Blake2b256.hash site plan)
     (bad : ¬ SaplingGroth16.V4ProofEquations keys site plan)
-    (host : PreparedV4SaplingHost memory s sdk h i x path)
+    (host : PreparedSaplingProofHost memory s sdk h i x path)
     (finalize : Finalize memory s h i (checkCommand x)) :
     At (validate h x) s (fun out t => ∃ j selected job circuit index error,
       out = .error (.rejected (.localSapling job (.proof circuit index error))) ∧
@@ -265,7 +265,7 @@ theorem preparedV4ProofsRetain {memory sdk root h i s x path scope sprout comple
     (proofs : ∀ (site : SaplingV4.Occurrence) raw, site.Original scope.prepared scope.commitments.projection raw →
       ∀ plan, SaplingV4.SourcePlan RedJubjub.group Blake2b256.hash site plan →
         SaplingGroth16.V4ProofEquations keys site plan)
-    (host : PreparedV4SaplingHost memory s sdk h i x path)
+    (host : PreparedSaplingProofHost memory s sdk h i x path)
     (finalize : Finalize memory s h i (checkCommand x)) :
     (¬ ∃ f t, validate h x 1 s = .ok (.error (.rejected f)) t) ∧
     At (validate h x) s (fun out t => ∃ retained j, out = .ok retained ∧
@@ -279,5 +279,41 @@ theorem preparedV4ProofsRetain {memory sdk root h i s x path scope sprout comple
     rintro _ _ (passed | ⟨_,_,_,_,_,_,_,_,no,_⟩)
     · exact passed
     · exact (no ⟨child,allowed⟩).elim
+
+/-- On the mixed proof domain, a bad original V5/V6 equation excludes any
+successor. Valid V4 equations rule out the legacy refusal branch, but no
+modern proof verdict is supplied. The actual return identifies the first
+modern refusal after its verified mixed prefix and preserves the registry. -/
+theorem preparedModernSaplingProofFaultRejects {memory sdk root h i s x path scope sprout completion child keys plan}
+    {site : SaplingAuthorization.Occurrence}
+    (current : LiveAt memory sdk root h i s) (received : ReceivedAt h i x path)
+    (domain : PreparedSaplingProofDomain sdk path.state x.source scope sprout completion child)
+    (original : site.Original scope.prepared scope.commitments.projection x.source.raw)
+    (fields : SaplingAuthorization.SourcePlan RedJubjub.group Blake2b256.hash site plan)
+    (bad : ¬ SaplingGroth16.ModernProofEquations keys site plan)
+    (legacy : ∀ (selected : SaplingGroth16.Keys) (v4 : SaplingV4.Occurrence) raw,
+      v4.Original scope.prepared scope.commitments.projection raw →
+      ∀ p, SaplingV4.SourcePlan RedJubjub.group Blake2b256.hash v4 p →
+        SaplingGroth16.V4ProofEquations selected v4 p)
+    (host : PreparedSaplingProofHost memory s sdk h i x path)
+    (finalize : Finalize memory s h i (checkCommand x)) :
+    At (validate h x) s (fun out t => ∃ j selected job circuit index error,
+      out = .error (.rejected (.localSapling job (.proof circuit index error))) ∧
+      i.provider.localSapling = some selected ∧
+      SaplingGroth16.ModernProofRefusal selected scope x.source.raw job circuit index error ∧
+      ((∃ decode, error = .proof decode) ∨ error = .equation) ∧
+      (¬ ∃ successor, LocalSource.Allowed sdk path.state x.source successor) ∧
+      LiveAt memory sdk root h j t ∧ j.state = i.state ∧ j.book.tips = i.book.tips ∧
+      j.generation = i.generation + 1 ∧ j.revision = i.revision + 1) := by
+  have no := modern_bad_proof_excludes_allowed (sdk := sdk) domain.preparation original fields bad
+  refine (validate_prepared_sapling_proofs current received domain host finalize).weaken ?_
+  rintro _ _ (accepted | ⟨selected,job,circuit,index,error,j,keysAt,source,_,out,live,refused⟩)
+  · obtain ⟨r,j,_,valid,_⟩ := accepted
+    obtain ⟨edge,nextPath,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,allowed,_⟩ := valid
+    exact (no ⟨child,allowed⟩).elim
+  · rcases source with v4 | modern
+    · exact (v4.excluded_by_equations domain.saplingProofs (legacy selected)).elim
+    · exact ⟨j,selected,job,circuit,index,error,out,keysAt,modern,modern.proofError,no,live,
+        congrArg Path.state refused.retained.active,refused.retained.tips,refused.generation,refused.revision⟩
 
 end Zcash.Examples.HistoricalRejection

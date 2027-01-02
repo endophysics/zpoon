@@ -236,9 +236,11 @@ def main (args : List String) : IO Unit := do
     | throw (IO.userError "malformed wire input")
   let .error (.malformed .caller _) ← receive old root {one with receivedAt := 2^64}
     | throw (IO.userError "unrepresentable local time")
-  let orphan ← expect "context receive" (receive old root two)
+  let orphan ← if sessionOnly then deniedCheck old root two spool unavailable
+    else expect "context receive" (receive old root two)
   let .error (.selection .wrongContext) ← validate old orphan
     | throw (IO.userError "framed block checked against the wrong parent did not refuse context")
+  if sessionOnly then IO.println "wrong-parent H2: mandatory row denied, pending rank retried as wrong context"
   let first ← expect "receive" (receive old root one)
   if sessionOnly then
     let earlier ← expect "earlier receipt" (receive old root {one with receivedAt := one.receivedAt - 1})

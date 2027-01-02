@@ -187,8 +187,11 @@ For V4 Sapling proofs there is a separate source-based alternative:
 `validate_prepared_v4_sapling_rejected_iff_no_allowed`. It requires the
 non-proof conditions and signature equations but leaves the V4 proofs
 open. Valid modern Sapling authorizations remain a premise in mixed
-blocks. A failed check identifies the ordered original occurrence, circuit
-and proof ordinal.
+blocks. `validate_prepared_sapling_proofs_rejected_iff_no_allowed`
+leaves both the V4 and V5/V6 proof equations open. The failed check
+identifies the first failing original occurrence, circuit and proof ordinal
+in mixed order, which can precede a particular known bad site. Neither
+result eliminates the non-proof source and reached-service obligations.
 
 `validate_rejection_original_source_at` keeps the actual retained-parent
 controller and reached attempt with the rejected original. Only the gates
@@ -222,7 +225,10 @@ do not establish invalidity.
 (`empty-block`) from a missing count (`wire`); the former is a semantic
 refusal with no allowed successor on the selected deployment.
 `validate_reached_header` separates version rejection from deferral and
-wrong context. The late cases include computed commitment roots, the
+wrong context. `headerDenied_observe_retry` covers a denied mandatory
+attempt or decision row at any of these header stops. The retry reacquires
+the actual parent and reuses the notice rank, not the spent submission.
+The late cases include computed commitment roots, the
 Heartwood sentinel, funding, ZIP 209 and reached amount bounds. Inspect
 `actionIdentity_public` and `saplingPoint_public` for the typed field
 payload. `validate_zero_budget` returns attempt quota, not checker quota.
